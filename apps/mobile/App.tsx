@@ -9,6 +9,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import LoginScreen from "./src/screens/LoginScreen";
 import WorkbenchScreen from "./src/screens/WorkbenchScreen";
 import LeadDetailScreen from "./src/screens/LeadDetailScreen";
+import VisitSignScreen from "./src/screens/VisitSignScreen";
 import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/screens/SimpleScreens";
 import { session } from "./src/api/client";
 
@@ -28,6 +29,7 @@ function MainTabs() {
       <Tab.Screen name="Leads" options={{ title: "线索", tabBarIcon: tabIcon("📋") }} component={LeadsScreen} />
       <Tab.Screen name="Customers" options={{ title: "客户", tabBarIcon: tabIcon("🏢") }} component={Customer360Screen} />
       <Tab.Screen name="Tasks" options={{ title: "任务", tabBarIcon: tabIcon("✅") }} component={TasksScreen} />
+      <Tab.Screen name="Visits" options={{ title: "签到", tabBarIcon: tabIcon("📍") }} component={VisitSignScreen} />
       <Tab.Screen name="Inbox" options={{ title: "Inbox", tabBarIcon: tabIcon("📥") }} component={InboxScreen} />
     </Tab.Navigator>
   );

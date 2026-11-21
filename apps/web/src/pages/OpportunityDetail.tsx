@@ -5,6 +5,7 @@ import { useParams, Link } from "react-router-dom";
 import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { useTranslation } from "react-i18next";
+import { useGeoLocation } from "@/hooks/useGeoLocation";
 
 interface Opp {
   id: number; project_name: string; customer_id: number; stage_code: string | null;
@@ -18,6 +19,7 @@ interface Stage { id: number; code: string; name: string; rate: number; order_nu
 export default function OpportunityDetail() {
   const { t } = useTranslation();
   const [follow, setFollow] = useState("");
+  const { geo, locate } = useGeoLocation();
   const { id } = useParams();
   const qc = useQueryClient();
   const opp = useQuery({ queryKey: ["opp", id], queryFn: () => api.get<Opp>(`/opportunities/${id}`) });
@@ -28,7 +30,7 @@ export default function OpportunityDetail() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["opp", id] }),
   });
   const addFollow = useMutation({
-    mutationFn: () => api.post("/activities", { activity_type: 3, activity_type_id: id, content: follow }),
+    mutationFn: () => api.post("/activities", { lng: geo.lat && geo.lng ? geo.lng : null, lat: geo.lat && geo.lng ? geo.lat : null, location_text: geo.lat && geo.lng ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : null, activity_type: 3, activity_type_id: id, content: follow }),
     onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["opp", id] }); },
   });
   const setEnd = useMutation({
@@ -83,6 +85,12 @@ export default function OpportunityDetail() {
           <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
           <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+        <div className="flex items-center gap-2 text-xs">
+          <button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-gray-50">
+            {geo.loading ? "定位中…" : geo.lat ? `📍 ${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}` : "📍 采集定位"}
+          </button>
+          {geo.error && <span className="text-amber-600">{geo.error}（可手动继续，但拜访真实性需定位）</span>}
+        </div>
         </div>
         <div>
           {(o.timeline ?? []).map((tm) => (

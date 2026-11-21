@@ -231,6 +231,9 @@ class CrmActivity(Base, TenantMixin, AuditMixin):
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     related_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     next_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lng: Mapped[float | None] = mapped_column(nullable=True)   # 跟进定位（TECH §4.8；GPS 采集）
+    lat: Mapped[float | None] = mapped_column(nullable=True)
+    location_text: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 地点文字（GPS 反解前的手填/坐标描述）
     card_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # AI 卡片（I1 起使用）
     ext: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
@@ -254,4 +257,32 @@ class CrmTask(Base, TenantMixin, AuditMixin):
     complete_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     card_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # AI 自动创建时关联卡片（I1 起使用）
+    ext: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+class CrmVisit(Base, TenantMixin, AuditMixin):
+    """拜访/签到（TECH §4.6，沿 wk_crm_clock_in+wj_visit_plan）。
+
+    I0-M 提前落地基础版（用户拍板：出差找项目场景，打卡是跟进真实性验证的核心）：
+    签到 GPS（lat/lng）+ 关联客户/商机 + 记录；拍照（sign_photo_file）/轨迹/计划管理完整版仍在 I2。
+    """
+
+    __tablename__ = "crm_visit"
+    __table_args__ = (
+        Index("ix_visit_customer", "tenant_id", "customer_id"),
+        Index("ix_visit_time", "tenant_id", "sign_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    customer_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    opp_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    lead_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 拜访对象可以是线索（出差初访）
+    plan_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    visit_type: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 1初访/2例行/3技术交流/4商务谈判
+    sign_lat: Mapped[float | None] = mapped_column(nullable=True)   # 签到 GPS 纬度
+    sign_lng: Mapped[float | None] = mapped_column(nullable=True)   # 签到 GPS 经度
+    sign_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    location_text: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 地点描述
+    record_content: Mapped[str | None] = mapped_column(Text, nullable=True)  # 拜访记录
+    sign_photo_file: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 签到照片（I2）
+    score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     ext: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

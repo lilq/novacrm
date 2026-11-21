@@ -27,6 +27,7 @@ from .models import (
     CrmStageTemplate,
     CrmTask,
     CrmOpportunityStage,
+    CrmVisit,
 )
 
 
@@ -295,6 +296,7 @@ async def create_activity(session: AsyncSession, tenant_id: int, actor: tuple[in
         activity_type=payload["activity_type"], activity_type_id=payload["activity_type_id"],
         category=payload.get("category", "follow"), content=payload.get("content"),
         related_ids=payload.get("related_ids"), next_time=payload.get("next_time"),
+        lng=payload.get("lng"), lat=payload.get("lat"), location_text=payload.get("location_text"),
         creator_id=uid, creator_name=uname,
     )
     session.add(act)
@@ -520,3 +522,52 @@ async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: 
     row.modifier_id, row.modifier_name = uid, uname
     await session.flush()
     await _audit(session, tenant_id, actor, f"{obj_type}.restore", "recycle", obj_id, after={"archive_state": 0})
+
+# ---------------- 拜访/签到（TECH §4.6；I0-M 提前基础版） ----------------
+
+async def create_visit(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmVisit:
+    """拜访签到：GPS 定位 + 关联对象（客户/商机/线索至少其一）+ 记录。
+
+    真实性验证三要素：时间（sign_time 自动）、地点（GPS）、对象（关联）。
+    """
+    uid, uname = actor
+    if not any(payload.get(k) for k in ("customer_id", "opp_id", "lead_id")):
+        raise ValidationError("拜访必须关联客户/商机/线索至少其一")
+    visit = CrmVisit(
+        id=new_id(), tenant_id=tenant_id,
+        customer_id=payload.get("customer_id"), opp_id=payload.get("opp_id"), lead_id=payload.get("lead_id"),
+        plan_time=payload.get("plan_time"), visit_type=payload.get("visit_type", 1),
+        sign_lat=payload.get("sign_lat"), sign_lng=payload.get("sign_lng"),
+        sign_time=payload.get("sign_time") or datetime.now(UTC),
+        location_text=payload.get("location_text"), record_content=payload.get("record_content"),
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(visit)
+    await session.flush()
+    # 拜访同步生成一条跟进（时间线统一呈现）
+    target_type = 2 if payload.get("customer_id") else (3 if payload.get("opp_id") else 1)
+    target_id = payload.get("customer_id") or payload.get("opp_id") or payload.get("lead_id")
+    session.add(
+        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=target_type, activity_type_id=target_id,
+                    category="visit", content=f"[拜访签到] {payload.get('record_content') or ''}",
+                    lng=payload.get("sign_lng"), lat=payload.get("sign_lat"), location_text=payload.get("location_text"),
+                    creator_id=uid, creator_name=uname)
+    )
+    await _audit(session, tenant_id, actor, "visit.create", "crm_visit", visit.id,
+                 after={"customer_id": payload.get("customer_id"), "opp_id": payload.get("opp_id"), "sign_lat": payload.get("sign_lat")})
+    return visit
+
+
+async def list_visits(session: AsyncSession, tenant_id: int, page: int = 1, page_size: int = 50):
+    """拜访列表（P21 基础版：时间/对象/坐标/记录）。"""
+    from sqlalchemy import func
+
+    page_size = min(page_size, 500)
+    conds = [CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None)]
+    total = (await session.execute(select(func.count()).select_from(CrmVisit).where(*conds))).scalar_one()
+    rows = (
+        await session.execute(
+            select(CrmVisit).where(*conds).order_by(CrmVisit.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        )
+    ).scalars().all()
+    return rows, total
