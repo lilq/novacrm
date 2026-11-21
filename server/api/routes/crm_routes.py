@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
@@ -465,3 +466,147 @@ async def list_visits(
                   "sign_time": v.sign_time, "location_text": v.location_text,
                   "record_content": v.record_content, "creator_name": v.creator_name} for v in rows],
     }
+
+# ---------------- AI 录入（I1：project.capture；全部过 ai/capture 判定链） ----------------
+
+class AiCaptureBody(BaseModel):
+    raw_text: str = Field(min_length=10, max_length=20000)
+
+
+@router.post("/ai/capture", status_code=201)
+async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """AI 录入：拜访/沟通文本 → LLM 结构化抽取 → 证据回指校验 → ai_action(proposed) 提案卡。
+
+    人确认后才写库（I1 不开 AUTO_WRITE）；全部经 llm_gateway 出口（G1-6）。
+    """
+    from ai.capture import run_capture
+
+    try:
+        result = await run_capture(
+            session, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            membership_id=principal.membership_id, raw_text=body.raw_text,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "EFFECT.FORBIDDEN", "reason": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]}) from exc
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+class AiConfirmBody(BaseModel):
+    confirm: bool = True
+
+
+@router.post("/ai/actions/{action_id}/confirm")
+async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """人确认/拒绝 AI 提案（ADR-005：AI 只提案、确定性代码执行）。确认后写库（建线索）。"""
+    from modules.ai_support.models import AiAction
+
+    row = (
+        await session.execute(select(AiAction).where(AiAction.id == int(action_id), AiAction.tenant_id == principal.tenant_id, AiAction.deleted_at.is_(None)))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    if row.status != "proposed":
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [f"提案已处理（{row.status}）"]})
+    uid, uname = actor_of(principal)
+    if not body.confirm:
+        row.status = "rejected"
+        row.modifier_id, row.modifier_name = uid, uname
+        await session.commit()
+        return {"code": "OK", "data": {"action_id": str(action_id), "status": "rejected"}}
+
+    payload = (row.diff or {}).get("create_lead", {})
+    if not payload.get("project_name"):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 project_name，无法写库"]})
+    # 确定性代码执行（AI 只提案）：建线索（含手机号三列制）+ 跟进
+    lead = await crm.create_lead(session, principal.tenant_id, (uid, uname), {
+        "project_name": payload["project_name"],
+        "source_type": 7,
+        "intent_amount": payload.get("intent_amount"),
+        "contact_name": payload.get("contact_name"),
+        "contact_mobile": payload.get("contact_mobile"),
+        "tender_code": payload.get("tender_code"),
+    })
+    if payload.get("commitment") or payload.get("next_step"):
+        await crm.create_activity(session, principal.tenant_id, (uid, uname), {
+            "activity_type": 1, "activity_type_id": lead.id,
+            "content": f"[AI 抽取] 承诺：{payload.get('commitment') or '-'}；下一步：{payload.get('next_step') or '-'}",
+        })
+    row.status = "confirmed"
+    row.confirmed_by = uid
+    row.target_id = str(lead.id)
+    row.modifier_id, row.modifier_name = uid, uname
+    await session.commit()
+    return {"code": "OK", "data": {"action_id": str(action_id), "status": "confirmed", "lead_id": lead.id, "lead_code": lead.lead_unique_code}}
+
+
+@router.get("/ai/actions")
+async def ai_actions(status: str | None = None, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """AI 提案列表（P43 骨架）。"""
+    from modules.ai_support.models import AiAction
+
+    conds = [AiAction.tenant_id == principal.tenant_id, AiAction.deleted_at.is_(None)]
+    if status:
+        conds.append(AiAction.status == status)
+    rows = (await session.execute(select(AiAction).where(*conds).order_by(AiAction.id.desc()).limit(50))).scalars().all()
+    return {"code": "OK", "data": [{"id": str(a.id), "kind": a.kind, "status": a.status,
+                                    "diff": a.diff, "evidence": a.evidence,
+                                    "proposed_by": a.proposed_by, "confirmed_by": a.confirmed_by,
+                                    "time": a.gmt_create_time} for a in rows]}
+
+
+@router.get("/ai/runs")
+async def ai_runs(session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """P42 Agent 运行记录（agent_runs 记账）。"""
+    from modules.ai_support.models import AgentRun
+
+    rows = (await session.execute(select(AgentRun).where(AgentRun.tenant_id == principal.tenant_id, AgentRun.deleted_at.is_(None)).order_by(AgentRun.id.desc()).limit(50))).scalars().all()
+    return {"code": "OK", "data": [{"id": str(r.id), "agent_id": r.agent_id, "skill": r.skill,
+                                    "skill_version": r.skill_version, "status": r.status,
+                                    "tokens_in": r.tokens_in, "tokens_out": r.tokens_out,
+                                    "model": r.model, "endpoint_id": r.endpoint_id,
+                                    "latency_ms": r.latency_ms, "first_token_ms": r.first_token_ms,
+                                    "time": r.gmt_create_time} for r in rows]}
+
+
+@router.get("/ai/usage")
+async def ai_usage(session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """P45 AI 用量简版：llm_calls 按日聚合（token/次数）。"""
+    from datetime import datetime, timedelta, timezone as tz
+
+    from sqlalchemy import func
+    from modules.ai_support.models import LlmCall
+
+    since = datetime.now(tz.utc) - timedelta(days=7)
+    rows = (
+        await session.execute(
+            select(func.date(LlmCall.gmt_create_time).label("day"),
+                   func.count().label("calls"),
+                   func.sum(LlmCall.tokens_in).label("tin"),
+                   func.sum(LlmCall.tokens_out).label("tout"))
+            .where(LlmCall.tenant_id == principal.tenant_id, LlmCall.gmt_create_time >= since)
+            .group_by(func.date(LlmCall.gmt_create_time))
+            .order_by(func.date(LlmCall.gmt_create_time).desc())
+        )
+    ).all()
+    return {"code": "OK", "data": [{"day": str(r.day), "calls": r.calls, "tokens_in": r.tin, "tokens_out": r.tout} for r in rows]}
+
+
+@router.get("/ai/agents")
+async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
+    """P41 数字员工名册（I1 先显示 a3_project；9 Profile 随迭代补齐）。"""
+    return {"code": "OK", "data": [
+        {"id": "a3_project", "name": "项目管家", "status": "active",
+         "skills": ["project.capture@v1"], "tools": ["crm.lead.create(提案)"],
+         "endpoint": "ep_qwen3_8b_local_dev（本地 27B 开发档）"},
+        {"id": "a1_lead", "name": "线索专员", "status": "planned"},
+        {"id": "a8_coach", "name": "销售教练", "status": "planned"},
+        {"id": "a2_establish", "name": "立项专员", "status": "planned"},
+        {"id": "a4_intel", "name": "情报分析员", "status": "planned"},
+        {"id": "a5_bid", "name": "投标助理", "status": "planned"},
+        {"id": "a6_approval", "name": "审批秘书", "status": "planned"},
+        {"id": "a7_analyst", "name": "数据分析师", "status": "planned"},
+        {"id": "a9_ops", "name": "运营管家", "status": "planned"},
+    ]}

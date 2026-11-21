@@ -1,9 +1,11 @@
-/** P01 工作台：待办 + 统计 + 快捷入口（I2 加简报、I1 加快捷 AI 记录）。 */
-import { useQuery } from "@tanstack/react-query";
+/** P01 工作台：待办 + 统计 + 快捷入口（I1 加快捷 AI 记录；I2 加简报）。 */
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate } from "@/i18n";
+import AiCaptureDialog from "./AiCapture";
 
 interface Task { id: number; title: string; deadline: string | null; status: number; overdue: boolean }
 interface Lead { id: number; project_name: string; status: number; stale: boolean }
@@ -12,14 +14,30 @@ const LEAD_STATUS_KEYS = ["pending", "following", "nurture", "established", "inv
 
 export default function Dashboard() {
   const { t } = useTranslation();
+  const qc = useQueryClient();
   const todos = useQuery({ queryKey: ["inbox-todos"], queryFn: () => api.get<Task[]>("/inbox/todos") });
   const leads = useQuery({ queryKey: ["leads", "recent"], queryFn: () => api.get<Lead[]>("/leads?page_size=5") });
   const tasks = useQuery({ queryKey: ["tasks", "recent"], queryFn: () => api.get<Task[]>("/tasks?page_size=5") });
+  const [showCapture, setShowCapture] = useState(false);
 
   const overdue = (todos.data?.data ?? []).filter((td) => td.overdue).length;
 
   return (
     <div className="space-y-6">
+      <div className="flex justify-end">
+        <button onClick={() => setShowCapture(true)} className="bg-blue-600 text-white rounded px-4 py-2 text-sm">
+          {"🤖 AI 录入（粘贴记录 → 自动建线索）"}
+        </button>
+      </div>
+      {showCapture && (
+        <AiCaptureDialog
+          onClose={() => {
+            setShowCapture(false);
+            void qc.invalidateQueries({ queryKey: ["leads", "recent"] });
+            void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
+          }}
+        />
+      )}
       <div className="grid grid-cols-4 gap-4">
         <StatCard label={t("dashboard.pendingTasks")} value={tasks.data?.total ?? 0} />
         <StatCard label={t("dashboard.overdueTasks")} value={overdue} warn={overdue > 0} />

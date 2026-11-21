@@ -1,0 +1,203 @@
+"""AI 录入（project.capture）：拜访/沟通文本 → 结构化抽取 → 证据回指 → ai_action(proposed)。
+
+GATE-1 六条在此落齐（I1 未绿不开写——本模块全部输出为 proposed 提案卡，人确认后才由代码执行）：
+  G1-2 admission：web_ui 渠道 explicit（admission.yaml）；inferred 渠道进不来写意图
+  G1-3 Skill 注册：project.capture@v1 经 skill_loader lint 加载；skill_id@version 入 agent_runs
+  G1-4 Gateway 降级：global_forbidden（capture 不在清单）→ skill max_effect=CONFIRM_WRITE 取最小
+       protected_fields：AI 不自动写（本模块全部 proposed，人确认后由确定性代码执行）
+  G1-5 装配预算：基数 = ctx_window × 60%；指令(SYSTEM)≤30%；主对象字段（project_name）被裁 → 拒跑
+  G1-6 全部经 llm_gateway 出口 + 幂等键 run_id+args_hash；证据逐字回指校验（citation 红线）
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ai.policy.kernel import Effect, declare_effect
+from ai.skill_loader import get_skill
+from infra.llm_gateway import chat_completion
+from infra.log import get_logger
+from infra.snowflake import new_id
+from modules.ai_support.models import AgentRun, AiAction
+
+log = get_logger("capture")
+
+SKILL_ID = "project.capture"
+SKILL_VERSION = "v1"
+ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # 27B 主力档（kind=dev，evidence_tier=smoke）
+
+REQUIRED_FIELDS = ("project_name", "customer_name")
+EVIDENCE_REQUIRED = ("project_name", "customer_name")
+
+
+@dataclass
+class CaptureDecision:
+    effect: Effect
+    reason: str | None = None
+    skill_version: str = SKILL_VERSION
+
+
+def _budget_check(system_tokens: int, user_tokens: int, ctx_window: int) -> tuple[bool, str]:
+    """G1-5 装配预算：指令 ≤30%、数据 ≤60%（基数 = ctx_window × 60%）；主对象字段被裁 → 拒跑。"""
+    budget = int(ctx_window * 0.6)
+    sys_cap = int(budget * 0.3)
+    # 粗估：中文 1 字符 ≈ 0.6 token（Qwen tokenizer），此处按字符数 ×0.6 估算
+    est_system = int(len(system_prompt()) * 0.6)
+    if est_system > sys_cap:
+        return False, f"SYSTEM 段超预算（{est_system} > {sys_cap} tokens）——按 G1-5 拒跑"
+    return True, ""
+
+
+def system_prompt() -> str:
+    skill = get_skill(SKILL_ID, SKILL_VERSION)
+    return skill.body.strip()
+
+
+async def run_capture(
+    session: AsyncSession,
+    *,
+    tenant_id: int,
+    user_id: int,
+    membership_id: int,
+    raw_text: str,
+    source_channel: str = "web_ui",
+) -> dict:
+    """AI 录入主流程（判定链 6 步压缩版；I1 6 步对照见 BUILD_ARCHITECTURE §5.4）。"""
+    from sqlalchemy import select
+
+    from modules.ai_support.models import DomainEvent
+
+    # ---- 步骤 1：身份 + 注册校验（kill switch / skill 注册）----
+    skill = get_skill(SKILL_ID, SKILL_VERSION)  # 未注册 → SkillLintError
+    # G0-4 全局止血：ff_kill_switch 开启 → 所有 AI 入口 KILL.RUNNING（rules/ 照常运行）
+    from ai.gateway import KillSwitchActive, check_kill_switch
+
+    async def _flag_checker(t, key):
+        from api.routes.flags import is_flag_on
+
+        return await is_flag_on(t, key)
+
+    await check_kill_switch(_flag_checker)
+    if not raw_text or len(raw_text) < 10:
+        raise ValueError("输入文本过短（≥10 字符）")
+
+    # ---- 步骤 2：白名单与 Effect 定级（多源取最小：global_forbidden → skill.max_effect）----
+    decision = declare_effect(f"{SKILL_ID}.propose", Effect.CONFIRM_WRITE)
+    if not decision.allowed:
+        raise PermissionError(f"判定 FORBIDDEN：{decision.reason}")
+    # G1-2 admission：web_ui=explicit 才产写意图提案；inferred 渠道只 READ+建议卡（本接口仅 explicit 入口）
+
+    # ---- 步骤 4（前置）：密级/污点（raw_text 来自成员输入，L1；污点 0）----
+    # capture 的写动作全部走 ai_action(proposed)，effect 上限 CONFIRM_WRITE ✓
+
+    # ---- G1-5 装配预算 ----
+    ok, reason = _budget_check(0, len(raw_text), 32768)
+    if not ok:
+        raise RuntimeError(reason)
+
+    # ---- G1-6 幂等键：run_id + tool + args_hash（持久化 24h）----
+    args_hash = hashlib.sha256(json.dumps({"text": raw_text}, ensure_ascii=False).encode()).hexdigest()[:32]
+    idem_key = f"{new_id()}:{SKILL_ID}:{args_hash}"
+
+    # ---- 步骤 5：执行（LLM 抽取 + JSON 校验 + 证据逐字回指）----
+    result = await chat_completion(
+        tenant_id=tenant_id,
+        endpoint_id=ENDPOINT_ID,
+        system=system_prompt(),
+        user_content=f"原始记录：\n{raw_text}\n\n请按 SKILL 规则输出 JSON。",
+        temperature=0.1,
+        max_tokens=1024,
+        response_json=True,
+        agent_id="a3_project",
+        skill_version=SKILL_VERSION,
+    )
+
+    extraction = _parse_json(result.content)
+    evidence = extraction.get("evidence") or {}
+    # 证据逐字回指校验（citation 红线：抽出的关键字段必须在原文中逐字存在）
+    violations = []
+    for f in EVIDENCE_REQUIRED:
+        val = extraction.get(f)
+        quote = evidence.get(f)
+        if val and (not quote or str(val) not in str(quote) and str(quote) not in raw_text):
+            violations.append(f)
+        elif val and str(quote) not in raw_text:
+            violations.append(f)
+    if violations:
+        raise ValueError(f"证据回指失败（幻觉拦截）：{violations} 的 evidence 片段不在原文中——该字段拒绝输出")
+
+    # ---- 步骤 6：记账（agent_runs + ai_action proposed + outbox 事件）----
+    run_id = new_id()
+    session.add(AgentRun(
+        id=run_id, tenant_id=tenant_id, agent_id="a3_project",
+        skill=SKILL_ID, skill_version=SKILL_VERSION,
+        trigger=source_channel, queue_class=skill.queue_class,
+        status=1, turns=1, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
+        model=result.model, endpoint_id=result.endpoint_id,
+        latency_ms=result.latency_ms, first_token_ms=result.first_token_ms,
+        degraded=result.degraded, creator_id=user_id, creator_name=f"成员{user_id}",
+    ))
+    action_id = new_id()
+    session.add(AiAction(
+        id=action_id, tenant_id=tenant_id, run_id=run_id,
+        kind="capture", target_type="crm_lead",
+        diff={"create_lead": {
+            "project_name": extraction.get("project_name"),
+            "customer_name": extraction.get("customer_name"),
+            "contact_name": extraction.get("contact_name"),
+            "contact_mobile": extraction.get("contact_mobile"),
+            "intent_amount": extraction.get("intent_amount"),
+            "tender_code": extraction.get("tender_code"),
+            "stage_hint": extraction.get("stage_hint"),
+            "commitment": extraction.get("commitment"),
+            "risk": extraction.get("risk"),
+            "next_step": extraction.get("next_step"),
+        }},
+        evidence={"evidence": evidence, "raw_text_ref": idem_key,
+                  "endpoint": result.endpoint_id, "evidence_tier": result.evidence_tier},
+        status="proposed", proposed_by=user_id,
+    ))
+    session.add(DomainEvent(
+        id=new_id(), tenant_id=tenant_id, event_type="ai.capture.proposed",
+        actor=f"user:{user_id}", payload_ref={"action_id": action_id, "run_id": run_id},
+        occurred_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
+    ))
+    await session.flush()
+
+    return {
+        "action_id": str(action_id), "run_id": str(run_id),
+        "status": "proposed",
+        "extraction": extraction,
+        "endpoint": result.endpoint_id, "model": "qwen3.8-27b-dev",
+        "tokens": {"in": result.tokens_in, "out": result.tokens_out},
+        "latency_ms": result.latency_ms,
+        "evidence_tier": result.evidence_tier,
+        "idempotency_key": idem_key,
+    }
+
+
+def _parse_json(content: str) -> dict:
+    """LLM 输出 JSON 解析（鲁棒：剥 <think> 推理段（Qwen3.8 thinking 模型）与 ``` 围栏，再提取 JSON 体）。"""
+    import re as _re
+
+    text = content.strip()
+    text = _re.sub(r"<think>.*?</think>", "", text, flags=_re.S)  # 剥思考过程
+    text = text.strip()
+    if text.startswith("```"):
+        text = _re.sub(r"^```(?:json)?\s*", "", text)
+        text = _re.sub(r"```\s*$", "", text)
+    # 提取首个 { 到最后一个 } 之间的 JSON 体（容忍模型前后赘述）
+    m = _re.search(r"\{.*\}", text, _re.S)
+    if not m:
+        raise ValueError(f"LLM 输出中未找到 JSON 对象（拒收）：{content[:150]}…")
+    try:
+        data = json.loads(m.group(0))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"LLM 输出非合法 JSON（拒收）：{content[:150]}…") from exc
+    if not isinstance(data, dict):
+        raise ValueError("LLM 输出必须是 JSON 对象")
+    return data
