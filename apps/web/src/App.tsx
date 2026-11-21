@@ -1,4 +1,6 @@
 import { Routes, Route, NavLink, Navigate, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import i18n from "@/i18n";
 import { useAuthStore } from "@/stores/auth";
 import { api } from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
@@ -19,24 +21,25 @@ import AuditLogs from "@/pages/AuditLogs";
 import Inbox from "@/pages/Inbox";
 
 const NAV = [
-  { to: "/", label: "工作台", page: "P01" },
-  { to: "/inbox", label: "Inbox", page: "P66" },
-  { to: "/leads", label: "线索", page: "P03" },
-  { to: "/customers", label: "客户", page: "P07" },
-  { to: "/opportunities", label: "商机", page: "P11" },
-  { to: "/tasks", label: "任务", page: "P19" },
-  { to: "/org", label: "组织与角色", page: "P48" },
-  { to: "/fields-flow", label: "字段与流程", page: "P49" },
-  { to: "/audit", label: "日志与回收站", page: "P54" },
+  { to: "/", labelKey: "nav.workbench", page: "P01" },
+  { to: "/inbox", labelKey: "nav.inbox", page: "P66" },
+  { to: "/leads", labelKey: "nav.leads", page: "P03" },
+  { to: "/customers", labelKey: "nav.customers", page: "P07" },
+  { to: "/opportunities", labelKey: "nav.opportunities", page: "P11" },
+  { to: "/tasks", labelKey: "nav.tasks", page: "P19" },
+  { to: "/org", labelKey: "nav.org", page: "P48" },
+  { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
+  { to: "/audit", labelKey: "nav.audit", page: "P54" },
 ];
 
 function Shell({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
   const { tenants, tenantId, switchTenant, realname, logout } = useAuthStore();
   const navigate = useNavigate();
   return (
     <div className="flex h-screen">
       <aside className="w-52 shrink-0 bg-gray-900 text-gray-100 flex flex-col">
-        <div className="px-4 py-4 text-lg font-semibold border-b border-gray-700">NovaCRM</div>
+        <div className="px-4 py-4 text-lg font-semibold border-b border-gray-700">{i18n.t("app.name")}</div>
         <nav className="flex-1 py-2">
           {NAV.map((n) => (
             <NavLink
@@ -47,14 +50,14 @@ function Shell({ children }: { children: React.ReactNode }) {
                 `flex items-center justify-between px-4 py-2 text-sm ${isActive ? "bg-blue-600 text-white" : "hover:bg-gray-800"}`
               }
             >
-              <span>{n.label}</span>
+              <span>{t(n.labelKey)}</span>
               <span className="text-[10px] text-gray-400">{n.page}</span>
             </NavLink>
           ))}
         </nav>
         <div className="px-4 py-3 text-xs text-gray-400 border-t border-gray-700">
           <div>{realname ?? "已登录"}</div>
-          <button className="mt-1 underline hover:text-white" onClick={() => { logout(); navigate("/login"); }}>退出登录</button>
+          <button className="mt-1 underline hover:text-white" onClick={() => { logout(); navigate("/login"); }}>{t("nav.logout")}</button>
         </div>
       </aside>
       <main className="flex-1 overflow-auto">

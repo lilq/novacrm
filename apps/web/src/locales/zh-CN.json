@@ -1,0 +1,187 @@
+{
+  "app": {
+    "name": "NovaCRM"
+  },
+  "nav": {
+    "workbench": "工作台",
+    "inbox": "Inbox",
+    "leads": "线索",
+    "customers": "客户",
+    "opportunities": "商机",
+    "tasks": "任务",
+    "org": "组织与角色",
+    "fieldsFlow": "字段与流程",
+    "audit": "日志与回收站",
+    "logout": "退出登录"
+  },
+  "common": {
+    "loading": "加载中…",
+    "save": "保存",
+    "cancel": "取消",
+    "create": "创建",
+    "confirm": "确认",
+    "search": "搜索",
+    "all": "全部",
+    "empty": "暂无数据",
+    "notFound": "数据不存在",
+    "back": "返回列表",
+    "status": "状态",
+    "owner": "负责人",
+    "time": "时间",
+    "deadline": "期限",
+    "noDeadline": "无期限"
+  },
+  "login": {
+    "title": "NovaCRM 登录",
+    "email": "邮箱",
+    "password": "密码",
+    "submit": "登录",
+    "submitting": "登录中…",
+    "failed": "登录失败",
+    "noAccount": "没有工作区？",
+    "register": "注册新租户"
+  },
+  "register": {
+    "title": "注册 NovaCRM 工作区",
+    "steps": ["创建工作区", "邀请成员（可跳过）", "开始使用"],
+    "tenantName": "企业/工作区名称",
+    "adminEmail": "管理员邮箱",
+    "adminName": "管理员姓名",
+    "adminPassword": "密码（≥8 位，含字母和数字）",
+    "submit": "创建工作区并登录",
+    "creating": "创建中…",
+    "created": "工作区已创建 ✅（W1 静态向导：后续步骤为占位引导）",
+    "guide1": "在「组织与角色」中邀请成员、创建部门",
+    "guide2": "在「线索」中录入或导入第一条线索",
+    "guide3": "公海规则与 AI 能力将随后续版本开放",
+    "enter": "进入工作台",
+    "hasAccount": "已有工作区？",
+    "toLogin": "去登录"
+  },
+  "dashboard": {
+    "pendingTasks": "待处理任务",
+    "overdueTasks": "逾期任务",
+    "totalLeads": "线索总数",
+    "pendingLeads": "待跟进线索",
+    "myTodos": "我的待办（P66 Inbox）",
+    "recentLeads": "最近线索",
+    "noTodos": "暂无待办",
+    "noLeads": "暂无线索"
+  },
+  "leads": {
+    "title": "线索",
+    "scenes": { "all": "全部", "pending": "待处理", "following": "跟进中", "nurture": "培育中", "stale": "逾期标红" },
+    "new": "+ 新建线索",
+    "searchPlaceholder": "搜索项目名称",
+    "col": { "code": "编号", "name": "项目名称", "status": "状态", "contact": "联系人", "tenderCode": "招标编号", "lastFollow": "最后跟进" },
+    "status": { "pending": "待处理", "following": "跟进中", "nurture": "培育中", "established": "已立项", "invalid": "无效" },
+    "source": { "notice": "公告采集", "bidPlatform": "招标平台", "website": "官网", "ads": "广告", "referral": "转介绍", "import": "导入", "manual": "手工" },
+    "form": { "name": "项目名称 *", "contactName": "联系人", "contactMobile": "联系手机号（加密存储）", "tenderCode": "招标编号", "intentAmount": "意向金额（元）" },
+    "staleMark": "逾期标红",
+    "detail": {
+      "source": "来源",
+      "intentAmount": "意向金额",
+      "contact": "联系人",
+      "estimateBid": "预计投标",
+      "establishedCustomer": "客户（已立项）",
+      "establishedOpp": "商机（已立项）",
+      "viewCustomer": "查看客户 360 →",
+      "viewOpp": "查看商机 →",
+      "establishTitle": "立项（一个事务生成 客户 + 联系人 + 商机，并回填链路）",
+      "customerName": "客户名称（默认 = 项目名）",
+      "establishing": "立项中…",
+      "establish": "确认立项",
+      "toNurture": "转为培育中",
+      "markInvalid": "标记无效",
+      "followTitle": "跟进记录",
+      "followPlaceholder": "记录跟进内容…",
+      "submit": "提交",
+      "noFollow": "暂无跟进记录"
+    }
+  },
+  "customers": {
+    "title": "客户",
+    "searchPlaceholder": "搜索客户名称",
+    "col": { "code": "编号", "name": "客户名称", "owner": "负责人", "mobile": "电话", "lastFollow": "最后跟进" },
+    "emptyHint": "暂无客户（由线索立项生成）",
+    "detail": {
+      "scc": "统一社会信用代码",
+      "address": "地址",
+      "contacts": "联系人",
+      "primary": "主",
+      "opportunities": "商机",
+      "timeline": "时间线",
+      "noRecords": "暂无记录"
+    }
+  },
+  "opportunities": {
+    "title": "商机 / 项目",
+    "col": { "name": "项目名称", "stage": "阶段", "amount": "预计金额", "estimateBid": "预计投标", "tenderCode": "招标编号", "endType": "终态" },
+    "inProgress": "进行中",
+    "endType": { "won": "赢单", "lost": "输单", "closed": "关闭" },
+    "windowExpired": "超窗预警",
+    "detail": {
+      "customer": "客户",
+      "viewCustomer": "查看客户 360 →",
+      "sourceLead": "来源线索",
+      "viewLead": "线索链路 →",
+      "stage": "阶段",
+      "winRate": "赢单率",
+      "amount": "预计金额",
+      "advanceTitle": "阶段推进（I5 起走 Plan 人确认；I0 人工直接推进）",
+      "timeline": "时间线"
+    }
+  },
+  "tasks": {
+    "title": "任务",
+    "status": { "all": "全部", "todo": "待办", "overdue": "逾期", "done": "完成" },
+    "new": "+ 新建任务",
+    "form": { "title": "任务标题 *" },
+    "complete": "完成"
+  },
+  "org": {
+    "deptTree": "组织树",
+    "newDeptPlaceholder": "新部门名称",
+    "addDept": "添加",
+    "roles": "角色（内置 5 + 自定义裁剪）",
+    "copyRole": "复制角色",
+    "builtin": "内置",
+    "custom": "自定义",
+    "dataScope": "数据范围",
+    "scopes": ["本人", "本部门及以下", "全租户"],
+    "members": "成员",
+    "addMember": "+ 添加成员",
+    "memberStatus": { "active": "正式", "pending": "待激活" },
+    "roleModal": { "title": "复制内置角色并裁剪", "newCode": "新角色标识（英文）", "newName": "新角色名称", "submit": "创建" },
+    "memberModal": {
+      "title": "添加成员",
+      "email": "邮箱",
+      "realname": "姓名",
+      "password": "初始密码（≥8 位字母+数字）",
+      "roles": "角色（逗号分隔，如 sales_rep,bid_staff）",
+      "submit": "创建"
+    }
+  },
+  "fieldsFlow": {
+    "title": "字段与流程",
+    "stageTemplate": "商机阶段流程",
+    "templateNote": "租户可复制改造（I5 开放编辑）",
+    "systemDrivenNote": "system_driven 阶段（只能由规则联动进入）随行业包启用；auto_from 由 rules/ 执行，AI 关闭时照常运行。",
+    "builtinFields": "内置字段清单（自定义字段 ext jsonb + 字段级策略随 I5/I7 落地）"
+  },
+  "audit": {
+    "logs": "操作日志",
+    "recycle": "回收站（30 天可恢复）",
+    "col": { "time": "时间", "category": "类别", "actor": "操作者", "action": "动作", "target": "对象" },
+    "noLogs": "暂无日志",
+    "recycleEmpty": "回收站随逻辑删数据展示（archive_state=1 可恢复 30 天 → 封存只读）；I0 尚无删除操作数据。"
+  },
+  "inbox": {
+    "title": "Inbox",
+    "todos": "待办",
+    "messages": "消息（I2）",
+    "allDone": "🎉 没有待办",
+    "messagesPlaceholder": "消息中心随 I2 落地（notification 表 + WS 实时事件：card.pending / approval.todo / notification.new）。"
+  },
+  "actorTypes": ["人工", "AI-Agent", "规则引擎", "系统代理", "集成"]
+}
