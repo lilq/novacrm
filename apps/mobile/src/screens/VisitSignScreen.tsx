@@ -5,6 +5,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert 
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
 import Geolocation from "@react-native-community/geolocation";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import { apiGet, apiPost } from "../api/client";
 
 const VISIT_TYPES = ["初访", "例行拜访", "技术交流", "商务谈判"];
@@ -29,6 +30,7 @@ export default function VisitSignScreen() {
   const [form, setForm] = useState({ visit_type: 0, customer_id: "", opp_id: "", lead_id: "", plan_time: "", purpose: "" });
   const [signForm, setSignForm] = useState({ record_content: "", location_text: "" });
   const [geo, setGeo] = useState<{ lat: number | null; lng: number | null; error: string | null; loading: boolean }>({ lat: null, lng: null, error: null, loading: false });
+  const [showDatePicker, setShowDatePicker] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -59,7 +61,7 @@ export default function VisitSignScreen() {
         customer_id: form.customer_id || null,
         opp_id: form.opp_id || null,
         lead_id: form.lead_id || null,
-        plan_time: new Date(form.plan_time).toISOString(),
+        plan_time: form.plan_time,
         purpose: form.purpose || null,
       });
       setForm({ visit_type: 0, customer_id: "", opp_id: "", lead_id: "", plan_time: "", purpose: "" });
@@ -140,27 +142,41 @@ export default function VisitSignScreen() {
             </View>
             <Text style={styles.label}>关联客户（三选一）</Text>
             <View style={styles.pickerWrap}>
-              <Picker selectedValue={form.customer_id} onValueChange={(v: string) => setForm({ ...form, customer_id: v, opp_id: "", lead_id: "" })}>
+              <Picker selectedValue={form.customer_id} onValueChange={(v: string) => setForm({ ...form, customer_id: v })}>
                 <Picker.Item label="— 不关联 —" value="" />
                 {customers.map((c) => <Picker.Item key={c.id} label={c.customer_name} value={String(c.id)} />)}
               </Picker>
             </View>
             <Text style={styles.label}>关联商机（有项目时选）</Text>
             <View style={styles.pickerWrap}>
-              <Picker selectedValue={form.opp_id} onValueChange={(v: string) => setForm({ ...form, opp_id: v, customer_id: "", lead_id: "" })}>
+              <Picker selectedValue={form.opp_id} onValueChange={(v: string) => setForm({ ...form, opp_id: v })}>
                 <Picker.Item label="— 不关联 —" value="" />
                 {opps.map((o) => <Picker.Item key={o.id} label={o.project_name} value={String(o.id)} />)}
               </Picker>
             </View>
             <Text style={styles.label}>关联线索（出差初访）</Text>
             <View style={styles.pickerWrap}>
-              <Picker selectedValue={form.lead_id} onValueChange={(v: string) => setForm({ ...form, lead_id: v, customer_id: "", opp_id: "" })}>
+              <Picker selectedValue={form.lead_id} onValueChange={(v: string) => setForm({ ...form, lead_id: v })}>
                 <Picker.Item label="— 不关联 —" value="" />
                 {leads.map((l) => <Picker.Item key={l.id} label={l.project_name} value={String(l.id)} />)}
               </Picker>
             </View>
             <Text style={styles.label}>计划拜访时间 *</Text>
-            <TextInput style={styles.input} placeholder="2026-11-25 10:00" value={form.plan_time} onChangeText={(v) => setForm({ ...form, plan_time: v })} />
+            <TouchableOpacity style={styles.input} onPress={() => setShowDatePicker(true)}>
+              <Text style={{ fontSize: 14, color: form.plan_time ? "#111827" : "#9ca3af" }}>
+                {form.plan_time ? form.plan_time.replace("T", " ") : "选择计划拜访时间"}
+              </Text>
+            </TouchableOpacity>
+            {showDatePicker && (
+              <DateTimePicker
+                value={form.plan_time ? new Date(form.plan_time) : new Date()}
+                mode="datetime"
+                onChange={(_e, d) => {
+                  setShowDatePicker(false);
+                  if (d) setForm({ ...form, plan_time: d.toISOString() });
+                }}
+              />
+            )}
             <Text style={styles.label}>拜访目的</Text>
             <TextInput style={[styles.input, { height: 60 }]} placeholder="要做什么（如：幕墙项目二期商务洽谈）" value={form.purpose} onChangeText={(v) => setForm({ ...form, purpose: v })} multiline />
             <TouchableOpacity style={styles.signButton} onPress={createPlan}>

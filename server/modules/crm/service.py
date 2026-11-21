@@ -535,9 +535,21 @@ async def create_visit_plan(session: AsyncSession, tenant_id: int, actor: tuple[
         raise ValidationError("拜访计划必须关联客户/商机/线索至少其一")
     if not payload.get("plan_time"):
         raise ValidationError("计划拜访时间必填")
+    # 关联自由组合：客户+商机可同时关联（商机挂客户下）；选商机未选客户 → 自动带出所属客户
+    customer_id = payload.get("customer_id")
+    opp_id = payload.get("opp_id")
+    if opp_id and not customer_id:
+        opp = (
+            await session.execute(
+                select(CrmOpportunity).where(CrmOpportunity.id == opp_id, CrmOpportunity.tenant_id == tenant_id, CrmOpportunity.deleted_at.is_(None))
+            )
+        ).scalar_one_or_none()
+        if opp is None:
+            raise NotFound("关联的商机不存在")
+        customer_id = opp.customer_id
     visit = CrmVisit(
         id=new_id(), tenant_id=tenant_id,
-        customer_id=payload.get("customer_id"), opp_id=payload.get("opp_id"), lead_id=payload.get("lead_id"),
+        customer_id=customer_id, opp_id=opp_id, lead_id=payload.get("lead_id"),
         plan_time=payload.get("plan_time"), visit_type=payload.get("visit_type", 1),
         purpose=payload.get("purpose"),
         status=0,  # 计划中
