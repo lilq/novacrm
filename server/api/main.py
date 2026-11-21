@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -44,14 +44,14 @@ def create_app() -> FastAPI:
         log.error("unhandled", path=str(request.url), error=str(exc), exc_info=True)
         return JSONResponse(status_code=500, content={"code": "COMMON.INTERNAL", "message": "内部错误"})
 
-    app.include_router(api_router)
-
     # WebSocket（TECH §7〔T13〕：/ws，Valkey pub/sub 扇出 + Stream 补发 24h）
-    from fastapi import WebSocket
-
+    # 注意：WebSocket 必须模块级 import——main.py 启用 `from __future__ import annotations`，
+    # 函数内 import 会让 get_type_hints 解析不到注解，参数被当 query 校验（403/1008）。
     @app.websocket("/ws")
     async def websocket_handler(ws: WebSocket):
         await ws_endpoint(ws, ws_auth)
+
+    app.include_router(api_router)
 
     return app
 

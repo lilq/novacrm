@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from .routes import auth, health, crm_routes, tasks, org, flags, audit, inbox
+from .routes import auth, health, crm_routes, tasks, org, flags, audit, inbox, fields_flow
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
@@ -13,3 +13,4 @@ api_router.include_router(org.router)
 api_router.include_router(flags.router)
 api_router.include_router(audit.router)
 api_router.include_router(inbox.router)
+api_router.include_router(fields_flow.router)

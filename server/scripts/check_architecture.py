@@ -81,8 +81,13 @@ def main() -> int:
     problems: list[str] = []
     scanned = 0
     for py in SERVER_ROOT.rglob("*.py"):
+        rel = py.relative_to(SERVER_ROOT)
         if any(seg in {".venv", "node_modules", "__pycache__", "migrations", "tests"} for seg in py.parts):
             # migrations/ 由 Alembic 管理（引用全部 models），tests/ 允许组合一切
+            continue
+        if rel.parts[:3] == ("ai", "evals", "redteam") and py.name.startswith("test_"):
+            # 红线测试属组合层（同 tests/ 例外）：允许断言 ORM 元数据等被测对象
+            scanned += 1
             continue
         scanned += 1
         problems += check_file(py)
