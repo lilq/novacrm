@@ -21,11 +21,15 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
   const [customerName, setCustomerName] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setLead(await apiGet<Lead>(`/leads/${id}`));
       setActs(await apiGet<Activity[]>(`/activities?activity_type=1&activity_type_id=${id}`));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "加载失败");
     } finally {
       setLoading(false);
     }
@@ -61,6 +65,7 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
   };
 
   if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
+  if (error && !lead) return <Text style={styles.empty}>{error}</Text>;
   if (!lead) return <Text style={styles.empty}>线索不存在</Text>;
 
   return (
