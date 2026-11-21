@@ -29,7 +29,8 @@
     "owner": "负责人",
     "time": "时间",
     "deadline": "期限",
-    "noDeadline": "无期限"
+    "noDeadline": "无期限",
+    "noRecords": "暂无记录"
   },
   "login": {
     "title": "NovaCRM 登录",
@@ -43,7 +44,11 @@
   },
   "register": {
     "title": "注册 NovaCRM 工作区",
-    "steps": ["创建工作区", "邀请成员（可跳过）", "开始使用"],
+    "steps": [
+      "创建工作区",
+      "邀请成员（可跳过）",
+      "开始使用"
+    ],
     "tenantName": "企业/工作区名称",
     "adminEmail": "管理员邮箱",
     "adminName": "管理员姓名",
@@ -70,13 +75,46 @@
   },
   "leads": {
     "title": "线索",
-    "scenes": { "all": "全部", "pending": "待处理", "following": "跟进中", "nurture": "培育中", "stale": "逾期标红" },
+    "scenes": {
+      "all": "全部",
+      "pending": "待处理",
+      "following": "跟进中",
+      "nurture": "培育中",
+      "stale": "逾期标红"
+    },
     "new": "+ 新建线索",
     "searchPlaceholder": "搜索项目名称",
-    "col": { "code": "编号", "name": "项目名称", "status": "状态", "contact": "联系人", "tenderCode": "招标编号", "lastFollow": "最后跟进" },
-    "status": { "pending": "待处理", "following": "跟进中", "nurture": "培育中", "established": "已立项", "invalid": "无效" },
-    "source": { "notice": "公告采集", "bidPlatform": "招标平台", "website": "官网", "ads": "广告", "referral": "转介绍", "import": "导入", "manual": "手工" },
-    "form": { "name": "项目名称 *", "contactName": "联系人", "contactMobile": "联系手机号（加密存储）", "tenderCode": "招标编号", "intentAmount": "意向金额（元）" },
+    "col": {
+      "code": "编号",
+      "name": "项目名称",
+      "status": "状态",
+      "contact": "联系人",
+      "tenderCode": "招标编号",
+      "lastFollow": "最后跟进"
+    },
+    "status": {
+      "pending": "待处理",
+      "following": "跟进中",
+      "nurture": "培育中",
+      "established": "已立项",
+      "invalid": "无效"
+    },
+    "source": {
+      "notice": "公告采集",
+      "bidPlatform": "招标平台",
+      "website": "官网",
+      "ads": "广告",
+      "referral": "转介绍",
+      "import": "导入",
+      "manual": "手工"
+    },
+    "form": {
+      "name": "项目名称 *",
+      "contactName": "联系人",
+      "contactMobile": "联系手机号（加密存储）",
+      "tenderCode": "招标编号",
+      "intentAmount": "意向金额（元）"
+    },
     "staleMark": "逾期标红",
     "detail": {
       "source": "来源",
@@ -102,7 +140,13 @@
   "customers": {
     "title": "客户",
     "searchPlaceholder": "搜索客户名称",
-    "col": { "code": "编号", "name": "客户名称", "owner": "负责人", "mobile": "电话", "lastFollow": "最后跟进" },
+    "col": {
+      "code": "编号",
+      "name": "客户名称",
+      "owner": "负责人",
+      "mobile": "电话",
+      "lastFollow": "最后跟进"
+    },
     "emptyHint": "暂无客户（由线索立项生成）",
     "detail": {
       "scc": "统一社会信用代码",
@@ -111,14 +155,37 @@
       "primary": "主",
       "opportunities": "商机",
       "timeline": "时间线",
-      "noRecords": "暂无记录"
+      "noRecords": "暂无记录",
+      "newOpp": "+ 新建商机",
+      "newContact": "+ 添加联系人"
+    },
+    "new": "+ 新建客户",
+    "form": {
+      "name": "客户名称 *",
+      "scc": "统一社会信用代码",
+      "mobile": "电话（加密存储）",
+      "address": "地址",
+      "contactName": "联系人姓名 *",
+      "post": "职位/部门",
+      "oppName": "商机/项目名称 *"
     }
   },
   "opportunities": {
     "title": "商机 / 项目",
-    "col": { "name": "项目名称", "stage": "阶段", "amount": "预计金额", "estimateBid": "预计投标", "tenderCode": "招标编号", "endType": "终态" },
+    "col": {
+      "name": "项目名称",
+      "stage": "阶段",
+      "amount": "预计金额",
+      "estimateBid": "预计投标",
+      "tenderCode": "招标编号",
+      "endType": "终态"
+    },
     "inProgress": "进行中",
-    "endType": { "won": "赢单", "lost": "输单", "closed": "关闭" },
+    "endType": {
+      "won": "赢单",
+      "lost": "输单",
+      "closed": "关闭"
+    },
     "windowExpired": "超窗预警",
     "detail": {
       "customer": "客户",
@@ -134,9 +201,16 @@
   },
   "tasks": {
     "title": "任务",
-    "status": { "all": "全部", "todo": "待办", "overdue": "逾期", "done": "完成" },
+    "status": {
+      "all": "全部",
+      "todo": "待办",
+      "overdue": "逾期",
+      "done": "完成"
+    },
     "new": "+ 新建任务",
-    "form": { "title": "任务标题 *" },
+    "form": {
+      "title": "任务标题 *"
+    },
     "complete": "完成"
   },
   "org": {
@@ -148,11 +222,23 @@
     "builtin": "内置",
     "custom": "自定义",
     "dataScope": "数据范围",
-    "scopes": ["本人", "本部门及以下", "全租户"],
+    "scopes": [
+      "本人",
+      "本部门及以下",
+      "全租户"
+    ],
     "members": "成员",
     "addMember": "+ 添加成员",
-    "memberStatus": { "active": "正式", "pending": "待激活" },
-    "roleModal": { "title": "复制内置角色并裁剪", "newCode": "新角色标识（英文）", "newName": "新角色名称", "submit": "创建" },
+    "memberStatus": {
+      "active": "正式",
+      "pending": "待激活"
+    },
+    "roleModal": {
+      "title": "复制内置角色并裁剪",
+      "newCode": "新角色标识（英文）",
+      "newName": "新角色名称",
+      "submit": "创建"
+    },
     "memberModal": {
       "title": "添加成员",
       "email": "邮箱",
@@ -172,7 +258,13 @@
   "audit": {
     "logs": "操作日志",
     "recycle": "回收站（30 天可恢复）",
-    "col": { "time": "时间", "category": "类别", "actor": "操作者", "action": "动作", "target": "对象" },
+    "col": {
+      "time": "时间",
+      "category": "类别",
+      "actor": "操作者",
+      "action": "动作",
+      "target": "对象"
+    },
     "noLogs": "暂无日志",
     "recycleEmpty": "回收站随逻辑删数据展示（archive_state=1 可恢复 30 天 → 封存只读）；I0 尚无删除操作数据。"
   },
@@ -183,5 +275,11 @@
     "allDone": "🎉 没有待办",
     "messagesPlaceholder": "消息中心随 I2 落地（notification 表 + WS 实时事件：card.pending / approval.todo / notification.new）。"
   },
-  "actorTypes": ["人工", "AI-Agent", "规则引擎", "系统代理", "集成"]
+  "actorTypes": [
+    "人工",
+    "AI-Agent",
+    "规则引擎",
+    "系统代理",
+    "集成"
+  ]
 }

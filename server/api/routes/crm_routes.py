@@ -268,3 +268,79 @@ async def list_activities(
         "data": [{"id": a.id, "activity_type": a.activity_type, "activity_type_id": a.activity_type_id,
                   "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in rows],
     }
+
+# ---------------- 直连建档 ----------------
+
+class CustomerCreate(BaseModel):
+    customer_name: str = Field(min_length=2, max_length=255)
+    social_credit_code: str | None = Field(default=None, max_length=32)
+    mobile: str | None = Field(default=None, max_length=32)
+    telephone: str | None = None
+    email: str | None = None
+    website: str | None = None
+    address: str | None = None
+    enterprise_category: int | None = None
+    enterprise_nature: int | None = None
+
+
+class OppCreate(BaseModel):
+    project_name: str = Field(min_length=2, max_length=255)
+    customer_id: int
+    estimate_amount: float | None = None
+    estimate_bid_date: str | None = None
+    tender_code: str | None = None
+    bidding_type: int | None = None
+
+
+class ContactCreate(BaseModel):
+    customer_id: int | None = None  # 路径参数注入；body 不再要求
+    name: str = Field(min_length=1, max_length=128)
+    mobile: str | None = Field(default=None, max_length=32)
+    telephone: str | None = None
+    email: str | None = None
+    post: str | None = None
+    decision_role: int | None = None
+    is_primary: bool = False
+
+
+@router.post("/customers", status_code=201)
+async def create_customer(body: CustomerCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """直接建客户（老客户建档，不经线索立项；同租户查重）。"""
+    try:
+        cust = await crm.create_customer(session, principal.tenant_id, actor_of(principal), body.model_dump())
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": cust.id, "customer_code": cust.customer_code, "customer_name": cust.customer_name, "mobile_mask": cust.mobile_mask}}
+
+
+@router.post("/opportunities", status_code=201)
+async def create_opportunity(body: OppCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """客户下直接建商机（老客户新项目）。"""
+    from datetime import date, datetime
+
+    payload = body.model_dump()
+    if body.estimate_bid_date:  # 空串转 None（表单未填时前端可能传 ""）
+        payload["estimate_bid_date"] = datetime.fromisoformat(body.estimate_bid_date).replace(tzinfo=None)
+    else:
+        payload["estimate_bid_date"] = None
+    try:
+        opp = await crm.create_opportunity(session, principal.tenant_id, actor_of(principal), payload)
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
+    await session.commit()
+    return {"code": "OK", "data": _opp_dto(opp)}
+
+
+@router.post("/customers/{customer_id}/contacts", status_code=201)
+async def create_contact(customer_id: int, body: ContactCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    payload = body.model_dump()
+    payload["customer_id"] = customer_id
+    try:
+        contact = await crm.create_contact(session, principal.tenant_id, actor_of(principal), payload)
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": contact.id, "name": contact.name, "mobile_mask": contact.mobile_mask}}
