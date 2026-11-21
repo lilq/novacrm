@@ -30,10 +30,12 @@ export default function Org() {
     onSuccess: () => { setShowNewRole(false); qc.invalidateQueries({ queryKey: ["roles"] }); },
   });
   const [showNewMember, setShowNewMember] = useState(false);
+  const [memberError, setMemberError] = useState<string | null>(null);
   const [newMember, setNewMember] = useState({ email: "", realname: "", password: "", role_codes: "sales_rep" });
   const createMember = useMutation({
     mutationFn: () => api.post("/org/members", { ...newMember, role_codes: newMember.role_codes.split(",").map((s) => s.trim()).filter(Boolean) }),
-    onSuccess: () => { setShowNewMember(false); qc.invalidateQueries({ queryKey: ["members"] }); },
+    onSuccess: () => { setMemberError(null); setShowNewMember(false); qc.invalidateQueries({ queryKey: ["members"] }); },
+    onError: (e) => setMemberError(e instanceof Error ? e.message : "创建失败"),
   });
 
   return (
@@ -102,7 +104,11 @@ export default function Org() {
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.realname")} value={newMember.realname} onChange={(e) => setNewMember({ ...newMember, realname: e.target.value })} />
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.password")} value={newMember.password} onChange={(e) => setNewMember({ ...newMember, password: e.target.value })} />
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.roles")} value={newMember.role_codes} onChange={(e) => setNewMember({ ...newMember, role_codes: e.target.value })} />
-          <button disabled={!newMember.email || !newMember.password || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
+          {memberError && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{memberError}</div>}
+          {newMember.password.length > 0 && newMember.password.length < 8 && (
+            <div className="text-xs text-amber-600">密码需 ≥8 位且同时包含字母和数字（安全规则）</div>
+          )}
+          <button disabled={!newMember.email || !newMember.password || newMember.password.length < 8 || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
         </Modal>
       )}
     </div>
