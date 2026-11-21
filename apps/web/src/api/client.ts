@@ -1,4 +1,5 @@
-/** API 客户端：Bearer + X-Tenant-Id 头（TECH §7〔T4〕），响应 {code,data,total}。 */
+/** API 客户端：Bearer + X-Tenant-Id 头（TECH §7〔T4〕），响应 {code,data,total}。
+ * 401 → 自动 refresh → 重试一次（TECH §7〔T4〕：access 15min + refresh 30 天一次性刷新）；刷新失败 → 回登录页。 */
 
 import { useAuthStore } from "@/stores/auth";
 
@@ -8,7 +9,37 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<{ data: T; total?: number }> {
+let refreshing: Promise<boolean> | null = null;
+
+async function tryRefresh(): Promise<boolean> {
+  const rt = useAuthStore.getState().refreshToken;
+  if (!rt) return false;
+  refreshing ??= (async () => {
+    try {
+      const resp = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: rt }),
+      });
+      if (!resp.ok) return false;
+      const json = await resp.json();
+      // 更新 store（保留租户选择）
+      const st = useAuthStore.getState();
+      const updated = { ...st, token: json.data.access_token, refreshToken: json.data.refresh_token } as never;
+      useAuthStore.setState(updated);
+      const persist = { token: json.data.access_token, refreshToken: json.data.refresh_token, tenantId: st.tenantId, tenants: st.tenants, realname: st.realname };
+      localStorage.setItem("nova_auth", JSON.stringify(persist));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<{ data: T; total?: number }> {
   const { token, tenantId } = useAuthStore.getState();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -18,10 +49,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (resp.status === 401 && !retried && !path.startsWith("/auth/")) {
+    if (await tryRefresh()) {
+      return request<T>(method, path, body, true);
+    }
+    useAuthStore.getState().logout();
+  }
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const code = json?.code ?? json?.detail?.code ?? "COMMON.INTERNAL";
-    if (code === "AUTH.UNAUTHENTICATED" && token) useAuthStore.getState().logout();
+    if (resp.status === 401) useAuthStore.getState().logout();
     throw new ApiError(code, resp.status, json);
   }
   return { data: json.data as T, total: json.total };

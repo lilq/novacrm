@@ -38,6 +38,14 @@ function MainTabs() {
 export default function App() {
   const [authed, setAuthed] = useState(false);
 
+  // token 过期且刷新失败 → 回登录页（TECH §7：access 15min 一次性刷新）
+  React.useEffect(() => {
+    session.setAuthLostHandler(() => {
+      session.clear();
+      setAuthed(false);
+    });
+  }, [authed]);
+
   return (
     <SafeAreaProvider>
       <NavigationContainer>
@@ -51,8 +59,8 @@ export default function App() {
             <RootStack.Screen name="Login" options={{ headerShown: false }}>
               {() => (
                 <LoginScreen
-                  onLogin={(token, tenantId) => {
-                    session.set(token, tenantId);
+                  onLogin={(token, tenantId, _tenants, refreshToken) => {
+                    session.set(token, tenantId, refreshToken);
                     setAuthed(true);
                   }}
                 />

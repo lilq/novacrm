@@ -6,11 +6,12 @@ import { apiPost } from "../api/client";
 
 interface LoginResult {
   access_token: string;
+  refresh_token: string;
   tenants: { id: number; name: string }[];
   user: { realname?: string };
 }
 
-export default function LoginScreen({ onLogin }: { onLogin: (token: string, tenantId: number, tenants: LoginResult["tenants"]) => void }) {
+export default function LoginScreen({ onLogin }: { onLogin: (token: string, tenantId: number, tenants: LoginResult["tenants"], refreshToken: string) => void }) {
   const [email, setEmail] = useState("demo@nova.cn");
   const [password, setPassword] = useState("Demo1234");
   const [loading, setLoading] = useState(false);
@@ -21,7 +22,7 @@ export default function LoginScreen({ onLogin }: { onLogin: (token: string, tena
     setError(null);
     try {
       const data = await apiPost<LoginResult>("/auth/login", { email, password });
-      onLogin(data.access_token, data.tenants[0]?.id ?? 0, data.tenants);
+      onLogin(data.access_token, data.tenants[0]?.id ?? 0, data.tenants, data.refresh_token);
     } catch (e) {
       setError(e instanceof Error ? e.message : "登录失败");
     } finally {
