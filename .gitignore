@@ -13,7 +13,7 @@ htmlcov/
 # Node
 node_modules/
 dist/
-build/
+/build/
 .turbo/
 *.tsbuildinfo
 

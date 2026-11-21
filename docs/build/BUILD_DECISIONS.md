@@ -1,0 +1,224 @@
+# NovaCRM Build Decisions（施工决策记录）
+
+| | |
+|---|---|
+| 文档版本 | **v0.3**（v0.1 → v0.2 为第十七轮新增 ADR-016~020；v0.3 为第十八轮新增 ADR-021~026 并修正本文档头部版本号长期未随正文更新的问题。第十八轮同时新建 `BUILD_CONTRACTS.md`，ADR-021/023 的正文表在那份文件里展开） |
+| 日期 | 2026-11-18 |
+| 定位 | `BUILD_ARCHITECTURE.md` §13 索引中 ADR 的**正文展开**。每条含：背景 / 决策 / 理由 / 影响 / 参考。新决策先入索引后入本文。 |
+
+> **版本元数据更正（第十八轮）**：v0.2 时本文头仍写"v0.1"，而正文已含 ADR-016~020、变更记录也已登记 v0.2、`BUILD_REVIEW_R17.md` §7 的文件清单按 v0.2 登记——三份材料对同一文件给出两个版本号。头部元数据是文档的第一行可机检事实，错了会让人怀疑其它版本的可靠性，故本轮显式纠正并保留这条说明（不是静默改写）。
+>
+> **指针更新（第十八轮，适用于本文全部 ADR）**：①所有"TRACEABILITY §6"引用现读作 **§6A（排期偏好类错位）** 或 **§6B（前置条件类 GATE）**——同一句"已登记错位"对两类条目的含义不同，ADR-013/020 里涉及出站管控、主体令牌、admission、端点登记、global_forbidden、observe 的部分一律改归 §6B；②所有"ARCHITECTURE §9 的最小治理集"引用现读作 **`BUILD_CONTRACTS.md` §2 的 GATE-0/1/2/3**；③所有数值口径（阈值、超时、窗口、比例、样本量）现以 **`BUILD_CONTRACTS.md` §3** 为唯一施工引用处，本文与 ARCHITECTURE 不再各自复述数字。
+
+---
+
+## ADR-001 模块化单体，不拆微服务
+
+- **背景**：OPS §1.2 目标态约 27 个常驻服务（含观测/AI 基础设施），单人 + AI 工具开发无法同时运维。
+- **决策**：v1 以模块化单体 + 一个 worker 起步；仅当出现独立运行时需求（GPU 推理、解析沙箱、外部网关）才按迭代加服务。
+- **理由**：模块边界（ARCHITECTURE §4）先行、物理拆分后置；这使「最终长成参考架构」与「今天能跑」不冲突。
+- **影响**：I0 仅 6–7 个服务；拆分条件写入 ITERATIONS 附录 A（QPS/长任务/GPU 独占）。
+- **参考**：OPS §1.2、ARCHITECTURE §2/§3。
+
+## ADR-002 一个 AgentRunner + 多 Profile（含 M0）
+
+- **背景**：PRD §5.7.7 定义 M0 主 Agent + A1–A9 子 Agent 两级编制；若按 Agent 拆运行时则 10 个服务。
+- **决策**：一个 `AgentRunner`，M0 与 A1–A9 都是 Profile；M0（`m0_copilot`）是唯一成员入口，只路由与答疑、不持写工具。
+- **理由**：Profile 差异只在配置（prompt/skills/tools/autonomy），不在运行时；v0.2 曾漏 M0，导致 PRD 的 hub-and-spoke 结构在施工图上失真（第十六轮修复）。
+- **影响**：I1 起 M0 以意图分类最简形态上线，I4 完整；拆分条件同 ADR-001。
+- **参考**：PRD §5.7.7、ARCHITECTURE §7.1。
+
+## ADR-003 四个内容段替代 11 分区
+
+- **背景**：AI_DESIGN §3.6 / SKILLS §5.2 的 CAC 是 11 个分区（Z0–Z8 含 Z2R/Z2D）+ nonce 分隔 + 固定裁剪顺序。
+- **决策**：v1 用 SYSTEM/TRUSTED/BUSINESS/UNTRUSTED 四段粗分，**语义映射与硬规则保留清单见 ARCHITECTURE §5.2.1**（Z2D 落 BUSINESS 带租户标记；nonce/裁剪顺序/hash 计量保留）。
+- **理由**：物理分区数量是装配实现细节；指令性与注入防线语义不能丢。第十六轮补齐映射，消除「简化=丢语义」的漂移风险。
+- **影响**：`ai_run_context(+_item)` 独立表 I8 落，此前以 `agent_runs.context` JSONB 承载。**第十八轮补充**：粗分不得吞掉装配的**数值契约**——段占比（30/60/10，长文档档 20/70/10）、基数 = 生效端点 `ctx_window` × 60%、端点切换必须重算重放、以及"**主对象关键字段被裁 → 拒跑 + 建议卡**"这条硬规则，v0.4 的 §5.2.1 只保留了 nonce/裁剪顺序/hash 三项。四段下的等价裁剪序与全部数值见 `BUILD_CONTRACTS.md` §3.2，落地时点为 **GATE-1（I1 开写前）**。另：§5.2.1 的 Z2D 落位标记原写 `provenance=tenant`（本文件词表无此值），已更正为 `provenance=user → source_trust=tenant_authored`。
+- **参考**：AI_DESIGN §3.6、SKILLS §5.2、ARCHITECTURE §5.2.1。
+
+## ADR-004 三个标签替代五套等级词表
+
+- **背景**：原文五套正交词表（data_class L0–L4 / taint 4 级 / trust_class 5 值 / trust_level 0–4 / Effect 4 值），v1 全上成本高。
+- **决策**：v1 用 `sensitivity/provenance/action_risk` 三标签粗分；**词表映射与回填计划见 ARCHITECTURE §5.2.2**；Effect 由权限四源交集取最小、标签闸门只向下压（PRD §3.4 语义不变）。
+- **理由**：粗分可回填；静默改语义不可回填。
+- **影响**：I5 字段级策略切回 data_class 五级；`AUTO_WRITE` 白名单 I5 起生效——**但生效前提是 `BUILD_CONTRACTS.md` §2 GATE-2 全绿（尤其 `observe` 影子窗口跑满），第十八轮明确**（v0.4 只写"I5 起白名单"，未挂前置，与 PRD〔R85〕"新技能/新 overlay/新模型档必须跑满 observe 才允许升 L1"冲突）。`restricted→L3` 取高的口径见 `ARCHITECTURE §5.2.2`，本轮另在该节加了"已审 KB 标 `auto_derived` 会被 KB §6.1 融合权重系统性降权 40%"的 I3 前核对项。
+- **参考**：TOOLS §3.2/§6.1/§6.3、PRD §3.4。
+
+## ADR-005 v1 所有 AI 写操作需确认
+
+- **背景**：AI 写操作直接落库在 CRM 场景不可接受（数据是企业核心资产）。
+- **决策**：v1 所有 AI 写操作一律 `proposed` → 人确认 → 确定性代码执行；I5 起仅白名单低风险动作（建任务/写跟进）支持 `auto_applied + undo`。
+- **参考**：PRD §3.4、AI_DESIGN §5、ARCHITECTURE §5.3。
+
+## ADR-006 `ai_action` 统一动作账本
+
+- **背景**：AI 的 capture/plan/draft/task/query 五类动作若各建各的表，审计与撤销无法统一。
+- **决策**：一张 `ai_action` 账本（kind/diff/evidence/status/confirmed_by/undo_payload），I5 的 `ai_plan` 复用其字段位。
+- **参考**：ARCHITECTURE §5.3、TRACEABILITY §3。
+
+## ADR-007 多租户字段先建、RLS 后启
+
+- **决策**：I0 起所有业务表带 `tenant_id` + 审计五件套；应用层过滤先行，I7 启用 PostgreSQL RLS 与 `acl_epoch`。
+- **理由**：后补列 = 全表重写；RLS 先行 = 单工作区阶段调试成本高。
+- **参考**：TECH §2、ARCHITECTURE §6。
+
+## ADR-008 评测先 `ai_eval_gate` 字段子集 + pytest，后 Langfuse
+
+- **决策**：I1 起用 `ai_eval_gate`（v1 字段子集，表名对齐 TECH §6）+ Git 用例库 + pytest/CI；I8 升级完整表族并接 Langfuse/ClickHouse。
+- **理由**：表名对齐避免 I8 迁移；门禁语义从 I1 起以 pytest 形态生效——**精确口径（第十八轮更正）**：**G1 自 I1 生效**（红线 = 0、不可豁免、本地可跑不依赖平台、安全类禁 judge、触发面含模型侧四类与 overlay）；**G2 在 I1–I7 是"CI 跑 golden 全集"的简化形态**（无 nightly 调度与 judge 分基线对比）；**G3/G4 完整语义 I8**（baseline/waiver/fail-closed/observe 前置/租户白名单灰度）。v0.4 写"G1–G4 从 I1 起生效"与 TRACEABILITY §7 自己的"G2/G3/G4 → I8"互相矛盾，且会让人误以为 I1 就有发布门禁。G3 fail-closed 属 PRD〔R67〕的 **W2** 判据，后移到 I8 已在 TRACEABILITY §6A-13 显式登记。
+- **参考**：EVAL §5.2/§16、TECH §6、ARCHITECTURE §8。
+
+## ADR-009 记忆先一表 + builtin，后 Mem0
+
+- **决策**：I7 落 `agent_memory` 单表（TECH/MEMORY 权威结构）+ builtin 抽取；Mem0 仅作写侧抽取候选、I8+ 可选；Graphiti 不引入为记忆服务。
+- **理由**：MEMORY §4 定位 Mem0 为写侧候选且可一键关闭；读路径永远走 `agent_memory`。
+- **影响**：与原文 W2 影子/W3 灰度的时点错位显式登记（TRACEABILITY §6-4）。
+- **参考**：MEMORY §4/§13、TRACEABILITY §6。
+
+## ADR-010 MCP/OCR/ASR/多模型按迭代加服务
+
+- **决策**：解析类/语音/本地推理服务按 I6/I8 迭代启用（compose profile），此前用云 API 替代但接口不变。
+- **参考**：OPS §1.2、ITERATIONS 附录 C。
+
+## ADR-011 开发档推理与生产档证据分离
+
+- **决策**：开发机（llama.cpp，RTX 5090 24GB，GGUF 量化 + KV q8_0）与生产档（BF16/FP8 + FP16 KV）**证据分离**：判定器证据绑定「载体 × 权重 × 量化 × KV 精度」四元组；`kind=dev` 端点不进生产路由与 fallback；开发档评测结果只作 `smoke` 级、run 只能标 G1。
+- **理由**：量化分布不同则判定阈值不可迁移（TECH §1.2quater 明示「精度不同即分布不同，不可混作同一门禁证据」）。
+- **参考**：TECH §1.2quater 〔T114–T117〕、EVAL 〔E58〕、SECURITY 〔SG23〕、OPS 〔O72〕。
+
+## ADR-012 表名对齐 TECH 权威名（第十六轮新增，第十七轮扩为全表）
+
+- **背景**：v0.2 的 `plan`（AI Plan）与 TECH 套餐域 `plan/tenant_plan` **同名异义**；`eval_run` 在 TECH 中不存在（权威名 `ai_eval_gate` 族）。若 v1 落库用自创名，I8 对齐时要做数据迁移。
+- **决策**：AI Plan 表名用 **`ai_plan`**；评测落库用 **`ai_eval_gate`**（v1 字段子集：gate/env/cases/metrics/verdict/envelope，I8 补 `case_set_sha`/`baseline_ref`/`waiver_id` 等并升级为完整表族）。**ADR-017 进一步把「对齐权威名」扩到全部核心表**，本条不再是局部例外。
+- **理由**：表名是跨文档契约；同库两套 `plan` 会直接制造 SQL 与代码歧义。
+- **参考**：TECH §6（746/751 行）、ARCHITECTURE §6/§8、TRACEABILITY §3。
+
+## ADR-013 安全基线错位显式登记（第十六轮新增，第十七轮补全）
+
+- **背景**：SECURITY §13 将 MFA、三维限流细化、上传统一闸门、审计 DB 角色+哈希链、SG23 排在 **W1**（与治理地基同期）；build 原计划推至 I6/I8，v0.2 未登记该错位。
+- **决策**：维持 build 节奏（闸门类 → I6，MFA/哈希链/OpenBao/egress → I8），但**显式登记**于 TRACEABILITY §6 并列明窗口期风险与 v1 缓解（Argon2id/单维限流/上传类型大小校验/append-only 审计/密钥不入仓）。用户 2026-11-18 拍板。**ADR-020 补齐原登记漏项**（响应头+CORS/防枚举/内部服务认证、PRD W1 治理地基与集团开通、SECURITY W2 项）。
+  > **第十八轮修订（见 ADR-021）**：本条中的**出站管控（egress）不再属"可后移的安全加固"**——REVIEW 把 N3 定为"本轮最高优先级 P0"、OPS §6.1 要求它落在 compose 网络形态上，而 I3 起就摄取外部文档、I6 起有解析与抓取。现移入 **GATE-0（I0）**。其余项（MFA/哈希链/OpenBao/内部服务认证/三维限流/防枚举/响应头精确白名单）维持本条原决定，属"晚做不改变业务正确性"的排期偏好类，登记在 TRACEABILITY §6A。
+- **理由**：单人开发优先业务闭环；错位本身不是错误，**静默下修**才是。
+- **参考**：SECURITY §13、ARCHITECTURE §9、TRACEABILITY §6。
+
+## ADR-014 简化映射登记（第十六轮新增）
+
+- **决策**：所有 build 对参考文档的简化（CAC 4 段、3 标签、判定链 6 步、agent_runs 合并记账、eval 子集）必须附**到原文的映射与回填计划**（ARCHITECTURE §5.2.1/§5.2.2/§5.4、TRACEABILITY §8）。
+- **理由**：简化不可回溯 = 后续迭代重写时无锚点；第十六轮核对发现 v0.2 的简化均未登记映射，判定链 6 步甚至无步骤清单。
+- **参考**：见上列小节。
+
+## ADR-015 设计文档归位 `docs/design/`（第十六轮新增）
+
+- **背景**：build 文档 §1 写 `docs/design/**` 而设计文档实际在仓库根目录；REVIEW 十五轮登记为「需用户拍板」的缺口。
+- **决策**：11 份设计文档（PRD/AI_DESIGN/TECH/OPS/五专项/SECURITY/REVIEW_FINDINGS）移入 `docs/design/`；`docs/design/**`（需求与参考架构）与 `docs/build/**`（施工）分层。用户 2026-11-18 拍板。
+- **理由**：§1 权威清单自此有效；构建文档主上下文引用不再悬空。
+- **参考**：REVIEW §6.16（十五轮）、ARCHITECTURE §1。
+
+## ADR-016 APP 客户端纳入迭代（第十七轮新增）
+
+- **背景**：PRD §6 明确 APP（React Native）为功能主场、与 PC 双端 1:1、W1 双端 P0 页面交付，签到/轨迹/定位/拍照/语音仅 APP；TECH §9 已定 RN。v0.3 build 只画 Browser/Mobile Web，无移动端迭代，等于静默缩小范围。
+- **决策**：新增 APP 轨道（ITERATIONS §1.1）：I0 RN 壳/登录/主线只读；I1 拍照/语音；I2 推送/Inbox/签到；I5 审批；I6 拍照 OCR/语音纪要；I7 外勤轨迹；I8 移动端加固。APP 不占常驻服务、不入 compose，与 PC 共用 REST+WS。
+- **理由**：移动端是营销人员真实工作场景；用 Mobile Web 替代会失去后台定位、拍照直传、推送到达率，且与 PRD 验收条款冲突。
+- **影响**：I0 增加 RN 工程骨架与一次后台定位 spike；页面总数不变（复用 P 编号）。
+- **参考**：PRD §6/§9、TECH §9、SECURITY §6、TRACEABILITY §2.4。
+
+## ADR-017 核心表全面对齐 TECH 权威名（第十七轮新增）
+
+- **背景**：v0.3 §6 用 `app_user/workspace/membership/customer/contact/opportunity/activity/task/document/chunk/audit_log/feature_flag/ai_run/lead`，与 TECH §3–§6 权威名不一致；TRACEABILITY 还把前三行标「同名」，属事实错误。TECH §2 的审计列名是 `creator_*`/`gmt_*`，build 写成 `created_by/created_at`。
+- **决策**：v1 核心表直接用 `sys_user/sys_tenant/sys_membership/sys_role/sys_membership_role/sys_dept/crm_lead/crm_customer/crm_contact/crm_opportunity/crm_activity/crm_task/kb_document/kb_chunk/agent_runs/ai_action/sys_audit_log/sys_feature_flag/ai_eval_gate`；通用列按 TECH §2 六件套 + `version/deleted_at/archive_state` + 治理五列。仅 `ai_plan`（避开套餐 `plan`）与 `ai_action`（v1 账本）为显式例外。
+- **理由**：TECH §6 自称表结构唯一事实源；别名会在 I7 RLS、OPS 审计脚本、I8 迁移三处同时返工。
+- **参考**：TECH §2/§3–§6、ARCHITECTURE §6、TRACEABILITY §3。
+
+## ADR-018 身份/组织域一次落 6 表 + 5 内置角色（第十七轮新增）
+
+- **背景**：PRD §3.1 每个业务租户内置 5 角色（含投标部负责人/投标人员），一期支持「复制后裁剪」自定义角色；§3.2 投标双视角与 I6「投标部负责人审定」依赖这两个角色；数据范围「本部门及以下」依赖组织树。v0.3 只有 3 角色、无 `sys_role/sys_dept`。
+- **决策**：I0 落 `sys_user/sys_tenant/sys_membership/sys_role/sys_membership_role/sys_dept` 六表；内置 5 角色 + `builtin=0` 复制裁剪；投标两角色按行业包开关显示。突破「每能力 ≤2 表」预算，理由见下。
+- **理由**：角色与组织是数据范围、审批、投标、AI 权限四源的共同前置；拆批会迫使 I5/I6 重做权限模型并返工已建数据。
+- **参考**：PRD §3.1/§3.2/§6（P48）、TECH §3、ARCHITECTURE §6/§11。
+
+## ADR-019 Plan 账本单轨迁移（第十七轮新增）
+
+- **背景**：v1 用 `ai_action` 统一记账，I5 又要建 TECH `plan`/`card`；若不定义关系，会出现 `ai_action` 与 `ai_plan` 双写或状态两套口径；且 `ai_action` 缺 `base_field_versions`，无法支撑字段级 stale。
+- **决策**：v1 `ai_action` 单账本；I5 建 `ai_plan`（TECH `plan` 别名）+ `card` 后，把 `kind=plan` 一次性迁入并切换读写，**不双写**；`kind=draft/task/capture` 逐步转 `card`，`query` 由 `agent_runs` 记账。状态映射 `proposed→pending` 等见 ARCHITECTURE §5.3。
+- **理由**：两套账本比一次小规模迁移危险得多；迁移量与 I5 前的数据量都小。
+- **参考**：TECH §6 plan/card、AI_DESIGN §3.5〔AI30/R29〕、ARCHITECTURE §5.3。
+
+## ADR-020 W1 治理地基与 SECURITY 基线错位补登（第十七轮新增）
+
+- **背景**：ADR-013 只登记了 SECURITY §13 的 5 项，漏了同属 W1 的响应头+CORS、防枚举、内部服务认证；PRD §9 的 W1 还要求 AI 治理地基（四源/令牌/装配/密级列/回填/fail-closed/止血/红线 CI/出站代理）与集团开通链路，build 把它们推到 I1/I7/I8 却未登记。
+- **决策**：全部按 build 节奏后移，逐项登记 TRACEABILITY §6-1/9/10/11/12；同时在 I1 前落「最小治理集」（四源交集、data_class、L4 脱敏、taint、AI 写全审计、全局止血、红线用例）。
+  > **第十八轮修订（见 ADR-021）**：本条的"最小治理集"**废止**，改为四道 **GATE** 并逐条给机检。原因有二：①那份清单缺主体令牌闭包、`ai_source_admission`、`ai_skill` 注册与 lint、出站默认拒绝四项，而它们在 TOOLS/MEMORY/SKILLS 原文里是**写操作的前置条件**（"缺任一不接触写操作"），不是可登记的排期差异；②ARCHITECTURE 承诺"I1 前落"，但 `BUILD_ITERATIONS.md` 的 I1 小节没有任何对应交付物与验收句——承诺存在而计划里没有，与第十七轮 H5 修的是同一类问题，只是这次发生在治理维度。登记位置相应改为 TRACEABILITY **§6B（前置条件）** 与 **§10（契约与 GATE 矩阵）**，"已登记"不再等价于"已排期"。
+- **理由**：错位可接受，**漏登**会让 W1 验收时才发现“承诺项没做”，也会让 I1 的 AI 能力绕过治理直接上线。
+- **参考**：PRD §9、SECURITY §13、ARCHITECTURE §9、TRACEABILITY §6。
+
+---
+
+## ADR-021 AI 写操作分层前置门槛（GATE）（第十八轮新增）
+
+- **背景**：`AI_TOOLS_MCP_DESIGN` 对 W1 最小子集（§3.1 ToolSpec + §4 十三步判定链 + §4.4 主体令牌 + §6.1 密级矩阵 + kill switch）的原文措辞是「**缺任一不接触写操作**」；`AI_MEMORY_DESIGN` §15 是「**W1 仅地基，不开放任何记忆读写**」；REVIEW 把 N3（出站）、N44（令牌闭包）、N4（Effect 采信自声明）、N166（降级方向）、N25/N34（副作用评测与评测越权）定为 **P0**。v0.4 把这些统一推到 I5/I8，并用 ARCHITECTURE §9「I1 前最小治理集」一句带过——而那份清单恰好漏了其中四项，且 `BUILD_ITERATIONS.md` 的 I1 小节没有任何对应交付物。
+- **决策**（用户 2026-11-18 拍板：**分层前移**）：四道门槛 **GATE-0（I0）/ GATE-1（I1 开写前）/ GATE-2（I5 开 AUTO_WRITE 前）/ GATE-3（I8）**，逐条给机检验据（`BUILD_CONTRACTS.md` §2、`BUILD_TRACEABILITY.md` §6B）。I0 落可机检低成本项（egress 默认拒绝、两条 CI 脚本、`global_forbidden`、全局止血、治理列分版本启用、端点登记 YAML、红线 CI 骨架）；I1 开写前落主体令牌闭包、admission 三档强度、Skill 注册与 lint、Gateway 降级 a–e、装配预算与拒跑、幂等 24h；I5 开 AUTO_WRITE 前落 `observe` 影子窗口。
+- **理由**：**"排期偏好"与"前置条件"是两类问题**。前者的代价是承诺晚到一个窗口；后者的代价是在治理缺位下真实写入客户数据，且一旦代码按不完整的判定链长出来，补齐时要在 8 个迭代的调用点上重做权限判定。把两者都写成"错位可接受 + 已登记"，等于用登记语言把 P0 洗成排期差异——这正是 v0.4 的实际状态。
+- **影响**：I0 约 +3–5 人日，I1 顺延约一周；I0 常驻服务从 6 增至 7（加 `egress-proxy`），仍在 §11 预算内；ITERATIONS 的 DoD 增第 9 条（GATE 与契约），验收小节新增可直接抄用的机检句；TRACEABILITY §6 拆为 §6A/§6B。
+- **参考**：TOOLS §4/§4.4/§11 W1；MEMORY §15〔MM14/MM23〕；SKILLS §11 W1；OPS §6.1；TECH §1.4；REVIEW N3/N4/N25/N26/N34/N44/N50/N166；ARCHITECTURE §5.4/§9；ADR-013/020（本条部分取代其中"出站代理与主体令牌"的后移决定）。
+
+## ADR-022 存量数据迁移纳入一期，新增 I0-M 轨道（第十八轮新增）
+
+- **背景**：项目本身叫"CRM **改造**"，`TECH_DESIGN` §10 给了完整一期迁移策略（〔T16〕只参照业务语义、DDL 重写；映射归一；`tools/migration/` 独立仓；双写行数与金额对账；明文号码迁移即加密；〔T55〕明确不迁移清单；〔O12④〕治理列"先加列回填、下一版本才启用判定"）。v0.4 全文**没有任何迁移落点**，只有 P06 的 Excel 导入向导（那是用户自助录入，不是存量迁移）。
+- **决策**（用户 2026-11-18 拍板）：新增 **I0-M 存量迁移轨道**（`BUILD_ITERATIONS.md` §3.5 + `BUILD_TRACEABILITY.md` §14），与 I1 并行、**不得推到 I8**；验收 = 对账差异 0 + 明文残留 0 +〔T55〕三类"未被迁入"有断言。
+- **理由**：越晚迁，双写窗口与口径漂移成本越高；且 I2 起的公海规则、简报、超窗预警都要在**真实历史数据**上才有效果，否则前六个迭代的验收全部建立在种子数据上。〔T55〕的三类"明确不迁移"必须写成断言而不是沉默——沉默会被实施方理解成"顺手搬过来更完整"，从而带入历史误配与半迁移状态。
+- **影响**：新增一个可并行切片（1–2 周全职）；ARCHITECTURE 的"非目标"与"目标"两行更正（迁移属一期范围）；迭代编号引入 `I0-M`。
+- **参考**：TECH §10、〔T16〕〔T55〕〔O12④〕、〔T56〕记忆清空重建；ITERATIONS §3.5；TRACEABILITY §6A-14、§14。
+
+## ADR-023 契约冻结在 I0、载体可后置（第十八轮新增）
+
+- **背景**：TECH §1.4 把「契约冻结」列为 **W1 交付**并给出判据（8 项版本化契约 + `contract_version` 递增 + 兼容说明 + CI 断言 + `check_architecture.py` 依赖方向 + `check_manifest.py` 差集 = 0）。v0.4 把契约与治理注册表一起推到 I8，且 §4 的模块边界四条规则**没有任何机检载体**。
+- **决策**：I0 用 `ai/config/*.yaml` + 代码注册表**冻结字段名与语义**（ToolSpec v2、TaskCard、run_envelope、`ai_model_endpoint`、`ai_source_admission`、`labeling_waiver`、CAC manifest + `call_data_class`、`render()`/`convert()`），表落库仍 I8；两条 CI 脚本 I0 接入并为红即阻断合并。
+- **理由**：**冻结 ≠ 建表**。建表要等 RLS/治理台就位，但字段名与语义一旦有 8 个迭代的调用点在其上生长，改名成本就从"改配置"变成"改全线"。而没有差集断言的"唯一事实源"只是建议清单（TECH〔T98〕原话）——本轮的反例就是同一份 build 文档一边用"未登记即不可引入"淘汰 Caddy，一边把未登记的 Next.js 写进拓扑。
+- **影响**：I0 交付物增加（配置目录 + 两条脚本 + 契约版本规则）；G1 的"模型侧四类"触发面自 I1 起可执行（否则要等 I8 的注册表）；ARCHITECTURE §2 新增原则 11。
+- **参考**：TECH §1.4、原则 10/11/12、〔T98/T101/T105〕；OPS §6.3〔O66〕；PRD §9 W1 出口判据；REVIEW N174/N175/N176/N183；CONTRACTS §1。
+
+## ADR-024 Tool 接口升级为 ToolSpec v2 最小字段面（第十八轮新增）
+
+- **背景**：v0.4 的 `class Tool` 只有 6 个字段，**没有 `effect`**——而 §5.4 判定链第 2 步就叫"Effect 定级"，没有读取来源；也没有 `protected_fields`（〔R28〕强值保护）、`result_provenance`（§5.2.2 自己标注"同名不同义、代码内禁混用"）、`idempotency`/`timeout_ms`/`queue_class`/`max_result_bytes`。此外 §7.2 声称"ID 以本清单为准"，附录 A 却使用了 9 个不在该清单中的工具 ID。
+- **决策**：`Tool` 接口按 ToolSpec v2 补 12 个字段（ADR-023 的契约面）；工具 ID 三处 design 冲突给出施工裁决：`sql.ro_query`（AI_DESIGN §7.4 权威）胜 `sql.read`（TOOLS 示例简称）；TOOLS 的 `project.read`/`record.update`/`enrich.fetch`/`notify`/`export.rows` 视为泛称示例并逐一对应到已注册工具；附录 A 的 `bid.draft`/`tender.parse`/`report.read`/`approval.read`/`kb.precedent`/`config.read`/`config.write` 标注为 **build 施工命名**，保留不改名、所属迭代开工时逐个补 ToolSpec 与红线用例。
+- **理由**：`action_risk`（静态三值）与 `Effect`（运行期四值）是"粗分/回填"关系，**不能互相替代**；缺字段会让实施方把 Effect 写进 handler 或从风险标签反推，从而在 I5/I8 拆分判定层时重写全部工具。再造第四套工具别名比保留施工命名更糟——那会让 design→build 的对账永久失效。
+- **影响**：ARCHITECTURE §7.2 重写；ITERATIONS 附录 A 加注；TRACEABILITY §12 建工具与运行契约矩阵、§9-9/10 登记冲突。
+- **参考**：TOOLS §3/§3.1/§4；TECH §6 `ai_tool_spec`；AI_DESIGN §7.4；PRD〔R28〕〔R45〕；REVIEW N4/N45/N47。
+
+## ADR-025 自治词表对齐与 `observe` 引入（第十八轮新增）
+
+- **背景**：v0.4 的 profile YAML 写 `autonomy: suggest  # suggest | confirm | auto`。这套三值词表在设计文档中**不存在**，且与同一份文档刚做过的修正冲突——第十七轮 F2 才把 `SUGGEST` 从 Effect 枚举删除并注明"不引入自造档位"。真实口径是三轴：Effect 四值、自治等级 `L0/L1` + 第四态 `observe`（〔S32/D39/R85〕）、触发强度 `strength` 三值（〔D37〕）；且自治等级的挂载点是 **`(tenant, agent, skill)`**（〔AI14〕〔AI33〕修 N8），不是 Agent 级。`observe` 在 v0.4 全文 **0 次出现**，而它是升 L1 与 G4 的硬前置。
+- **决策**：profile 改为 `max_effect` / `autonomy_default` / `execution_mode(normal|observe)` / `queue_class` / `budget{}` 五字段表达；`suggest|confirm|auto` 废止；I5 开 `ff_auto_write` 前必须跑满 observe 窗口（默认 7 天或 ≥200 次触发）并出对比报告；overlay 六键 `{disable,max_effect,autonomy,tighten,context_vars,locale}` 只可下调。
+- **理由**：用不存在的词表描述存在的机制，后果是"按哪一份都可能错"——v0.4 的 `confirm` 无法映射到 Effect，`auto` 掩盖了 observe 这一档证据。挂载点降到 profile 级会让"允许自动写跟进"与"允许自动改任务状态"变成同一个开关，正是〔R54〕要修的缺陷。
+- **影响**：ARCHITECTURE §5.2/§7.1 改写（"降级为仅建议"改为用 Effect=READ + 建议卡表达）；TRACEABILITY §8 登记词表废止；新增 flag `ff_observe_shadow`；I5 验收增加 observe 窗口可回查项。
+- **参考**：SKILLS §7/§7.4〔S32〕〔S21〕；TOOLS〔D37〕〔D39〕；AI_DESIGN〔AI2〕〔AI14〕〔AI33〕；PRD〔R54〕〔R84〕〔R85〕；REVIEW N8/N140。
+
+## ADR-026 前端栈回归登记载体（第十八轮新增）
+
+- **背景**：v0.4 的 §3.1 拓扑画了「`PC Web（React 19）`」之外**另有一层 `Next.js / React`**。TECH §1.1/§9 的载体是 `apps/web`（React 19 + **Vite** + TS + shadcn/ui + TanStack Query），PRD §6 客户端形态定案写「PC Web = React 19 **SPA**」；Next.js 未在 TECH §1.2 或 OPS §1.2 登记。
+- **决策**：从拓扑删去 Next.js，客户端回归 `apps/web`（Vite SPA）+ `apps/mobile`（RN）；同时补 design 已登记但 build 漏写的两项载体：`ws/`（事件扇出与 Valkey Stream 补发）与 **`pg_jieba`**（中文分词，TECH〔T63〕，并加 I0 的 PG16 可编译验证 spike）。
+- **理由**：本文自己淘汰 Caddy 用的就是 TECH 原则 10「未登记即不可引入」+ `check_manifest.py` 差集断言——同一份文档不可能对一条规则既执行又违反，违反的原因恰恰是那条规则没有机检载体（ADR-023 解决它）。额外代价更实际：引入 SSR 框架会同时改变部署形态（多一层 Node 运行时）、鉴权方式（`X-Tenant-Id` 与 JWT 由谁注入）与 OPS §1.2 的服务清单，而这三处都不在施工图的控制之下。中文不分词则关键词路基本失效，"混合检索"只剩向量一条腿。
+- **影响**：拓扑与服务分层表更正；I0 增加 `pg_jieba` spike；TRACEABILITY §5 补"未登记即不可引入"的第二个案例。
+- **参考**：TECH §1.1/§1.2/§9、〔T63〕；PRD §6；OPS §1.2；ARCHITECTURE §3.1/§3.2；ADR-010（同一条"载体必须登记"原则的早期应用）。
+
+## ADR-027 国内外用户场景与部署地域基线（2026-11-21 用户澄清）
+
+- **背景**：用户拍板「用户遍布全国各地和国内外」。经澄清，实际业务场景为 **国内子公司的业务人员去国外出差找项目**——即用户（数据主体）是国内租户成员，在海外项目部/出差期间远程使用系统；不是国外公司作为独立租户注册。
+- **决策**：
+  1. **一期单区域部署（国内云）**，不建多区域；数据全部驻留国内（符合 PRD v0.21「合规基线中国为主」）。
+  2. 生产部署选型（I7/I9）必须包含**国际链路质量**作为厂商选型维度（优质国际带宽或全球加速产品）；静态资源走 CDN 缓解海外访问延迟。体验不达标再触发多区域评估（与 TECH §1.6「≥2 条触发才外抽」同款逻辑，不预建）。
+  3. 出差场景的既有设计保障按迭代落实：APP **离线写三类**（跟进记录/拜访签到/任务完成 + 409 `SYNC.CONFLICT`，TECH §7〔T14〕，I2/I8）覆盖跨国弱网；WS 断线 `last_event_id` 补发（Valkey Stream 24h，I0 已实现）；`crm_lead` 的 `intl_continent/intl_country` 国际线索字段（TECH §4.1）承载海外项目录入；APP 自身 GPS 定位（国外不依赖国内地图 SDK，TECH §1.2 商业例外仅国内测绘口径）。
+  4. 语言与时间：一期仅简体中文、文案 i18n 资源文件化（PRD §11，已执行）；时间展示默认 Asia/Shanghai（国内口径一致），用户偏好时区设置项随 P2 多语言开放。
+- **理由**：数据主体在国内、合规在国内，「用户在海外」是网络可达性与弱网容错问题，不是数据驻留问题——用 CDN + 国际链路 + 离线能力解，不用多区域部署解。多区域会引入数据同步、租户数据驻留分离、集团跨区域仲裁三个架构级问题，业务上无对应需求。
+- **影响**：OPS §1.1 开放问题 1（厂商待定）新增选型维度；I0 前端新增 i18n 资源文件与 fmtTime/fmtDate（本次执行）；后端无需变更（UTC 存储已合规）。
+- **参考**：PRD §5.9（海外工程新闻采集源）、§11（i18n 预留）、v0.21（合规基线）；TECH §1.2（商业例外）、§4.1（intl 字段）、§7〔T14〕（离线同步）；OPS §1.1；TRACEABILITY §2.4（APP 矩阵）。
+
+---
+
+## 变更记录
+
+
+- v0.3（2026-11-18）——第十八轮：**新增 ADR-021（AI 写操作分层前置门槛 GATE）**、**ADR-022（存量迁移入一期，新增 I0-M）**、**ADR-023（契约冻结在 I0、载体可后置 + 两条 CI 脚本）**、**ADR-024（Tool 接口升级为 ToolSpec v2 + 工具 ID 三处冲突裁决）**、**ADR-025（自治词表对齐 L0/L1/observe 与 (tenant,agent,skill) 粒度）**、**ADR-026（前端栈去 Next.js，补 `ws/` 与 `pg_jieba`）**。**部分取代关系**：ADR-021 取代 ADR-020 中"出站代理 + 主体令牌 + 治理地基"的后移决定（改为分层前移）；ADR-024 落实 ADR-014 对"简化必须可回溯"的要求到工具层；ADR-026 与 ADR-010 共用 TECH 原则 10。**同时修正本文档头部版本号长期停在 v0.1 的问题**（正文与变更记录、以及 `BUILD_REVIEW_R17.md` 的文件清单均已按 v0.2 登记，三份材料对同一文件给出两个版本号）。新建 `BUILD_CONTRACTS.md` 承接 ADR-021/023 的正文表格。
+
+- v0.2（2026-11-18）：第十七轮。新增 ADR-016（APP 轨道）/ADR-017（全表权威名）/ADR-018（身份组织域六表+5 角色）/ADR-019（Plan 账本单轨迁移）/ADR-020（W1 治理地基与 SECURITY 基线错位补登）；ADR-012 扩为全表适用，ADR-013 补漏项指向。
+- v0.1（2026-11-18）：第十六轮补建。展开 ADR-001~011（自 ARCHITECTURE §13 索引），新增 ADR-012（表名对齐）/ADR-013（安全基线错位登记）/ADR-014（简化映射登记）/ADR-015（目录归位）。

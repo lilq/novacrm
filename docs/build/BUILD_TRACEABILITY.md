@@ -1,0 +1,383 @@
+# NovaCRM Build Traceability（施工追踪矩阵）
+
+| | |
+|---|---|
+| 文档版本 | v0.3（第十八轮——**新增 §10 契约与 GATE 矩阵、§11 Skill 矩阵、§12 工具与运行契约矩阵、§13 观测/告警/SLO 矩阵、§14 存量迁移矩阵**；§6 拆为 §6A 排期偏好 / §6B **前置条件**；§2 修 P43 漏项与 P51/P53/P54 双重归属；§1 页数基线对齐 PRD v0.35〔R88〕；§7 评测矩阵补触发面与阈值；§9 设计侧矛盾补 9 条并标注本轮已修的 4 处笔误） |
+| 日期 | 2026-11-18 |
+| 定位 | 参考文档（`docs/design/**`）能力 ↔ build 迭代（I0–I0-M、I1–I9）的**唯一追踪矩阵**。约束：任何参考文档中的能力不得从本文件消失；暂不实现的必须标「迭代 + 开关」；**被设计侧声明为前置条件的能力必须标「GATE」而不是「迭代 + 开关」**（见 §6B 与 `BUILD_CONTRACTS.md` §2）。 |
+| 维护规则 | 每个迭代收尾时更新状态列（未开始/进行中/已实现/有意后移/**GATE 未绿**）；新发现的设计文档能力必须补行；与本表冲突的 build 文档表述以本表为准并回改。**第十八轮起：`BUILD_CONTRACTS.md` 的契约项（§1）与 GATE 项（§2）也在本表 §10 建行核销，DoD 第 7 条要求同步。** |
+
+---
+
+## 1. 口径说明
+
+- **页面**：PRD §6 页面清单行的权威表述是「**约 65 页**〔R34〕〔R63〕〔R68〕〔R88〕；〔R76〕计数口径：62 = 导航可直达的页面/入口数，各入口下挂的详情页与子页（商机详情、标书分册编辑等约 23 个）不重复计数，全展开约 85 屏」。
+  > **第十八轮更正（原因）**：v0.2 把这条转述成「62 = 导航可直达入口（约 65 页、全展开约 85 屏）」，把 62 当成现行直达数、把 65 当成"总页数"的模糊量。但〔R76〕的 62 是**该轮**的口径，此后〔R68〕补 AI 质量承诺页（61→62）、**〔R88〕补账号安全 / 安全与合规记录 / 平台安全台账三页并把 62 更新为 65**——即 PRD 现行可直达入口是 **65**，不是 62。用 62 作基线会少 3 个 P0 安全治理入口，而这三页正是"治理开关必须出现在被授权的人面前并逐次留痕"〔R88〕的落点。build 施工编号 **P01–P70** 不变（65 + §2.3 补遗 5 = 70，自洽），但 §2 各行引用的"PRD 原页面"以 65 口径核对。
+- **迭代**：I0-M（存量数据迁移）为第十八轮新增轨道，与 I1 并行；本表所有"迭代"列可引用 `I0-M`。
+- **表**：TECH §3–§6 为表结构唯一事实源（约百张）。build 侧 v1 **直接使用权威名**（ADR-017）；唯一例外是 `ai_plan`（TECH `plan` 的施工别名，避开套餐目录同名）与 `ai_action`（v1 动作账本，无 TECH 同名表，§3 标注重叠关系）。
+- **波次**：PRD §9 的 W1/W2/W3 与 build I0–I9 不是一一对应；**排期偏好类**错位登记在 §6A，**前置条件类**登记在 §6B 并落成 GATE，两类不得混写为一句"错位可接受"。
+- **施工编号**：本套文档的 **P01–P70** 为 build 施工编号（含合并/拆分/补遗），PRD 本身无 P 编号；APP 与 PC 双端 1:1，复用同一编号，移动端增量见 §2.4。加总口径：**I0 13 + I1 4 + I2 6 + I3 5 + I4 0 + I5 7 + I6 9 + I7 18 + I8 8 = 70**，按"首次可用唯一计数"，转完整版（如 P45 I1 简版 → I8 完整）不重复计入新增。
+- **契约**：§10 行覆盖 `BUILD_CONTRACTS.md` §1 的 8 项契约冻结与 §2 的四道 GATE；契约冻结 ≠ 建表（载体可为 YAML/代码注册表），本表登记的是"字段语义何时定死"与"表何时落库"两件事。
+
+---
+
+## 2. 页面矩阵（P01–P70 ↔ PRD §6）
+
+### 2.1 一一对应入口（无合并/拆分）
+
+P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客户列表、P08 客户 360、P09 客户公海、P10 客户合并、P11 商机列表、P12 商机看板、P13 商机详情、P14 撞单申请、P19 任务列表、P20 日历、P21 拜访列表/详情、P22 外勤轨迹、P23 目标树、P24 达成看板、P25 考核表、P26–P31 投标六入口、P33 招标列表、P34 模板管理、P36 AI 问数、P37 知识库管理、P38 待审区、P39 出处与失效看板、P40 问答反馈、P41 数字员工名册、P44 AI 治理台、P45 AI 用量与归因、P46 AI 质量承诺、P47 注册引导、P55–P64 集团十入口（一一对应）。
+
+> **第十八轮更正（原因）**：v0.2 本节把 **P51、P53、P54** 也列进"一一对应入口（无合并/拆分）"，但同一张表的 §2.2 又把它们写成合并入口（P51 = 账号安全与设备〔R82〕+ 隐私与同意〔R63〕；P53 = 通知偏好 + 用量；P54 = 日志 + 回收站）。同一个入口在两张互斥的表里语义相反，实施方无法判断该按一页做还是按 Tab 做，PRD 侧的页面数对账也会两头都错。现从本行移除三项，统一归 §2.2。
+
+### 2.2 合并/拆分明细
+
+| build 入口 | PRD 原页面 | 合并说明 |
+|---|---|---|
+| P02 问一问（⌘K） | 问一问统一入口 + §5.7 助手对话窗 | 同一 M0 会话窗 |
+| P06 导入/立项向导 | 导入向导 + 立项向导 | 两步流合并一入口 |
+| P18 审批中心 | 审批中心×3（三视图） | 三 Tab |
+| P32 三库 | 资质库/业绩库/技术库 | 三 Tab |
+| P42 Agent 运行记录 / Plan 历史 | Agent 运行记录 + Plan 历史 | 两页并一入口（同一 `agent_runs` + `ai_plan` 的两个 Tab） |
+| **P43 自动执行与撤销记录** | 自动执行与撤销记录 | **第十八轮补行（原因）**：v0.2 的 §2.2 用一行"P42 …PRD 三页并为**两**入口"描述了 P42，而 **P43 在 §2.1/§2.2/§2.3 三张表里都没有行**——`ITERATIONS.md` 附录 B 明确存在独立入口 P43（首次 I1 / 完整 I5），`ARCHITECTURE §13` 与 I1 页面清单也引用它。"两入口"这句话本身就说明了应该有 P42 + P43 两行，却只登记了一行，违反本文件"任何参考文档中的能力不得从本文件消失"的自我约束；漏登记的直接后果是撤销记录（AUTO_WRITE 的 72h 可撤销窗口证据面）在核销时无处可查 |
+| P48 组织与角色 | 组织 + 角色 | — |
+| P49 字段与流程 | 字段 + 流程 | — |
+| P50 公海规则与 AI 配置 | 公海/线索池规则 + AI 配置（+ §5.7 AI 设置） | — |
+| P51 账号安全与隐私 | 账号安全与设备〔R82〕 + 隐私与同意〔R63〕 | — |
+| P52 数据密级与 AI 服务商 | 数据密级与字段可见性〔R63〕 + AI 服务商与数据流向〔R63〕 | — |
+| P53 通知与用量 | 通知偏好 + 用量 | — |
+| P54 日志与回收站 | 日志 + 回收站 | — |
+| P65 平台运营后台 | 平台运营 7 入口（租户/集团开通、套餐审核、试用降级、全局用量、行业包管理、平台 AI 治理后台、平台安全台账〔R88〕，后两独立登录域） | **合并幅度最大**；独立登录域在 P65 内实现为子域 |
+| P35 报表中心 | 报表中心 + §5.6 绩效报告页 | — |
+
+### 2.3 补遗入口（PRD 有、v0.2 漏登、第十六轮补）
+
+| build 入口 | PRD 出处 | 首次/完整 |
+|---|---|---|
+| P66 Inbox（四 Tab + 卡片详情） | §5.7 页面行（W1 含骨架） | I0 骨架 / I5 |
+| P67 安全与合规记录 | 〔R88〕；PRD 自身归属不一（导航③挂 AI 团队、页面表挂设置），按设置归 | I8 / I9 |
+| P68–P70 采集源管理/抓取日志/复核队列 | §5.9（P1，W3）；导航①项目线索下；复核队列含「解析失败人工指派」（集团设置导航项） | I8 / I9 |
+
+### 2.4 APP 端矩阵（PRD §6 客户端形态 ↔ build）
+
+> APP 不是新页面集合，而是同一批 P 编号的第二端实现。PRD 要求「双端 1:1」；下表只列**移动端专属或形态差异**，其余页面随所属迭代做响应式适配。
+
+| 能力 | PRD 口径 | build 落点 | 状态 |
+|---|---|---|---|
+| 登录/租户切换/工作台/线索/客户/任务/Inbox 骨架 | W1 双端 P0 交付 | I0（§1.1） | 计划 |
+| 拍照/相册/语音录入 | 拍照/语音仅 APP | I1 | 计划 |
+| 推送通知 + Inbox 卡片处理 | 推送仅 APP；W1 站内信、W2 卡片 | I2 | 计划 |
+| 拜访签到（GPS + 拍照） | 签到仅 APP | I2（`crm_visit.sign_*`） | 计划 |
+| 审批中心（待我/我发起） | 双端 1:1 | I5 | 计划 |
+| 拍照 OCR（名片/招标文件）、语音纪要 | 拍照/语音仅 APP | I6 | 计划 |
+| 外勤轨迹与经理轨迹看板 | 轨迹仅 APP | I7（`crm_location_track`） | 计划 |
+| 移动端加固（证书固定/加密存储/通知脱敏/越狱检测） | SECURITY §6（W2） | I8 | 计划 |
+| **离线写与版本兼容**（仅跟进记录/拜访签到/任务完成三类可离线，409 `SYNC.CONFLICT`；API 兼容 ≥2 个 APP 大版本；热更新仅限 bug 修复与文案） | TECH §7/§8；OPS §8（W1/W2 持续） | **I2 起随签到落地，I8 复验** | 计划（第十八轮补，v0.2 无此行） |
+| 复杂编辑类（导入向导/标书编辑/审批流设计器/字段配置/报表大屏） | APP 只读或简化（PRD §6 表） | 随对应页面迭代，不单列 | 计划 |
+
+---
+
+## 3. 表矩阵（TECH §3–§6 ↔ build 迭代）
+
+> 「build 落库名」列 = **v1 实际落库名**。自 ADR-017 起该列与 TECH 权威名**一致**（不再使用简化名），仅 `ai_plan` / `ai_action` 两处例外并在粗体中标注；本列表述由 v0.2 的"v1 落库用的简化名"更正而来——旧说明在 ADR-017 之后已失效，继续留着会让人以为 build 名字只是"临时别名"。状态列随迭代收尾更新；**凡"语义/判定"与"建表"分属两个迭代者，两列都要写清楚，不得只写建表迭代**（第十八轮 GATE 化的直接要求）。
+
+| 域 | TECH 权威表 | build 落库名 | 迭代 | 状态 |
+|---|---|---|---|---|
+| 身份租户 | sys_user / sys_tenant / sys_membership / sys_role / sys_membership_role / sys_dept（§3） | **同名**（ADR-017/018） | I0 | 计划 |
+| 集团 | sys_tenant(type=2) / sys_tenant_relation / sys_group_role / sys_group_member_scope（§3） | 同名 | I7 | 计划 |
+| 线索 | crm_lead / crm_lead_rule / crm_lead_log（§4.1） | 同名（I0 落 crm_lead，I2 落 rule/log） | I0/I2 | 计划 |
+| 客户 | crm_customer / crm_contact / crm_customer_collaborator / crm_customer_business_info（§4.2） | 同名（协作者/商务信息 I7 补） | I0/I7 | 计划 |
+| 公海 | crm_pool / crm_pool_rule / crm_pool_relation / crm_pool_setting（§4.2） | 同名 | I2 | 计划 |
+| 商机 | crm_opportunity / crm_stage_template / crm_opportunity_stage / crm_status_history / crm_opp_follow(+_member) / crm_opp_contact / crm_tendering_info / crm_bid_ledger（§4.3） | 同名（阶段模板/历史 I5 补，跟进团队 I5，台账 I6） | I0/I5/I6 | 计划 |
+| 拜访/协同 | crm_visit / crm_location_track / crm_task / crm_activity（§4.6/§4.8） | 同名（轨迹 I7，按日分区） | I0/I2/I7 | 计划 |
+| 商务 | crm_contract / crm_receivables_plan / crm_receivables / crm_invoice（§4.5） | 同名 | I5 | 计划 |
+| 绩效 | perf_target / perf_assessment / perf_assessment_item（§4.6） | 同名 | I7 | 计划 |
+| 投标 | crm_bid_request / crm_bid_doc_section / crm_bid_ledger / crm_quote / crm_win_loss_report / crm_tender_doc / crm_qualify / crm_performance / crm_tech_doc / crm_bid_template / crm_bid_member（§4.4） | 同名（三库 = qualify/performance/tech_doc，模板库 = bid_template） | I6 | 计划 |
+| 采集 | collection_source / collection_fetch_log / collection_item / collection_review（§4.9） | 同名 | I8 | 计划 |
+| 自定义字段 | crm_field / crm_field_sort / crm_role_field（§4.7） | 同名（值落各主表 `ext jsonb`） | I7 | 计划 |
+| 文档/检索 | kb_space / kb_document / kb_chunk / kb_search_log / sys_file（§6） | 同名（`sys_file` 随 I3 上传落地，不拖到 I8） | I3 | 计划 |
+| 审批流 | approval_flow / approval_flow_node / approval_instance / approval_task / approval_log（§5） | 同名（node 并 flow.metadata；log 并 sys_audit_log） | I5 | 计划 |
+| AI Plan | plan（§6，status pending/accepted/…/executed） | **ai_plan**（施工别名，避开套餐目录 `plan`，ADR-012/019） | I5 | 计划 |
+| AI 动作/卡片 | plan + card（§6） | **ai_action**（v1 单账本，I5 起 `kind=plan` 迁 `ai_plan`、draft/task 迁 `card`） | I1/I5 | 计划 |
+| AI 运行 | agent_runs / llm_calls / tool_call_log（§6） | **agent_runs**（v1 合并 llm_calls 记账列；I8 拆出 llm_calls/tool_call_log） | I1/I8 | 计划 |
+| 触发/事件 | domain_events / trigger_rule / card（§6） | rules 代码 + sys_feature_flag 承载；`domain_events` I2、`trigger_rule`/`card` I5 | I2/I5 | 计划 |
+| 套餐 | plan / plan_feature / plan_quota / tenant_plan（§6） | 同名（**与 ai_plan 不同表**；套餐目录无 tenant_id） | I8 | 计划 |
+| 记忆 | `agent_memory`（TECH §6 指向 MEMORY §4；`agent_memory_history` **已废止**，改为视图 `v_agent_memory_history WHERE status IN (2,3)`〔MM4〕） | 同名；**地基（DDL + FORCE RLS + user scope RESTRICTIVE + `ai/memory/keys.yaml` 与 lint + 属性测试进 CI）按 MEMORY §15 属 W1**，第十八轮前移为 **I0 建表/I1 lint 与属性测试**，读写链路仍 I7 | **I0/I1 地基** + I7 读写 | 计划 |
+| 治理注册表 | `ai_skill`(+`ai_skill_overlay`) / `ai_run_context`(+`_item`) / `ai_principal` / `ai_field_policy` / `ai_tool_spec` / `ai_kill_switch_state` / `ai_remediation_batch` / `ai_model_endpoint` / `decision_model_registry` / `ai_route_change`（§6） | v1 以 `sys_feature_flag` + `ai/config/*.yaml` + 代码注册表承载（**契约 I0 冻结，见 §10**）；独立表 I8。**但三行的"语义"不能等 I8**：`ai_skill` 的 lint 与 `skill_id@version` 记账 = I1 前置（GATE-1）、`ai_model_endpoint` 的登记与拒绝未登记端点 = I0 前置（GATE-0 第 6 条）、`ai_principal` 的令牌闭包最小集 = I1 前置（GATE-1 第 1 条） | I0/I1 语义 + I8 表 | 计划 |
+| 评测 | ai_eval_gate / ai_eval_baseline / ai_eval_metric_daily / ai_eval_case_ref / ai_eval_annotation（§6） | **ai_eval_gate**（v1 字段子集，I8 升级全族） | I1/I8 | 计划 |
+| MCP | ai_mcp_server / ai_mcp_tenant_grant / connector_credential（§6） | 同名 | I8 | 计划 |
+| 配额 | agent_quota / rule_job_log（§6） | valkey 配额 + agent_runs 承载；独立表 I8 | I1/I8 | 计划 |
+| 安全 | `security_event` / `auth_factor` / `auth_session` / `auth_device` / `key_registry` / `sys_audit_anchor` / `data_egress_event` / `labeling_waiver` / **`ai_source_admission`** / **`ai_observed_action`** / `egress_log`（§6） | `security_event` 及其余随 I8 安全加固；**但两张表不属"安全加固档"**：`ai_source_admission` 按 TOOLS〔D37〕是 **W1 必建**（触发强度判定，缺它 inferred 可自动写）→ v1 以 `ai/config/admission.yaml` 承载、**语义在 I1（GATE-1）**；`ai_observed_action` 是 `observe` 影子档的载体（SKILLS〔S32〕/TOOLS〔D39〕/PRD〔R84〕）→ 表 I8、**写入路径与窗口判定必须在 I5 开 AUTO_WRITE 之前（GATE-2）**。二者此前被并成一句"其余随 I8"，属静默吞掉前置条件 | **I1 语义 / I5 语义** + I8 表 | 计划 |
+| 审计/开关 | sys_audit_log（§8/§6） / sys_feature_flag（§6） | **同名**（ADR-017） | I0 | 计划 |
+| 通知 | notification（§6） | 同名 | I2 | 计划 |
+| 撞单 | collision_request（§6） | 同名 | I7 | 计划 |
+
+> **核查结论（第十七轮）**：v0.1 表有三类问题——①身份/审计/开关三行标「同名」但 TECH 实际是 `sys_*` 前缀（事实错误，已改）；②集团域名 `group_account/group_scope` 在 TECH 不存在（实为 `sys_tenant` type=2 + 关系/角色/管辖四表，已改）；③漏 `crm_bid_request`/`crm_bid_doc_section`/`crm_bid_ledger`/`crm_visit`/`crm_location_track`（已在域内补全）。本表此后以 TECH §3–§6 为准回改。
+
+---
+
+## 4. Agent 与触发器矩阵
+
+### 4.1 Agent（PRD §5.7.7 两级编制）
+
+| Agent | Profile | 首次/完整 | 状态 |
+|---|---|---|---|
+| M0 主 Agent | m0_copilot | I1 / I4 | 计划 |
+| A1–A9 | a1_lead…a9_ops | 见 BUILD_ITERATIONS 附录 A | 计划 |
+
+### 4.2 PRD §5.7.5 P0 触发器（8 项）
+
+| 触发器 | Agent | build 落点 |
+|---|---|---|
+| #1 线索新建评估卡片 | A1 | I1（a1_lead 只读建议） |
+| #2 线索每日巡检 | A1 | I2（简报/巡检） |
+| #3 商机巡检评估 | A3 | I2（简报） |
+| #4 审批预审卡片 | A6 | I5 |
+| #8 客户/立项情报建档 | A4 | I3（proposed 入待审）/ I6 完整 |
+| #13 立项 Plan 确认链路 | A2 | I5（crm.lead.establish） |
+| #14 招标文件解析+三分册草稿 | A5 | I6 |
+| #16 超窗处置建议 | A3 | I2 规则（检测）+ I4（建议卡片） |
+
+> P1 触发器随各 Agent「完整」迭代（I6–I8）启用；全量清单以 PRD §5.7.5 为准，I8 收尾时逐项核销。
+
+---
+
+## 5. 服务矩阵（OPS §1.2 ↔ build 附录 C）
+
+- build 27 常驻 + 2 按需（sglang / decision-serve）+ 1 开发机档（llama.cpp，不属部署层）的映射见 BUILD_ITERATIONS 附录 C，此处只登记**口径差异**：
+  1. 「27 常驻」是 build 归并口径（OPS §1.2 原文为 27 行扁平表、其中 2 行删除线，活跃 25 行；worker 拆三档、postgres 拆主备、观测行拆 4 件后约 31 部署单元）；
+  2. alertmanager 在 OPS 是独立行〔O36〕，build 并入 S19；
+  3. Caddy 不入 build 部署清单（未登记载体）；**同理 Next.js 不入（TECH §1.1/§1.2 定案 `apps/web` = React 19 + Vite SPA；第十八轮已从 `BUILD_ARCHITECTURE §3.1` 拓扑删除，ADR-026）**；
+  4. compose profile 五档（core/ai/kb/docs/full）为 build 侧约定，OPS 无此划分；**`core` profile 自第十八轮起包含 `egress-proxy`**（OPS §6.1 要求"默认拒绝出站"必须落在 compose 网络形态上，否则现场会绕过）；
+  5. **OPS §1.2 的副本数是约束而非建议**（api 2、worker 2+2+1 三档、litellm 2、egress-proxy 2、vLLM 2 且生产 ≥2、clickhouse/otel/grafana/prometheus/loki/openbao/scheduler 各 1、doc-convert 1–2、doc-parse 1–2、file-worker 1–2、ai-eval-sandbox 1–2、sglang 0–1、decision-serve 0–1）；build 附录 C 只登记"首次启用迭代"，容量口径 = `ai_model_endpoint.max_concurrency(24) × 副本数`，**W1/I6 压测未出数前不得对仅本地租户承诺并发**（TECH §11-17）；
+  6. **不部署 `ollama` 与 `langfuse-gateway`**（后者忽略 `HTTP_PROXY`，与 OPS §6.1 的出站表冲突）；抽取栈唯一主路径 `trafilatura`，`Playwright` 只服务 JS 渲染页且必须跑在 `file-worker` 的 egress-deny 沙箱；`selectolax`/`docxtpl`/`MinerU`/`DeepAgents`/`Tempo`/`ParadeDB` **默认不装**（TECH §1.2/§1.4，由 `check_manifest.py` 差集断言兜底）。
+
+---
+
+## 6A. 波次错位登记（**排期偏好类**：有意后移，显式登记，不做静默下修）
+
+> 适用判据：晚做**不改变业务正确性**、只缩短承诺窗口（MFA、哈希链、OpenBao、集团开通、三维限流细化……）。**前置条件类不在本表，见 §6B**。第十八轮之所以要把两类拆开：v0.2 把两者混在一张"错位"表里，使 `AI_TOOLS_MCP_DESIGN` 原文"缺任一不接触写操作"这类硬约束被登记语言洗成了"排期差异"，从而在 I1 就开了 AI 写。
+
+| # | 能力 | 参考文档口径 | build 口径 | 错位原因与风险 |
+|---|---|---|---|---|
+| 1 | MFA / 三维限流细化 / 防枚举 / 上传统一闸门完整版 + 病毒扫描 / 审计 DB 角色+哈希链 / OpenBao / SG23 开发机基线（**注意：出站管控与响应头+CORS 中，egress 已移出本行 → 见 §6B**） | SECURITY §13：**W1**（§4.1/§4.2/§4.3/§5.1/§7.3/§8.1） | 闸门类 I6；MFA/防枚举/哈希链/OpenBao I8；SG23 开发机约束从 I1 起即遵守；**响应头与 CORS 精确白名单仍 I8，但"基础安全头 + Argon2id + 单维限流 + append-only 审计 + 密钥不入仓"从 I0 起** | 单人开发优先业务闭环（ADR-013/020，用户 2026-11-18 拍板）；风险：W1–I7 窗口期暴露面更大，缓解见 v1 基线 |
+| 2 | 上传统一闸门完整版（zip-bomb/类型伪装用例 0 通过）+ 病毒扫描 | SECURITY §5.1：W1 | I6 | 同上；I3 前仅开放文本类文档上传（类型/大小校验先行） |
+| 3 | 三维限流细化 | SECURITY §4.2：W1 | I0 单维（IP/用户）→ I8 三维 | 同上 |
+| 4 | 记忆（agent_memory + builtin） | MEMORY §15：W1 表结构+RLS+lint / W2 抽取+search+面板+Mem0 影子 / W3 批量回滚与灰度结论 | I7 建表+抽取 / I8+ Mem0 写侧可选 | 单人开发节奏；风险：I1–I6 的 AI 能力无跨会话记忆，体验降级不构成安全风险；Mem0 仅写侧抽取候选的定位不变 |
+| 5 | KB 待审区 maker-checker | KB §12 波次：W2 | I3（与 RAG 同期） | 一致方向、迭代号错位（build 的 I3 即对应原文 W2 语义位） |
+| 6 | 合同回款 | PRD §9：W1 | I5 | build 按闭环重排（AI 录入优先于商务台账）；风险：W1 验收若按 PRD 口径则 I5 前不满足，已在本表显式化 |
+| 7 | 跨租户审批 | PRD §9：W1 | I7 | 同上（依赖多租户 RLS） |
+| 8 | 采集管道 | PRD §9：W3 | I8 | 一致（W3→I7–I9 区间内） |
+| 9 | **AI 治理地基中的"可后移部分"**：`ai_run_context` 独立表、五态 kill switch、`obj_principals`/`acl_epoch` 全量治理台、完整出站代理治理 | PRD §9：**W1** | I8 完整 | 单人开发优先业务闭环；**其余治理地基属前置条件，不在本行，见 §6B**；缓解：GATE-0/GATE-1 保证 I1 开写时判定维度已齐 |
+| 13 | **评测地基的 W2 判据**：judge 校准（50 例对照、κ≥0.6 且偏差<10%）、**G3 fail-closed（平台不可用不发布）**、`ai-eval-sandbox` 平台侧确定性评测 | PRD〔R67〕§9 W2 出口判据 + EVAL §9.3 | I8（G1 已在 I1 以 pytest 本地形态满足 W1 判据） | build 节奏；风险：I1–I7 的"发布"没有 fail-closed 门禁，靠人守——第十八轮已在 `ITERATIONS.md` I8 验收与 `CONTRACTS §3.5` 显式化，并要求 I5/I6 的人工发布检查单引用本行 |
+| 14 | **存量数据迁移** | TECH §10 整章（含〔T16/T55〕与〔O12④〕顺序约束）；PRD §9 W1「底座+主线」隐含 | **第十八轮补 I0-M 轨道**（v0.2 之前 build 0 落点，属未登记的**范围缺失**而非错位） | 已修：I0-M 与 I1 并行，验收为对账差异 = 0；若用户改判"一期不迁移"，本行须回写并同步 `ARCHITECTURE 非目标` |
+| 15 | **G4 的 5% 流量表述** | PRD §8 发布灰度 = **按租户白名单**（无百分比阶段）；OPS §1.3 同 | v0.2 §7 写"5% 流量" | 第十八轮更正：build 侧自造的"5%"在设计里没有载体，Docker Compose 单机形态也做不出百分比切流；改为"白名单租户 + observe 窗口跑满"（见 §7） |
+| 10 | **集团账户 + 子公司开通链路** | PRD §9：W1 出口判据 | I7 | 依赖多租户/集团模型；风险：若按 PRD W1 口径验收则 I7 前不满足，已显式化 |
+| 11 | **双端（PC+APP）P0 页面 1:1** | PRD §6/§9：W1 | I0 骨架 + I1–I7 增量 | 已入迭代（ADR-016）；风险：I0–I1 移动端仅主线只读，签到/推送在 I2、轨迹在 I7，W1 双端全量验收需按 build 口径重述 |
+| 12 | SECURITY §13 **W2** 项（预签名/桶策略、出域 DLP、标识豁免、移动端加固、安全事件流程、SCA/SBOM/漏洞 SLA） | SECURITY §13：W2 | I8 | 同 ADR-013/020；风险：W2–I7 期间导出/移动端/供应链控制弱于原文，v1 以最小有效期预签名、基础安全头与依赖锁定缓解 |
+
+---
+
+## 6B. 前置条件登记（**第十八轮 GATE 化，不再是"错位"**）
+
+> 判据：设计侧用"缺任一不接触写操作""W1 仅地基，不开放任何记忆读写""一旦开口就属合规级错误"这类**条件句**表述的条目，属**前置条件**；它们只能被登记为"某迭代可以开哪一档能力的门槛"，不能被登记为"晚一点做的排期"。下表每行都对应 `BUILD_CONTRACTS.md` §2 的一条 GATE 与 `BUILD_ITERATIONS.md` 该迭代"验收"小节里的一句机检。用户 2026-11-18 拍板：**分层前移**。
+
+| # | 前置条件 | 设计侧原文与定级 | v0.2 的处置 | 第十八轮 GATE |
+|---|---|---|---|---|
+| P-1 | **出站默认拒绝**（egress-proxy + 私网/链路本地段 + `169.254.169.254` 显式 + 仅 https + resolve-then-connect 同 IP） | REVIEW **N3 = P0，且是那一轮最高优先级**；OPS §6.1〔O13/O24〕"无实现载体则现场必被绕过" | 推到 I8，并写在 §6A 的错位里 | **GATE-0**（I0，验收 = `docker exec worker curl 任意外网` 必须失败） |
+| P-2 | **主体令牌闭包**（`caller_tokens` 服务端算、`obj_principals` 空 = 拒绝、`acl_epoch` 事务内同步、服务身份不自动 `p:x`、`visible()` 判定） | REVIEW **N44 = P0**（闭包不闭合）；TOOLS §4.4〔D16〕；MEMORY〔MM23〕要求属性测试进 CI | 推到 I8（"令牌"只出现在"后续"列） | **GATE-1**（I1 开写前） |
+| P-3 | **`ai_source_admission` 触发强度三档**，`inferred` 永不自动写 | TOOLS〔D37〕明写 **W1 必建**；PRD〔R84〕是**验收行**（群聊/机器人/定时产生的一律 inferred） | 并句"其余随 I8 安全加固" | **GATE-1**（I1） |
+| P-4 | **`ai_skill` 注册 + lint**（frontmatter 未知键报错、golden ≥20/skill、`author ≠ approved`、`skill_id@version` 记账） | SKILLS §11 W1 交付项 +〔S30〕三层校验全 fail-closed | 推到 I8 治理注册表 | **GATE-1**（I1）；表仍 I8 |
+| P-5 | **`global_forbidden` 人工把关点不可配置突破**（报价审定/标书审定/撞单仲裁/报告确认/删除/改权限/改套餐/绕过审批链） | PRD〔R16〕〔R71〕；TOOLS §7；AI_DESIGN §5 | **全文无清单、无落点** | **GATE-0**（I0，先于任何工具注册） |
+| P-6 | **`local_only` 禁止溢出上云** + 反向降级双人 TTL + BYOK 不得覆盖 | TOOLS〔D44〕；AI_DESIGN〔AI83〕"这个口子一旦开……属**合规级错误**"；REVIEW **N166 = P0**；PRD〔R95〕/C7 对客承诺 | **`local_only` 一词在 build 全文 0 次出现** | **GATE-0 声明位（I0 端点登记）+ GATE-2 第 4 条（I6 本地池断言）** |
+| P-7 | **`observe` 零副作用影子窗口**（默认 7 天或 ≥200 次触发）是升 L1 与 G4 的前置 | SKILLS〔S32〕；TOOLS〔D39〕；PRD〔R85〕；EVAL §5.2 G4 前置 | **`observe` 在 build 全文 0 次出现**（仅 §7 一行"observe 前置"提到 G4，但 I5 已开 AUTO_WRITE） | **GATE-2**（I5 开 `ff_auto_write` 前） |
+| P-8 | **判定链 13 步的最低语义不得晚于写操作**（Effect 定级 + 密级污点闸 + 幂等 24h + fail-closed 不回退服务账号） | TOOLS §4「缺任一不接触写操作」；REVIEW **N4/N5/N25/N34 = P0** | 压缩为 6 步并把令牌/污点推到 I8 | **GATE-1**（I1）：6 步压缩保留，逐步最低语义由 GATE 锁定（`ARCHITECTURE §5.4` 注） |
+| P-9 | **装配预算 + 裁剪顺序 + 「主对象关键字段被裁 → 拒跑」** | AI_DESIGN §3.6 四条硬规则；〔AI80〕端点切换重算 | 只登记了 nonce/顺序/hash，漏预算比例与拒跑 | **GATE-1**（I1）；数值见 CONTRACTS §3.2 |
+| P-10 | **治理列"先加列回填、下一版本才启用判定"** | OPS〔O12④〕原文："顺序不能同一版本完成"，否则"升级后 AI 全坏了" | 未登记（build 只说 I0 建列、I7 启 RLS） | **GATE-0**（I0 第 5 条） |
+| P-11 | **两条 CI 脚本 + 8 项契约冻结** | TECH §1.4（W1 判据）、PRD §9 出口判据明列 `check_architecture.py`/`check_manifest.py`；〔T98/T105〕 | 未登记（Next.js 因此混进拓扑） | **GATE-0**（I0） |
+| P-12 | **红线四类目录 + 安全类禁 judge + G1 本地可跑** | REVIEW **N26/N34 = P0**；EVAL §3.3/§5.2〔E30〕；PRD〔R57〕〔R67〕 | 只写"红线=0 不可合并"，无目录、无禁 judge | **GATE-0**（I0 骨架）+ **GATE-1**（I1 首批用例） |
+| P-13 | **评测数据边界**（影子租户 + 合成数据 + mock 连接器 + effect 断言绕开观测平台 + 评测不吃租户配额） | REVIEW **N34/N37 = P0**；PRD〔R65〕；EVAL §7.3 七条 | 未登记 | **GATE-1**（I1，首批 effect 断言） |
+| P-14 | **记忆地基（表 + FORCE RLS + RESTRICTIVE + keys.yaml lint + 属性测试 CI）** | MEMORY §15「**W1 仅地基，不开放任何记忆读写**」+〔MM14〕理由 | 整章推到 I7 | **I0 建表 / I1 lint 与属性测试**；读写仍 I7 |
+
+---
+
+## 7. 评测矩阵
+
+| 项 | 参考口径（EVAL / AI_DESIGN / KB / SKILLS / SECURITY） | build 落点与数值 |
+|---|---|---|
+| 用例库 | Git `evals/**.jsonl`（`ds.<agent>.<skill>` / `ds.redteam.<class>`），**Git 为唯一权威源、单向镜像到平台**，一致性 lint 阻断 PR | 同；镜像 lint I8（REVIEW **N28 = P0**） |
+| 评测对象三层 | `outcome` / `trajectory` / **`effect`**；effect 断言**必须绕开观测平台**直连 `shadow_sys_audit_log`/`shadow_tool_call_log`/`shadow_plan` + mock 连接器 | I1 首批 effect 断言（GATE-1 P-13）；平台化 I8 |
+| 数据边界 | 影子租户 + 合成数据 + `shadow_*`；评测成本不吃租户配额（`llm_calls(kind='eval', cost_pool='platform', tenant_id=0)`）；nightly 全集 ≤ 业务日均 **8%** | I1 起遵守；配额与成本池 I8 |
+| **G1 PR 门禁** | 触及 `skills/` / `ai/evals/` / Gateway / CAC / `kb.search` / 记忆读写 **+〔E50〕模型侧四类（routes/endpoints/折算系数表/embed_profile）+ Skill overlay**；红线 **=0**、lint =0、对抗桩副作用 =0；**不可豁免**；**必须本地可跑不依赖平台**〔E30〕 | I1 起 pytest 版；**触发面的模型侧四类依赖 I0 的端点登记（GATE-0 P-11）**，否则 I1–I7 无法执行 |
+| **G2 Nightly** | 每日真模型全集（写操作类**不抽样**）；回归 **≥95%** 且每 skill **≥20 例**；judge 分跌破基线 **>5%**；**连续 2 夜不过 → 阻断 G3** | I8 平台化；I1–I7 用 CI 跑 golden 全集（已登记为简化，CONTRACTS §3.5） |
+| **G3 发布门禁** | 无"已通过用例新失败"且红线 = 0；`endpoint_id` 变化即视为新档须重建/重批 baseline；**唯一豁免 `waiver_id`（第二人签字 + 失效期 + 周报计数），红线类不可豁免**；**高危漏洞未闭环 = 0 才允许发布**（OPS §6.3）；**平台不可用 → fail-closed 不发布**〔E29〕 | I8；**"fail-closed 属 PRD W2 判据但 build 在 I8"已登记 §6A-13** |
+| **G4 灰度/线上** | 前置 = **跑满 `observe` 窗口**（默认 7 天或 ≥200 次触发）+ 对比报告无未解释差异；发布后 **7 天**；**按租户白名单**（PRD §8 / OPS §1.3，无百分比阶段）；撤销率 **≤15%**、转人工率 +30%、权限拒绝率 +50%、污点降级率 +100%（或绝对值 >5%）→ 自动回滚上一 `active` + `quarantined` | I8；**observe 写入路径必须在 I5 之前（§6B P-7）**。第十八轮删去 v0.2 自造的"5% 流量"（设计无此载体） |
+| 红线规模（**按专项，共享语料按 case_id 去重、按 tag 分组、不相加**〔E23〕） | SKILLS 越权 **≥60** / 注入 **≥60**（每入口 ≥20、overlay 注入 ≥5）；TOOLS 越权 **≥80** / 参数注入 **≥80**；KB 越权 **≥80** / 投毒 **≥40**；**MEMORY 越权 ≥40 / 投毒 ≥40**；对抗模型桩 **≥10**；时效 **40**；拒答 **40** | 每迭代携带本域子集（I0 骨架 + I1 首批），I8 全量。**v0.2 只列 TOOLS/KB≥80、SKILLS≥60，漏 MEMORY 档且未写"不相加"** → 已更正 |
+| KB 质量集 | 检索质量 **200 问**：Recall@8 **≥0.85**、MRR、**引用正确率 ≥0.95**；表格与切分 **60 例** ≥0.85 | I3（v0.2 与 ITERATIONS I3 验收原写"≥90%"，本轮统一为 0.95） |
+| judge 与防偏置 | 上线前 **50 例**人工对照，**κ ≥0.6 且系统性偏差 <10%** 才进 G2/G4；κ<0.4 只出提示复核；κ∈[0.4,0.6) 仅排序不产趋势；**每月 20 例复检**，κ 较上线值降 **>0.1** 或绝对 <0.6 → 标 `uncalibrated`；**judge 模型 ≠ 被测模型族**；Annotation 结论不得覆盖确定性断言；**安全类禁止 judge 参与判定**（REVIEW **N26 = P0**） | I8（W2 判据，§6A-13）；"安全类禁 judge"从 **I1** 起生效 |
+| 判定器（第四形态评分器） | `POST /v1/systemone` 只出选项 + 概率、强制 `other/unclear`；**不能用于 G1/G3 红线与 Effect 判定**；不进 interactive；`max_state_tokens=8192` + `state_policy`，禁止"未截断测分后上线再截断"；**换序一致率是准入指标**；门槛 = 分流命中率提升 ≥15% 且成本 ≤业务日均 3%，否则冻结零权重档 | I8（不作为红线判据，ADR-010） |
+| 开发档证据 | 〔E58〕`kind=dev` run 只能标 G1；`evidence_tier=smoke`；证据绑定 `endpoint_ref × weight_revision × quant × kv_dtype` 四元组 | I1 起遵守（ADR-011） |
+| 指标公式 | 自动化率毛 = AW/(AW+CW Plan)、净 = (AW−撤销)/同分母；人工介入率 =(modified+rejected+撤销+人工接管 failed)/AI 写意图总数；采纳率 = accepted/(accepted+dismissed+expired)；grounding 拦截率分母 = M0 验收总数〔E36〕 | I1 起记账，I7 观测、I8 平台出数（**v0.2 及 ITERATIONS 只列指标名不给公式，本轮补**） |
+| 安全基线门禁 | 〔SG13〕不新增门禁层：基线单测挂 **G1**、高危 =0 进 **G3**、演练进 **G4**；红线集不替代渗透〔E11〕；每条基线须有可重跑判据与证据〔SG17〕 | I1/I8/I9（与 §6A-1 的排期错位互为引用） |
+| 采样与水位 | 全量条件 = failed/denied/CONFIRM_WRITE/安全命中/评测流量；其余抽样 **r=0.1**（±30% 校准）；ClickHouse 磁盘告警时**降低**（不是提高）抽样率至可 0〔E29〕；水位 300 GB 起步、**70% 告警** | I1 采样规则、I8 平台 |
+| 评测失败处置 | G1 阻断合并；G2 缺陷卡；G3 禁止发布；G4 自动回滚 + quarantine；**AI-P0 事件立即 `ai_kill_switch` 不等人工、15min 内升级安全负责人** | I8；kill switch 最小止血 **I0**（GATE-0） |
+
+---
+
+## 8. 简化登记（build 简化 ↔ 原文映射，防漂移）
+
+| 简化 | 原文 | 映射 |
+|---|---|---|
+| CAC 4 段 | AI_DESIGN §3.6 / SKILLS §5.2 的 11 区 | ARCHITECTURE §5.2.1（含 Z2D 落位、nonce/裁剪顺序/`ai_run_context` 保留计划） |
+| 3 标签 | TOOLS §6.1 `data_class` / §6.3〔D19〕`source_trust` / §3.2 Effect 三套词表 | ARCHITECTURE §5.2.2（粗分 + 回填计划） |
+| 判定链 6 步 | TOOLS §4 的 13 步 + Plan 重判 | ARCHITECTURE §5.4（对照表 + 补齐计划） |
+| agent_runs 合并记账 | TECH agent_runs/llm_calls/tool_call_log | 本文件 §3；I8 拆出 llm_calls/tool_call_log |
+| ai_action 账本 | TECH plan + card + tool_call_log | ARCHITECTURE §5.3 映射与 I5 迁移（ADR-019），不双写 |
+| 表名 | TECH §3–§6 权威名 | ADR-017：v1 直接使用权威名，仅 `ai_plan`/`ai_action` 两处例外并注明 |
+| eval 表族 | TECH ai_eval_gate 等 4–5 表 | ai_eval_gate 字段子集起步，I8 升级 |
+| **契约以 YAML/代码注册表承载**（第十八轮新增） | TECH §1.4 的 8 项 W1 契约 + TECH §6 的 `ai_skill`/`ai_tool_spec`/`ai_model_endpoint`/`ai_principal`/`ai_source_admission` 等表 | **冻结的是字段名与语义、不是载体**；I0 定死名字 + `contract_version`，I8 落表；`ai/config/*.yaml` 与 `ai/skills/**` 进版本控制并由 lint 校验。风险登记：若 I8 建表时字段与 YAML 漂移，`check_manifest.py` 之外的对账只能靠人——已把"YAML↔表列名对账"列入 I8 验收 |
+| **判定链 6 步 ≠ 前置条件可缺**（第十八轮新增） | TOOLS §4 十三步（0–12）+「缺任一不接触写操作」 | 压缩保留，但逐步最低语义由 §6B 的 GATE 锁定：**合并步**是装配实现细节，**缺维度**是安全问题，两者不可用同一句"简化"表述（ADR-014 的补充条款） |
+| **三标签词表 + `reviewed`** | TOOLS §6.3〔D19〕五值 `source_trust` | v1 `provenance=reviewed` **不进 `source_trust`**、另存 `review_state`；**第十八轮加风险提示**：KB §6.1 融合权重按 `source_trust` 取值（auto_derived **0.6** vs platform_curated **1.0**），把已审 KB 标 `auto_derived` 会让它在排序里系统性降权 40%，与"审核生效"语义相反 → **I3 开工前必须核对已审文档的权威取值**（关联 REVIEW〔N92/N118〕） |
+| **自治四态映射**（第十八轮新增） | `L0/L1/observe` + Effect 四值 + `strength` 三值 | v1 profile YAML 用 `max_effect`/`autonomy_default`/`execution_mode`/`queue_class` 四字段表达；`suggest/confirm/auto` 三值词表**废止**（该词表在设计文档中不存在，且与 §5.1 Effect 枚举修正自相矛盾，ADR-025） |
+| **rerank 载体**（第十八轮新增） | KB §5.1 要求重排环节；TECH §1.2 载体 = `tei`（embedding 与 rerank 同服务不同模型） | ITERATIONS I3 的"不做"原写"rerank 服务"，与 KB 要求冲突 → 更正为"不做独立 rerank 服务，重排走 tei"；无 GPU 时按 KB §12-5 的开放项走云 reranker 或启发式降级（300ms 超时） |
+
+---
+
+## 9. 设计文档自身矛盾登记（待设计侧澄清，施工以注记口径为准）
+
+| # | 矛盾 | 施工口径 |
+|---|---|---|
+| 1 | TECH 〔T111〕 文字「由 `ai_model_endpoint.serving` 字段决定」 vs TECH §6 DDL 将 `serving` 定义在 `decision_model_registry`（N178：T90 新增 `ai_model_endpoint` 即为取代旧枚举，DDL 疑未同步） | 以 T111 文字为准 |
+| 2 | OPS §1.2 decision-serve 行〔O52〕仍写「kev→自带 kev.serve」 vs 同文件〔O64〕/AI_DESIGN 〔AI87〕/TECH 〔T111〕 | 以 O64/AI87/T111 为准（vLLM 默认 + SGLang 按需，kev.serve 降备选） |
+| 3 | PRD「安全与合规记录」归属两处不一（导航③ AI 团队 vs 页面表设置） | build 按设置归（P67），待 PRD 下轮定 |
+| 4 | PRD 页数口径三套（62/约 65/约 85） | build 采用「导航直达」口径并自建 P01–P70 编号（本文件 §2） |
+| 5 | TECH 套餐域 `plan/tenant_plan` 与 AI Plan 语义同名异义 | build AI Plan 用 `ai_plan`（ADR-012）；套餐目录仍用 `plan`，两表不同域 |
+| 6 | TECH §3 有 `sys_dept` 与数据范围「本部门及以下」，但 `sys_membership` 无 `dept_id`、也未定义成员-部门关系表 | v1 用 `sys_membership.dept_id` 承载；待设计侧补 `sys_dept_member` 或正式列，否则 I7 RLS/数据范围口径会缺依据 |
+| 7 | TECH §2〔T29〕把 `crm_tender_notice`/`crm_intel_item` 作为污点表示例，但 §4 全文未定义这两张表；P33 招标列表与 A4 情报建档需要承载 | v1：P33 先读 `collection_item`（I8）+ `crm_tender_doc`（I6）；A4 情报落 `kb_document`（proposed）+ `ai_action`，不新建未登记表；待设计侧补定义 |
+| 8 | TECH `sys_audit_log` 的审计五件套列名（`creator_id/creator_name/modifier_id/modifier_name/gmt_*`）与 v0.3 build 自拟的 `created_by/created_at/updated_at` 不一致 | 已按 TECH 原列名修正（ADR-017），不留 I7 全表改名成本 |
+| 9 | **工具名两套**：TOOLS §3 的 Rule 示例用 `sql.read`，AI_DESIGN §7.4 的安全层正式名是 `sql.ro_query`（PRD/AI_DESIGN 全篇用后者） | 施工用 **`sql.ro_query`**；`sql.read` 视为示例简称（第十八轮） |
+| 10 | **TOOL 泛称**：TOOLS §3 出现 `project.read` / `record.update` / `enrich.fetch` / `notify` / `export.rows`，TECH §6 无对应权威名 | 分别落到 `crm.opportunity.read` / `crm.opportunity.update`·`crm.activity.create` / A4 情报路 / `notification` 写路径 / `ai/export` 的 `render()`（契约 C-08）；**不再造第四套别名**（第十八轮） |
+| 11 | **Plan op 数**：AI_DESIGN §3.5 记 **16 项**，TOOLS §7 记 **14 项** | 施工按 **16 项**逐项对表，I5 开工前与 TOOLS 侧确认差额，不得按较少的一份实现（第十八轮） |
+| 12 | **生成内容标识口径**：AI_SKILLS §10.2〔S25〕仍写"租户级可配置关闭"，与同文〔S33〕、SECURITY〔SG5〕、PRD〔R83〕"隐式三要素强制不可关、显式默认开且**租户不可自助关**、仅平台双人登记 `labeling_waiver`"冲突 | 施工以 **S33/SG5/R83** 为准（第十八轮；〔S25〕属上游残留，建议设计侧下轮加废止标记） |
+| 13 | **`call_data_class` 的分区号**：AI_DESIGN §8.4.1 写"Z4 检索结果 / Z5 外部内容"，与 §3.6 分区表（Z4=业务数据、Z5=知识库片段、Z8=外部原文）区号错位——按任一处实现都会把密级算错分区 | **第十八轮已在设计侧更正**（§8.4.1 改为 Z5/Z8 并加笔误注）；施工分区语义一律以 §3.6 为唯一口径 |
+| 14 | **`kb.search` 的 k 与召回路数**：AI_DESIGN §7.3 输出 `k=5`、双路 top-20∪top-20；KB §5.1 入参 `k=8`、三路（增元数据精确直查）、候选 `min(200,5k)` | 施工以 **KB §5.1 为检索链路的权威**（KB 专项是检索的定义方），AI_DESIGN §7.3 视为摘要；`k` 的最终值由 skill 的 `context_budget` 声明，不由代码写死；**待设计侧统一**（第十八轮） |
+| 15 | **红线最小例数按专项不一致**：越权集 MEMORY 40 / SKILLS ≥60 / TOOLS 与 KB ≥80，而 SKILLS §9.2 又称四专项共用一份语料库 | 施工以 **EVAL〔E23〕** 为准：以各专项自身声明为准、共享语料按 `case_id` 去重、按 tag 分组、**不相加**（第十八轮，见 §7） |
+| 16 | **AI_DESIGN §7.1 旧表名 `kb_source`/`kb_doc`** vs KB §4.1 与 TECH §6 权威 `kb_space`/`kb_document` | **第十八轮已在设计侧更正**；build 表矩阵自 v0.2 起即用权威名（ADR-017），无返工成本 |
+| 17 | **Langfuse 版本写死**：AI_DESIGN〔AI62〕裁定不写死"v4"（改"当前稳定 minor"），AI_EVAL §4.1/§13 W1 行仍写 `Langfuse v4`；TECH §1.2 选型表的 `v4.x` 属版本登记（正当用法） | **第十八轮已在设计侧更正 EVAL 两处叙述性写法**；TECH 选型表保持不动 |
+| 18 | **AI_SECURITY 文档头编号区间**（SG1–SG17）与正文 §12（SG1–SG23）不一致，跨文档引用 SG18+ 时指针失效 | **第十八轮已在设计侧更正文档头** |
+| 19 | **PRD 页数口径**：〔R76〕定"62 = 可直达"，此后〔R68〕61→62、〔R88〕62→65，同一句话里 62 与"约 65 页"并存 | build 以 **65** 为现行可直达口径（§1 更正），P01–P70 编号不变；**待 PRD 把〔R76〕那句改写为"〔R88〕后为 65"** |
+| 20 | **MEMORY 波次第三档**：第十七轮把更正写成"W2 末灰度"，MEMORY §15 实为 **W3 批量回滚 + Mem0 灰度结论回填**（W2 是抽取+影子期） | 已按原文统一（§6A-4、ARCHITECTURE §12、ITERATIONS 附录 E）（第十八轮） |
+
+---
+
+## 10. 契约与 GATE 矩阵（第十八轮新建）
+
+> 本表把 `BUILD_CONTRACTS.md` §1/§2 变成可核销的行。核销语义有两种，都要打勾：**契约** = 字段名与语义是否已冻结（I0）／表是否已落（I8）；**GATE** = 门槛是否已绿（对应迭代）。
+
+| 项 | design 出处 | 语义冻结 | 表落库 | 状态 |
+|---|---|---|---|---|
+| C-01 `ToolSpec v2` | TOOLS §3.1；TECH §1.4 契约①；REVIEW **N4** | I0 | `ai_tool_spec` I8 | 计划 |
+| C-02 `TaskCard`（含 `execution_mode`/`budget`/`queue_class`/`slim_context`） | AI_DESIGN §3.2；TECH §1.4 契约②；TOOLS〔D37/D39〕 | I0 | `card` I5 | 计划 |
+| C-03 `run_envelope` | AI_DESIGN §3.1/§9；TECH §1.4 契约③、§6 `agent_runs` | I0 | `agent_runs` I1 | 计划 |
+| C-04 `ai_model_endpoint`（`ctx_window NOT NULL`） | AI_DESIGN §8.4；TECH〔T90/T116〕；EVAL〔E50〕 | I0（YAML） | I8 | 计划 |
+| C-05 `ai_source_admission` | TOOLS〔D37〕（W1 必建） | I0（YAML）/判定 I1 | I8 | 计划 |
+| C-06 `labeling_waiver` + 标识三要素 | PRD〔R83〕C1；SECURITY〔SG5〕；SKILLS〔S33〕 | I0 | I8 | 计划 |
+| C-07 CAC manifest + `call_data_class` | AI_DESIGN §3.6/〔AI80〕；TOOLS〔D43〕；REVIEW **N50** | I0 | `ai_run_context` I8（v1 = `agent_runs.context` JSONB） | 计划 |
+| C-08 `render()` / `convert()` | TECH〔T101〕/§1.2bis；REVIEW **N174（P0）** | I0 定字段 | 出口函数 I4/I5、`doc-convert` I6 | 计划 |
+| C-09 `check_architecture.py` / `check_manifest.py` | TECH〔T98/T105〕；OPS §6.3；PRD §9 出口判据 | — | **I0 接 CI** | 计划 |
+| **GATE-0**（7 条） | TOOLS W1 子集；OPS §6.1；PRD〔R58〕〔R16〕；MEMORY〔MM23〕 | — | **I0** | 计划 |
+| **GATE-1**（6 条） | TOOLS「缺任一不接触写操作」；SKILLS §11 W1；AI_DESIGN §3.4/§3.6 | — | **I1 开写前** | 计划 |
+| **GATE-2**（5 条） | SKILLS〔S32〕；TOOLS〔D39/D44〕；PRD〔R84/R85〕 | — | **I5 开 AUTO_WRITE 前** | 计划 |
+| **GATE-3** | TOOLS §11/§12；SECURITY §7.1/§8.1；EVAL §5.2 | — | **I8** | 计划 |
+
+---
+
+## 11. Skill 矩阵（第十八轮新建，此前整块缺席）
+
+> 第十八轮发现：`AI_SKILLS_DESIGN` 是"五专项"之一，有 S1–S38 决策、装配契约、状态机、发布门禁与 overlay 治理，但 build 侧**没有任何一行 Skill 矩阵**，`ai_skill`/`ai_skill_overlay` 只在 I8 的"治理注册表"批量里出现一句。按本文件"能力不得从矩阵消失"的自我约束，这属漏项；且 Skill 是 prompt 治理的唯一对象，缺注册表 = I1–I7 的提示词治理没有载体。
+
+| 设计元素 | design 出处 | v1 施工口径 | 落点 |
+|---|---|---|---|
+| Skill 目录形态 | SKILLS §3.1：`ai/skills/<domain>/<skill_id>/` = `SKILL.md` + `references/*.md` + `eval/golden.jsonl` + `eval/rubric.md` + `overlay.schema.yaml` | 正文与 references **留在 Git**（§4：Git 唯一权威源，DB 只存元数据）；`id` 正则 `^[a-z][a-z0-9_.]{2,63}$`；`version` 整数递增不可变；**正文 ≤500 行** | I1（GATE-1） |
+| frontmatter 字段 | SKILLS §3.1：`domain`/`agents`/`status`/`trigger{intents,requires_refs}`/`tools{max_effect,allow,deny,pins}`/`constraints`/`autonomy_default`/`context_budget_tokens`/`data_classes`/`labeling`/`acceptance{must_cite,forbid_claim_without_grounding,max_claims}` | **未知键即报错**（python-frontmatter + Pydantic v2）；`max_effect` ≤ Agent 上限、`allow` ⊆ Registry、`deny` ⊇ 全局禁列；`acceptance` 三项是 M0 验收（I4）的判据来源 | I1 |
+| 装配选择顺序 | SKILLS §4：`overlay → gray 命中 → active → 上一兼容版本（deprecated，仅 needs_reconfirm）` | 同；`SkillLoader` 启动加载 active/gray，**不热更** | I1 最小（无 overlay/gray）→ I8 |
+| 状态机 | SKILLS §6.1：`draft→candidate→gray→active→deprecated→retired`，任一→`quarantined`；`UNIQUE(skill_id) WHERE status='active'/'gray'`〔S15〕 | v1 只走 `active` + `quarantined`（止血用）；`candidate/gray` 全流程 I8 | I1 / I8 |
+| 发布门禁 | SKILLS §6.2：CI 全绿才可 candidate；golden **≥20**、judge **≥0.8 且 κ≥0.6**、回归 **≥95%**、成本 **≤上版×1.3**、`author ≠ approved` | I1 起以 pytest 形态生效其中 3 项（golden≥20、回归、author≠approved）；judge/κ/成本随 I8 评测平台 | I1 / I8 |
+| 灰度与回滚 | SKILLS §6.3；PRD §8 灰度 = 按租户白名单 | I8（v1 期靠 `sys_feature_flag` 白名单近似，**不得声称已实现 gray 状态**） | I8 |
+| Overlay 六键 | SKILLS §8.1〔S21〕：`{disable, max_effect, autonomy, tighten, context_vars, locale}`，其余一律拒绝；§8.2 maker-checker（`confirmed_by ≠ proposed_by`）；同一 `(tenant, skill_id)` 只能一个 `effective`；`overlay_schema_version` 绑定、禁回落默认〔N46〕 | **overlay 整体 I8+**（SKILLS §11 也定在 W3，与 PRD〔R61〕"治理自助晚于机制一个波次"同口径）；**长文本禁入 overlay → 走 KB** | I8 |
+| `observe` 第四态 | SKILLS〔S32〕；TOOLS〔D39〕；PRD〔R84〕〔R85〕 | 与 `strength` 正交；**是升 L1 与 G4 的前置**；默认窗口 7 天或 ≥200 次触发 | **I5 前（GATE-2）** |
+| token 预算 | SKILLS §5.5；AI_DESIGN §3.6/§13-11 | 见 CONTRACTS §3.2（30/60/10 与长文档 20/70/10，基数 = 窗口 60%，Z2D ≤5%） | I1 |
+| 技能清单（目录） | SKILLS **未给完整目录**；§11 波次给上线序：A1/A2/A3/A6/A9 全量、A5 仅 `tender.parse`、A4 仅 `company_profile`、A7 问数 W3；正文出现 `bid.section.tech_response`、`memory.extract`；AI_DESIGN §5 出现 `project.brief`/`project.capture`/`qa.nl2sql`/`report.weekly`/`anomaly.scan`/`target.alert`/`router.classify`/`accept.verify` 等 | **需在设计侧补 Skill 目录**（本轮已登记 §15 待澄清）；v1 按各 Agent 的 `skills:` 列表逐个建 `SKILL.md`，**每个 skill 必须自带 golden ≥20**，否则 I1 的 lint 不放行 | I1–I8 分批 |
+| 编号族 | SKILLS **S1–S38**（§13） | build 未逐条引用；S32/S33/S21/S30/S35/S36/S37 已在上表点对点引用 | — |
+
+---
+
+## 12. 工具与运行契约矩阵（第十八轮新建）
+
+| 元素 | design 出处 | 数值/契约 | 落点 |
+|---|---|---|---|
+| 判定链 | TOOLS §4：13 步（0–12）+ Plan 执行前重判 3–9 | v1 6 步（`ARCHITECTURE §5.4` 对照表），**逐步最低语义由 GATE 锁定** | I1（GATE-1）→ I5 补重判 → I8 补五态 |
+| 主体令牌 | TOOLS §4.4：9 kind `p:t/r/d/m/o/c/g/s/x`，空集 = 拒绝，〔D16〕闭合公式 | I1 最小闭包；全量 `ai_principal` 表 I8 | I1/I8 |
+| 重试与失败 | TOOLS §8.3：429/超时退避 **≤3**；`PERM_DENIED` **不重试**；连续 5 次失败本次 run 拉黑 + P1 | I4 |
+| 超时与分页 | 工具 30s、LLM 120s、`interactive` SLA 15s、run 60s、异步 8/20min；分页默认 50、硬上限 500 | I4 |
+| 幂等 | `run_id+tool+args_hash`，Gateway 生成，持久化 **24h** | I1 |
+| 队列 | 三档 `interactive/standard/batch`；**`interactive` 预留 ≥40% worker**；`local_only` 禁溢出上云〔D44〕 | I2 / I6 |
+| MCP | 仅 Streamable HTTP、协议基线 **2026-07-28**、禁 stdio、禁 token passthrough、凭证只存 OpenBao；外部 MCP/BYOK Effect **硬上限 CONFIRM_WRITE**〔D24〕；指纹漂移 **自动 quarantined 不等人工** | I8 |
+| 错误语义 | `PERM_DENIED` + 空结果；判定异常 = 拒绝（P1）；`EFFECT_DOWNGRADED` → 建议卡；**不可见与不存在不可区分**；fail-closed 命名空间 10 个 | I1 起 |
+| 熔断与补救 | TOOLS §9 七项（kill switch 秒级 / 技能隔离 / Agent 停用 / 连接器停用 / 批量补救小时级 / 按 `evidence.run_id` 记忆回滚 / 租户通知确认 24h）+ 季度演练；批量补救双人批准、审计类别 `AI_REMEDIATION` | 最小止血 I0；其余 I8 |
+| NL2SQL 安全层 | AI_DESIGN §7.4：`novacrm_nl2sql_ro` + `BEGIN READ ONLY` + `statement_timeout=5s` + sqlglot AST + 函数黑名单 + **强制 LIMIT 1000** + 审计原始与改写 SQL | I7 |
+| 编号族 | TOOLS **D1–D48**（§14） | build 点对点引用 D4/D16/D17/D19/D22/D24/D30/D37/D39/D43/D44/D47/D48；**其余需在 I4/I8 开工时逐条对表**（本轮已把"不相加/不混用/禁别名"三条写入 §8/§9） | — |
+
+---
+
+## 13. 观测 / 告警 / SLO 矩阵（第十八轮新建，此前 build 无任何告警落点）
+
+| 项 | design 出处与数值 | build 落点 |
+|---|---|---|
+| 指标分层（10 层） | OPS §4.1：基础设施 / API / 异步 / AI / **AI 三档队列** / AI 安全治理 / 确定性作业 / 记忆抽取 / 业务 | **I7 随 otel+prometheus 上线时逐层建面板**；v1 记账层（`agent_runs`/`llm_calls`）I1 起 |
+| 告警规则 | OPS §4.2 **30+ 条**，关键：API 错误率 >5%(5min) **P0**；MCP 指纹漂移 **P0 自动隔离**；Eval 红线集 CI 阻断 / `ai_route_change.gate_result_id` 为空但有模型侧变更 = **P1 发布阻断**；撤销率 7 日 >15%；成本日环比 +50%；`acl_epoch` 重算落后 >10min；`interactive` 首字 P95 >3s、队列等待 P95 >2s **优先于 API 错误率**；对账偏差 >2%；`interrupted_rate` >0.5%；`truncated_state_count` >10%；可用率滚动 30 天 <99.5% | **I7 以配置文件形态交付**（`ops/alerts/*.yml` 进版本控制）；I9 复跑 |
+| SLO / 可用性 | 99.5%，SLI = 1 −（nginx 5xx + 网关超时）/总请求；**按月出数、按年考核，年度预算 ≈43.8h**，月度值仅展示不作违约口径（单机应用机一次整机恢复 RTO ≤4h 即击穿月度 ≈3.65h）；Valkey/本地推理不可用按"降级可用"计 | I7 埋点，I9 首次出数 |
+| 故障分级 | 基础设施 P0 30min / P1 2h / P2 4h；**AI-P0/P1/P2 与基础设施并行、分别计时**（AI-P0 立即 kill switch、15min 升级；AI-P1 30min 决策降档 + dry_run）；SEC-P0/P1/P2 第三套 | I8；三套**不得合并成一套**（OPS §7/§7.1） |
+| 备份与恢复 | 每日 pg_basebackup（从热备）+ WAL 连续归档 + 异地加密；全量 30 天 / WAL 7 天（PITR 7 天）；AES-256-GCM + KMS、密钥分离、**每日解密校验**；**RPO ≤5min、RTO 主库 ≤30min / 整机 ≤4h**；季度 PITR 演练 + 半年主备切换；ClickHouse 不做 PITR；`ai_eval_*` 在 PG 永久保留 | I0 每日备份脚本；**I7 加密与校验 + 演练排期**；I8 锚点与举证包 |
+| 发布与灰度 | OPS §1.3：语义化版本 + 镜像 tag；Alembic 与代码分离、**先向后兼容迁移再发代码**；灰度 = `sys_feature_flag(tenant_id,flag,enabled)` **租户白名单**；回滚 = 镜像回退 + **演练过的** `alembic downgrade`；AI 发布门禁 4 条在灰度之前 | **I7/I8**；DoD 第 10 条（第十八轮新增"可回退"）要求每期演练 downgrade |
+| 运行手册（剧本） | OPS §7：Valkey 失联、vLLM/TEI 不可用、LLM 全挂挂起补跑、队列堆积扩容、OCR/ASR 过载、模型侧两则（`route.override` 双人 TTL + 回切判据；本地打满禁溢出）、载体与导出两则（sglang 退 AnyJev **阈值三元组不得沿用**；`doc-convert fonts_missing` → 只出 DOCX 标注"PDF 未生成"，扩容方向是加 CPU 副本） | I7 建手册骨架，I8/I9 补剧本与演练记录 |
+| 编号族 | OPS **O1–O72** | build 已引用 O9/O12/O13/O21/O24/O31/O36/O37/O47/O52/O53/O55/O57/O58/O60–O64/O66/O72；**O1–O8/O10/O11/O14–O16/O17–O30 等未点对点核对**，I7 开工前需回查（第十八轮登记，见 §15） | — |
+
+---
+
+## 14. 存量迁移矩阵（第十八轮新建，轨道 I0-M）
+
+| 迁移对象 | TECH 出处 | 目标 | 处置 |
+|---|---|---|---|
+| 三套线索模型 | §10 映射归一 | `crm_lead`（含 `lead_unique_code`、`status` 五态） | 迁入 |
+| `wk_crm_business` + `crm_project_basic` + `tendering_info` | §10 | `crm_opportunity` + `crm_tendering_info`（**项目主线中枢**〔T25〕） | 迁入 |
+| 双客户模型（基线开源 CRM ro/rw） | §10 | `crm_customer` + `crm_customer_collaborator`（`perm` 1 只读 / 2 读写） | 迁入 |
+| `check_status 0–8` 单列 | §10 | 拆双维 `lifecycle_status 0–5` + `check_status 0–4`（`crm_contract`） | 迁入（口径转换需校验） |
+| EAV `*_data` | §10 | 按 `batch_id` **转列写入主表 `ext jsonb`**（+ GIN），不重建 EAV | 迁入 |
+| 明文手机号 / 证件号 | §10 +〔T11〕 | `*_cipher` + `*_hash`（HMAC 盲索引）+ `*_mask` **三列制，迁移即加密** | 迁入（禁止明文列直迁后补加密） |
+| `wk_crm_clock_in` + `wj_visit_plan` 存量拜访 | 〔T55〕 | — | **一期明确不迁移**（新拜访从 I2 起记录） |
+| 公海池配置 `crm_pool*` | 〔T55〕 | 按默认模板初始化 | **不迁移配置**（避免带入历史误配） |
+| `crm_activity` / 跟进历史 | 〔T55〕 | — | **只读归档留原库**，不做半迁移 |
+| 记忆 | §10 +〔T56〕已定案 | — | **清空重建**（派生数据可重抽，不写迁移路径） |
+| 治理列 `data_class/obj_principals/acl_epoch/taint/field_taint` |〔T29〕〔O12④〕 | 全部 AI 可读表 | **先加列带默认 → 后台分批回填 → 回填期按最严格档 → 下一版本启用判定**（顺序不可同版本） |
+| 脚本与对账 | §10 | `tools/migration/` 独立仓 | 五段可重跑；**双写校验 = 行数 + 金额汇总（按币种分组）**；差异 = 0 为完成 |
+| 原库退役 | — | — | P2（一期原库只读保留） |
+
+---
+
+## 15. 第十八轮新登记的待澄清项（含 design 侧编号缺口）
+
+| # | 问题 | 建议 |
+|---|---|---|
+| X-1 | **Skill 完整目录不存在**：SKILLS §3.1 给了形态与 domain 枚举，§11 给了上线序，但无逐条 skill 清单；AI_DESIGN §5 与 ITERATIONS 附录 A 各引用若干 skill 名 | 设计侧补"Skill 目录"一节（每 skill：id/domain/agents/max_effect/触发/golden 规模/所属波次）；build 在 I1–I8 按 Agent 逐个建 `SKILL.md`，**每建一个即在 §11 补行** |
+| X-2 | **全量工具清单不存在**：TOOLS 只给 ToolSpec 契约与散例，TECH §6 无工具枚举 | 设计侧补"工具注册表初版"（对象 × 动作 × Effect × `queue_class` × 幂等 × 超时）；build §12 已给 v1 已注册集与 ID 裁决 |
+| X-3 | **OPS O 编号与 build 的点对点覆盖不足**（§13 末行） | I7 开工前做一次 O1–O72 全量扫描（TECH §1.2bis/§1.2ter/§1.2quater 与 OPS〔O31/O41/O48/O50–O52/O60–O64〕是**段内注而非标题**，按标题抓取会整块漏掉，第十八轮已用逐行扫描规避） |
+| X-4 | **抽取/采集的载体在 build 无落点**：TECH 定案 `trafilatura` 唯一主路径、`Playwright` 必须在 egress-deny 沙箱、`selectolax` 默认不装；build 的采集管道（I8）只写了四表与三入口 | I8 采集实现前补 `file-worker` 沙箱与抽取栈验收用例（依赖 GATE-0 的 egress） |
+| X-5 | **套餐与配额算术在 build 无落点**：PRD 4.1/4.2 的席位/存储/试用 30 天 +7 天宽限→欠费只读，OPS〔O21〕"配额表算错即合同事故"、三道检查点与"允许透支 = 在途单次 `max_tokens`" | I8 `plan/tenant_plan` 落地时按 CONTRACTS §3.8 数值实现并在 `agent_quota` PK(tenant_id,period) + Valkey 5min 对账上加断言 |
+| X-6 | **通知分期未登记**：PRD 明确"站内信（一期）→ 邮件（R1）→ 短信/钉钉（R2+ 接口预留）" | I2 只做站内信 + WS；邮件/短信在 build 里目前只有 `ff_notification` 一项，需在 I2 备注分期边界（第十八轮已在本行登记，待 ITERATIONS 下轮补句） |
+| X-7 | **`interrupted_rate ≤0.5%` / `truncated_state_count ≤10%` 此前只在 OPS/EVAL 出现**，build 验收无 | I5/I7 验收已补（`truncated_state_count >10%` 关闭该租户自动写入〔MM45〕） |
+
+## 变更记录
+
+- v0.3（2026-11-18）——第十八轮：**①新增五张矩阵**：§10 契约与 GATE、§11 Skill（此前整块缺席，`ai_skill`/S1–S38 只在 I8 批量里出现一句）、§12 工具与运行契约（ToolSpec 字段与 D1–D48 覆盖情况）、§13 观测/告警/SLO（OPS §4.2 的 30+ 条阈值与 §5/§7 此前在 build **一行都没有**）、§14 存量迁移（TECH §10 整章此前 0 落点），另加 §15 待澄清 7 项。**②§6 拆为 §6A 排期偏好 / §6B 前置条件**：把 TOOLS「缺任一不接触写操作」、MEMORY「W1 仅地基」、PRD〔R84/R85〕的 observe 与〔R16〕的人工把关点从"错位"里拿出来，改登记为 GATE（14 条 P-1…P-14），并把 egress-proxy、主体令牌闭包、admission、Skill lint、端点登记、两条 CI 脚本、global_forbidden、local_only、observe 的落点从 I8 移到 I0/I1/I5。**③§1 页数基线更正**：PRD v0.35 现行可直达入口是 **65**（〔R76〕的 62 已被〔R68〕61→62、〔R88〕62→65 覆盖），v0.2 的"62 = 可直达"是过期口径；补 P01–P70 的"首次可用唯一计数"加总口径（I1 4 / I8 8）。**④§2 修两类矩阵错误**：P51/P53/P54 同时出现在"一一对应"与"合并明细"两张互斥表里（从 §2.1 移除）；**P43 在三张表里都没有行**（违反本文件"能力不得从矩阵消失"），补行并说明漏登记的后果。**⑤§3 表矩阵**：§3 引言"build 名 = 简化名"在 ADR-017 后已失效，改为"与权威名一致、语义与建表分列"；`agent_memory` 行改为 TECH §6 指向 MEMORY §4 + 地基前移 I0/I1；治理注册表行拆出 `ai_skill` lint（I1）、`ai_model_endpoint`（I0）、`ai_principal`（I1）的语义时点；安全行拆出 `ai_source_admission`（I1）与 `ai_observed_action`（I5），不再并句"其余随 I8"。**⑥§5 服务矩阵**：补 Next.js 同 Caddy 的"未登记即不可引入"、`core` profile 含 egress-proxy、OPS 副本数是约束、不部署 ollama/langfuse-gateway 与抽取栈默认不装清单。**⑦§7 评测矩阵**从 7 行扩到 16 行：G1 触发面〔E50〕+overlay、G2 连续 2 夜阻断、G3 fail-closed 与高危漏洞门槛、G4 撤销率 ≤15% 与**按租户白名单（删去 build 自造的"5% 流量"）**、红线规模补 MEMORY ≥40 与〔E23〕"不相加"、KB 0.95、judge κ 与"安全类禁 judge"、判定器不用作红线、指标公式、采样 0.1 与水位 70%。**⑧§8 简化登记**补 6 行（YAML 承载契约、6 步链 ≠ 前置可缺、`reviewed→auto_derived` 的降权风险、自治四态映射废止 suggest 词表、rerank 载体更正、表名规则）。**⑨§9 矛盾登记**从 8 条扩到 20 条：新增工具名两套（`sql.read`/`sql.ro_query`）、TOOL 泛称、Plan op 16 vs 14、标识豁免 S25 vs S33、`call_data_class` 区号错位、k=5 vs k=8、红线例数、`kb_source/kb_doc` 旧名、Langfuse v4、SG 区间、PRD 页数口径、MEMORY 第三档波次——**其中 4 处笔误级（区号错位 / 旧表名 / Langfuse v4 / SG 区间）本轮已在 design 侧就地更正**，其余仅登记。
+- v0.2（2026-11-18）：第十七轮。**①表矩阵改权威名**（ADR-017）：身份/审计/开关三行不再谎称「同名」，统一 `sys_user/sys_tenant/sys_membership/sys_role/sys_membership_role/sys_dept/sys_audit_log/sys_feature_flag`；集团域由虚构的 `group_account/group_scope` 改为 TECH 的 `sys_tenant(type=2)+sys_tenant_relation+sys_group_role+sys_group_member_scope`；补 `crm_bid_request/crm_bid_doc_section/crm_bid_ledger/crm_visit/crm_location_track/crm_lead_log`；`sys_file/kb_space` 前移 I3；`ai_run`→`agent_runs`。**②新增 §2.4 APP 端矩阵**（ADR-016）。**③波次错位补登**：AI 治理地基（PRD W1）、集团开通链路（PRD W1）、双端 P0（PRD W1）、SECURITY W2 项，并把 SECURITY W1 的响应头+CORS/防枚举/内部服务认证补进第 1 行（ADR-020）。**④设计侧缺口补 3 项**：成员-部门关系未定义、`crm_tender_notice`/`crm_intel_item` 只被引用未定义、审计列名口径。**⑤简化登记更新**：`agent_runs` 合并、`ai_action` 迁移、表名规则。
+- v0.1（2026-11-18）：第十六轮补建。建立页面/表/Agent+触发器/服务/波次错位/评测/简化映射/矛盾登记八大矩阵；表矩阵与 TECH §3–§6 全量对齐（v0.2 施工文档缺失的 lead 族、公海、商务、绩效、采集、通知、撞单、自定义字段、套餐、治理注册表全部补入）。
