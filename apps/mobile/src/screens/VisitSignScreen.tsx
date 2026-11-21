@@ -5,7 +5,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert 
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
 import Geolocation from "@react-native-community/geolocation";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { apiGet, apiPost } from "../api/client";
 
 const VISIT_TYPES = ["初访", "例行拜访", "技术交流", "商务谈判"];
@@ -30,7 +30,29 @@ export default function VisitSignScreen() {
   const [form, setForm] = useState({ visit_type: 0, customer_id: "", opp_id: "", lead_id: "", plan_time: "", purpose: "" });
   const [signForm, setSignForm] = useState({ record_content: "", location_text: "" });
   const [geo, setGeo] = useState<{ lat: number | null; lng: number | null; error: string | null; loading: boolean }>({ lat: null, lng: null, error: null, loading: false });
-  const [showDatePicker, setShowDatePicker] = useState(false);
+
+  // Android 命令式日期选择：date → time 两步（mode=datetime 仅 iOS 支持）
+  const openPlanDatePicker = () => {
+    const current = form.plan_time ? new Date(form.plan_time) : new Date();
+    DateTimePickerAndroid.open({
+      value: current,
+      mode: "date",
+      onChange: (_e, d) => {
+        if (!d) return;
+        DateTimePickerAndroid.open({
+          value: d,
+          mode: "time",
+          is24Hour: true,
+          onChange: (_e2, t) => {
+            if (!t) return;
+            const combined = new Date(d);
+            combined.setHours(t.getHours(), t.getMinutes(), 0, 0);
+            setForm({ ...form, plan_time: combined.toISOString() });
+          },
+        });
+      },
+    });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -162,21 +184,11 @@ export default function VisitSignScreen() {
               </Picker>
             </View>
             <Text style={styles.label}>计划拜访时间 *</Text>
-            <TouchableOpacity style={styles.input} onPress={() => setShowDatePicker(true)}>
+            <TouchableOpacity style={styles.input} onPress={openPlanDatePicker}>
               <Text style={{ fontSize: 14, color: form.plan_time ? "#111827" : "#9ca3af" }}>
-                {form.plan_time ? form.plan_time.replace("T", " ") : "选择计划拜访时间"}
+                {form.plan_time ? form.plan_time.replace("T", " ").slice(0, 16) : "选择计划拜访时间"}
               </Text>
             </TouchableOpacity>
-            {showDatePicker && (
-              <DateTimePicker
-                value={form.plan_time ? new Date(form.plan_time) : new Date()}
-                mode="datetime"
-                onChange={(_e, d) => {
-                  setShowDatePicker(false);
-                  if (d) setForm({ ...form, plan_time: d.toISOString() });
-                }}
-              />
-            )}
             <Text style={styles.label}>拜访目的</Text>
             <TextInput style={[styles.input, { height: 60 }]} placeholder="要做什么（如：幕墙项目二期商务洽谈）" value={form.purpose} onChangeText={(v) => setForm({ ...form, purpose: v })} multiline />
             <TouchableOpacity style={styles.signButton} onPress={createPlan}>
