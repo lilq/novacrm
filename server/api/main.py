@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from .router import api_router
 from .ws_gateway import ws_endpoint
 from .deps import ws_auth
+from .bigint_safe import BigintSafeMiddleware
 from infra.log import get_logger, setup_logging
 from infra.config import get_settings
 
@@ -32,6 +33,9 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="NovaCRM API", version="0.1.0-i0", lifespan=lifespan)
+    # 雪花 ID JS 端丢精度防护：>2^53 的整数输出为字符串（前端按字符串消费 id）。
+    # 注意：必须包在 CORS 等之前、直接加到 app（middleware 栈顺序 = 后加先执行）
+    app.add_middleware(BigintSafeMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request, exc: RequestValidationError):
