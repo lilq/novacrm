@@ -38,7 +38,7 @@ export default function LeadDetail() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["lead", id] }),
   });
 
-  if (lead.isLoading) return <div className="text-sm text-gray-400">t("common.loading")</div>;
+  if (lead.isLoading) return <div className="text-sm text-gray-400">{t("common.loading")}</div>;
   const l = lead.data?.data;
   if (!l) return <div className="text-sm text-gray-400">线索不存在</div>;
 
@@ -62,15 +62,15 @@ export default function LeadDetail() {
         <Field label={t("opportunities.col.estimateBid")} value={l.estimate_bid_date?.slice(0, 10) ?? "-"} />
         {l.status === 3 && (
           <>
-            <Field label={t("leads.detail.establishedCustomer")} value={<Link className="text-blue-600" to={`/customers/${l.customer_id}`}>t("opportunities.detail.viewCustomer")</Link>} />
-            <Field label={t("leads.detail.establishedOpp")} value={<Link className="text-blue-600" to={`/opportunities/${l.project_id}`}>t("leads.detail.viewOpp")</Link>} />
+            <Field label={t("leads.detail.establishedCustomer")} value={<Link className="text-blue-600" to={`/customers/${l.customer_id}`}>{t("opportunities.detail.viewCustomer")}</Link>} />
+            <Field label={t("leads.detail.establishedOpp")} value={<Link className="text-blue-600" to={`/opportunities/${l.project_id}`}>{t("leads.detail.viewOpp")}</Link>} />
           </>
         )}
       </div>
 
       {l.status !== 3 && l.status !== 4 && (
         <div className="bg-white rounded-lg shadow p-5 space-y-3">
-          <div className="text-sm font-medium">t("leads.detail.establishTitle")</div>
+          <div className="text-sm font-medium">{t("leads.detail.establishTitle")}</div>
           {error && <div className="text-sm text-red-600">{error}</div>}
           <div className="flex gap-2">
             <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.customerName")} value={estName} onChange={(e) => setEstName(e.target.value)} />
@@ -79,18 +79,18 @@ export default function LeadDetail() {
             </button>
           </div>
           <div className="flex gap-2 text-sm">
-            <button onClick={() => setStatus.mutate(2)} className="border rounded px-3 py-1.5">t("leads.detail.toNurture")</button>
-            <button onClick={() => setStatus.mutate(4)} className="border rounded px-3 py-1.5 text-red-600">t("leads.detail.markInvalid")</button>
+            <button onClick={() => setStatus.mutate(2)} className="border rounded px-3 py-1.5">{t("leads.detail.toNurture")}</button>
+            <button onClick={() => setStatus.mutate(4)} className="border rounded px-3 py-1.5 text-red-600">{t("leads.detail.markInvalid")}</button>
           </div>
         </div>
       )}
 
       <div className="bg-white rounded-lg shadow p-5 space-y-3">
-        <div className="text-sm font-medium">t("leads.detail.followTitle")</div>
+        <div className="text-sm font-medium">{t("leads.detail.followTitle")}</div>
         <div className="flex gap-2">
           <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
-          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">t("leads.detail.submit")</button>
+          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
         </div>
         <div>
           {(acts.data?.data ?? []).map((a) => (
@@ -99,7 +99,7 @@ export default function LeadDetail() {
               <div className="text-xs text-gray-400">{fmtTime(a.time)}</div>
             </div>
           ))}
-          {!acts.data?.data?.length && <div className="text-sm text-gray-400 py-2">t("leads.detail.noFollow")</div>}
+          {!acts.data?.data?.length && <div className="text-sm text-gray-400 py-2">{t("leads.detail.noFollow")}</div>}
         </div>
       </div>
     </div>
