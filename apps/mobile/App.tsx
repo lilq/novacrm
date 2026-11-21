@@ -10,6 +10,7 @@ import LoginScreen from "./src/screens/LoginScreen";
 import WorkbenchScreen from "./src/screens/WorkbenchScreen";
 import LeadDetailScreen from "./src/screens/LeadDetailScreen";
 import VisitSignScreen from "./src/screens/VisitSignScreen";
+import AiCaptureScreen from "./src/screens/AiCaptureScreen";
 import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/screens/SimpleScreens";
 import { session } from "./src/api/client";
 
@@ -54,6 +55,7 @@ export default function App() {
             <>
               <RootStack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
               <RootStack.Screen name="LeadDetail" component={LeadDetailScreen} options={{ title: "线索详情" }} />
+              <RootStack.Screen name="AiCapture" component={AiCaptureScreen} options={{ title: "AI 录入" }} />
             </>
           ) : (
             <RootStack.Screen name="Login" options={{ headerShown: false }}>

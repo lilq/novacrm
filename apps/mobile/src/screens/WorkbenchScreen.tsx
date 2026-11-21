@@ -3,6 +3,7 @@
 import React from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
 import { useState, useCallback } from "react";
+import { TouchableOpacity } from "react-native";
 import { apiGet } from "../api/client";
 
 interface Todo { id: number; title: string; deadline: string | null; overdue: boolean }
@@ -10,7 +11,7 @@ interface Lead { id: number; project_name: string; status: number; stale: boolea
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
-export default function WorkbenchScreen() {
+export default function WorkbenchScreen({ navigation }: { navigation: { navigate: (s: string, p?: object) => void } }) {
   const [todos, setTodos] = React.useState<Todo[]>([]);
   const [leads, setLeads] = React.useState<Lead[]>([]);
   const [loading, setLoading] = useState(false);
@@ -41,6 +42,9 @@ export default function WorkbenchScreen() {
       contentContainerStyle={styles.container}
       ListHeaderComponent={
         <View>
+          <TouchableOpacity style={styles.aiButton} onPress={() => navigation.navigate("AiCapture")}>
+            <Text style={styles.aiButtonText}>🤖 AI 录入（说一遍拜访经过 → 自动生成线索）</Text>
+          </TouchableOpacity>
           {error && <Text style={styles.error}>{error}</Text>}
           <Text style={styles.section}>我的待办</Text>
           {todos.slice(0, 5).map((t) => (
@@ -66,6 +70,8 @@ export default function WorkbenchScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 16, backgroundColor: "#f5f6f8" },
+  aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 12 },
+  aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
   section: { fontSize: 16, fontWeight: "600", marginTop: 12, marginBottom: 8 },
   row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between" },
   rowTitle: { fontSize: 14, flex: 1, marginRight: 8 },
