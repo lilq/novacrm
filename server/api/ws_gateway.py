@@ -47,12 +47,15 @@ async def publish_event(tenant_id: int, user_id: int, event_type: str, payload: 
 
 async def ws_endpoint(ws: WebSocket, auth_fn) -> None:
     """WS 会话：鉴权 → 订阅 pub/sub → 补发 → 收发循环。"""
-    import secrets
-
+    log.info("ws handshake", path=str(ws.url.path), qparams=dict(ws.query_params))
     try:
         # FastAPI 参数注入不便，这里直接读 header/query
         payload, tenant_id = await auth_fn(ws, ws.query_params.get("X-Tenant-Id") or ws.headers.get("x-tenant-id"))
-    except Exception:
+    except Exception as exc:
+        import traceback
+
+        traceback.print_exc()  # fail-closed 排障：鉴权失败必须可归因（生产日志走 structlog）
+        log.warning("ws auth failed", error=str(exc), qparams=dict(ws.query_params))
         await ws.close(code=4401)
         return
 
