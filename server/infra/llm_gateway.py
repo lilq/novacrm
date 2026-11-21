@@ -1,0 +1,154 @@
+"""LLM 统一出口（TECH §1.3 infra/llm_gateway；AI_DESIGN §8）。
+
+口径：
+- 业务代码**只经本网关**调模型，禁止直连 OpenAI SDK / llama.cpp（GATE-1 G1-6：AI 写 100% 过 Gateway）
+- 模型端点以 ai/config/model_endpoints.yaml 登记（G0-6）：未登记 endpoint_id 即拒
+- 计账事实源：每次调用写 llm_calls（TECH §6：计费/配额事实源；Langfuse 不作账）
+- 开发档（kind=dev）结果 evidence_tier=smoke，不进 G2/G3 放行依据（ADR-011/E58）
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from ai.contracts import ContractError, get_endpoint
+from infra.log import get_logger
+from infra.snowflake import new_id
+
+log = get_logger("llm_gateway")
+
+
+@dataclass
+class LlmResult:
+    content: str
+    run_id: int
+    endpoint_id: str
+    model: str
+    tokens_in: int
+    tokens_out: int
+    latency_ms: int
+    first_token_ms: int | None = None
+    degraded: bool = False
+    degraded_reason: str | None = None
+    evidence_tier: str = "smoke"  # kind=dev 端点固定 smoke（ADR-011）
+
+
+def _llm_base_url(ep: dict) -> str:
+    """端点 base_url：kind=dev（本地 llama-server）经 NOVA_LLM_LOCAL_URL；云端点经环境变量 key。"""
+    import os
+
+    if ep.get("kind") == "dev":
+        return os.environ.get("NOVA_LLM_LOCAL_URL", "http://172.30.0.1:8088/v1")
+    return ep.get("base_url") or os.environ.get("NOVA_LLM_CLOUD_URL", "")
+
+
+def _llm_api_key(ep: dict) -> str:
+    import os
+
+    if ep.get("kind") == "dev":
+        return os.environ.get("NOVA_LLM_LOCAL_KEY", "dev-local-key")
+    return os.environ.get("NOVA_LLM_CLOUD_KEY", "")
+
+
+async def chat_completion(
+    *,
+    tenant_id: int,
+    endpoint_id: str,
+    system: str,
+    user_content: str,
+    temperature: float = 0.2,
+    max_tokens: int = 2048,
+    response_json: bool = False,
+    agent_id: str = "a3_project",
+    skill_version: str = "v1",
+) -> LlmResult:
+    """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。"""
+    ep = None
+    for e in _load_endpoints():
+        if e["endpoint_id"] == endpoint_id:
+            ep = e
+            break
+    if ep is None:
+        raise ContractError(f"未登记的 endpoint_id: {endpoint_id}（G0-6）")
+    if ep.get("status") and ep["status"] != "active":
+        raise ContractError(f"端点 {endpoint_id} status={ep.get('status')} 不可引用")
+
+    base = _llm_base_url(ep)
+    if not base:
+        raise RuntimeError(f"端点 {endpoint_id} 缺 base_url 配置")
+    model = ep["model"]
+    run_id = new_id()
+    t0 = time.perf_counter()
+
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if response_json:
+        payload["response_format"] = {"type": "json_object"}
+    # Qwen3 系列 thinking 模式：结构化抽取关闭思考（reasoning 会耗尽 max_tokens 且 content 为空）
+    payload["chat_template_kwargs"] = {"enable_thinking": False}
+
+    # 非流式调用（capture 场景一次性取结果；流式 UI 场景 I1 后续按 queue_class 分流）
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            f"{base}/chat/completions",
+            headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        if resp.status_code != 200:
+            text = resp.text[:300]
+            log.error("llm call failed", endpoint=endpoint_id, status=resp.status_code, body=text)
+            raise RuntimeError(f"LLM 调用失败 HTTP {resp.status_code}: {text[:120]}")
+        data = resp.json()
+        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        usage = data.get("usage", {}) or {}
+
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    first_token_ms = latency_ms  # 非流式：首字≈总时延
+    tokens_in = usage.get("prompt_tokens", 0)
+    tokens_out = usage.get("completion_tokens", 0)
+
+    await _record_llm_call(
+        tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
+        kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
+        latency_ms=latency_ms, first_token_ms=first_token_ms,
+    )
+    return LlmResult(
+        content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
+        tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
+        first_token_ms=first_token_ms, evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
+    )
+
+
+def _load_endpoints() -> list[dict]:
+    """model_endpoints.yaml 读取（ai.contracts 缓存版对齐）。"""
+    from ai.contracts import load_endpoints
+
+    return load_endpoints()
+
+
+async def _record_llm_call(**kw) -> None:
+    """llm_calls 记账（TECH §6 计费事实源；失败不阻断主流程但告警日志）。"""
+    from sqlalchemy import insert
+
+    from infra.db import get_session_factory
+    from modules.ai_support.models import LlmCall
+
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            session.add(LlmCall(
+                id=new_id(), **{k: v for k, v in kw.items() if k in LlmCall.__table__.columns.keys()}
+            ))
+            await session.commit()
+    except Exception as exc:
+        await log.aerror("llm_calls 记账失败", error=str(exc))

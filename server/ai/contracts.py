@@ -75,6 +75,7 @@ def load_endpoints() -> list[dict]:
     allowed = {
         "endpoint_id", "kind", "provider", "ctx_window", "out_max", "capabilities",
         "serving", "data_policy_fit", "status", "weight_revision", "sha256", "max_concurrency",
+        "model", "base_url",  # 开发档：GGUF 权重路径 / OpenAI 兼容 base_url（I8 落 ai_model_endpoint 表）
     }
     out = []
     for ep in data.get("endpoints", []):

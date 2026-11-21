@@ -19,6 +19,7 @@ import Visits from "@/pages/Visits";
 import Org from "@/pages/Org";
 import FieldsFlow from "@/pages/FieldsFlow";
 import AuditLogs from "@/pages/AuditLogs";
+import AiTeam from "@/pages/AiTeam";
 import Inbox from "@/pages/Inbox";
 
 const NAV = [
@@ -32,6 +33,7 @@ const NAV = [
   { to: "/org", labelKey: "nav.org", page: "P48" },
   { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
+  { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
 ];
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -114,6 +116,7 @@ export default function App() {
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />
       <Route path="/fields-flow" element={<RequireAuth><FieldsFlow /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
+      <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

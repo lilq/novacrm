@@ -10,7 +10,7 @@ from datetime import datetime
 from sqlalchemy import BigInteger, DateTime, Index, JSON, SmallInteger, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from infra.db import AuditMixin, Base, TenantMixin
+from infra.db import AuditMixin, Base, TenantMixin, utcnow
 
 
 class AgentRun(Base, TenantMixin, AuditMixin):
@@ -123,3 +123,22 @@ class RuleJobLog(Base, TenantMixin, AuditMixin):
     action: Mapped[str] = mapped_column(String(64), nullable=True)
     result: Mapped[str] = mapped_column(String(32), nullable=False, default="ok")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+class LlmCall(Base):
+    """LLM 调用记账（TECH §6：计费/配额事实源；每次经 llm_gateway 的调用一行）。"""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="business")  # business/eval/ingest/judge
+    cost_pool: Mapped[str] = mapped_column(String(16), nullable=False, default="tenant")  # tenant/platform
+    endpoint_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tokens_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tokens_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    first_token_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    call_data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
