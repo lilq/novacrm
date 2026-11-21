@@ -525,45 +525,104 @@ async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: 
 
 # ---------------- 拜访/签到（TECH §4.6；I0-M 提前基础版） ----------------
 
-async def create_visit(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmVisit:
-    """拜访签到：GPS 定位 + 关联对象（客户/商机/线索至少其一）+ 记录。
+async def create_visit_plan(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmVisit:
+    """① 创建拜访计划：拜访哪个客户（的哪个项目）+ 计划时间 + 目的。状态=计划中。
 
-    真实性验证三要素：时间（sign_time 自动）、地点（GPS）、对象（关联）。
+    业务流（用户定案 2026-11-21）：先有计划 → 按计划到场打卡 → 打卡即跟进+签到合一。
     """
     uid, uname = actor
     if not any(payload.get(k) for k in ("customer_id", "opp_id", "lead_id")):
-        raise ValidationError("拜访必须关联客户/商机/线索至少其一")
+        raise ValidationError("拜访计划必须关联客户/商机/线索至少其一")
+    if not payload.get("plan_time"):
+        raise ValidationError("计划拜访时间必填")
     visit = CrmVisit(
         id=new_id(), tenant_id=tenant_id,
         customer_id=payload.get("customer_id"), opp_id=payload.get("opp_id"), lead_id=payload.get("lead_id"),
         plan_time=payload.get("plan_time"), visit_type=payload.get("visit_type", 1),
-        sign_lat=payload.get("sign_lat"), sign_lng=payload.get("sign_lng"),
-        sign_time=payload.get("sign_time") or datetime.now(UTC),
-        location_text=payload.get("location_text"), record_content=payload.get("record_content"),
+        purpose=payload.get("purpose"),
+        status=0,  # 计划中
         creator_id=uid, creator_name=uname,
     )
     session.add(visit)
     await session.flush()
-    # 拜访同步生成一条跟进（时间线统一呈现）
-    target_type = 2 if payload.get("customer_id") else (3 if payload.get("opp_id") else 1)
-    target_id = payload.get("customer_id") or payload.get("opp_id") or payload.get("lead_id")
-    session.add(
-        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=target_type, activity_type_id=target_id,
-                    category="visit", content=f"[拜访签到] {payload.get('record_content') or ''}",
-                    lng=payload.get("sign_lng"), lat=payload.get("sign_lat"), location_text=payload.get("location_text"),
-                    creator_id=uid, creator_name=uname)
-    )
-    await _audit(session, tenant_id, actor, "visit.create", "crm_visit", visit.id,
-                 after={"customer_id": payload.get("customer_id"), "opp_id": payload.get("opp_id"), "sign_lat": payload.get("sign_lat")})
+    await _audit(session, tenant_id, actor, "visit.plan", "crm_visit", visit.id,
+                 after={"plan_time": str(payload.get("plan_time")), "purpose": payload.get("purpose")})
     return visit
 
 
-async def list_visits(session: AsyncSession, tenant_id: int, page: int = 1, page_size: int = 50):
-    """拜访列表（P21 基础版：时间/对象/坐标/记录）。"""
+async def visit_signin(session: AsyncSession, tenant_id: int, visit_id: int, actor: tuple[int, str],
+                       sign_lat: float | None, sign_lng: float | None,
+                       record_content: str | None, location_text: str | None) -> CrmVisit:
+    """② 到场打卡：GPS 自动采集 + 拜访记录提交 —— 签到与跟进记录**合一存储**。
+
+    打卡即跟进：时间线生成带定位的拜访记录（category=visit）。
+    """
+    uid, uname = actor
+    visit = (
+        await session.execute(
+            select(CrmVisit).where(CrmVisit.id == visit_id, CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if visit is None:
+        raise NotFound("拜访计划不存在")
+    if visit.status != 0:
+        raise ValidationError(f"该计划状态为 {visit.status}（0计划中），已打卡或取消不可重复操作")
+
+    visit.sign_lat = sign_lat
+    visit.sign_lng = sign_lng
+    visit.sign_time = datetime.now(UTC)
+    visit.location_text = location_text
+    visit.record_content = record_content
+    visit.status = 1  # 已完成（已签到）
+    visit.modifier_id, visit.modifier_name = uid, uname
+    await session.flush()
+
+    # 打卡即跟进：时间线生成带定位的拜访记录（这是"提交跟进"的本体）
+    target_type = 2 if visit.customer_id else (3 if visit.opp_id else 1)
+    target_id = visit.customer_id or visit.opp_id or visit.lead_id
+    loc = location_text or (f"{sign_lat:.5f}, {sign_lng:.5f}" if sign_lat is not None else None)
+    session.add(
+        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=target_type, activity_type_id=target_id,
+                    category="visit",
+                    content=f"[拜访签到] {visit.purpose or ''}{'：' if visit.purpose else ''}{record_content or ''}（位置：{loc}）",
+                    lng=sign_lng, lat=sign_lat, location_text=loc,
+                    creator_id=uid, creator_name=uname)
+    )
+    await _audit(session, tenant_id, actor, "visit.signin", "crm_visit", visit.id,
+                 after={"status": 1, "sign_lat": sign_lat, "sign_lng": sign_lng, "has_content": bool(record_content)})
+    return visit
+
+
+async def cancel_visit(session: AsyncSession, tenant_id: int, visit_id: int, actor: tuple[int, str], reason: str | None = None) -> CrmVisit:
+    """取消拜访计划。"""
+    uid, uname = actor
+    visit = (
+        await session.execute(
+            select(CrmVisit).where(CrmVisit.id == visit_id, CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if visit is None:
+        raise NotFound("拜访计划不存在")
+    if visit.status != 0:
+        raise ValidationError("仅计划中的拜访可取消")
+    visit.status = 2
+    visit.modifier_id, visit.modifier_name = uid, uname
+    if reason:
+        visit.purpose = f"{visit.purpose or ''}（取消原因：{reason}）"
+    await session.flush()
+    await _audit(session, tenant_id, actor, "visit.cancel", "crm_visit", visit.id, after={"status": 2})
+    return visit
+
+
+async def list_visits(session: AsyncSession, tenant_id: int, status: int | None = None,
+                      page: int = 1, page_size: int = 50):
+    """拜访列表：按状态过滤（0我的计划 / 1已完成拜访）。"""
     from sqlalchemy import func
 
     page_size = min(page_size, 500)
     conds = [CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None)]
+    if status is not None:
+        conds.append(CrmVisit.status == status)
     total = (await session.execute(select(func.count()).select_from(CrmVisit).where(*conds))).scalar_one()
     rows = (
         await session.execute(

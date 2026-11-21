@@ -422,47 +422,83 @@ async def restore_obj(obj_type: int, obj_id: int, session: AsyncSession = Depend
     await session.commit()
     return {"code": "OK", "data": {"restored": True}}
 
-class VisitCreate(BaseModel):
+class VisitPlanCreate(BaseModel):
     customer_id: int | None = None
     opp_id: int | None = None
     lead_id: int | None = None
     visit_type: int = 1
+    plan_time: str  # 计划拜访时间（必填）
+    purpose: str | None = None
+
+
+@router.post("/visits", status_code=201)
+async def create_visit_plan(body: VisitPlanCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """① 创建拜访计划：拜访哪个客户（的哪个项目）+ 计划时间 + 目的。"""
+    from datetime import datetime
+
+    payload = body.model_dump()
+    payload["plan_time"] = datetime.fromisoformat(body.plan_time)
+    try:
+        visit = await crm.create_visit_plan(session, principal.tenant_id, actor_of(principal), payload)
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": visit.id, "status": visit.status, "plan_time": visit.plan_time}}
+
+
+class VisitSigninBody(BaseModel):
     sign_lat: float | None = None
     sign_lng: float | None = None
     location_text: str | None = None
     record_content: str | None = None
-    plan_time: str | None = None
 
 
-@router.post("/visits", status_code=201)
-async def create_visit(body: VisitCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
-    """拜访签到（GPS 定位 + 关联对象 + 记录；时间自动记录）。"""
-    payload = body.model_dump()
-    if body.plan_time:
-        from datetime import datetime
-
-        payload["plan_time"] = datetime.fromisoformat(body.plan_time)
+@router.post("/visits/{visit_id}/signin")
+async def visit_signin(visit_id: int, body: VisitSigninBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """② 到场打卡：GPS + 拜访记录提交 —— 签到与跟进记录合一（时间自动、GPS 必传）。"""
+    if body.sign_lat is None or body.sign_lng is None:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["未采集定位——拜访真实性验证需要 GPS"]})
     try:
-        visit = await crm.create_visit(session, principal.tenant_id, actor_of(principal), payload)
+        visit = await crm.visit_signin(session, principal.tenant_id, visit_id, actor_of(principal),
+                                       body.sign_lat, body.sign_lng, body.record_content, body.location_text)
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
     except crm.ValidationError as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     await session.commit()
-    return {"code": "OK", "data": {"id": visit.id, "sign_time": visit.sign_time, "sign_lat": visit.sign_lat, "sign_lng": visit.sign_lng}}
+    return {"code": "OK", "data": {"id": visit.id, "status": visit.status, "sign_time": visit.sign_time,
+                                   "sign_lat": visit.sign_lat, "sign_lng": visit.sign_lng}}
+
+
+@router.post("/visits/{visit_id}/cancel")
+async def cancel_visit(visit_id: int, body: dict | None = None, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    try:
+        await crm.cancel_visit(session, principal.tenant_id, visit_id, actor_of(principal), (body or {}).get("reason"))
+    except (crm.NotFound, crm.ValidationError) as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"cancelled": True}}
 
 
 @router.get("/visits")
 async def list_visits(
     session: AsyncSession = Depends(provide_session),
     principal: PrincipalContext = Depends(require_principal),
+    status: str | None = None,  # 空=全部；0 我的计划；1 已完成拜访
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
 ):
-    """拜访列表（P21 基础版）。"""
-    rows, total = await crm.list_visits(session, principal.tenant_id, page, page_size)
+    """拜访列表（P21）：计划与已完成分开呈现。"""
+    status_int = None
+    if status not in (None, ""):
+        status_int = int(status)
+    rows, total = await crm.list_visits(session, principal.tenant_id, status_int, page, page_size)
     return {
         "code": "OK", "total": total,
         "data": [{"id": v.id, "customer_id": v.customer_id, "opp_id": v.opp_id, "lead_id": v.lead_id,
-                  "visit_type": v.visit_type, "sign_lat": v.sign_lat, "sign_lng": v.sign_lng,
+                  "visit_type": v.visit_type, "status": v.status,
+                  "plan_time": v.plan_time, "purpose": v.purpose,
+                  "sign_lat": v.sign_lat, "sign_lng": v.sign_lng,
                   "sign_time": v.sign_time, "location_text": v.location_text,
                   "record_content": v.record_content, "creator_name": v.creator_name} for v in rows],
     }

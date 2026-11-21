@@ -1,122 +1,174 @@
-/** P21 拜访列表/签到（I0-M 提前基础版：GPS 定位 + 关联对象 + 记录；拍照/轨迹完整版 I2）。 */
+/** P21 拜访（业务流：①创建拜访计划 → ②到场打卡 → 签到与跟进合一存储）。 */
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { useGeoLocation } from "@/hooks/useGeoLocation";
 
 interface Visit {
   id: number; customer_id: number | null; opp_id: number | null; lead_id: number | null;
-  visit_type: number; sign_lat: number | null; sign_lng: number | null;
-  sign_time: string | null; location_text: string | null; record_content: string | null;
-  creator_name: string | null;
+  visit_type: number; status: number; plan_time: string | null; purpose: string | null;
+  sign_lat: number | null; sign_lng: number | null; sign_time: string | null;
+  location_text: string | null; record_content: string | null; creator_name: string | null;
 }
-interface Opp { id: number; project_name: string; customer_id: number }
+interface Opp { id: number; project_name: string }
 interface Customer { id: number; customer_name: string }
 interface Lead { id: number; project_name: string }
 
 const VISIT_TYPES = ["初访", "例行拜访", "技术交流", "商务谈判"];
+const STATUS_LABEL = ["计划中", "已完成", "已取消"];
 
 export default function Visits() {
-
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const { geo, locate } = useGeoLocation();
-  const [showSign, setShowSign] = useState(false);
-  const [form, setForm] = useState({ visit_type: 0, customer_id: "", opp_id: "", lead_id: "", record_content: "", location_text: "" });
+  const [tab, setTab] = useState<0 | 1>(0);
+  const [showPlan, setShowPlan] = useState(false);
+  const [signing, setSigning] = useState<Visit | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [planForm, setPlanForm] = useState({ visit_type: 0, customer_id: "", opp_id: "", lead_id: "", plan_time: "", purpose: "" });
+  const [signForm, setSignForm] = useState({ record_content: "", location_text: "" });
 
-  const visits = useQuery({ queryKey: ["visits"], queryFn: () => api.get<Visit[]>("/visits?page_size=50") });
-  const opps = useQuery({ queryKey: ["opps-all"], queryFn: () => api.get<Opp[]>("/opportunities?page_size=200"), enabled: showSign });
-  const customers = useQuery({ queryKey: ["customers-all"], queryFn: () => api.get<Customer[]>("/customers?page_size=200"), enabled: showSign });
-  const leads = useQuery({ queryKey: ["leads-all"], queryFn: () => api.get<Lead[]>("/leads?page_size=200"), enabled: showSign });
+  const visits = useQuery({ queryKey: ["visits", tab], queryFn: () => api.get<Visit[]>(`/visits?status=${tab}&page_size=50`) });
+  const opps = useQuery({ queryKey: ["opps-all"], queryFn: () => api.get<Opp[]>("/opportunities?page_size=200"), enabled: showPlan });
+  const customers = useQuery({ queryKey: ["customers-all"], queryFn: () => api.get<Customer[]>("/customers?page_size=200"), enabled: showPlan });
+  const leads = useQuery({ queryKey: ["leads-all"], queryFn: () => api.get<Lead[]>("/leads?page_size=200"), enabled: showPlan });
 
-  const sign = useMutation({
+  const createPlan = useMutation({
     mutationFn: (payload: Record<string, unknown>) => api.post("/visits", payload),
-    onSuccess: () => { setError(null); setShowSign(false); qc.invalidateQueries({ queryKey: ["visits"] }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "签到失败"),
+    onSuccess: () => { setError(null); setShowPlan(false); qc.invalidateQueries({ queryKey: ["visits"] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "创建失败"),
+  });
+  const signin = useMutation({
+    mutationFn: (payload: Record<string, unknown>) => api.post(`/visits/${signing!.id}/signin`, payload),
+    onSuccess: () => { setError(null); setSigning(null); qc.invalidateQueries({ queryKey: ["visits"] }); },
+    onError: (e) => setError(e instanceof Error ? e.message : "打卡失败"),
   });
 
-  const submit = () => {
-    if (!geo.lat || !geo.lng) {
-      setError("未采集定位——拜访真实性验证需要 GPS（先点「采集定位」）");
-      return;
-    }
-    sign.mutate({
-      visit_type: form.visit_type + 1,
-      customer_id: form.customer_id || null,
-      opp_id: form.opp_id || null,
-      lead_id: form.lead_id || null,
-      record_content: form.record_content || null,
-      location_text: form.location_text || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`,
-      sign_lat: geo.lat,
-      sign_lng: geo.lng,
+  const submitPlan = () => {
+    if (!planForm.plan_time) { setError("计划拜访时间必填"); return; }
+    if (!planForm.customer_id && !planForm.opp_id && !planForm.lead_id) { setError("必须关联客户/商机/线索至少其一"); return; }
+    createPlan.mutate({
+      visit_type: planForm.visit_type + 1,
+      customer_id: planForm.customer_id || null,
+      opp_id: planForm.opp_id || null,
+      lead_id: planForm.lead_id || null,
+      plan_time: new Date(planForm.plan_time).toISOString(),
+      purpose: planForm.purpose || null,
+    });
+  };
+
+  const submitSign = () => {
+    if (!geo.lat || !geo.lng) { setError("未采集定位——拜访真实性验证需要 GPS（先点「采集定位」）"); return; }
+    if (!signForm.record_content) { setError("请填写拜访记录（做了什么）"); return; }
+    signin.mutate({
+      sign_lat: geo.lat, sign_lng: geo.lng,
+      location_text: signForm.location_text || `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}`,
+      record_content: signForm.record_content,
     });
   };
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">拜访（P21 · GPS 签到）</h2>
-        <button onClick={() => { setShowSign(true); locate(); }} className="bg-blue-600 text-white rounded px-4 py-1.5 text-sm">📍 拜访签到</button>
+        <h2 className="text-lg font-semibold">拜访（计划 → 打卡 → 记录合一）</h2>
+        {tab === 0 && (
+          <button onClick={() => { setShowPlan(true); setError(null); }} className="bg-blue-600 text-white rounded px-4 py-1.5 text-sm">+ 新建拜访计划</button>
+        )}
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2.5">签到时间</th>
-              <th className="text-left px-4 py-2.5">类型</th>
-              <th className="text-left px-4 py-2.5">定位（经纬度）</th>
-              <th className="text-left px-4 py-2.5">拜访记录</th>
-              <th className="text-left px-4 py-2.5">签到人</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(visits.data?.data ?? []).map((v) => (
-              <tr key={v.id} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(v.sign_time)}</td>
-                <td className="px-4 py-2.5">{VISIT_TYPES[v.visit_type - 1]}</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-blue-600">
-                  {v.sign_lat != null ? `${v.sign_lat?.toFixed(5)}, ${v.sign_lng?.toFixed(5)}` : "-"}
-                </td>
-                <td className="px-4 py-2.5">{v.record_content ?? "-"}</td>
-                <td className="px-4 py-2.5 text-gray-500">{v.creator_name}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!visits.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">暂无拜访记录（点右上角「拜访签到」，会采集你的 GPS 定位）</div>}
+      <div className="flex gap-2">
+        <button onClick={() => setTab(0)} className={`px-3 py-1.5 text-sm rounded ${tab === 0 ? "bg-blue-600 text-white" : "bg-white border"}`}>我的计划</button>
+        <button onClick={() => setTab(1)} className={`px-3 py-1.5 text-sm rounded ${tab === 1 ? "bg-blue-600 text-white" : "bg-white border"}`}>已完成拜访</button>
       </div>
 
-      {showSign && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setShowSign(false)}>
-          <div className="bg-white rounded-lg p-6 w-[480px] space-y-3" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-medium">拜访签到（时间自动记录 · 定位必填）</h3>
-            <div className={`text-xs rounded px-3 py-2 ${geo.lat ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"}`}>
-              {geo.loading ? "定位中…" : geo.lat ? `✅ 定位成功：${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}` : `⚠ 未定位：${geo.error ?? "点「采集定位」按钮"}`}
-              <button type="button" onClick={locate} className="ml-2 underline">{geo.lat ? "重新定位" : "采集定位"}</button>
+      {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
+
+      <div className="space-y-3">
+        {(visits.data?.data ?? []).map((v) => (
+          <div key={v.id} className="bg-white rounded-lg shadow p-4">
+            <div className="flex justify-between items-start">
+              <div>
+                <div className="text-sm font-medium">
+                  {VISIT_TYPES[v.visit_type - 1]} · {STATUS_LABEL[v.status]}
+                  <span className="text-xs text-gray-400 ml-2">
+                    {v.status === 0 ? `计划时间：${fmtTime(v.plan_time)}` : `签到：${fmtTime(v.sign_time)}`}
+                  </span>
+                </div>
+                <div className="text-sm text-gray-700 mt-1">{v.purpose ?? "-"}</div>
+                {v.status === 1 && (
+                  <div className="text-xs text-green-600 mt-1">
+                    📍 {v.location_text ?? `${v.sign_lat?.toFixed(5)}, ${v.sign_lng?.toFixed(5)}`}
+                    <span className="ml-2">{fmtTime(v.sign_time)}</span>
+                  </div>
+                )}
+                {v.status === 1 && v.record_content && <div className="text-sm text-gray-600 mt-1">{v.record_content}</div>}
+                <div className="text-xs text-gray-400 mt-1">签到人：{v.creator_name}</div>
+              </div>
+              {v.status === 0 && (
+                <button onClick={() => { setSigning(v); setError(null); locate(); }} className="bg-green-600 text-white rounded px-4 py-1.5 text-sm shrink-0">📍 去打卡</button>
+              )}
             </div>
-            {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
-            <select className="w-full border rounded px-3 py-2 text-sm" value={form.visit_type} onChange={(e) => setForm({ ...form, visit_type: Number(e.target.value) })}>
+          </div>
+        ))}
+        {!visits.data?.data?.length && (
+          <div className="bg-white rounded-lg shadow p-8 text-sm text-gray-400 text-center">
+            {tab === 0 ? "暂无拜访计划——点右上角「+ 新建拜访计划」（先计划，后打卡）" : "暂无已完成拜访"}
+          </div>
+        )}
+      </div>
+
+      {showPlan && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setShowPlan(false)}>
+          <div className="bg-white rounded-lg p-6 w-[480px] space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-medium">新建拜访计划（① 先计划）</h3>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.visit_type} onChange={(e) => setPlanForm({ ...planForm, visit_type: Number(e.target.value) })}>
               {VISIT_TYPES.map((v, i) => <option key={v} value={i}>{v}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value, opp_id: "", lead_id: "" })}>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.customer_id} onChange={(e) => setPlanForm({ ...planForm, customer_id: e.target.value, opp_id: "", lead_id: "" })}>
               <option value="">关联客户（三选一必填）</option>
               {(customers.data?.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.customer_name}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={form.opp_id} onChange={(e) => setForm({ ...form, opp_id: e.target.value, customer_id: "", lead_id: "" })}>
-              <option value="">关联商机（三选一必填）</option>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.opp_id} onChange={(e) => setPlanForm({ ...planForm, opp_id: e.target.value, customer_id: "", lead_id: "" })}>
+              <option value="">关联商机（三选一，有项目时选）</option>
               {(opps.data?.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.project_name}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={form.lead_id} onChange={(e) => setForm({ ...form, lead_id: e.target.value, customer_id: "", opp_id: "" })}>
-              <option value="">关联线索（三选一必填，出差初访）</option>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.lead_id} onChange={(e) => setPlanForm({ ...planForm, lead_id: e.target.value, customer_id: "", opp_id: "" })}>
+              <option value="">关联线索（三选一，出差初访）</option>
               {(leads.data?.data ?? []).map((l) => <option key={l.id} value={l.id}>{l.project_name}</option>)}
             </select>
-            <textarea className="w-full border rounded px-3 py-2 text-sm" placeholder="拜访记录（做了什么、聊了什么）" rows={3} value={form.record_content} onChange={(e) => setForm({ ...form, record_content: e.target.value })} />
+            <input className="w-full border rounded px-3 py-2 text-sm" type="datetime-local" value={planForm.plan_time} onChange={(e) => setPlanForm({ ...planForm, plan_time: e.target.value })} />
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder="拜访目的（要做什么）" value={planForm.purpose} onChange={(e) => setPlanForm({ ...planForm, purpose: e.target.value })} />
             <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setShowSign(false)} className="px-4 py-1.5 text-sm border rounded">取消</button>
-              <button onClick={submit} disabled={sign.isPending} className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">
-                {sign.isPending ? "签到中…" : "确认签到"}
+              <button onClick={() => setShowPlan(false)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</button>
+              <button onClick={submitPlan} disabled={createPlan.isPending} className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">
+                {createPlan.isPending ? "创建中…" : "创建计划"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {signing && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setSigning(null)}>
+          <div className="bg-white rounded-lg p-6 w-[480px] space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-medium">📍 到场打卡（② 签到 + 跟进记录合一）</h3>
+            <div className="text-sm bg-gray-50 rounded px-3 py-2">
+              计划：{VISIT_TYPES[signing.visit_type - 1]} · {fmtTime(signing.plan_time)}<br />
+              目的：{signing.purpose ?? "-"}
+            </div>
+            <div className={`text-xs rounded px-3 py-2 ${geo.lat ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"}`}>
+              {geo.loading ? "定位中…" : geo.lat ? `✅ 定位成功：${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}（自动记录，不可改）` : `⚠ 未定位：${geo.error ?? "点「采集定位」"}`}
+              <button type="button" onClick={locate} className="ml-2 underline">{geo.lat ? "重新定位" : "采集定位"}</button>
+            </div>
+            <textarea className="w-full border rounded px-3 py-2 text-sm" rows={3} placeholder="拜访记录：做了什么、聊了什么（与打卡的 GPS/时间一起存储）"
+              value={signForm.record_content} onChange={(e) => setSignForm({ ...signForm, record_content: e.target.value })} />
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder="地点描述（可选，默认记录 GPS 坐标）" value={signForm.location_text} onChange={(e) => setSignForm({ ...signForm, location_text: e.target.value })} />
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setSigning(null)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</button>
+              <button onClick={submitSign} disabled={signin.isPending} className="px-4 py-1.5 text-sm bg-green-600 text-white rounded disabled:opacity-50">
+                {signin.isPending ? "打卡中…" : "📍 确认打卡（签到=跟进）"}
               </button>
             </div>
           </div>
