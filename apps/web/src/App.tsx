@@ -15,6 +15,7 @@ import Customer360 from "@/pages/Customer360";
 import Opportunities from "@/pages/Opportunities";
 import OpportunityDetail from "@/pages/OpportunityDetail";
 import Tasks from "@/pages/Tasks";
+import Visits from "@/pages/Visits";
 import Org from "@/pages/Org";
 import FieldsFlow from "@/pages/FieldsFlow";
 import AuditLogs from "@/pages/AuditLogs";
@@ -27,6 +28,7 @@ const NAV = [
   { to: "/customers", labelKey: "nav.customers", page: "P07" },
   { to: "/opportunities", labelKey: "nav.opportunities", page: "P11" },
   { to: "/tasks", labelKey: "nav.tasks", page: "P19" },
+  { to: "/visits", labelKey: "nav.visits", page: "P21" },
   { to: "/org", labelKey: "nav.org", page: "P48" },
   { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
@@ -108,6 +110,7 @@ export default function App() {
       <Route path="/opportunities" element={<RequireAuth><Opportunities /></RequireAuth>} />
       <Route path="/opportunities/:id" element={<RequireAuth><OpportunityDetail /></RequireAuth>} />
       <Route path="/tasks" element={<RequireAuth><Tasks /></RequireAuth>} />
+      <Route path="/visits" element={<RequireAuth><Visits /></RequireAuth>} />
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />
       <Route path="/fields-flow" element={<RequireAuth><FieldsFlow /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />

@@ -39,6 +39,9 @@ class FollowBody(BaseModel):
     content: str | None = None
     next_time: str | None = None
     category: str = "follow"
+    lng: float | None = None
+    lat: float | None = None
+    location_text: str | None = None
 
 
 class TaskCreate(BaseModel):
@@ -417,3 +420,48 @@ async def restore_obj(obj_type: int, obj_id: int, session: AsyncSession = Depend
         raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
     await session.commit()
     return {"code": "OK", "data": {"restored": True}}
+
+class VisitCreate(BaseModel):
+    customer_id: int | None = None
+    opp_id: int | None = None
+    lead_id: int | None = None
+    visit_type: int = 1
+    sign_lat: float | None = None
+    sign_lng: float | None = None
+    location_text: str | None = None
+    record_content: str | None = None
+    plan_time: str | None = None
+
+
+@router.post("/visits", status_code=201)
+async def create_visit(body: VisitCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """拜访签到（GPS 定位 + 关联对象 + 记录；时间自动记录）。"""
+    payload = body.model_dump()
+    if body.plan_time:
+        from datetime import datetime
+
+        payload["plan_time"] = datetime.fromisoformat(body.plan_time)
+    try:
+        visit = await crm.create_visit(session, principal.tenant_id, actor_of(principal), payload)
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": visit.id, "sign_time": visit.sign_time, "sign_lat": visit.sign_lat, "sign_lng": visit.sign_lng}}
+
+
+@router.get("/visits")
+async def list_visits(
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    """拜访列表（P21 基础版）。"""
+    rows, total = await crm.list_visits(session, principal.tenant_id, page, page_size)
+    return {
+        "code": "OK", "total": total,
+        "data": [{"id": v.id, "customer_id": v.customer_id, "opp_id": v.opp_id, "lead_id": v.lead_id,
+                  "visit_type": v.visit_type, "sign_lat": v.sign_lat, "sign_lng": v.sign_lng,
+                  "sign_time": v.sign_time, "location_text": v.location_text,
+                  "record_content": v.record_content, "creator_name": v.creator_name} for v in rows],
+    }

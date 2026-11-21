@@ -12,7 +12,8 @@
     "org": "组织与角色",
     "fieldsFlow": "字段与流程",
     "audit": "日志与回收站",
-    "logout": "退出登录"
+    "logout": "退出登录",
+    "visits": "拜访"
   },
   "common": {
     "loading": "加载中…",

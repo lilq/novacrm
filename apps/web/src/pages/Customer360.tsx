@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useGeoLocation } from "@/hooks/useGeoLocation";
 import { api } from "@/api/client";
 import { fmtTime, fmtDate } from "@/i18n";
 import { Modal } from "./Customers";
@@ -21,9 +22,10 @@ export default function Customer360() {
   const { id } = useParams();
   const qc = useQueryClient();
   const [follow, setFollow] = useState("");
+  const { geo, locate } = useGeoLocation();
   const { data, isLoading } = useQuery({ queryKey: ["customer", id], queryFn: () => api.get<Customer360Data>(`/customers/${id}`) });
   const addFollow = useMutation({
-    mutationFn: () => api.post("/activities", { activity_type: 2, activity_type_id: id, content: follow }),
+    mutationFn: () => api.post("/activities", { lng: geo.lat && geo.lng ? geo.lng : null, lat: geo.lat && geo.lng ? geo.lat : null, location_text: geo.lat && geo.lng ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : null, activity_type: 2, activity_type_id: id, content: follow }),
     onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["customer", id] }); },
   });
   const [showNewOpp, setShowNewOpp] = useState(false);
@@ -88,6 +90,12 @@ export default function Customer360() {
           <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
           <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+        <div className="flex items-center gap-2 text-xs">
+          <button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-gray-50">
+            {geo.loading ? "定位中…" : geo.lat ? `📍 ${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}` : "📍 采集定位"}
+          </button>
+          {geo.error && <span className="text-amber-600">{geo.error}（可手动继续，但拜访真实性需定位）</span>}
+        </div>
         </div>
       </Card>
       <Card title={t("customers.detail.timeline")}>
