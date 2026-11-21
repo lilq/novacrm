@@ -277,6 +277,8 @@ class CrmVisit(Base, TenantMixin, AuditMixin):
     opp_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     lead_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 拜访对象可以是线索（出差初访）
     plan_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purpose: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 拜访目的（计划内容）
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0, index=True)  # 0计划中/1已完成(已签到)/2已取消
     visit_type: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 1初访/2例行/3技术交流/4商务谈判
     sign_lat: Mapped[float | None] = mapped_column(nullable=True)   # 签到 GPS 纬度
     sign_lng: Mapped[float | None] = mapped_column(nullable=True)   # 签到 GPS 经度
