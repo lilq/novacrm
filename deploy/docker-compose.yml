@@ -1,0 +1,192 @@
+# NovaCRM I0 · core profile（BUILD_ITERATIONS §3：7 服务）
+# 网络拓扑（GATE-0 G0-1 / OPS §6.1〔O13/O24〕）：
+#   internal（internal:true，172.30.0.0/24）：业务容器，无外网路由；DNS 指内网 resolver（172.30.0.11）
+#   egress（172.31.0.0/24）：仅 egress-proxy 一台，可出公网
+#   默认桥接网：仅 nginx（对外 80 端口入口）
+# api/worker/scheduler 无直连公网路径；出站仅经 egress-proxy（白名单空 = 全拒）。
+name: novacrm
+
+services:
+  postgres-primary:
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    image: novacrm-postgres:pg16-jieba
+    container_name: novacrm-postgres
+    environment:
+      POSTGRES_DB: novacrm
+      # owner 角色（TECH 〔T3〕：迁移用 owner；运行时应用角色 novacrm_app 由 initdb 02-roles.sql 创建，无 BYPASSRLS）
+      POSTGRES_USER: novacrm_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novacrm_dev_pw}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # initdb 脚本挂载（角色/扩展初始化随代码演进；镜像内 COPY 仅为首次兜底）
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks:
+      internal:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novacrm_owner -d novacrm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8
+    container_name: novacrm-valkey
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - valkeydata:/data
+    networks:
+      internal:
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.80
+    container_name: novacrm-seaweedfs
+    command: ["server", "-s3", "-s3.port=8333", "-ip=seaweedfs"]
+    volumes:
+      - seaweeddata:/data
+    networks:
+      internal:
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # 内网 resolver：只解析容器名；公网顶级域 NXDOMAIN（deploy/dnsmasq/dnsmasq.conf）
+  dns-resolver:
+    build:
+      context: ./dnsmasq
+    image: novacrm-dnsmasq:local
+    container_name: novacrm-dns
+    networks:
+      internal:
+        ipv4_address: 172.30.0.11
+    restart: unless-stopped
+
+  # 出站默认拒绝（Smokescreen，Stripe；MIT）。白名单空 = 全拒（I0 无出站需求）。
+  egress-proxy:
+    build:
+      context: ./egress
+    image: novacrm-egress-proxy:local
+    container_name: novacrm-egress-proxy
+    networks:
+      internal:
+        ipv4_address: 172.30.0.10
+      egress:
+        ipv4_address: 172.31.0.10
+    healthcheck:
+      # debian-slim 无 wget/curl：用 bash 内建 /dev/tcp 探测 metrics 端口
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9810' 2>/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    image: novacrm-api:i0
+    container_name: novacrm-api
+    # dev 口径：源码挂载（热更新；生产为镜像内置）
+    volumes:
+      - ../server:/app
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    env_file: ../.env
+    environment: &nova_app_env
+      NOVA_ROLE: api
+      HTTP_PROXY: http://172.30.0.10:8080
+      HTTPS_PROXY: http://172.30.0.10:8080
+      # 内部服务流量不走代理（smokescreen 拒绝私网段）
+      NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,172.30.0.10
+      DNS_RESOLVER: 172.30.0.11
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+      dns-resolver:
+        condition: service_started
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # I0 单 worker（interactive 队列）；I2 起按三档拆分（OPS §1.2 同镜像不同 TASKIQ_QUEUE）
+  worker-interactive:
+    image: novacrm-api:i0
+    container_name: novacrm-worker
+    volumes:
+      - ../server:/app
+    command: ["taskiq", "worker", "worker.main:broker"]
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: worker
+      TASKIQ_QUEUE: interactive
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.26
+    container_name: novacrm-nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../apps/web/dist:/usr/share/nginx/html:ro
+    ports:
+      - "80:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      default:
+      internal:
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  egress:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+
+volumes:
+  pgdata:
+  valkeydata:
+  seaweeddata:

@@ -1,0 +1,80 @@
+"""governance_baseline.py：G0-5 治理列启动断言（先加列带默认值 → 回填 → 启用判定，〔O12④〕）。
+
+断言（启动时/CI 可跑）：
+  1. 全部业务表带 data_class/obj_principals/acl_epoch/taint/field_taint 五治理列且 NOT NULL 有默认值
+  2. data_class IS NULL 行数 = 0（I0 建表即带默认值；若存在 NULL → 告警计数，判定按 L4/taint=3 处理）
+  3. 应用角色无 BYPASSRLS（TECH 〔T3〕：novacrm_app 非 owner 无 BYPASSRLS——I7 RLS 启用前先锁角色语义）
+
+机检依据：BUILD_CONTRACTS §2 G0-5「启动断言：回填未完成时 data_class IS NULL 行数 > 0 → 按 L4 处理并告警」。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # server/ 为包根
+
+from sqlalchemy import text
+
+GOVERNANCE_COLUMNS = ("data_class", "obj_principals", "acl_epoch", "taint", "field_taint")
+
+# I0 落库的业务表（平台资产/统一身份除外：sys_user/sys_tenant/audit/flag/eval/domain_events 无 tenant_id 语义）
+BUSINESS_TABLES = (
+    "sys_membership", "sys_role", "sys_membership_role", "sys_dept",
+    "crm_lead", "crm_lead_log", "crm_customer", "crm_customer_collaborator", "crm_contact",
+    "crm_stage_template", "crm_opportunity_stage", "crm_opportunity", "crm_activity", "crm_task",
+    "agent_runs", "ai_action", "rule_job_log",
+)
+
+
+async def main() -> int:
+    from infra.db import get_engine
+
+    engine = get_engine()
+    problems: list[str] = []
+    async with engine.connect() as conn:
+        # 1. 五治理列齐全且 NOT NULL
+        for table in BUSINESS_TABLES:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name = :t AND column_name = ANY(:cols) AND is_nullable = 'NO'"
+                    ),
+                    {"t": table, "cols": list(GOVERNANCE_COLUMNS)},
+                )
+            ).scalar()
+            if row != len(GOVERNANCE_COLUMNS):
+                problems.append(f"{table}: 治理列不齐（{row}/{len(GOVERNANCE_COLUMNS)} 为 NOT NULL）")
+
+        # 2. data_class IS NULL 行数（fail-closed：NULL 按 L4 处理并告警；I0 应为 0）
+        nulls = 0
+        for table in BUSINESS_TABLES:
+            n = (await conn.execute(text(f"SELECT count(*) FROM {table} WHERE data_class IS NULL"))).scalar()
+            nulls += n or 0
+        if nulls > 0:
+            problems.append(f"data_class IS NULL 行数 = {nulls} > 0：判定必须按 L4/taint=3 处理并触发告警（G0-5）")
+
+        # 3. 应用角色无 BYPASSRLS
+        rls = (
+            await conn.execute(
+                text("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            )
+        ).scalar()
+        if rls:
+            problems.append("应用数据库角色带 BYPASSRLS（TECH 〔T3〕禁止）")
+
+    await engine.dispose()
+    if problems:
+        print(f"governance_baseline: FAIL（{len(problems)} 处）")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print(f"governance_baseline: PASS（{len(BUSINESS_TABLES)} 表治理列齐全；NULL=0；无 BYPASSRLS）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

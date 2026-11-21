@@ -1,0 +1,59 @@
+"""FastAPI 应用工厂（TECH §1.3 api/：REST /api/v1 + /ws）。"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from .router import api_router
+from .ws_gateway import ws_endpoint
+from .deps import ws_auth
+from infra.log import get_logger, setup_logging
+from infra.config import get_settings
+
+log = get_logger("api")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    setup_logging(get_settings().log_level)
+    log.info("api starting", env=get_settings().env, role=get_settings().role)
+    yield
+    from infra.db import dispose_engine
+    from infra.cache import close_valkey
+
+    await dispose_engine()
+    await close_valkey()
+    log.info("api stopped")
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="NovaCRM API", version="0.1.0-i0", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request, exc: RequestValidationError):
+        # 错误脱敏（BUILD_ARCHITECTURE §9）：剥离 input（可能含 bytes/敏感原文），只留定位与信息
+        errors = [{k: v for k, v in e.items() if k not in ("input", "url")} for e in exc.errors()[:5]]
+        return JSONResponse(status_code=422, content={"code": "COMMON.INVALID", "errors": errors})
+
+    @app.exception_handler(Exception)
+    async def unhandled_handler(request, exc: Exception):
+        log.error("unhandled", path=str(request.url), error=str(exc), exc_info=True)
+        return JSONResponse(status_code=500, content={"code": "COMMON.INTERNAL", "message": "内部错误"})
+
+    app.include_router(api_router)
+
+    # WebSocket（TECH §7〔T13〕：/ws，Valkey pub/sub 扇出 + Stream 补发 24h）
+    from fastapi import WebSocket
+
+    @app.websocket("/ws")
+    async def websocket_handler(ws: WebSocket):
+        await ws_endpoint(ws, ws_auth)
+
+    return app
+
+
+app = create_app()

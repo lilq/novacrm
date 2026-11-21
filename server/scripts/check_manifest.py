@@ -1,0 +1,88 @@
+"""check_manifest.py：登记表差集断言（TECH 原则 10「未登记即不可引入」〔T98〕；GATE-0 G0-2）。
+
+断言：
+  1. requirements.txt 的每个包都在登记表（deploy/manifests/python.yaml）中
+  2. deploy/docker-compose.yml 引用的每个镜像都在登记表（deploy/manifests/images.yaml）中
+  3. 权重/模型引用禁裸名：必须 owner/repo@revision + sha256（TECH 原则 12；I0 无权重，登记表为空）
+红 = 阻断合并（exit 1）。
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent  # 仓库根
+SERVER = ROOT / "server"
+
+
+def load_registry(path: Path) -> dict[str, dict]:
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    out = {}
+    for key, spec in (data.get("packages") or {}).items():
+        out[key.lower().replace("_", "-")] = spec or {}
+    for key, spec in (data.get("images") or {}).items():
+        out[key] = spec or {}
+    return out
+
+
+def check_python(registry: dict[str, dict]) -> list[str]:
+    problems = []
+    req = SERVER / "requirements.txt"
+    for line in req.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name = re.split(r"[<>=!\[]", line, maxsplit=1)[0].strip().lower()
+        if name not in registry:
+            problems.append(f"requirements.txt: {name} 未登记（TECH 原则 10：未登记即不可引入）")
+    return problems
+
+
+def check_images(registry: dict[str, dict]) -> list[str]:
+    problems = []
+    compose_text = (ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+    for match in re.finditer(r"^\s*(?:image:\s*(\S+)|build:)", compose_text, re.M):
+        if not match.group(1):
+            continue  # build 的镜像 = 本仓自建（novacrm-*），不属外部依赖
+        image = match.group(1)
+        if image.startswith("novacrm-"):
+            continue
+        if image not in registry:
+            problems.append(f"docker-compose.yml: 镜像 {image} 未登记（未登记即不可引入）")
+    return problems
+
+
+def check_dev_endpoints() -> list[str]:
+    """OPS〔O72〕：生产配置引用 kind=dev 端点 / :8080 → 发布拒绝。"""
+    problems = []
+    endpoints = SERVER / "ai" / "config" / "model_endpoints.yaml"
+    text = endpoints.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("kind:") and s.split(":", 1)[1].strip() == "dev":
+            problems.append(f"ai/config/model_endpoints.yaml: kind=dev 端点出现在配置（〔O72〕发布拒绝）：{line.strip()}")
+        if ":8080" in s and ("base_url" in s or "endpoint" in s):
+            problems.append(f"ai/config/model_endpoints.yaml: 疑似开发端点 :8080（〔O72〕发布拒绝）：{s}")
+    return problems
+
+
+def main() -> int:
+    import yaml
+
+    registry = load_registry(ROOT / "deploy" / "manifests" / "registry.yaml")
+    problems = check_python(registry) + check_images(registry) + check_dev_endpoints()
+    if problems:
+        print(f"check_manifest: FAIL（{len(problems)} 处）")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print("check_manifest: PASS（登记表差集 = 0；无 kind=dev 端点引用）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

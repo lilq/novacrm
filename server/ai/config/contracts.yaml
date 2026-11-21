@@ -1,0 +1,63 @@
+# I0 契约冻结登记表（BUILD_CONTRACTS §1 的 C-02/03/06/07/08：字段面在代码 schema 定死）
+# 出处：TECH §1.4「契约冻结 W1」；ADR-023（冻结 ≠ 建表，YAML/代码注册表承载）
+# CI 断言：contract_version 变更必须有递增与兼容说明（scripts/check_contracts.py，随 GATE-0 CI 落地）
+contract_version: 1
+contracts:
+  C-02:
+    name: TaskCard
+    carrier: agent_runs 列 + 内存对象
+    full_table: I5(card)
+    fields:
+      - origin            # user/agent/rule/schedule
+      - agent_id
+      - skill_id@version
+      - queue_class       # interactive | standard | batch
+      - slim_context
+      - execution_mode    # normal | observe
+      - budget: {max_turns, max_total_tokens, max_writes, timeout_s}
+      - delegation_depth  # ≤1
+    source: AI_DESIGN §3.2; TOOLS 〔D39〕
+  C-03:
+    name: run_envelope
+    carrier: agent_runs（I0 空骨架，I1 起写）
+    full_table: I1
+    fields:
+      - run_id
+      - trace_id
+      - tenant_id
+      - actor_type
+      - agent_id
+      - skill_version
+      - endpoint_id
+      - model
+      - taint
+      - degraded
+      - first_token_ms
+      - latency_ms
+      - tokens_in/out
+      - cost
+      - call_data_class
+    source: AI_DESIGN §3.1/§9; TECH §1.4 契约③
+  C-06:
+    name: labeling_waiver / 生成内容标识三要素
+    carrier: 代码常量 + sys_audit_log
+    full_table: I8
+    fields:
+      - producer_code
+      - content_id
+      - attr
+    semantics: 显式标识默认开、租户不可自助关；豁免仅平台双人登记 + 期限（PRD〔R83〕C1；SECURITY〔SG5〕）
+  C-07:
+    name: CAC manifest + call_data_class
+    carrier: agent_runs.context JSONB
+    full_table: I8(ai_run_context)
+    item_fields: [zone, source, provenance, data_class, taint, hash, tokens, citation]
+    run_fields: [nonce, trim_record, call_data_class]
+    source: AI_DESIGN §3.6; TOOLS 〔D43〕
+  C-08:
+    name: 导出出口 render() / convert()
+    carrier: 单一出口函数 + doc-convert（I6）
+    full_table: I5 起
+    render_signature: "render(kind, tenant_id, run_id, artifacts[], watermark=True) -> {file_id, sha256, mime, labeling{explicit, waiver_id?, implicit{producer_code, content_id, attr}}, converted, degraded_reason}"
+    convert_signature: "convert(in_file_id, out_mime, timeout=90s, cpu=1, mem=1GiB, fonts_required=[指纹])"
+    source: TECH 〔T101〕/§1.2bis; REVIEW N174(P0)

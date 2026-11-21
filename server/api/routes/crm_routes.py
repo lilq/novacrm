@@ -1,0 +1,270 @@
+"""CRM 业务路由（线索/客户/商机/跟进/任务）。响应形态 {code, data, total}（TECH §7）。"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infra.db import provide_session
+from modules.crm import service as crm
+from modules.crm.models import CrmLead, CrmOpportunity
+from ..deps import actor_of, require_principal
+from modules.identity.service import PrincipalContext
+
+router = APIRouter(tags=["crm"])
+
+
+class LeadCreate(BaseModel):
+    project_name: str = Field(min_length=2, max_length=255)
+    source_type: int = 7
+    intent_amount: float | None = None
+    owner_user_id: int | None = None
+    contact_name: str | None = Field(default=None, max_length=128)
+    contact_mobile: str | None = Field(default=None, max_length=32)
+    tender_code: str | None = Field(default=None, max_length=128)
+    estimate_bid_date: str | None = None
+    industry: str | None = None
+    project_type: str | None = None
+
+
+class EstablishBody(BaseModel):
+    customer_name: str | None = Field(default=None, max_length=255)
+    social_credit_code: str | None = Field(default=None, max_length=32)
+
+
+class FollowBody(BaseModel):
+    activity_type: int = Field(ge=1, le=12)
+    activity_type_id: int
+    content: str | None = None
+    next_time: str | None = None
+    category: str = "follow"
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    description: str | None = None
+    owner_user_id: int | None = None
+    deadline: str | None = None
+    related: dict | None = None
+
+
+def _lead_dto(lead: CrmLead) -> dict:
+    return {
+        "id": lead.id, "lead_unique_code": lead.lead_unique_code, "project_name": lead.project_name,
+        "source_type": lead.source_type, "status": lead.status, "intent_amount": lead.intent_amount,
+        "owner_user_id": lead.owner_user_id, "contact_name": lead.contact_name,
+        "contact_mobile_mask": lead.contact_mobile_mask, "tender_code": lead.tender_code,
+        "estimate_bid_date": lead.estimate_bid_date, "last_time": lead.last_time,
+        "stale": bool((lead.ext or {}).get("stale")), "project_id": lead.project_id,
+        "customer_id": lead.customer_id, "gmt_create_time": lead.gmt_create_time,
+    }
+
+
+def _opp_dto(opp: CrmOpportunity) -> dict:
+    return {
+        "id": opp.id, "project_name": opp.project_name, "customer_id": opp.customer_id,
+        "stage_code": opp.stage_code, "win_rate": opp.win_rate, "estimate_amount": opp.estimate_amount,
+        "owner_user_id": opp.owner_user_id, "end_type": opp.end_type,
+        "estimate_bid_date": opp.estimate_bid_date, "tender_code": opp.tender_code,
+        "window_expired": bool((opp.ext or {}).get("window_expired")), "lead_id": opp.lead_id,
+        "last_time": opp.last_time, "gmt_create_time": opp.gmt_create_time,
+    }
+
+
+# ---------------- 线索（P03/P04） ----------------
+
+@router.get("/leads")
+async def list_leads(
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+    scene: str | None = None,
+    keyword: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    from sqlalchemy import func, select
+
+    conds = [CrmLead.tenant_id == principal.tenant_id, CrmLead.deleted_at.is_(None)]
+    # 数据范围（v1：本人/全租户；本部门含子树随 dept_path 展开，I1 令牌闭包判定接管）
+    if principal.data_scope == 1:
+        conds.append(CrmLead.owner_user_id == principal.user_id)
+    if keyword:
+        conds.append(CrmLead.project_name.ilike(f"%{keyword}%"))
+    if scene == "pending":
+        conds.append(CrmLead.status == 0)
+    elif scene == "following":
+        conds.append(CrmLead.status == 1)
+    elif scene == "nurture":
+        conds.append(CrmLead.status == 2)
+    elif scene == "stale":
+        conds.append(CrmLead.status.in_([0, 1]))
+    total = (await session.execute(select(func.count()).select_from(CrmLead).where(*conds))).scalar_one()
+    rows = (await session.execute(select(CrmLead).where(*conds).order_by(CrmLead.id.desc()).offset((page - 1) * page_size).limit(page_size))).scalars().all()
+    return {"code": "OK", "data": [_lead_dto(r) for r in rows], "total": total}
+
+
+@router.post("/leads", status_code=201)
+async def create_lead(body: LeadCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    lead = await crm.create_lead(session, principal.tenant_id, actor_of(principal), body.model_dump())
+    await session.commit()
+    return {"code": "OK", "data": _lead_dto(lead)}
+
+
+@router.get("/leads/{lead_id}")
+async def get_lead(lead_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    lead = await crm.get_lead(session, principal.tenant_id, lead_id)
+    return {"code": "OK", "data": _lead_dto(lead)}
+
+
+@router.post("/leads/{lead_id}/establish")
+async def establish(lead_id: int, body: EstablishBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """立项（手动确认；I0 一个事务生成 客户+联系人+商机并回填链路）。"""
+    try:
+        customer, contact, opp = await crm.establish_lead(
+            session, principal.tenant_id, lead_id, actor_of(principal),
+            body.customer_name, body.social_credit_code,
+        )
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {
+        "code": "OK",
+        "data": {
+            "customer": {"id": customer.id, "customer_name": customer.customer_name, "customer_code": customer.customer_code},
+            "contact": {"id": contact.id, "name": contact.name},
+            "opportunity": _opp_dto(opp),
+        },
+    }
+
+
+@router.post("/leads/{lead_id}/status")
+async def set_lead_status(lead_id: int, body: dict, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    status = int(body.get("status", -1))
+    if status not in (0, 1, 2, 3, 4):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["非法状态"]})
+    lead = await crm.update_lead_status(session, principal.tenant_id, lead_id, status, actor_of(principal), body.get("note", ""))
+    await session.commit()
+    return {"code": "OK", "data": _lead_dto(lead)}
+
+
+# ---------------- 客户（P07/P08） ----------------
+
+@router.get("/customers")
+async def list_customers(
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+    keyword: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    rows, total = await crm.list_customers(session, principal.tenant_id, keyword, page, page_size)
+    return {
+        "code": "OK", "total": total,
+        "data": [
+            {"id": c.id, "customer_code": c.customer_code, "customer_name": c.customer_name,
+             "owner_user_id": c.owner_user_id, "mobile_mask": c.mobile_mask, "last_time": c.last_time,
+             "protect_until": c.protect_until}
+            for c in rows
+        ],
+    }
+
+
+@router.get("/customers/{customer_id}")
+async def get_customer(customer_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """客户 360（P08）：客户 + 联系人 + 商机 + 时间线聚合。"""
+    from sqlalchemy import select
+
+    cust = await crm.get_customer(session, principal.tenant_id, customer_id)
+    contacts = (await session.execute(select(crm.CrmContact).where(crm.CrmContact.customer_id == customer_id, crm.CrmContact.tenant_id == principal.tenant_id, crm.CrmContact.deleted_at.is_(None)))).scalars().all()
+    opps = (await session.execute(select(CrmOpportunity).where(CrmOpportunity.customer_id == customer_id, CrmOpportunity.tenant_id == principal.tenant_id, CrmOpportunity.deleted_at.is_(None)))).scalars().all()
+    acts = (await session.execute(select(crm.CrmActivity).where(crm.CrmActivity.activity_type == 2, crm.CrmActivity.activity_type_id == customer_id, crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)).order_by(crm.CrmActivity.id.desc()).limit(50))).scalars().all()
+    return {
+        "code": "OK",
+        "data": {
+            "customer": {"id": cust.id, "customer_name": cust.customer_name, "customer_code": cust.customer_code,
+                         "social_credit_code": cust.social_credit_code, "owner_user_id": cust.owner_user_id,
+                         "mobile_mask": cust.mobile_mask, "address": cust.address, "last_time": cust.last_time},
+            "contacts": [{"id": c.id, "name": c.name, "mobile_mask": c.mobile_mask, "is_primary": c.is_primary} for c in contacts],
+            "opportunities": [_opp_dto(o) for o in opps],
+            "timeline": [{"id": a.id, "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in acts],
+        },
+    }
+
+
+# ---------------- 商机（P11/P13） ----------------
+
+@router.get("/opportunities")
+async def list_opportunities(
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+    keyword: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    from sqlalchemy import func, select
+
+    conds = [CrmOpportunity.tenant_id == principal.tenant_id, CrmOpportunity.deleted_at.is_(None)]
+    if principal.data_scope == 1:
+        conds.append(CrmOpportunity.owner_user_id == principal.user_id)
+    if keyword:
+        conds.append(CrmOpportunity.project_name.ilike(f"%{keyword}%"))
+    total = (await session.execute(select(func.count()).select_from(CrmOpportunity).where(*conds))).scalar_one()
+    rows = (await session.execute(select(CrmOpportunity).where(*conds).order_by(CrmOpportunity.id.desc()).offset((page - 1) * page_size).limit(page_size))).scalars().all()
+    return {"code": "OK", "data": [_opp_dto(r) for r in rows], "total": total}
+
+
+@router.get("/opportunities/{opp_id}")
+async def get_opportunity(opp_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    from sqlalchemy import select
+
+    opp = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    acts = (await session.execute(select(crm.CrmActivity).where(crm.CrmActivity.activity_type == 3, crm.CrmActivity.activity_type_id == opp_id, crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)).order_by(crm.CrmActivity.id.desc()).limit(50))).scalars().all()
+    return {
+        "code": "OK",
+        "data": {**_opp_dto(opp), "timeline": [{"id": a.id, "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in acts]},
+    }
+
+
+@router.post("/opportunities/{opp_id}/stage")
+async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    stage = (body.get("stage_code") or "").strip()
+    if not stage:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["stage_code 必填"]})
+    opp = await crm.update_opportunity_stage(session, principal.tenant_id, opp_id, stage, actor_of(principal))
+    await session.commit()
+    return {"code": "OK", "data": _opp_dto(opp)}
+
+
+# ---------------- 跟进 ----------------
+
+@router.post("/activities", status_code=201)
+async def create_activity(body: FollowBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    act = await crm.create_activity(session, principal.tenant_id, actor_of(principal), body.model_dump())
+    await session.commit()
+    return {"code": "OK", "data": {"id": act.id, "content": act.content}}
+
+
+@router.get("/activities")
+async def list_activities(
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+    activity_type: int | None = None,
+    activity_type_id: int | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    from sqlalchemy import func, select
+
+    conds = [crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)]
+    if activity_type:
+        conds.append(crm.CrmActivity.activity_type == activity_type)
+    if activity_type_id:
+        conds.append(crm.CrmActivity.activity_type_id == activity_type_id)
+    total = (await session.execute(select(func.count()).select_from(crm.CrmActivity).where(*conds))).scalar_one()
+    rows = (await session.execute(select(crm.CrmActivity).where(*conds).order_by(crm.CrmActivity.id.desc()).offset((page - 1) * page_size).limit(page_size))).scalars().all()
+    return {
+        "code": "OK", "total": total,
+        "data": [{"id": a.id, "activity_type": a.activity_type, "activity_type_id": a.activity_type_id,
+                  "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in rows],
+    }
