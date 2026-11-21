@@ -30,7 +30,7 @@ export default function LeadDetail() {
     onError: (e) => setError(e.message),
   });
   const addFollow = useMutation({
-    mutationFn: () => api.post("/activities", { activity_type: 1, activity_type_id: Number(id), content: follow }),
+    mutationFn: () => api.post("/activities", { activity_type: 1, activity_type_id: id, content: follow }),  // 字符串透传（bigint 安全）
     onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["lead-acts", id] }); qc.invalidateQueries({ queryKey: ["lead", id] }); },
   });
   const setStatus = useMutation({

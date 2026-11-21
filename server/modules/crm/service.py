@@ -355,3 +355,95 @@ async def complete_task(session: AsyncSession, tenant_id: int, task_id: int, act
 
 def ensure_default_stage_template_sync() -> dict:
     return DEFAULT_STAGE_TEMPLATE
+
+
+# ---------------- 直连建档（老客户直接建/老客户新项目） ----------------
+
+async def create_customer(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmCustomer:
+    """直接建客户（不经线索立项）：老客户建档场景。查重：同租户同名客户。"""
+    uid, uname = actor
+    name = payload["customer_name"]
+    dup = (
+        await session.execute(
+            select(CrmCustomer).where(CrmCustomer.tenant_id == tenant_id, CrmCustomer.customer_name == name, CrmCustomer.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if dup is not None:
+        raise ValidationError(f"客户已存在（撞单校验）：{name}")
+    mobile = payload.get("mobile")
+    cust = CrmCustomer(
+        id=new_id(), tenant_id=tenant_id,
+        customer_code=f"C{new_id() % 100000000:08d}", customer_name=name,
+        social_credit_code=payload.get("social_credit_code"),
+        enterprise_category=payload.get("enterprise_category"), enterprise_nature=payload.get("enterprise_nature"),
+        owner_user_id=payload.get("owner_user_id") or uid,
+        mobile_cipher=encrypt_field(tenant_id, mobile) if mobile else None,
+        mobile_hash=blind_index(tenant_id, mobile) if mobile else None,
+        mobile_mask=mask_mobile(mobile) if mobile else None,
+        telephone=payload.get("telephone"), email=payload.get("email"), website=payload.get("website"),
+        region=payload.get("region"), address=payload.get("address"),
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(cust)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "customer.create", "crm_customer", cust.id, after={"customer_name": name})
+    return cust
+
+
+async def create_opportunity(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmOpportunity:
+    """客户下直接建商机（老客户新项目场景）；customer_id 必填（TECH §4.3 商机必挂客户）。"""
+    uid, uname = actor
+    await get_customer(session, tenant_id, payload["customer_id"])
+    template = (
+        await session.execute(
+            select(CrmStageTemplate).where(CrmStageTemplate.tenant_id == tenant_id, CrmStageTemplate.is_default.is_(True), CrmStageTemplate.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    stage_code = None
+    if template:
+        first = (
+            await session.execute(
+                select(CrmOpportunityStage)
+                .where(CrmOpportunityStage.template_id == template.id, CrmOpportunityStage.deleted_at.is_(None))
+                .order_by(CrmOpportunityStage.order_num)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        stage_code = first.code if first else None
+    opp = CrmOpportunity(
+        id=new_id(), tenant_id=tenant_id,
+        project_name=payload["project_name"], customer_id=payload["customer_id"],
+        tender_code=payload.get("tender_code"),
+        owner_user_id=payload.get("owner_user_id") or uid,
+        stage_template_id=template.id if template else None, stage_code=stage_code,
+        estimate_amount=payload.get("estimate_amount"), estimate_bid_date=payload.get("estimate_bid_date"),
+        bidding_type=payload.get("bidding_type"),
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(opp)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "opportunity.create", "crm_opportunity", opp.id,
+                 after={"customer_id": opp.customer_id, "project_name": opp.project_name})
+    return opp
+
+
+async def create_contact(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmContact:
+    """客户下新增联系人（手机号三列制）。"""
+    uid, uname = actor
+    await get_customer(session, tenant_id, payload["customer_id"])
+    mobile = payload.get("mobile")
+    contact = CrmContact(
+        id=new_id(), tenant_id=tenant_id,
+        customer_id=payload["customer_id"], name=payload["name"],
+        mobile_cipher=encrypt_field(tenant_id, mobile) if mobile else None,
+        mobile_hash=blind_index(tenant_id, mobile) if mobile else None,
+        mobile_mask=mask_mobile(mobile) if mobile else None,
+        telephone=payload.get("telephone"), email=payload.get("email"),
+        post=payload.get("post"), decision_role=payload.get("decision_role"),
+        is_primary=bool(payload.get("is_primary", False)),
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(contact)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "contact.create", "crm_contact", contact.id, after={"name": contact.name, "customer_id": contact.customer_id})
+    return contact
