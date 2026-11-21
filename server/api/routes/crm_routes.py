@@ -66,6 +66,7 @@ def _opp_dto(opp: CrmOpportunity) -> dict:
         "id": opp.id, "project_name": opp.project_name, "customer_id": opp.customer_id,
         "stage_code": opp.stage_code, "win_rate": opp.win_rate, "estimate_amount": opp.estimate_amount,
         "owner_user_id": opp.owner_user_id, "end_type": opp.end_type,
+        "close_reason_code": opp.close_reason_code, "end_reason": opp.end_reason,
         "estimate_bid_date": opp.estimate_bid_date, "tender_code": opp.tender_code,
         "window_expired": bool((opp.ext or {}).get("window_expired")), "lead_id": opp.lead_id,
         "last_time": opp.last_time, "gmt_create_time": opp.gmt_create_time,
@@ -344,3 +345,75 @@ async def create_contact(customer_id: int, body: ContactCreate, session: AsyncSe
         raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
     await session.commit()
     return {"code": "OK", "data": {"id": contact.id, "name": contact.name, "mobile_mask": contact.mobile_mask}}
+
+class OppEnd(BaseModel):
+    end_type: int  # 1赢单/2输单/3关闭
+    close_reason_code: str | None = None
+    end_reason: str | None = None
+
+
+@router.post("/opportunities/{opp_id}/end")
+async def end_opportunity(opp_id: int, body: OppEnd, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """商机终态置位（赢单/输单/关闭）——业务闭环终点。I5 起走 Plan 人确认。"""
+    try:
+        opp = await crm.end_opportunity(session, principal.tenant_id, opp_id, actor_of(principal),
+                                        body.end_type, body.close_reason_code, body.end_reason)
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": _opp_dto(opp)}
+
+
+OBJ_TYPE_NAME = {1: "leads", 2: "customers", 3: "tasks", 4: "opportunities"}
+
+
+@router.post("/{obj_type}/{obj_id}/delete")
+async def delete_obj(obj_type: str, obj_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """软删进回收站（archive_state=1，30 天可恢复）。obj_type: leads/customers/tasks/opportunities。"""
+    type_id = {v: k for k, v in OBJ_TYPE_NAME.items()}.get(obj_type)
+    if type_id is None:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [f"非法对象类型 {obj_type}"]})
+    try:
+        await crm.soft_delete(session, principal.tenant_id, type_id, obj_id, actor_of(principal))
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"deleted": True}}
+
+
+@router.get("/recycle")
+async def recycle_bin(session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """回收站：archive_state=1 的已删数据（30 天可恢复）。"""
+    from sqlalchemy import select
+    from modules.crm.models import CrmLead, CrmCustomer, CrmTask, CrmOpportunity
+    from datetime import datetime, timedelta, timezone as tz
+
+    cutoff30 = datetime.now(tz.utc) - timedelta(days=30)
+    out = []
+    specs = [
+        (CrmLead, 1, "lead", lambda r: {"title": r.project_name, "code": r.lead_unique_code}),
+        (CrmCustomer, 2, "customer", lambda r: {"title": r.customer_name, "code": r.customer_code}),
+        (CrmTask, 3, "task", lambda r: {"title": r.title, "code": ""}),
+        (CrmOpportunity, 4, "opportunity", lambda r: {"title": r.project_name, "code": r.tender_code or ""}),
+    ]
+    for model, tid, tname, dto in specs:
+        rows = (
+            await session.execute(
+                select(model).where(model.tenant_id == principal.tenant_id, model.archive_state == 1)
+            )
+        ).scalars().all()
+        for r in rows:
+            expired = r.deleted_at is not None and r.deleted_at < cutoff30
+            out.append({"obj_type": tname, "obj_type_id": tid, "obj_id": r.id, **dto(r),
+                        "deleted_at": r.deleted_at, "expired": expired})
+    return {"code": "OK", "data": out}
+
+
+@router.post("/recycle/{obj_type}/{obj_id}/restore")
+async def restore_obj(obj_type: int, obj_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    try:
+        await crm.restore(session, principal.tenant_id, obj_type, obj_id, actor_of(principal))
+    except (crm.NotFound, crm.ValidationError) as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"restored": True}}

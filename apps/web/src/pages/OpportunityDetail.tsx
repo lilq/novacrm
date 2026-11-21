@@ -1,4 +1,5 @@
 /** P13 商机详情：阶段推进 + 时间线。 */
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "react-router-dom";
 import { api } from "@/api/client";
@@ -16,6 +17,7 @@ interface Stage { id: number; code: string; name: string; rate: number; order_nu
 
 export default function OpportunityDetail() {
   const { t } = useTranslation();
+  const [follow, setFollow] = useState("");
   const { id } = useParams();
   const qc = useQueryClient();
   const opp = useQuery({ queryKey: ["opp", id], queryFn: () => api.get<Opp>(`/opportunities/${id}`) });
@@ -24,6 +26,18 @@ export default function OpportunityDetail() {
   const advance = useMutation({
     mutationFn: (stage_code: string) => api.post(`/opportunities/${id}/stage`, { stage_code }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["opp", id] }),
+  });
+  const addFollow = useMutation({
+    mutationFn: () => api.post("/activities", { activity_type: 3, activity_type_id: id, content: follow }),
+    onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["opp", id] }); },
+  });
+  const setEnd = useMutation({
+    mutationFn: (end_type: number) => api.post(`/opportunities/${id}/end`, { end_type }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["opp", id] }),
+  });
+  const del = useMutation({
+    mutationFn: () => api.post(`/opportunities/${id}/delete`, {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["opps"] }); window.location.href = "/opportunities"; },
   });
 
   if (opp.isLoading) return <div className="text-sm text-gray-400">{t("common.loading")}</div>;
@@ -63,16 +77,40 @@ export default function OpportunityDetail() {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-5">
-        <div className="text-sm font-medium mb-2">{t("opportunities.detail.timeline")}</div>
-        {o.timeline.map((t) => (
-          <div key={t.id} className="py-2 border-b last:border-0 text-sm">
-            <div className="text-gray-700">{t.content}</div>
-            <div className="text-xs text-gray-400">{fmtTime(t.time)} · {t.category}</div>
-          </div>
-        ))}
-        {!o.timeline.length && <div className="text-sm text-gray-400 py-2">{t("customers.detail.noRecords")}</div>}
+      <div className="bg-white rounded-lg shadow p-5 space-y-3">
+        <div className="text-sm font-medium">跟进记录</div>
+        <div className="flex gap-2">
+          <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
+          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+        </div>
+        <div>
+          {(o.timeline ?? []).map((tm) => (
+            <div key={tm.id} className="py-2 border-b last:border-0 text-sm">
+              <div className="text-gray-700">{tm.content}</div>
+              <div className="text-xs text-gray-400">{fmtTime(tm.time)} · {tm.category}</div>
+            </div>
+          ))}
+          {!o.timeline.length && <div className="text-sm text-gray-400 py-2">{t("customers.detail.noRecords")}</div>}
+        </div>
       </div>
+
+      {o.end_type == null && (
+        <div className="bg-white rounded-lg shadow p-5 space-y-3">
+          <div className="text-sm font-medium">商机终态（赢单/输单/关闭——业务闭环终点；I5 起走 Plan 人确认）</div>
+          <div className="flex gap-2 text-sm">
+            <button onClick={() => setEnd.mutate(1)} disabled={setEnd.isPending} className="bg-green-600 text-white rounded px-4 py-1.5">🏆 赢单</button>
+            <button onClick={() => setEnd.mutate(2)} disabled={setEnd.isPending} className="bg-red-600 text-white rounded px-4 py-1.5">输单</button>
+            <button onClick={() => setEnd.mutate(3)} disabled={setEnd.isPending} className="border rounded px-4 py-1.5">关闭</button>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white rounded-lg shadow p-5">
+        <button onClick={() => { if (confirm("确定删除该商机？30 天内可在回收站恢复")) del.mutate(); }}
+          className="text-sm text-red-600 border border-red-200 rounded px-3 py-1.5 hover:bg-red-50">删除商机（进回收站）</button>
+      </div>
+
     </div>
   );
 }
