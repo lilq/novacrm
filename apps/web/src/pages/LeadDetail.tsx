@@ -33,6 +33,10 @@ export default function LeadDetail() {
     mutationFn: () => api.post("/activities", { activity_type: 1, activity_type_id: id, content: follow }),  // 字符串透传（bigint 安全）
     onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["lead-acts", id] }); qc.invalidateQueries({ queryKey: ["lead", id] }); },
   });
+  const del = useMutation({
+    mutationFn: () => api.post(`/leads/${id}/delete`, {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); window.location.href = "/leads"; },
+  });
   const setStatus = useMutation({
     mutationFn: (status: number) => api.post(`/leads/${id}/status`, { status }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["lead", id] }),
@@ -70,7 +74,7 @@ export default function LeadDetail() {
 
       {l.status !== 3 && l.status !== 4 && (
         <div className="bg-white rounded-lg shadow p-5 space-y-3">
-          <div className="text-sm font-medium">{t("leads.detail.establishTitle")}</div>
+          <div className="text-sm font-medium">立项（线索转商机：一个事务生成 客户 + 联系人 + 商机，并回填链路）</div>
           {error && <div className="text-sm text-red-600">{error}</div>}
           <div className="flex gap-2">
             <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.customerName")} value={estName} onChange={(e) => setEstName(e.target.value)} />
@@ -81,6 +85,10 @@ export default function LeadDetail() {
           <div className="flex gap-2 text-sm">
             <button onClick={() => setStatus.mutate(2)} className="border rounded px-3 py-1.5">{t("leads.detail.toNurture")}</button>
             <button onClick={() => setStatus.mutate(4)} className="border rounded px-3 py-1.5 text-red-600">{t("leads.detail.markInvalid")}</button>
+          </div>
+          <div className="pt-2">
+            <button onClick={() => { if (confirm("确定删除该线索？30 天内可在回收站恢复")) del.mutate(); }}
+              className="text-sm text-red-600 border border-red-200 rounded px-3 py-1.5 hover:bg-red-50">删除线索（进回收站）</button>
           </div>
         </div>
       )}

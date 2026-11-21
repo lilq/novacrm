@@ -20,7 +20,12 @@ export default function Customer360() {
   const { t } = useTranslation();
   const { id } = useParams();
   const qc = useQueryClient();
+  const [follow, setFollow] = useState("");
   const { data, isLoading } = useQuery({ queryKey: ["customer", id], queryFn: () => api.get<Customer360Data>(`/customers/${id}`) });
+  const addFollow = useMutation({
+    mutationFn: () => api.post("/activities", { activity_type: 2, activity_type_id: id, content: follow }),
+    onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["customer", id] }); },
+  });
   const [showNewOpp, setShowNewOpp] = useState(false);
   const [showNewContact, setShowNewContact] = useState(false);
   const [oppForm, setOppForm] = useState({ project_name: "", estimate_amount: "", estimate_bid_date: "", tender_code: "" });
@@ -78,6 +83,13 @@ export default function Customer360() {
           ))}
         </Card>
       </div>
+      <Card title="跟进记录">
+        <div className="flex gap-2 mb-3">
+          <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
+          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+        </div>
+      </Card>
       <Card title={t("customers.detail.timeline")}>
         {d.timeline.map((tm) => (
           <div key={tm.id} className="py-2 border-b last:border-0 text-sm">

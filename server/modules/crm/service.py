@@ -447,3 +447,76 @@ async def create_contact(session: AsyncSession, tenant_id: int, actor: tuple[int
     await session.flush()
     await _audit(session, tenant_id, actor, "contact.create", "crm_contact", contact.id, after={"name": contact.name, "customer_id": contact.customer_id})
     return contact
+
+# ---------------- 商机终态与软删/回收站（业务闭环补齐） ----------------
+
+async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, actor: tuple[int, str],
+                          end_type: int, close_reason_code: str | None = None, end_reason: str | None = None) -> CrmOpportunity:
+    """商机终态置位（TECH §4.3 〔T10〕）：1赢单/2输单/3关闭。赢单/输单后商机不再是进行中。"""
+    opp = await get_opportunity(session, tenant_id, opp_id)
+    if opp.end_type is not None:
+        raise ValidationError(f"商机已处于终态（{opp.end_type}），不可重复置位")
+    if end_type not in (1, 2, 3):
+        raise ValidationError("非法终态")
+    uid, uname = actor
+    opp.end_type = end_type
+    opp.close_reason_code = close_reason_code
+    opp.end_reason = end_reason
+    opp.modifier_id, opp.modifier_name = uid, uname
+    await session.flush()
+    await _audit(session, tenant_id, actor, "opportunity.end", "crm_opportunity", opp.id,
+                 before={"end_type": None}, after={"end_type": end_type, "close_reason_code": close_reason_code})
+    session.add(
+        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
+                    category="end", content=f"商机终态：{['', '赢单', '输单', '关闭'][end_type]}",
+                    creator_id=uid, creator_name=uname)
+    )
+    return opp
+
+
+async def soft_delete(session: AsyncSession, tenant_id: int, obj_type: str, obj_id: int,
+                      actor: tuple[int, str]) -> None:
+    """软删两态（TECH 〔T1〕）：deleted_at 置位 + archive_state=1（回收站，30 天可恢复）。
+
+    只对 I0 已交付的对象开放：lead(1) / customer(2) / task(3) / opportunity(4)。
+    """
+    uid, uname = actor
+    model = {1: CrmLead, 2: CrmCustomer, 3: CrmTask, 4: CrmOpportunity}.get(obj_type)
+    if model is None:
+        raise ValidationError("非法对象类型")
+    row = (
+        await session.execute(
+            select(model).where(model.id == obj_id, model.tenant_id == tenant_id, model.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFound("对象不存在或已删除")
+    row.deleted_at = datetime.now(UTC)
+    row.archive_state = 1  # 回收站（可恢复 30 天）
+    row.modifier_id, row.modifier_name = uid, uname
+    await session.flush()
+    await _audit(session, tenant_id, actor, f"{obj_type}.delete", "soft_delete", obj_id,
+                 after={"archive_state": 1})
+
+
+async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: int, actor: tuple[int, str]) -> None:
+    """回收站恢复：deleted_at 清空 + archive_state 归 0。"""
+    uid, uname = actor
+    model = {1: CrmLead, 2: CrmCustomer, 3: CrmTask, 4: CrmOpportunity}.get(obj_type)
+    if model is None:
+        raise ValidationError("非法对象类型")
+    row = (
+        await session.execute(
+            select(model).where(
+                model.id == obj_id, model.tenant_id == tenant_id,
+                model.deleted_at.is_not(None), model.archive_state == 1,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFound("回收站中不存在该记录（可能已封存）")
+    row.deleted_at = None
+    row.archive_state = 0
+    row.modifier_id, row.modifier_name = uid, uname
+    await session.flush()
+    await _audit(session, tenant_id, actor, f"{obj_type}.restore", "recycle", obj_id, after={"archive_state": 0})
