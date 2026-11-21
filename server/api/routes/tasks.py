@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,15 +38,21 @@ def _dto(t: CrmTask) -> dict:
 async def list_tasks(
     session: AsyncSession = Depends(provide_session),
     principal: PrincipalContext = Depends(require_principal),
-    status: int | None = None,
+    status: str | None = None,  # 空串=全部（前端「全部」页签传 status=）
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
 ):
+    status_int: int | None = None
+    if status not in (None, ""):
+        try:
+            status_int = int(status)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["status 非法"]})
     conds = [CrmTask.tenant_id == principal.tenant_id, CrmTask.deleted_at.is_(None)]
     if principal.data_scope == 1:
         conds.append(CrmTask.owner_user_id == principal.user_id)
-    if status is not None:
-        conds.append(CrmTask.status == status)
+    if status_int is not None:
+        conds.append(CrmTask.status == status_int)
     total = (await session.execute(select(func.count()).select_from(CrmTask).where(*conds))).scalar_one()
     rows = (await session.execute(select(CrmTask).where(*conds).order_by(CrmTask.id.desc()).offset((page - 1) * page_size).limit(page_size))).scalars().all()
     return {"code": "OK", "data": [_dto(t) for t in rows], "total": total}
