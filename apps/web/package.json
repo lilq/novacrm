@@ -10,8 +10,10 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
+    "i18next": "^27.2.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-i18next": "^18.0.3",
     "react-router-dom": "^7.1.0",
     "zustand": "^5.0.2"
   },
