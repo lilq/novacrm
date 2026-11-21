@@ -1,0 +1,124 @@
+/** 线索详情：卡片 + 立项（一个事务）+ 跟进提交/列表（出差场景核心：见客户→录线索→写跟进）。 */
+
+import React, { useCallback, useState } from "react";
+import { View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { apiGet, apiPost } from "../api/client";
+
+interface Lead {
+  id: number; lead_unique_code: string; project_name: string; status: number;
+  contact_name: string | null; contact_mobile_mask: string | null; intent_amount: string | null;
+  tender_code: string | null; stale: boolean; last_time: string | null;
+}
+interface Activity { id: number; content: string | null; time: string }
+const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
+
+export default function LeadDetailScreen(props: { route?: { params?: { id?: number } } }) {
+  const id = props.route?.params?.id;
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [acts, setActs] = useState<Activity[]>([]);
+  const [follow, setFollow] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setLead(await apiGet<Lead>(`/leads/${id}`));
+      setActs(await apiGet<Activity[]>(`/activities?activity_type=1&activity_type_id=${id}`));
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const addFollow = async () => {
+    if (!follow.trim()) return;
+    setBusy(true);
+    try {
+      await apiPost("/activities", { activity_type: 1, activity_type_id: id, content: follow.trim() });
+      setFollow("");
+      await load();
+    } catch (e) {
+      Alert.alert("提交失败", e instanceof Error ? e.message : "");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const establish = async () => {
+    setBusy(true);
+    try {
+      await apiPost(`/leads/${id}/establish`, customerName ? { customer_name: customerName } : {});
+      Alert.alert("立项成功", "已在一个事务内生成 客户 + 联系人 + 商机");
+      await load();
+    } catch (e) {
+      Alert.alert("立项失败", e instanceof Error ? e.message : "");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
+  if (!lead) return <Text style={styles.empty}>线索不存在</Text>;
+
+  return (
+    <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
+      <Text style={styles.title}>{lead.stale ? "● " : ""}{lead.project_name}</Text>
+      <Text style={styles.code}>{lead.lead_unique_code} · {STATUS[lead.status]}</Text>
+      <View style={styles.card}>
+        <Row label="联系人" value={`${lead.contact_name ?? "-"} ${lead.contact_mobile_mask ?? ""}`} />
+        <Row label="意向金额" value={lead.intent_amount ? `¥${Number(lead.intent_amount).toLocaleString()}` : "-"} />
+        <Row label="招标编号" value={lead.tender_code ?? "-"} />
+      </View>
+
+      {lead.status !== 3 && lead.status !== 4 && (
+        <View style={styles.card}>
+          <Text style={styles.section}>立项（生成 客户+联系人+商机）</Text>
+          <TextInput style={styles.input} placeholder="客户名称（默认=项目名）" value={customerName} onChangeText={setCustomerName} />
+          <TouchableOpacity style={styles.button} onPress={establish} disabled={busy}>
+            <Text style={styles.buttonText}>{busy ? "处理中…" : "确认立项"}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <Text style={styles.section}>跟进记录</Text>
+      <TextInput style={styles.input} placeholder="记录跟进内容…" value={follow} onChangeText={setFollow} multiline />
+      <TouchableOpacity style={styles.button} onPress={addFollow} disabled={busy || !follow.trim()}>
+        <Text style={styles.buttonText}>提交跟进</Text>
+      </TouchableOpacity>
+      {acts.map((a) => (
+        <View key={a.id} style={styles.rowCard}>
+          <Text style={styles.rowTitle}>{a.content}</Text>
+          <Text style={styles.meta}>{a.time?.slice(0, 16).replace("T", " ")}</Text>
+        </View>
+      ))}
+      {!acts.length && <Text style={styles.empty}>暂无跟进</Text>}
+    </ScrollView>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 }}>
+      <Text style={styles.meta}>{label}</Text>
+      <Text style={{ fontSize: 13 }}>{value}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, padding: 16, backgroundColor: "#f5f6f8" },
+  title: { fontSize: 18, fontWeight: "700" },
+  code: { fontSize: 12, color: "#6b7280", marginBottom: 12 },
+  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 12 },
+  section: { fontSize: 15, fontWeight: "600", marginVertical: 8 },
+  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14, textAlignVertical: "top" },
+  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 13, alignItems: "center", marginBottom: 10 },
+  buttonText: { color: "#fff", fontWeight: "600" },
+  rowCard: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8 },
+  rowTitle: { fontSize: 14 },
+  meta: { fontSize: 12, color: "#6b7280" },
+  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+});
