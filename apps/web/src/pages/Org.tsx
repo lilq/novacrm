@@ -39,7 +39,7 @@ export default function Org() {
   return (
     <div className="grid grid-cols-3 gap-4">
       <div className="bg-white rounded-lg shadow p-4">
-        <div className="text-sm font-medium mb-2">t("org.deptTree")</div>
+        <div className="text-sm font-medium mb-2">{t("org.deptTree")}</div>
         {(depts.data?.data ?? []).map((d) => (
           <div key={d.id} className="text-sm py-1" style={{ paddingLeft: (d.path.split("/").length - 2) * 16 }}>
             🏢 {d.name} <span className="text-xs text-gray-400">{d.path}</span>
@@ -47,19 +47,19 @@ export default function Org() {
         ))}
         <div className="flex gap-2 mt-3">
           <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder={t("org.newDeptPlaceholder")} value={deptName} onChange={(e) => setDeptName(e.target.value)} />
-          <button disabled={!deptName || createDept.isPending} onClick={() => createDept.mutate()} className="bg-blue-600 text-white rounded px-3 text-sm disabled:opacity-50">t("org.addDept")</button>
+          <button disabled={!deptName || createDept.isPending} onClick={() => createDept.mutate()} className="bg-blue-600 text-white rounded px-3 text-sm disabled:opacity-50">{t("org.addDept")}</button>
         </div>
       </div>
 
       <div className="bg-white rounded-lg shadow p-4">
         <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-medium">t("org.roles")</div>
-          <button onClick={() => setShowNewRole(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">t("org.copyRole")</button>
+          <div className="text-sm font-medium">{t("org.roles")}</div>
+          <button onClick={() => setShowNewRole(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">{t("org.copyRole")}</button>
         </div>
         {(roles.data?.data ?? []).map((r) => (
           <div key={r.id} className="py-1.5 border-b last:border-0 text-sm flex justify-between items-center">
             <span>
-              {r.builtin ? <span className="text-gray-400 mr-1 text-xs">t("org.builtin")</span> : <span className="text-blue-500 mr-1 text-xs">t("org.custom")</span>}
+              {r.builtin ? <span className="text-gray-400 mr-1 text-xs">{t("org.builtin")}</span> : <span className="text-blue-500 mr-1 text-xs">{t("org.custom")}</span>}
               {r.name}
             </span>
             <span className="text-xs text-gray-400">{t("org.dataScope")}：{t(SCOPE_KEYS[r.data_scope - 1])}</span>
@@ -69,8 +69,8 @@ export default function Org() {
 
       <div className="bg-white rounded-lg shadow p-4">
         <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-medium">t("org.members")</div>
-          <button onClick={() => setShowNewMember(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">t("org.addMember")</button>
+          <div className="text-sm font-medium">{t("org.members")}</div>
+          <button onClick={() => setShowNewMember(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">{t("org.addMember")}</button>
         </div>
         {(members.data?.data ?? []).map((m) => (
           <div key={m.membership_id} className="py-1.5 border-b last:border-0 text-sm">
@@ -93,7 +93,7 @@ export default function Org() {
           <select className="w-full border rounded px-3 py-2 text-sm" value={newRole.data_scope} onChange={(e) => setNewRole({ ...newRole, data_scope: Number(e.target.value) })}>
             {SCOPE_KEYS.map((k, i) => <option key={k} value={i + 1}>{t("org.dataScope")}：{t(k)}</option>)}
           </select>
-          <button disabled={!newRole.code || !newRole.name} onClick={() => createRole.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">t("org.memberModal.submit")</button>
+          <button disabled={!newRole.code || !newRole.name} onClick={() => createRole.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
         </Modal>
       )}
       {showNewMember && (
@@ -102,7 +102,7 @@ export default function Org() {
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.realname")} value={newMember.realname} onChange={(e) => setNewMember({ ...newMember, realname: e.target.value })} />
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.password")} value={newMember.password} onChange={(e) => setNewMember({ ...newMember, password: e.target.value })} />
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.roles")} value={newMember.role_codes} onChange={(e) => setNewMember({ ...newMember, role_codes: e.target.value })} />
-          <button disabled={!newMember.email || !newMember.password || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">t("org.memberModal.submit")</button>
+          <button disabled={!newMember.email || !newMember.password || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
         </Modal>
       )}
     </div>
