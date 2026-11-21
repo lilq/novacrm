@@ -126,16 +126,16 @@ export default function Visits() {
             <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.visit_type} onChange={(e) => setPlanForm({ ...planForm, visit_type: Number(e.target.value) })}>
               {VISIT_TYPES.map((v, i) => <option key={v} value={i}>{v}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.customer_id} onChange={(e) => setPlanForm({ ...planForm, customer_id: e.target.value, opp_id: "", lead_id: "" })}>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.customer_id} onChange={(e) => setPlanForm({ ...planForm, customer_id: e.target.value })}>
               <option value="">关联客户（三选一必填）</option>
               {(customers.data?.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.customer_name}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.opp_id} onChange={(e) => setPlanForm({ ...planForm, opp_id: e.target.value, customer_id: "", lead_id: "" })}>
-              <option value="">关联商机（三选一，有项目时选）</option>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.opp_id} onChange={(e) => setPlanForm({ ...planForm, opp_id: e.target.value })}>
+              <option value="">关联商机（可与客户同时关联）</option>
               {(opps.data?.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.project_name}</option>)}
             </select>
-            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.lead_id} onChange={(e) => setPlanForm({ ...planForm, lead_id: e.target.value, customer_id: "", opp_id: "" })}>
-              <option value="">关联线索（三选一，出差初访）</option>
+            <select className="w-full border rounded px-3 py-2 text-sm" value={planForm.lead_id} onChange={(e) => setPlanForm({ ...planForm, lead_id: e.target.value })}>
+              <option value="">关联线索（出差初访）</option>
               {(leads.data?.data ?? []).map((l) => <option key={l.id} value={l.id}>{l.project_name}</option>)}
             </select>
             <input className="w-full border rounded px-3 py-2 text-sm" type="datetime-local" value={planForm.plan_time} onChange={(e) => setPlanForm({ ...planForm, plan_time: e.target.value })} />
