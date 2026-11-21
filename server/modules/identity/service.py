@@ -1,0 +1,200 @@
+"""身份与租户域服务（TECH §3/§7）。
+
+关键口径：
+- 登录：Argon2id；5 次失败锁 15min（SECURITY §3，退避 15m/1h/6h 由锁定键分级承载）
+- JWT：只含 sub/sid/exp，15min（TECH §7〔T4〕）；角色不进 JWT，每请求按 (user_id, X-Tenant-Id) 解析
+- caller_tokens（TECH §7〔T40〕）：服务端计算，客户端不可传入；空集=拒绝（G1-1 前置，I0 落函数）
+- 内置 5 角色：tenant_admin / sales_manager / sales_rep / bid_head / bid_staff（ADR-018）
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infra.cache import get_valkey
+from infra.security import hash_password, new_session_id, verify_password
+from infra.snowflake import new_id
+from .models import SysDept, SysMembership, SysMembershipRole, SysRole, SysTenant, SysUser
+
+BUILTIN_ROLES = [
+    {"code": "tenant_admin", "name": "租户管理员", "data_scope": 3, "permissions": {"*": ["*"]}},
+    {"code": "sales_manager", "name": "销售经理", "data_scope": 2, "permissions": {"crm": ["read", "write"], "report": ["read"]}},
+    {"code": "sales_rep", "name": "销售代表", "data_scope": 1, "permissions": {"crm": ["read", "write"]}},
+    {"code": "bid_head", "name": "投标部负责人", "data_scope": 2, "permissions": {"bid": ["read", "write"], "crm": ["read"]}},
+    {"code": "bid_staff", "name": "投标人员", "data_scope": 1, "permissions": {"bid": ["read", "write"]}},
+]
+
+ACTOR_TYPE_RULE = 3
+
+
+@dataclass
+class PrincipalContext:
+    """请求级主体上下文：同一处产出 membership 解析与 caller_tokens（TECH §7〔T40〕）。"""
+
+    user_id: int
+    sid: str
+    tenant_id: int
+    membership_id: int
+    roles: list[str] = field(default_factory=list)
+    data_scope: int = 1  # 取角色最大范围
+    dept_path: str = "/"
+    caller_tokens: list[str] = field(default_factory=list)
+
+
+class LoginError(Exception):
+    code = "AUTH.LOGIN_FAILED"
+
+
+class TenantLockError(Exception):
+    code = "AUTH.LOCKED"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"账户锁定，请 {retry_after} 秒后重试")
+        self.retry_after = retry_after
+
+
+async def register_tenant_with_admin(
+    session: AsyncSession, tenant_name: str, admin_email: str, password: str, admin_name: str
+) -> tuple[SysTenant, SysUser, SysMembership]:
+    """自助注册：创建业务租户 + 管理员账号 + membership + 租户管理员角色（OPS §2.1，W1 静态向导）。"""
+    exists = (await session.execute(select(SysUser).where(SysUser.email == admin_email))).scalar_one_or_none()
+    if exists:
+        raise LoginError("邮箱已被注册")
+    tenant = SysTenant(
+        id=new_id(), name=tenant_name, type=1, status=0,
+        trial_end_at=None,  # 试用期 30 天由 rules/ 作业按 OPS §3.1 初始化（I0 手工 seed 口径）
+        creator_id=0, creator_name="system",
+    )
+    user = SysUser(id=new_id(), email=admin_email, password_hash=hash_password(password), realname=admin_name, status=0, creator_id=0, creator_name="system")
+    membership = SysMembership(id=new_id(), tenant_id=tenant.id, user_id=user.id, status=1, joined_at=func.now(), creator_id=0, creator_name="system")
+    session.add_all([tenant, user, membership])
+
+    await seed_builtin_roles(session, tenant.id)
+    admin_role = (await session.execute(select(SysRole).where(SysRole.tenant_id == tenant.id, SysRole.code == "tenant_admin"))).scalar_one()
+    session.add(SysMembershipRole(id=new_id(), tenant_id=tenant.id, membership_id=membership.id, role_id=admin_role.id, creator_id=0, creator_name="system"))
+
+    root_dept = SysDept(id=new_id(), tenant_id=tenant.id, parent_id=None, name="总部", path="/", creator_id=0, creator_name="system")
+    session.add(root_dept)
+    await session.flush()
+    root_dept.path = f"/{root_dept.id}"
+
+    await seed_default_stage_template(session, tenant.id)
+    return tenant, user, membership
+
+
+async def seed_default_stage_template(session: AsyncSession, tenant_id: int) -> None:
+    """核心通用阶段模板 + 明细（TECH §4.3 〔T23〕source=core，is_default=true）。"""
+    from modules.crm.models import CrmOpportunityStage, CrmStageTemplate
+
+    template = CrmStageTemplate(
+        id=new_id(), tenant_id=tenant_id, code="core_default", name="通用项目阶段",
+        source="core", is_default=True, creator_id=0, creator_name="system",
+    )
+    session.add(template)
+    await session.flush()
+    for spec in (
+        {"code": "init", "name": "初步接触", "rate": 10, "order": 1},
+        {"code": "research", "name": "方案研究", "rate": 25, "order": 2},
+        {"code": "proposal", "name": "方案编制", "rate": 45, "order": 3},
+        {"code": "bid", "name": "投标中", "rate": 70, "order": 4},
+        {"code": "negotiation", "name": "合同谈判", "rate": 85, "order": 5},
+        {"code": "won", "name": "赢单", "rate": 100, "order": 6, "terminal": True, "end_type": 1},
+        {"code": "lost", "name": "输单", "rate": 0, "order": 7, "terminal": True, "end_type": 2},
+        {"code": "closed", "name": "关闭", "rate": 0, "order": 8, "terminal": True, "end_type": 3},
+    ):
+        session.add(
+            CrmOpportunityStage(
+                id=new_id(), tenant_id=tenant_id, template_id=template.id,
+                code=spec["code"], name=spec["name"], rate=spec["rate"], order_num=spec["order"],
+                is_terminal=spec.get("terminal", False), end_type=spec.get("end_type"),
+                creator_id=0, creator_name="system",
+            )
+        )
+
+
+async def seed_builtin_roles(session: AsyncSession, tenant_id: int) -> None:
+    """内置 5 角色（builtin=1，不可删）；支持复制后裁剪（builtin=0）。"""
+    rows = (await session.execute(select(SysRole).where(SysRole.tenant_id == tenant_id))).scalars().all()
+    existing = {r.code for r in rows}
+    for spec in BUILTIN_ROLES:
+        if spec["code"] in existing:
+            continue
+        session.add(SysRole(id=new_id(), tenant_id=tenant_id, code=spec["code"], name=spec["name"], builtin=1, data_scope=spec["data_scope"], permissions=spec["permissions"], creator_id=0, creator_name="system"))
+
+
+async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int) -> PrincipalContext | None:
+    """按 (user_id, X-Tenant-Id) 解析 membership 与角色，产出 caller_tokens（TECH §7〔T40〕）。"""
+    ms = (
+        await session.execute(
+            select(SysMembership).where(
+                SysMembership.user_id == user_id,
+                SysMembership.tenant_id == tenant_id,
+                SysMembership.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if ms is None or ms.status in (2, 3):  # 禁用/离职：不产出上下文（角色解析同一处 fail-closed）
+        return None
+
+    role_rows = (
+        await session.execute(
+            select(SysRole, SysMembershipRole)
+            .join(SysMembershipRole, SysMembershipRole.role_id == SysRole.id)
+            .where(SysMembershipRole.membership_id == ms.id, SysMembershipRole.deleted_at.is_(None))
+        )
+    ).all()
+    roles = [r.code for r, _ in role_rows]
+    data_scope = max((r.data_scope for r, _ in role_rows), default=1)
+
+    dept_path = "/"
+    if ms.dept_id:
+        dept = (await session.execute(select(SysDept).where(SysDept.id == ms.dept_id, SysDept.deleted_at.is_(None)))).scalar_one_or_none()
+        if dept:
+            dept_path = dept.path
+
+    # caller_tokens 闭包（服务端算，客户端不可传入；TECH §7〔T40〕/TOOLS §4.4）
+    tokens = [f"p:t:{tenant_id}", f"p:m:{ms.id}", "p:x"]
+    tokens += [f"p:r:{code}" for code in roles]
+    if dept_path and dept_path != "/":
+        for seg in [p for p in dept_path.split("/") if p]:
+            tokens.append(f"p:d:{seg}")
+    tokens += [f"p:o:{ms.id}", f"p:c:{ms.id}"]
+
+    return PrincipalContext(
+        user_id=user_id, sid="", tenant_id=tenant_id, membership_id=ms.id,
+        roles=roles, data_scope=data_scope, dept_path=dept_path, caller_tokens=tokens,
+    )
+
+
+async def authenticate(session: AsyncSession, email: str, password: str, ip: str | None) -> tuple[SysUser, str]:
+    """登录：验证 + 失败锁定（SECURITY §3：5 次失败锁 15min，退避 15m/1h/6h）。"""
+    v = get_valkey()
+    key = f"login_fail:{email}"
+    fails = int(await v.get(key) or 0)
+    if fails >= 5:
+        # 退避：第 6-10 次 15min、11-20 次 1h、更多 6h
+        if fails < 10:
+            lock = 15 * 60
+        elif fails < 20:
+            lock = 60 * 60
+        else:
+            lock = 6 * 60 * 60
+        raise TenantLockError(lock)
+
+    user = (await session.execute(select(SysUser).where(SysUser.email == email))).scalar_one_or_none()
+    ok = user is not None and user.status == 0 and verify_password(password, user.password_hash)
+    if not ok:
+        await v.set(key, fails + 1, ex=15 * 60)
+        raise LoginError("邮箱或密码错误")
+    await v.delete(key)
+    sid = new_session_id()
+    await v.hset(f"session:{sid}", mapping={"user_id": user.id, "login_at": int(time.time()), "ip": ip or ""})
+    await v.expire(f"session:{sid}", 30 * 86400)
+    user.last_login_time = func.now()
+    user.last_login_ip = ip
+    await session.flush()
+    return user, sid

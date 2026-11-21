@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Runtime data
+data/
+logs/
+*.log
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# 大体积二进制：smokescreen 由 deploy/egress/fetch-smokescreen.sh 下载（sha256 校验）
+deploy/egress/smokescreen
+
+# Migration tooling
+tools/migration/output/

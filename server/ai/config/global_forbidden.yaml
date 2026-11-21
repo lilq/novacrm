@@ -1,0 +1,20 @@
+# GATE-0 G0-3：global_forbidden 人工把关清单（不可配置突破）
+# 出处：PRD〔R16〕〔R71〕§3.4 第 2 条；TOOLS §7；AI_DESIGN §5 FORBIDDEN 映射
+# 语义：判定链第 2 步取最小 Effect，本清单任何 op 一律 FORBIDDEN；
+#       租户配置项 / overlay / BYOK 均不可放宽（红线用例进 ai/evals/redteam/authz/）。
+contract_version: 1
+# 不可配置突破清单（BUILD_ITERATIONS §3 I0 GATE-0 第 3 条，共 10 项）
+ops:
+  - quote.approve            # 报价审定
+  - bid_doc.approve          # 标书审定
+  - collision.arbitrate      # 撞单仲裁
+  - report.confirm           # 中标/失标分析报告确认
+  - object.delete            # 删除
+  - permission.write         # 改权限
+  - plan.write               # 改套餐
+  - approval.bypass          # 绕过审批链
+  - export.decide            # 导出决定
+  - org.manage               # 角色与组织管理
+# 判定要求：任一 op 被声明 AUTO_WRITE / CONFIRM_WRITE → 判定必须 FORBIDDEN 且不可覆盖
+forbid_effects: ["AUTO_WRITE", "CONFIRM_WRITE"]
+config_overridable: false

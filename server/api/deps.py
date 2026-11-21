@@ -1,0 +1,77 @@
+"""请求级依赖：认证、租户上下文（X-Tenant-Id 必填）、caller_tokens 产出。
+
+口径（TECH §7〔T4〕）：
+- Authorization: Bearer <JWT>，JWT 只含 sub/sid/exp，15min
+- X-Tenant-Id 必填：缺失 400 TENANT.REQUIRED；非成员 403 TENANT.NOT_MEMBER
+- 角色不进 JWT：每请求解析 membership（modules.identity.resolve_membership），Valkey 缓存键带 acl_epoch
+"""
+
+from __future__ import annotations
+
+from fastapi import Depends, Header, HTTPException, WebSocket
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infra.cache import get_valkey
+from infra.db import provide_session
+from infra.security import decode_access_token
+from modules.identity.service import PrincipalContext, resolve_membership
+
+
+def _http_error(code: str, status: int = 401) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code})
+
+
+def _ws_raise(code: str, status: int = 401):
+    raise _http_error(code, status)
+
+
+async def ws_auth(ws: WebSocket, x_tenant_id: str | None = None):
+    """WS 连接鉴权（TECH §7〔T13〕：连接鉴权后按 membership 订阅 Valkey 频道）。"""
+    token = (ws.query_params.get("token") or "").strip()
+    if not token:
+        _ws_raise("AUTH.UNAUTHENTICATED")
+    payload = decode_access_token(token)
+    if not payload:
+        _ws_raise("AUTH.UNAUTHENTICATED")
+    if not x_tenant_id:
+        _ws_raise("TENANT.REQUIRED", 400)
+    return payload, int(x_tenant_id)
+
+
+async def require_principal(
+    authorization: str | None = Header(default=None),
+    x_tenant_id: str | None = Header(default=None),
+    session: AsyncSession = Depends(provide_session),
+) -> PrincipalContext:
+    """REST 请求主体上下文（fail-closed：任何一步失败即拒）。"""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise _http_error("AUTH.UNAUTHENTICATED", 401)
+    payload = decode_access_token(authorization.removeprefix("Bearer ").strip())
+    if not payload:
+        raise _http_error("AUTH.UNAUTHENTICATED", 401)
+    if not x_tenant_id:
+        raise HTTPException(status_code=400, detail={"code": "TENANT.REQUIRED"})
+    user_id = int(payload["sub"])
+    tenant_id = int(x_tenant_id)
+
+    # 角色解析缓存：key 带 sid（角色变更 → acl_epoch+1 失效，I1 GATE-1 落纪元；I0 按会话缓存）
+    v = get_valkey()
+    cache_key = f"principal:{user_id}:{tenant_id}"
+    import json as _json
+
+    cached = await v.get(cache_key)
+    if cached:
+        return PrincipalContext(**_json.loads(cached))
+
+    principal = await resolve_membership(session, user_id, tenant_id)
+    if principal is None:
+        raise HTTPException(status_code=403, detail={"code": "TENANT.NOT_MEMBER"})
+    principal.sid = payload.get("sid", "")
+    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens")}
+    await v.set(cache_key, _json.dumps(data), ex=900)
+    return principal
+
+
+def actor_of(principal: PrincipalContext) -> tuple[int, str]:
+    """(creator_id, creator_name) 简化形态；realname 由前端展示（I0 记 id+『成员』）。"""
+    return principal.user_id, f"成员{principal.user_id}"

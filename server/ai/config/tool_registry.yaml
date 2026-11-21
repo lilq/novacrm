@@ -1,0 +1,38 @@
+# C-01 ToolSpec v2 工具注册表（I0 冻结字段名与语义，BUILD_CONTRACTS §1；表 I8 落库）
+# 出处：TOOLS §3.1/§3.2；TECH §1.4 契约①；BUILD_ARCHITECTURE §7.2（ADR-024）
+# 语义：
+#   - effect 枚举四值：READ / AUTO_WRITE / CONFIRM_WRITE / FORBIDDEN，禁止私扩（TOOLS §3.2）
+#   - effect_source：code（代码内判定）| platform_mapped（外部 MCP/连接器，不采信服务端自声明，REVIEW N4）
+#   - 工具命名：crm.<obj>.<act> / kb.<act> / memory.<act> / mcp.<server_key>.<tool>（TOOLS §3）
+#   - I0 只冻结 v1 已注册集的字段面；工具 handler 随迭代实现（I1 起），未知键报错
+contract_version: 2
+tools: []
+# v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
+#   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
+#   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)
+#   I2: crm.visit.create
+#   I3: kb.search(result_provenance=mixed) / kb.write(proposed) / web.search
+#   I5: crm.lead.establish(固定走 Plan 人确认，TECH §8)
+#   I7: memory.search / sql.ro_query
+#   I8: mcp.call
+# 形态示例：
+# tools:
+#   - id: crm.lead.read
+#     description: 读取线索（含列表与详情字段投影）
+#     effect: READ
+#     effect_source: code
+#     effect_policy: {}
+#     required_permission: crm.lead.read
+#     trust_class: business_record
+#     result_provenance: single
+#     max_effect_cap: null
+#     protected_fields: []
+#     field_policies: {}
+#     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+#     concurrency: null
+#     timeout_ms: 30000
+#     queue_class: interactive
+#     max_result_bytes: 52428800
+#     args_schema: {...}
+#     result_schema: {...}
+#     audit: {record_effect_decided: true}

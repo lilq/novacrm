@@ -1,0 +1,22 @@
+# C-04 ai_model_endpoint 模型能力注册表（GATE-0 G0-6；YAML 形态，表 I8 落库）
+# 出处：AI_DESIGN §8.4；TECH 〔T90〕/§6；EVAL 〔E50〕；OPS 〔O72〕
+# 语义：
+#   - 请求未登记 endpoint_id → 拒绝（运行期 + lint 双检）
+#   - kind=dev 端点不进路由与 fallback 候选池（ADR-011）；生产配置引用 dev 端点 → 发布拒绝（〔O72〕）
+#   - ctx_window NOT NULL：CAC 装配预算基数的唯一来源（CONTRACTS §3.2）
+#   - I0 无任何端点（AI 未上线）；I1 接入 litellm 时在此登记，禁止裸名权重（TECH 原则 12）
+contract_version: 1
+endpoints: []
+# 形态示例（I1 首个端点登记时参照，未知键报错）：
+# endpoints:
+#   - endpoint_id: ep_deepseek_chat
+#     kind: prod            # prod | dev
+#     provider: deepseek
+#     ctx_window: 65536     # NOT NULL
+#     out_max: 8192
+#     capabilities: [chat, streaming]
+#     serving: cloud
+#     data_policy_fit: cloud_allowed
+#     status: active        # candidate | active | retired
+#     weight_revision: null
+#     sha256: null

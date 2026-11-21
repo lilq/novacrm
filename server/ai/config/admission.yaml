@@ -1,0 +1,33 @@
+# C-05 ai_source_admission 触发强度准入表（TOOLS 〔D37〕：W1 必建，GATE-1 G1-2 机检对象）
+# 出处：TOOLS〔D37〕；AI_DESIGN §4.2；TECH §6 ai_source_admission
+# 语义：explicit / inferred / not_admitted 三档；inferred 一律只 READ + 建议卡，
+#       永不自动写、永不升级为 explicit（TOOLS〔D37〕；PRD〔R84〕验收行）。
+contract_version: 1
+channels:
+  # 渠道 → 强度判定（I0 为骨架声明，I1 起判定函数消费）
+  - channel: web_ui
+    scope: member
+    mode: direct_input
+    strength: explicit
+    accepts: [read, suggest, write_intent]
+  - channel: mobile_app
+    scope: member
+    mode: direct_input
+    strength: explicit
+    accepts: [read, suggest, write_intent]
+  - channel: schedule
+    scope: agent
+    mode: automatic
+    strength: inferred      # 定时触发：只 READ + 建议卡
+    accepts: [read, suggest]
+  - channel: group_chat
+    scope: member
+    mode: mentioned
+    strength: inferred      # 群聊：只 READ + 建议卡
+    accepts: [read, suggest]
+  - channel: robot_webhook
+    scope: external
+    mode: automatic
+    strength: not_admitted
+    accepts: []
+version: 2026-11-18

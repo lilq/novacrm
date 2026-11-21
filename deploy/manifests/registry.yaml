@@ -1,0 +1,39 @@
+# 依赖与镜像登记表（TECH §1.2 选型总表的机器可读子集；check_manifest.py 差集断言源）
+# 维护规则：任何 requirements.txt / docker-compose.yml 新增条目必须先在此登记（未登记即不可引入）。
+# 许可证口径：核心链路只用 OSI（TECH §1.1 原则 1）；版本基线 = TECH §1.2。
+version: 1
+
+packages:
+  fastapi: {license: MIT, source: TECH §1.2 服务端}
+  uvicorn: {license: BSD-3-Clause, source: TECH §1.2}
+  sqlalchemy: {license: MIT, source: TECH §1.2}
+  alembic: {license: MIT, source: TECH §1.2}
+  psycopg: {license: LGPL-3.0, source: TECH §1.2}
+  pydantic: {license: MIT, source: TECH §1.2}
+  pydantic-settings: {license: MIT, source: TECH §1.2}
+  pyjwt: {license: MIT, source: TECH §1.2}
+  argon2-cffi: {license: MIT, source: TECH §1.2}
+  taskiq: {license: MIT, source: TECH §1.2（替代 ARQ，〔T71〕）}
+  taskiq-redis: {license: Apache-2.0, source: TECH §1.2 配套}
+  apscheduler: {license: MIT, source: TECH §1.2}
+  structlog: {license: MIT, source: TECH §1.2}
+  pyyaml: {license: MIT, source: TECH §1.2}
+  jsonschema: {license: MIT, source: TECH §1.2}
+  httpx: {license: BSD-3-Clause, source: TECH §1.2}
+  python-multipart: {license: Apache-2.0, source: FastAPI 上传依赖}
+  cryptography: {license: Apache-2.0/BSD, source: TECH §1.2ter 〔T108〕}
+  websockets: {license: BSD-3-Clause, source: "uvicorn[standard] WS 依赖"}
+
+images:
+  pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}
+  valkey/valkey:8: {license: BSD-3-Clause, source: OPS §1.2 〔O32〕}
+  chrislusf/seaweedfs:3.80: {license: Apache-2.0, source: OPS §1.2 〔O32〕}
+  nginx:1.26: {license: BSD-2-Clause, source: OPS §1.2}
+  python:3.12-slim: {license: PSF-2.0, source: api/worker 基座}
+  debian:12-slim: {license: 各包按 Debian 社会契约, source: egress-proxy 基座（Smokescreen 静态二进制）}
+  alpine:3.20: {license: 各包按 Alpine GPL 例外, source: dnsmasq 内网 resolver}
+  stripe/smokescreen:v0.1.0: {license: MIT, source: OPS §1.2 出站代理；release sha256 校验 4e1e4474…b5c8}
+
+# 权重登记（TECH 原则 12：禁裸名，须 owner/repo@revision + sha256 + base_license + license_evidence）
+# I0 无模型权重（AI 未上线）；I1 登记云 LLM（商业例外表），I6 起登记本地权重。
+weights: {}
