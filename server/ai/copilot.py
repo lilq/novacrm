@@ -220,6 +220,20 @@ def _align_ctx_args(it: dict, context: dict | None) -> dict | None:
     return it
 
 
+def _target_of(tool_id: str, args: dict) -> tuple[str | None, int | None]:
+    """提案目标对象（表名, id）：字段级 stale 快照与 Plan target 落点用。"""
+    if tool_id == "crm.opportunity.update" and args.get("opp_id"):
+        return "crm_opportunity", int(args["opp_id"])
+    related = args.get("related") or {}
+    if related.get("obj_type") == 3 and related.get("obj_id"):
+        return "crm_opportunity", int(related["obj_id"])
+    if related.get("obj_type") == 1 and related.get("obj_id"):
+        return "crm_lead", int(related["obj_id"])
+    if related.get("obj_type") == 2 and related.get("obj_id"):
+        return "crm_customer", int(related["obj_id"])
+    return None, None
+
+
 # ---------------- 主流程 ----------------
 
 async def run_copilot(
@@ -344,6 +358,8 @@ async def run_copilot(
         clarify = "没看懂你想要的动作（建任务/写跟进/补全投标要素？），请补充说明。"
 
     # 产提案（每 intent 过一个 ToolSpec 闸：effect 定级 + rbac + 参数校验——100% 可回放）
+    # I5 起写意图账本单轨（ADR-019）：CONFIRM_WRITE 产 ai_plan（不再新增 ai_action kind=plan/copilot 行）；
+    # 低风险白名单（G2-4）在 ff_auto_write ∧ overlay=L1 下直接 auto_applied（可撤销 72h）。
     actions: list[dict] = []
     restricted: list[dict] = []
     tool_calls_record: list[dict] = []
@@ -356,6 +372,21 @@ async def run_copilot(
             continue
         aligned.append(it2)
     intents = aligned
+    from ai.plan_service import AUTO_APPLY_OPS, OP_TOOL, create_plan, maybe_auto_apply, record_observed
+
+    ff_auto_write = False
+    overlay: dict = {}
+    try:
+        from api.routes.flags import is_flag_on
+
+        ff_auto_write = await is_flag_on(tenant_id, "ff_auto_write")
+        from ai.plan_service import effective_overlay
+
+        overlay = await effective_overlay(session, tenant_id, AGENT_ID, SKILL_TAG)
+    except Exception as exc:  # flag/overlay 查询失败按关闭处理（提案制兜底，fail-safe）
+        log.awarning("auto_write flag/overlay lookup failed, fallback to plan", error=str(exc))
+        ff_auto_write = False
+    current_values = {}
     for it in intents:
         try:
             spec = reg.get(it["tool_id"])
@@ -369,20 +400,67 @@ async def run_copilot(
             restricted.append({"tool_id": spec.id, "reason": f"受限说明：{decision.reason}（不重试）"})
             tool_calls_record.append({"tool_id": spec.id, "verdict": "denied", "reason": decision.reason})
             continue
-        action_id = new_id()
-        session.add(AiAction(
-            id=action_id, tenant_id=tenant_id, run_id=run_id,
-            kind="copilot", target_type=spec.id.split(".")[1],
-            diff={"tool_call": {"tool_id": spec.id, "args": it.get("args") or {}}},
-            evidence={"quote": it.get("evidence"), "classify_mode": classify_mode, "evidence_tier": "explicit"},
-            status="proposed", proposed_by=user_id,
-        ))
-        actions.append({"action_id": str(action_id), "tool_id": spec.id, "description": spec.description,
-                        "args": it.get("args"), "evidence": it.get("evidence"), "status": "proposed",
-                        "effect": decision.effect.value})
+        op = next((o for o, t in OP_TOOL.items() if t == spec.id), "record.create")
+        # G2-1 observe 影子：判定链已全跑（decide + validate），写意图无论走哪条路都留痕
+        await record_observed(
+            session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
+            skill_version=SKILL_VERSION, op=op, intended_effect=spec.effect.value,
+            effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
+            denied_reason=None, model=(llm_result.model if llm_result else None),
+            overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
+        )
+        args = it.get("args") or {}
+        # 目标对象当前值快照（字段级 stale 判定〔T21〕）
+        current_values = {}
+        obj_type, obj_id = _target_of(spec.id, args)
+        try:
+            if obj_type and obj_id:
+                from sqlalchemy import text as _text
+
+                row = (
+                    await session.execute(
+                        _text(f"SELECT * FROM {obj_type} WHERE id = :i AND tenant_id = :t"),
+                        {"i": int(obj_id), "t": tenant_id},
+                    )
+                ).mappings().first()
+                if row:
+                    current_values = {k: str(v) for k, v in dict(row).items()
+                                      if k in (args or {})}
+        except Exception as exc:  # 快照失败不阻断提案（accept 时重判兜底）
+            log.awarning("plan field snapshot failed", error=str(exc))
+            current_values = {}
+        # G2-4：低风险白名单 + ff_auto_write + overlay=L1 → 直接执行（auto_applied，可撤销）
+        auto = await maybe_auto_apply(
+            session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, on_behalf=None,
+            op=op, args=args, proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
+            ff_auto_write=ff_auto_write, overlay=overlay, ctx=ctx,
+        )
+        if auto:
+            actions.append({"action_id": auto["action_id"], "tool_id": spec.id,
+                            "description": spec.description, "args": args,
+                            "evidence": it.get("evidence"), "status": "auto_applied",
+                            "effect": decision.effect.value, "undo_deadline": auto.get("undo_deadline")})
+            tool_calls_record.append({"tool_id": spec.id, "verdict": "auto_applied",
+                                      "effect_declared": spec.effect.value, "effect_decided": decision.effect.value,
+                                      "args_hash": hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
+            continue
+        # CONFIRM_WRITE → ai_plan（ADR-019 切换读写；I4 的 ai_action kind=copilot 行不再新增）
+        plan = await create_plan(
+            session, tenant_id=tenant_id, agent_id=AGENT_ID, run_id=run_id, on_behalf=None,
+            op=op,
+            target_type=obj_type or spec.id.split(".")[1],
+            target_id=str(obj_id or args.get("opp_id") or args.get("related", {}).get("obj_id") or "") or None,
+            diff={"tool_call": {"tool_id": spec.id, "args": args}},
+            reason=it.get("evidence"), proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
+            current_values=current_values, skill_version=SKILL_VERSION,
+            model=(llm_result.model if llm_result else None),
+        )
+        actions.append({"action_id": plan["plan_id"], "tool_id": spec.id, "description": spec.description,
+                        "args": args, "evidence": it.get("evidence"), "status": "proposed",
+                        "effect": decision.effect.value, "ledger": "ai_plan"})
         tool_calls_record.append({"tool_id": spec.id, "verdict": "proposed",
                                   "effect_declared": spec.effect.value, "effect_decided": decision.effect.value,
-                                  "args_hash": hashlib.sha256(json.dumps(it.get("args") or {}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
+                                  "args_hash": hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
 
     # 记账（agent_runs + tool_calls——I8 前从 agent_runs+ai_action 可重建调用链，ITERATIONS §7）
     session.add(AgentRun(

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
@@ -826,3 +826,120 @@ async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
         {"id": "a7_analyst", "name": "数据分析师", "status": "planned"},
         {"id": "a9_ops", "name": "运营管家", "status": "planned"},
     ]}
+
+
+# ---------------- P06 线索导入向导（I5：上传→列映射→查重预览→导入；ITERATIONS 附录 B） ----------------
+
+@router.post("/leads/import/preview")
+async def leads_import_preview(session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal),
+                               file: UploadFile = File(...)):
+    """导入预览：解析 CSV/XLSX → 列映射（按表头自动匹配）→ 逐行查重（项目名模糊 + 招标编号精确〔R20〕）。"""
+    import csv
+    import io
+    import re as _re
+
+    raw = await file.read()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["文件过大（≤10MB）"]})
+    rows: list[dict] = []
+    name = file.filename or ""
+    if name.lower().endswith((".xlsx", ".xlsm")):
+        from openpyxl import load_workbook
+
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        ws = wb.active
+        it = ws.iter_rows(values_only=True)
+        header = next(it, None)
+        if header is None:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["空表"]})
+        cols = [str(h or "").strip() for h in header]
+        for r in it:
+            if r is None or all(v is None for v in r):
+                continue
+            rows.append({cols[i]: ("" if v is None else str(v).strip()) for i in range(min(len(cols), len(r)))})
+        if len(rows) > 2000:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["单次导入 ≤2000 行"]})
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        rows = [{(k or "").strip(): (v or "").strip() for k, v in row.items()} for row in reader]
+        if len(rows) > 2000:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["单次导入 ≤2000 行"]})
+
+    def _pick(row: dict, *names: str) -> str:
+        for n in names:
+            for k, v in row.items():
+                if k and n in k:
+                    return v or ""
+        return ""
+
+    preview: list[dict] = []
+    seen_tenders: set[str] = set()
+    seen_projects: set[str] = set()
+    for i, row in enumerate(rows, start=2):  # 首行为表头
+        project = _pick(row, "项目名称", "项目")
+        if not project:
+            continue
+        tender = _pick(row, "招标编号", "编号")
+        contact = _pick(row, "联系人")
+        mobile = _pick(row, "手机", "电话")
+        amount = _pick(row, "金额", "意向")
+        m = _re.search(r"\d+(?:\.\d+)?", amount.replace(",", ""))
+        # 查重：库内（招标编号精确 / 项目名模糊）+ 文件内（本文件已出现的编号/项目名）
+        dup = None
+        if tender and tender in seen_tenders:
+            dup = {"lead_id": "", "project_name": f"（文件内第 {sorted(seen_tenders).index(tender) + 1} 行同编号）", "reason": "招标编号文件内重复"}
+        elif project[:12] in seen_projects:
+            dup = {"lead_id": "", "project_name": "（文件内同名项目）", "reason": "项目名称文件内重复"}
+        if tender:
+            seen_tenders.add(tender)
+        seen_projects.add(project[:12])
+        if tender and not dup:
+            q = await session.execute(sql_text(
+                "SELECT id, project_name FROM crm_lead WHERE tenant_id = :t AND deleted_at IS NULL AND tender_code = :c LIMIT 1"),
+                {"t": principal.tenant_id, "c": tender})
+            r0 = q.first()
+            if r0:
+                dup = {"lead_id": str(r0[0]), "project_name": r0[1], "reason": "招标编号重复"}
+        if dup is None:
+            key = project[:12]
+            q = await session.execute(sql_text(
+                "SELECT id, project_name FROM crm_lead WHERE tenant_id = :t AND deleted_at IS NULL AND project_name LIKE :p LIMIT 1"),
+                {"t": principal.tenant_id, "p": f"%{key}%"})
+            r0 = q.first()
+            if r0:
+                dup = {"lead_id": str(r0[0]), "project_name": r0[1], "reason": "项目名称相似"}
+        preview.append({"row": i, "project_name": project, "contact_name": contact,
+                        "contact_mobile": mobile, "tender_code": tender,
+                        "intent_amount": float(m.group()) if m else None,
+                        "duplicate": dup})
+    return {"code": "OK", "data": {"total": len(preview), "duplicates": sum(1 for p in preview if p["duplicate"]),
+                                   "rows": preview[:500]}}
+
+
+class ImportConfirmBody(BaseModel):
+    rows: list[dict] = Field(max_length=2000, description="预览通过的非重复行（project_name 必填）")
+
+
+@router.post("/leads/import/confirm", status_code=201)
+async def leads_import_confirm(body: ImportConfirmBody, session: AsyncSession = Depends(provide_session),
+                               principal: PrincipalContext = Depends(require_principal)):
+    """确认导入（仅预览通过的非重复行；来源=7 导入；公告/导入来源仅项目名称必填〔R20〕）。"""
+    uid, uname = actor_of(principal)
+    created, skipped = 0, []
+    for row in body.rows[:2000]:
+        project = (row.get("project_name") or "").strip()
+        if len(project) < 2:
+            skipped.append({"project_name": project, "reason": "项目名称缺失"})
+            continue
+        await crm.create_lead(session, principal.tenant_id, (uid, uname), {
+            "project_name": project,
+            "source_type": 7,
+            "intent_amount": row.get("intent_amount"),
+            "contact_name": row.get("contact_name") or None,
+            "contact_mobile": row.get("contact_mobile") or None,
+            "tender_code": row.get("tender_code") or None,
+        })
+        created += 1
+    await session.commit()
+    return {"code": "OK", "data": {"created": created, "skipped": skipped[:50]}}

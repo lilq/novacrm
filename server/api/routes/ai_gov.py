@@ -1,0 +1,357 @@
+"""AI 治理台 + Plan 账本路由（I5；P44 AI 治理台 / P43 提案与撤销 / overlay 六键 / GATE-2 机检）。
+
+- /ai/plans：Plan 列表（状态过滤）；/ai/plans/{id}/accept|reject：确认/拒绝（maker-checker +
+  单管理员 24h 冷却 + 执行前重判 + 字段级 stale）
+- /ai/actions/{id}/undo：auto_applied 撤销（72h 窗口 / UNDO.CONFLICT / UNDO.EXPIRED）
+- /ai/gov/overview：止血状态 + Plan 确认记录 + auto_applied/撤销 + 用量聚合（P44）
+- /ai/gov/overlays：overlay 列表/发起/确认/拒绝（六键白名单只降不升，双人确认，单管理员 24h 冷却）
+- /ai/gov/observe：observe 窗口达成表（GATE-2 机检证据源）
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ai.contracts import EFFECT_ORDER
+from ai.ledger import AiAction, AiAgentOverlay, AiObservedAction, AiPlan
+from ai.plan_service import (
+    Gate2Error,
+    PlanError,
+    accept_plan,
+    confirm_overlay,
+    effective_overlay,
+    execute_plan,
+    observe_window_satisfied,
+    propose_overlay,
+    reject_overlay,
+    reject_plan,
+    undo_action,
+    validate_overlay,
+)
+from infra.db import provide_session
+from infra.snowflake import new_id
+from modules.identity.models import SysAuditLog, SysMembership, SysUser
+from modules.identity.service import PrincipalContext
+
+from ..deps import actor_of, require_principal
+
+router = APIRouter(prefix="/ai/gov", tags=["ai-governance"])
+
+
+def _plan_err(exc: PlanError) -> HTTPException:
+    status = {
+        "PLAN.STALE_FIELDS": 409,
+        "PLAN.BLOCKED": 409,
+        "PLAN.INVALID": 422,
+        "UNDO.CONFLICT": 409,
+        "UNDO.EXPIRED": 410,
+        "GATE2.NOT_SATISFIED": 403,
+    }.get(exc.code, 422)
+    return HTTPException(status_code=status, detail={"code": exc.code, "errors": exc.errors})
+
+
+async def _tenant_member_count(session: AsyncSession, tenant_id: int) -> int:
+    rows = (
+        await session.execute(
+            select(SysMembership.id).where(SysMembership.tenant_id == tenant_id,
+                                           SysMembership.deleted_at.is_(None),
+                                           SysMembership.status == 1)
+        )
+    ).scalars().all()
+    return len(rows)
+
+
+async def _gate2_audit(session: AsyncSession, principal: PrincipalContext, agent_id: str, info: dict) -> None:
+    uid, uname = actor_of(principal)
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,
+        actor_id=uid, actor_name=uname, action="gate2.reject",
+        target_type="ai_agent", target_id=agent_id,
+        before={"window": info}, after={"reason": "observe window not satisfied"},
+    ))
+
+
+class OverlayBody(BaseModel):
+    agent_id: str = Field(max_length=64)
+    skill: str | None = Field(default=None, max_length=128)
+    overlay: dict = Field(default_factory=dict)
+    note: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/overlays", status_code=201)
+async def create_overlay(body: OverlayBody, session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    """发起 overlay 变更（六键白名单、相对生效值只降不升；单管理员租户 24h 冷却）。"""
+    if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅管理员可变更自治配置"]})
+    uid, uname = actor_of(principal)
+    try:
+        validate_overlay(body.overlay)
+        member_cnt = await _tenant_member_count(session, principal.tenant_id)
+        result = await propose_overlay(
+            session, tenant_id=principal.tenant_id, proposed_by=uid, agent_id=body.agent_id,
+            skill=body.skill, overlay=body.overlay, note=body.note, single_admin=member_cnt <= 1,
+        )
+    except PlanError as exc:
+        raise _plan_err(exc) from exc
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+@router.get("/overlays")
+async def list_overlays(session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    rows = (
+        await session.execute(
+            select(AiAgentOverlay).where(AiAgentOverlay.tenant_id == principal.tenant_id)
+            .order_by(AiAgentOverlay.id.desc()).limit(100)
+        )
+    ).scalars().all()
+    current = await effective_overlay(session, principal.tenant_id, "m0_copilot", None)
+    return {"code": "OK", "data": [
+        {"id": str(r.id), "agent_id": r.agent_id, "skill": r.skill, "overlay": r.overlay,
+         "state": r.state, "proposed_by": str(r.proposed_by),
+         "confirmed_by": str(r.confirmed_by) if r.confirmed_by else None,
+         "cooling_until": r.cooling_until, "note": r.note, "time": r.gmt_create_time}
+        for r in rows
+    ], "effective": current}
+
+
+class OverlayConfirmBody(BaseModel):
+    decision: str = Field(pattern="^(confirm|reject)$")
+
+
+@router.post("/overlays/{overlay_id}/confirm")
+async def confirm_overlay_route(overlay_id: int, body: OverlayConfirmBody,
+                                session: AsyncSession = Depends(provide_session),
+                                principal: PrincipalContext = Depends(require_principal)):
+    """确认/拒绝 overlay（confirmed_by ≠ proposed_by〔R46〕；单管理员须过 24h 冷却）。"""
+    if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅管理员可确认自治配置"]})
+    uid, _ = actor_of(principal)
+    try:
+        if body.decision == "confirm":
+            result = await confirm_overlay(session, principal.tenant_id, overlay_id, uid)
+        else:
+            result = await reject_overlay(session, principal.tenant_id, overlay_id, uid)
+    except PlanError as exc:
+        raise _plan_err(exc) from exc
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+@router.get("/observe")
+async def observe_windows(session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """observe 窗口达成表（GATE-2 机检证据源，按 agent×skill 聚合可回查）。"""
+    from sqlalchemy import func
+
+    rows = (
+        await session.execute(
+            select(AiObservedAction.agent_id, AiObservedAction.skill,
+                   func.count().label("n"), func.min(AiObservedAction.gmt_create_time).label("first_at"),
+                   func.max(AiObservedAction.gmt_create_time).label("last_at"))
+            .where(AiObservedAction.tenant_id == principal.tenant_id)
+            .group_by(AiObservedAction.agent_id, AiObservedAction.skill)
+        )
+    ).mappings().all()
+    data = []
+    for r in rows:
+        n = int(r["n"] or 0)
+        span = 0.0
+        if r["first_at"] and r["last_at"]:
+            span = (r["last_at"] - r["first_at"]).total_seconds() / 86400
+        data.append({"agent_id": r["agent_id"], "skill": r["skill"], "count": n,
+                     "span_days": round(span, 2), "satisfied": n >= 200 or span >= 7,
+                     "first_at": r["first_at"], "last_at": r["last_at"]})
+    return {"code": "OK", "data": data}
+
+
+class PlanDecideBody(BaseModel):
+    note: str | None = Field(default=None, max_length=400)
+
+
+@router.post("/plans/{plan_id}/accept")
+async def accept_plan_route(plan_id: int, body: PlanDecideBody,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """确认 Plan（maker-checker + 24h 冷却 + 执行前重判 + 字段级 stale → 执行）。"""
+    row = (
+        await session.execute(
+            select(AiPlan).where(AiPlan.id == plan_id, AiPlan.tenant_id == principal.tenant_id,
+                                 AiPlan.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    uid, uname = actor_of(principal)
+    member_cnt = await _tenant_member_count(session, principal.tenant_id)
+    try:
+        await accept_plan(session, row, uid, uname, principal, single_admin=member_cnt <= 1)
+        result = await execute_plan(session, row, principal)
+    except PlanError as exc:
+        await session.commit()
+        if exc.code == "GATE2.NOT_SATISFIED":
+            await _gate2_audit(session, principal, row.agent_id, {})
+        raise _plan_err(exc) from exc
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+@router.post("/plans/{plan_id}/reject")
+async def reject_plan_route(plan_id: int, body: PlanDecideBody,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    row = (
+        await session.execute(
+            select(AiPlan).where(AiPlan.id == plan_id, AiPlan.tenant_id == principal.tenant_id,
+                                 AiPlan.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    uid, uname = actor_of(principal)
+    try:
+        result = await reject_plan(session, row, uid, uname, body.note)
+    except PlanError as exc:
+        raise _plan_err(exc) from exc
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+@router.get("/plans")
+async def list_plans(status: str | None = None,
+                     session: AsyncSession = Depends(provide_session),
+                     principal: PrincipalContext = Depends(require_principal)):
+    """Plan 列表（P43 提案记录 I5 起 = ai_plan + auto_applied/undone 卡片合并视图）。"""
+    conds = [AiPlan.tenant_id == principal.tenant_id, AiPlan.deleted_at.is_(None)]
+    if status:
+        conds.append(AiPlan.status == status)
+    rows = (
+        await session.execute(
+            select(AiPlan).where(*conds).order_by(AiPlan.id.desc()).limit(50)
+        )
+    ).scalars().all()
+    actions = (
+        await session.execute(
+            select(AiAction).where(AiAction.tenant_id == principal.tenant_id,
+                                   AiAction.deleted_at.is_(None),
+                                   AiAction.status.in_(("auto_applied", "undone")))
+            .order_by(AiAction.id.desc()).limit(50)
+        )
+    ).scalars().all()
+    return {"code": "OK", "data": {
+        "plans": [
+            {"id": str(r.id), "agent_id": r.agent_id, "op": r.op, "status": r.status,
+             "target_type": r.target_type, "target_id": r.target_id,
+             "diff": r.diff, "reason": r.reason, "error": r.error,
+             "proposed_by": str(r.creator_id or ""), "proposed_name": r.creator_name,
+             "confirmed_by": str(r.confirmed_by) if r.confirmed_by else None,
+             "expires_at": r.expires_at, "executed_at": r.executed_at,
+             "time": r.gmt_create_time}
+            for r in rows
+        ],
+        "auto_actions": [
+            {"id": str(a.id), "tool_id": (a.diff or {}).get("tool_call", {}).get("tool_id"),
+             "status": a.status, "args": (a.diff or {}).get("tool_call", {}).get("args"),
+             "undo_payload": a.undo_payload, "proposed_by": str(a.proposed_by or ""),
+             "time": a.gmt_create_time}
+            for a in actions
+        ],
+    }}
+
+
+class UndoBody(BaseModel):
+    confirm: bool = True
+
+
+@router.post("/actions/{action_id}/undo")
+async def undo_action_route(action_id: int, body: UndoBody,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """撤销 auto_applied（窗口 72h 可配 24h–7d；UNDO.EXPIRED / UNDO.CONFLICT）。"""
+    uid, uname = actor_of(principal)
+
+    async def rollback(target_id: int) -> None:
+        from sqlalchemy import text as sql_text
+
+        table = "crm_task"  # v1 auto_applied 白名单=建任务/写跟进，二者软删同构
+        await session.execute(
+            sql_text(f"UPDATE {table} SET deleted_at = now() WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL"),
+            {"id": target_id, "t": principal.tenant_id},
+        )
+
+    try:
+        result = await undo_action(session, principal.tenant_id, action_id, (uid, uname),
+                                   undo_window_h=None, rollback=rollback)
+    except PlanError as exc:
+        raise _plan_err(exc) from exc
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,
+        actor_id=uid, actor_name=uname, action="card.undo",
+        target_type="ai_action", target_id=str(action_id),
+        after={"undone_target": result.get("undone_target")},
+    ))
+    await session.commit()
+    return {"code": "OK", "data": result}
+
+
+@router.get("/overview")
+async def gov_overview(session: AsyncSession = Depends(provide_session),
+                       principal: PrincipalContext = Depends(require_principal)):
+    """P44 AI 治理台总览：止血 + Plan 确认记录 + auto/撤销 + 用量（四档止血完整版随 I8）。"""
+    from api.routes.flags import is_flag_on
+    from sqlalchemy import func
+
+    from ai.ledger import AgentRun, LlmCall
+
+    kill = await is_flag_on(principal.tenant_id, "ff_kill_switch")
+    auto_on = await is_flag_on(principal.tenant_id, "ff_auto_write")
+    plan_counts = (
+        await session.execute(
+            select(AiPlan.status, func.count().label("n"))
+            .where(AiPlan.tenant_id == principal.tenant_id, AiPlan.deleted_at.is_(None))
+            .group_by(AiPlan.status)
+        )
+    ).mappings().all()
+    undone = (
+        await session.execute(
+            select(func.count()).select_from(AiAction)
+            .where(AiAction.tenant_id == principal.tenant_id, AiAction.status == "undone")
+        )
+    ).scalar_one()
+    auto_n = (
+        await session.execute(
+            select(func.count()).select_from(AiAction)
+            .where(AiAction.tenant_id == principal.tenant_id, AiAction.status.in_(("auto_applied", "undone")))
+        )
+    ).scalar_one()
+    usage = (
+        await session.execute(
+            select(func.coalesce(func.sum(LlmCall.tokens_in), 0).label("tin"),
+                   func.coalesce(func.sum(LlmCall.tokens_out), 0).label("tout"),
+                   func.count().label("calls"))
+            .where(LlmCall.tenant_id == principal.tenant_id)
+        )
+    ).mappings().first()
+    runs = (
+        await session.execute(
+            select(func.count()).select_from(AgentRun)
+            .where(AgentRun.tenant_id == principal.tenant_id)
+        )
+    ).scalar_one()
+    undo_rate = (undone / auto_n) if auto_n else None  # G2-5：撤销率 >15% 触发回滚（I8 治理台自动处置）
+    return {"code": "OK", "data": {
+        "kill_switch": kill, "auto_write": auto_on,
+        "plan_counts": {r["status"]: int(r["n"]) for r in plan_counts},
+        "auto_executed": int(auto_n), "undone": int(undone),
+        "undo_rate": round(undo_rate, 4) if undo_rate is not None else None,
+        "g2_5_threshold": 0.15,
+        "usage": {"tokens_in": int(usage["tin"]), "tokens_out": int(usage["tout"]),
+                  "llm_calls": int(usage["calls"]), "agent_runs": int(runs)},
+        "time": datetime.now(UTC),
+    }}

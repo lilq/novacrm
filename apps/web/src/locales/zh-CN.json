@@ -21,7 +21,14 @@
     "ask": "问一问",
     "knowledge": "知识库",
     "kbReview": "待审区",
-    "kbProvenance": "出处与失效"
+    "kbProvenance": "出处与失效",
+    "leadImport": "线索导入",
+    "contracts": "合同",
+    "receivables": "回款台账",
+    "invoices": "发票",
+    "approvals": "审批中心",
+    "aiGov": "AI 治理台",
+    "aiConfig": "AI 配置"
   },
   "pool": {
     "leadsTitle": "线索公海",

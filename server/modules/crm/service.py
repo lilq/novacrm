@@ -1105,3 +1105,129 @@ async def list_pool(session: AsyncSession, tenant_id: int, obj_type: int, viewer
         for rel in rels:
             rel_map.setdefault(rel.obj_id, rel)  # 首个 = 最新（id 倒序）
     return rows, total, rel_map
+
+
+# ---------------- 商务（I5：合同/回款/发票，TECH §4.5；审批联动见 modules/approval） ----------------
+
+async def create_contract(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> "CrmContract":
+    """新建合同（草稿）。前置：opp 已赢单（核心模板，路由层校验〔T9〕）。"""
+    from .models import CrmContract, CrmOpportunity
+
+    opp = await get_opportunity(session, tenant_id, payload["opp_id"])
+    _ = opp  # 已由 get_opportunity 校验存在性与租户
+    uid, uname = actor
+    c = CrmContract(
+        id=new_id(), tenant_id=tenant_id,
+        opp_id=payload["opp_id"], customer_id=payload["customer_id"],
+        name=payload["name"], money=payload.get("money"),
+        sign_date=payload.get("sign_date"), start_time=payload.get("start_time"),
+        end_time=payload.get("end_time"), payment_type=payload.get("payment_type"),
+        lifecycle_status=0, check_status=0,
+        unreceived_money=payload.get("money"),
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(c)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "contract.create", "crm_contract", c.id,
+                 after={"name": c.name, "money": str(c.money)})
+    return c
+
+
+async def create_receivables(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                             payload: dict) -> "CrmReceivables":
+    """登记回款（提交审批后核销；通过时回写合同 received_money——回调在 approval 路由）。"""
+    from .models import CrmContract, CrmReceivables
+
+    contract = (
+        await session.execute(
+            select(CrmContract).where(CrmContract.id == payload["contract_id"],
+                                      CrmContract.tenant_id == tenant_id, CrmContract.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if contract is None:
+        raise NotFound("合同不存在")
+    uid, uname = actor
+    r = CrmReceivables(
+        id=new_id(), tenant_id=tenant_id, contract_id=payload["contract_id"],
+        plan_id=payload.get("plan_id"), money=payload["money"],
+        return_time=payload.get("return_time"), return_type=payload.get("return_type"),
+        check_status=0, creator_id=uid, creator_name=uname,
+    )
+    session.add(r)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "receivables.create", "crm_receivables", r.id,
+                 after={"money": str(r.money)})
+    return r
+
+
+async def create_invoice(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                         payload: dict) -> "CrmInvoice":
+    """发票申请（P17；审批联动随商务迭代完整版）。"""
+    from .models import CrmContract, CrmInvoice
+
+    contract = (
+        await session.execute(
+            select(CrmContract).where(CrmContract.id == payload["contract_id"],
+                                      CrmContract.tenant_id == tenant_id, CrmContract.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if contract is None:
+        raise NotFound("合同不存在")
+    uid, uname = actor
+    inv = CrmInvoice(
+        id=new_id(), tenant_id=tenant_id, contract_id=payload["contract_id"],
+        money=payload["money"], title=payload.get("title"), tax_number=payload.get("tax_number"),
+        status=0, creator_id=uid, creator_name=uname,
+    )
+    session.add(inv)
+    await session.flush()
+    await _audit(session, tenant_id, actor, "invoice.create", "crm_invoice", inv.id,
+                 after={"money": str(inv.money)})
+    return inv
+
+
+async def contract_approval_done(session: AsyncSession, tenant_id: int, contract_id: int,
+                                 status: int) -> None:
+    """合同审批结果回调：通过 → lifecycle 0→1、check_status=2；拒绝 → check_status=3。"""
+    from .models import CrmContract
+
+    c = (
+        await session.execute(
+            select(CrmContract).where(CrmContract.id == contract_id, CrmContract.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if c is None:
+        return
+    c.check_status = 2 if status == 1 else 3
+    if status == 1 and c.lifecycle_status == 0:
+        c.lifecycle_status = 1
+    await session.flush()
+
+
+async def receivables_approval_done(session: AsyncSession, tenant_id: int, receivables_id: int,
+                                    status: int) -> None:
+    """回款审批结果回调：通过 → check_status=2 + 合同 received_money 累加（首笔生效转执行中）。"""
+    from .models import CrmContract, CrmReceivables
+
+    r = (
+        await session.execute(
+            select(CrmReceivables).where(CrmReceivables.id == receivables_id,
+                                         CrmReceivables.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if r is None:
+        return
+    r.check_status = 2 if status == 1 else 3
+    if status == 1:
+        c = (
+            await session.execute(
+                select(CrmContract).where(CrmContract.id == r.contract_id, CrmContract.tenant_id == tenant_id)
+            )
+        ).scalar_one_or_none()
+        if c is not None:
+            c.received_money = float(c.received_money or 0) + float(r.money)
+            if c.unreceived_money is not None:
+                c.unreceived_money = max(float(c.unreceived_money) - float(r.money), 0.0)
+            if c.lifecycle_status == 1:
+                c.lifecycle_status = 2  # 首笔回款核销 → 执行中（TECH §4.5 规则）
+    await session.flush()

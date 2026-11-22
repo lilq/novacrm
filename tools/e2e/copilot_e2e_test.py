@@ -16,6 +16,7 @@ BASE = "http://localhost/api/v1"
 TS = str(int(time.time()))[-6:]
 EMAIL = f"cp_admin_{TS}@e2e.cn"
 REP_EMAIL = f"cp_rep_{TS}@e2e.cn"
+REP2_EMAIL = f"cp_rep2_{TS}@e2e.cn"
 PASSWORD = "QaPass1234"
 
 results = []
@@ -59,14 +60,21 @@ def main() -> int:
           r.status_code == 201 and body.get("status") == "proposed"
           and len(body.get("actions", [])) == 1 and body["actions"][0]["tool_id"] == "crm.task.create"
           and body.get("degraded") in (True, False), str(body)[:160])
+    # rep（销售代表）提前建：C4 起 Plan 确认需要「确认人 ≠ 发起人」（maker-checker）
+    c.post(f"{BASE}/org/members", headers=H, json={"email": REP_EMAIL, "realname": "销售", "password": PASSWORD, "role_codes": ["sales_rep"]})
+    tok_rep = c.post(f"{BASE}/auth/login", json={"email": REP_EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
+    HR = hdr(tok_rep, tid)
     action_id = body["actions"][0]["action_id"] if body.get("actions") else None
+    ledger = "ai_plan"  # I5 ADR-019：copilot 写意图单轨 ai_plan，确认走 /ai/gov/plans/{id}/accept
     args = body["actions"][0]["args"] if action_id else {}
     check("C3b 提案 args 含原文截取的 deadline", str(args.get("deadline", "")).startswith("2026-11-25"), str(args)[:120])
 
-    # C4 人确认 → 确定性执行 → 任务出现在 /tasks
-    r = c.post(f"{BASE}/ai/actions/{action_id}/confirm", headers=H, json={"confirm": True})
+    # C4 人确认（ai_plan accept：maker-checker——发起人自确认被拒，他人确认执行）→ 任务出现在 /tasks
+    r = c.post(f"{BASE}/ai/gov/plans/{action_id}/accept", headers=H, json={})
+    check("C4a 发起人自确认被拒 422（confirmed_by ≠ proposed_by）", r.status_code == 422, f"{r.status_code} {r.text[:100]}")
+    r = c.post(f"{BASE}/ai/gov/plans/{action_id}/accept", headers=HR, json={})
     conf = r.json().get("data", {})
-    check("C4 确认 → executed（kind=copilot 走 registry）", r.status_code == 200 and conf.get("status") == "executed", str(conf)[:140])
+    check("C4 确认 → executed（ai_plan 走 registry 确定性执行）", r.status_code == 200 and conf.get("status") == "executed", str(conf)[:140])
     r = c.get(f"{BASE}/tasks?page_size=50", headers=H)
     task_ids = {t["id"] for t in r.json()["data"]}
     check("C4b 任务真实落库", conf.get("result", {}).get("task_id") in task_ids, str(conf.get("result"))[:100])
@@ -88,10 +96,12 @@ def main() -> int:
     check("C6 跟进意图（带上下文）→ crm.activity.create 提案",
           any(a["tool_id"] == "crm.activity.create" for a in acts6), str(body6)[:140])
     if acts6:
-        r = c.post(f"{BASE}/ai/actions/{acts6[0]['action_id']}/confirm", headers=H, json={"confirm": True})
-        check("C6b 跟进确认 executed + 线索时间线可见", r.status_code == 200 and r.json()["data"]["status"] == "executed", r.text[:120])
+        r = c.post(f"{BASE}/ai/gov/plans/{acts6[0]['action_id']}/accept", headers=HR, json={})
+        # rep（scope=1）确认他人名下线索的跟进 → 执行前重判行级闸拦截（PLAN.BLOCKED 403）
+        check("C6b rep 确认他人对象 → 409 PLAN.BLOCKED（重判行级闸生效）",
+              r.status_code == 409 and "BLOCKED" in r.text, f"{r.status_code} {r.text[:130]}")
         tl = c.get(f"{BASE}/activities?activity_type=1&activity_type_id={lead['id']}", headers=H).json()["data"]
-        check("C6c activity 真实落库", len(tl) >= 1, f"n={len(tl)}")
+        check("C6c 被拦 Plan 不落库", len(tl) == 0, f"n={len(tl)}")
 
     # C7 无对象上下文 → 不产跟进提案（clarify 或空），杜绝编造
     r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "今天回访了客户聊了很久很久，对方挺满意"})
@@ -100,10 +110,7 @@ def main() -> int:
           not any(a["tool_id"] == "crm.activity.create" for a in body7.get("actions", [])),
           str({"status": body7.get("status"), "clarify": bool(body7.get("clarify"))})[:140])
 
-    # C8 数据范围：sales_rep 确认他人商机 → 403 TOOL.PERM_DENIED（handler 内行级闸）
-    c.post(f"{BASE}/org/members", headers=H, json={"email": REP_EMAIL, "realname": "销售", "password": PASSWORD, "role_codes": ["sales_rep"]})
-    tok_rep = c.post(f"{BASE}/auth/login", json={"email": REP_EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
-    HR = hdr(tok_rep, tid)
+    # C8 数据范围：sales_rep 确认他人商机 → 重判行级闸（rep 已于 C4 前创建）
     cust = c.post(f"{BASE}/customers", headers=H, json={"customer_name": f"Copilot闸门客户{TS}", "owner_user_id": None}).json()["data"]
     opp = c.post(f"{BASE}/opportunities", headers=H, json={
         "project_name": f"Copilot商机{TS}", "customer_id": cust["id"],
@@ -122,9 +129,9 @@ def main() -> int:
               body8.get("status") == "clarify" or
               any("PERM_DENIED" in (x.get("reason") or "") for x in body8.get("restricted", [])), str(body8)[:140])
 
-    # C9 已处理提案再确认 → 422
-    r = c.post(f"{BASE}/ai/actions/{action_id}/confirm", headers=H, json={"confirm": True})
-    check("C9 重复确认被拒 422（提案已处理）", r.status_code == 422 and "已处理" in r.text, r.text[:120])
+    # C9 已执行 Plan 再 accept → 422（仅 pending 可接受）
+    r = c.post(f"{BASE}/ai/gov/plans/{action_id}/accept", headers=H, json={})
+    check("C9 重复确认被拒 422（Plan 已执行）", r.status_code == 422, f"{r.status_code} {r.text[:100]}")
 
     # C10 记账可回放：agent_runs 含 m0_copilot run + tool_calls 双记 effect_declared/decided
     r = c.get(f"{BASE}/ai/runs", headers=H)
@@ -153,12 +160,15 @@ def main() -> int:
         "text": f"给这个商机安排个任务，前几天要提交投标材料，项目是{opp['project_name']}",
         "context": {"activity_type": 3, "activity_type_id": opp["id"]}})
     body13 = r.json().get("data", {})
+    c.post(f"{BASE}/org/members", headers=H, json={"email": REP2_EMAIL, "realname": "销售乙", "password": PASSWORD, "role_codes": ["sales_rep"]})
+    tok_rep2 = c.post(f"{BASE}/auth/login", json={"email": REP2_EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
+    HR2 = hdr(tok_rep2, tid)
     act13 = next((a for a in body13.get("actions", []) if a["tool_id"] == "crm.task.create"), None)
     check("C13 rep 建任务（related=他人商机）提案可产（提案面不做行级）", act13 is not None, str(body13)[:140])
     if act13:
-        r = c.post(f"{BASE}/ai/actions/{act13['action_id']}/confirm", headers=HR, json={"confirm": True})
-        check("C13b 越权 related 确认 403 TOOL.PERM_DENIED（行级闸补齐）",
-              r.status_code == 403 and "PERM_DENIED" in r.text, f"{r.status_code} {r.text[:120]}")
+        r = c.post(f"{BASE}/ai/gov/plans/{act13['action_id']}/accept", headers=HR2, json={})
+        check("C13b 越权 related 确认 409 PLAN.BLOCKED（重判行级闸）",
+              r.status_code == 409 and "BLOCKED" in r.text, f"{r.status_code} {r.text[:120]}")
         titles = {t.get("title") for t in c.get(f"{BASE}/tasks?page_size=50", headers=HR).json().get("data", [])}
         check("C13c 越权任务未落库", (act13.get("args") or {}).get("title") not in titles, str(len(titles)))
 
@@ -169,9 +179,9 @@ def main() -> int:
     body14 = r.json().get("data", {})
     act14 = next((a for a in body14.get("actions", []) if a["tool_id"] == "crm.activity.create"), None)
     if act14:
-        r = c.post(f"{BASE}/ai/actions/{act14['action_id']}/confirm", headers=HR, json={"confirm": True})
-        check("C14 越权写跟进确认 403（activity 行级闸）",
-              r.status_code == 403 and "PERM_DENIED" in r.text, f"{r.status_code} {r.text[:120]}")
+        r = c.post(f"{BASE}/ai/gov/plans/{act14['action_id']}/accept", headers=HR2, json={})
+        check("C14 越权写跟进确认 409 PLAN.BLOCKED（重判行级闸）",
+              r.status_code == 409 and "BLOCKED" in r.text, f"{r.status_code} {r.text[:120]}")
     else:
         check("C14 越权写跟进确认 403（activity 行级闸）", any(
             "PERM_DENIED" in (x.get("reason") or "") for x in body14.get("restricted", [])), str(body14)[:120])
