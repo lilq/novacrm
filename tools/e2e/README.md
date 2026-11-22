@@ -14,8 +14,13 @@ python ../tools/e2e/brief_e2e_test.py  # 每日简报四类聚合 + 一键记录
 python ../tools/e2e/gate_e2e_test.py   # 商机阶段准入闸门 + 分析报告归档终态闸 12 例
 python ../tools/e2e/kb_e2e_test.py     # 知识库 33 例：检索/拒答/隔离 + 批次2（待审 maker-checker/
                                        # 版本 supersede/失效/obj_principals 越权/缓存/429 上限/反馈）
-python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 18 例：ff_tools 门控/提案→确认→落库/幂等重放/
+python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 23 例：ff_tools 门控/提案→确认→落库/幂等重放/
                                         # 越权 403 不重试/止血 503/agent_runs.tool_calls 可回放/clarify 不瞎猜
+python ../tools/e2e/i5_e2e_test.py     # I5 35 例：GATE-2 机检（开 AUTO_WRITE/配 L1 双口径 + 留痕审计）/
+                                       # overlay 六键/审批链/Plan 单轨 maker-checker/auto_applied 撤销/导入
+python ../tools/e2e/i6_e2e_test.py     # I6 40 例：上传闸门 0 通过（伪装/zip-bomb/PDF-JS/超限）+ permissive
+                                       # pending 口径/投标全链〔T22〕/报价审定制〔T54〕+〔R15〕/〔R43〕资质过滤/
+                                       # 60-30 预警/local_only 云调用=0/语音挂起不外发/招标抽取五要素+citations
 ```
 
 全套共 126 例。所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）

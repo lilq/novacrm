@@ -20,6 +20,7 @@ import KnowledgeScreen from "./src/screens/KnowledgeScreen";
 import ReviewScreen from "./src/screens/ReviewScreen";
 import CopilotScreen from "./src/screens/CopilotScreen";
 import ApprovalScreen from "./src/screens/ApprovalScreen";
+import BidScreen from "./src/screens/BidScreen";
 import { session } from "./src/api/client";
 
 const Tab = createBottomTabNavigator();
@@ -72,6 +73,7 @@ export default function App() {
               <RootStack.Screen name="KbReview" component={ReviewScreen} options={{ title: "待审区" }} />
               <RootStack.Screen name="Copilot" component={CopilotScreen} options={{ title: "AI 助手" }} />
               <RootStack.Screen name="Approval" component={ApprovalScreen} options={{ title: "审批中心" }} />
+              <RootStack.Screen name="Bid" component={BidScreen} options={{ title: "投标中心" }} />
             </>
           ) : (
             <RootStack.Screen name="Login" options={{ headerShown: false }}>

@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 
 from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Registry（ai/ 不 import modules，G0-2 边界）
-from .routes import ai_gov, approval, auth, health, crm_routes, tasks, org, flags, audit, inbox, fields_flow, pool, brief, kb, copilot
+from .routes import ai_gov, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox, fields_flow, pool, brief, kb, copilot
 
 tool_handlers.register_all()  # 启动即绑定；ToolSpec 契约漂移在 registry 内 fail-closed
 
@@ -24,3 +24,5 @@ api_router.include_router(copilot.router)
 api_router.include_router(ai_gov.router)
 api_router.include_router(approval.router)
 api_router.include_router(approval.commerce_router)
+api_router.include_router(files.router)   # I6 统一上传闸门（AI_SECURITY §5.1）
+api_router.include_router(bid.router)     # I6 投标域（P26-P34）

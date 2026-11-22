@@ -163,6 +163,46 @@ services:
       - 172.30.0.11
     restart: unless-stopped
 
+  # I6 docs profile（BUILD §10.1：--profile docs up → + clamav/file-worker；vllm/doc-parse/asr/doc-convert 随 GPU 节点）
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: novacrm-clamav
+    environment:
+      CLAMAV_NO_FRESHCLAM: "0"   # freshclam 更新链（库文件 24h 未更新告警，TECH §1.2ter）
+    volumes:
+      - clamavdata:/var/lib/clamav
+    networks:
+      internal:
+    restart: unless-stopped
+    profiles: ["docs"]
+
+  # file-worker（OPS §1.2〔O48〕：外部文件解析专用容器——egress-deny 内网无出网路由、CPU/时长上限；
+  # 与 worker-interactive 同镜像，队列 file-worker；解析/OCR/转写任务在此执行）
+  file-worker:
+    image: novacrm-api:i0
+    container_name: novacrm-file-worker
+    volumes:
+      - ../server:/app
+      - /home/lileiqiang/models:/models:ro
+      - uploaddata:/app/var/uploads
+    command: ["taskiq", "worker", "worker.main:broker"]
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: worker
+      NOVA_MACHINE_ID: "3"
+      TASKIQ_QUEUE: file-worker
+      NOVA_CLAMAV_ADDR: "clamav:3310"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    restart: unless-stopped
+    profiles: ["docs"]
+
   # S06 scheduler（I2）：APScheduler 单实例，规则作业按租户入队（worker 执行）
   scheduler:
     image: novacrm-api:i0
@@ -219,3 +259,5 @@ volumes:
   pgdata:
   valkeydata:
   seaweeddata:
+  clamavdata:
+  uploaddata:

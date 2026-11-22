@@ -29,10 +29,14 @@ packages:
   sentence-transformers: {license: Apache-2.0, source: "I3 sentence-transformers 格式模型加载"}
   pypdf: {license: BSD-3-Clause, source: "I3 文本层 PDF 解析（扫描版 OCR 链路 I6 doc-parse）"}
   openpyxl: {license: MIT, source: "I5 P06 线索导入向导（XLSX 解析；egress-deny 下 WSL wheel → docker cp 离线安装，ADR-032 流程）"}
+  boto3: {license: Apache-2.0, source: "I6 上传统一闸门（SeaweedFS S3 客户端 + 预签名三档 5/15/60min，AI_SECURITY §5.1/§5.2）"}
+  faster-whisper: {license: MIT, source: "I6 语音转写 asr 路由档备用引擎（FunASR 主档留 NOVA_ASR_URL 挂载；AI_DESIGN §8.1）"}
 
 images:
   pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}
   valkey/valkey:8: {license: BSD-3-Clause, source: OPS §1.2 〔O32〕}
+  clamav/clamav:1.4:
+    {license: GPL-2.0, source: "I6 上传病毒扫描同步闸（clamd INSTREAM 10s 超时→隔离+异步复检；独立进程不链接，TECH §1.2ter）"}
   chrislusf/seaweedfs:3.80: {license: Apache-2.0, source: OPS §1.2 〔O32〕}
   nginx:1.26: {license: BSD-2-Clause, source: OPS §1.2}
   python:3.12-slim: {license: PSF-2.0, source: api/worker 基座}

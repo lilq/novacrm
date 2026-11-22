@@ -150,4 +150,11 @@ class SysFile(Base, TenantMixin, AuditMixin):
     mime: Mapped[str | None] = mapped_column(String(128), nullable=True)
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     content_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)  # SeaweedFS 预签名 I3 批次2；v1 本地路径
+    storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)  # v1 本地路径；I6 起 S3 时存去前缀路径
+    # I6 统一闸门扩列（AI_SECURITY §5.1；迁移 c7d81e92f446）
+    storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)   # S3 key 或 local: 前缀路径
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, default="kb")
+    scan_status: Mapped[str] = mapped_column(String(16), nullable=False, default="clean")  # clean/pending/quarantined/infected/error
+    scan_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    quarantined: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)

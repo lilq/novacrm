@@ -37,6 +37,9 @@ I0_FLAG_KEYS = [
     "ff_observe_shadow",  # I5 GATE-2：observe 影子档记录（默认开——写意图判定链留痕零副作用）
     "ff_commerce",  # I5 商务基础页（合同/回款/发票；默认关）
     "ff_auto_write",  # I5 AUTO_WRITE（默认关；开启时机检 GATE-2 observe 窗口——未跑满 403 GATE2.NOT_SATISFIED 留痕）
+    "ff_bid",  # I6 投标行业包（P26-P34；投标双角色随包启用——PRD §3.1；默认关）
+    "ff_asr",  # I6 语音转写（拜访/会议纪要；默认关——云 ASR 需租户显式开启，AI_DESIGN §8.1）
+    "ff_local_only",  # I6 仅本地租户（GATE-2 第 4 条 /〔D44〕：本地池打满只排队/拒新，禁止溢出云端；BYOK 不豁免）
 ]
 
 
