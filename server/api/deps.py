@@ -59,8 +59,8 @@ async def require_principal(
 
     # 角色解析缓存：key 带 sid（角色变更 → acl_epoch+1 失效，I1 GATE-1 落纪元；I0 按会话缓存）
     v = get_valkey()
-    # v2：PrincipalContext 新增 permissions 聚合字段（I4）——旧缓存形状缺键会静默丢权限，换 key 版本强制换代
-    cache_key = f"principal:v2:{user_id}:{tenant_id}"
+    # v3：PrincipalContext 新增 realname（审计/creator_name 记真实姓名）——旧缓存形状缺键，换 key 强制换代
+    cache_key = f"principal:v3:{user_id}:{tenant_id}"
     import json as _json
 
     cached = await v.get(cache_key)
@@ -71,14 +71,14 @@ async def require_principal(
     if principal is None:
         raise HTTPException(status_code=403, detail={"code": "TENANT.NOT_MEMBER"})
     principal.sid = payload.get("sid", "")
-    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens", "permissions")}
+    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens", "permissions", "realname")}
     await v.set(cache_key, _json.dumps(data), ex=900)
     return principal
 
 
 def actor_of(principal: PrincipalContext) -> tuple[int, str]:
-    """(creator_id, creator_name) 简化形态；realname 由前端展示（I0 记 id+『成员』）。"""
-    return principal.user_id, f"成员{principal.user_id}"
+    """(creator_id, creator_name)：审计/业务表 creator_name 记真实姓名（缺名兜底「成员{ID}」）。"""
+    return principal.user_id, principal.realname or f"成员{principal.user_id}"
 
 
 def ensure_owner_visible(principal: PrincipalContext, owner_user_id: int | None) -> None:

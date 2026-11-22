@@ -1,7 +1,7 @@
-/** 知识库（P37，双端 1:1 移动形态）：空间 Tab + 文档列表（状态徽标）+ 粘贴文本入库 + 失效 + 待审入口（文件上传保持 Web-only，PRD §6 复杂编辑类 APP 简化）。 */
+/** 知识库（P37，双端 1:1 移动形态）：空间 Tab + 文档列表（状态徽标）+ 行展开看内容 + 粘贴文本入库 + 失效 + 待审入口（文件上传保持 Web-only，PRD §6 复杂编辑类 APP 简化）。 */
 
 import React, { useCallback, useState } from "react";
-import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
+import { View, Text, FlatList, ScrollView, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, apiDelete, ApiError } from "../api/client";
 
@@ -9,6 +9,10 @@ interface Doc {
   id: string; space_key: string; title: string; doc_type: string;
   doc_version: number; state: string; chunk_count: number; time: string;
   creator_name?: string;
+}
+interface DocDetail {
+  doc_id: string; title: string; state: string; doc_version: number; creator_name: string;
+  chunks: { seq: number; text: string; heading_path: string[] | null; block_kind: number }[];
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -36,6 +40,21 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
   const [form, setForm] = useState({ title: "", content: "" });
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [expandId, setExpandId] = useState<string | null>(null);
+  const [expand, setExpand] = useState<DocDetail | "loading" | null>(null);
+
+  // 行展开看内容（GET /kb/documents/{id}，服务端按当前身份再鉴权）
+  const toggleExpand = async (d: Doc) => {
+    if (expandId === d.id) { setExpandId(null); setExpand(null); return; }
+    setExpandId(d.id);
+    setExpand("loading");
+    try {
+      setExpand(await apiGet<DocDetail>(`/kb/documents/${d.id}`));
+    } catch {
+      setExpand(null);
+      Alert.alert("无法查看内容", "可能无权查看（未上架内容仅创建人与审核人可见）");
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -112,20 +131,36 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
             contentContainerStyle={{ padding: 16 }}
             refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
             renderItem={({ item }) => (
-              <View style={styles.row}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Text style={styles.rowTitle}>{item.title}</Text>
-                    <Text style={[styles.stateBadge, { color: STATE_COLOR[item.state] ?? "#6b7280" }]}>
-                      {STATE_LABEL[item.state] ?? item.state}
-                    </Text>
-                  </View>
-                  <Text style={styles.meta}>v{item.doc_version} · {item.chunk_count} 块 · {item.doc_type.toUpperCase()} · {item.time?.slice(5, 10)}</Text>
-                </View>
-                {item.state !== "invalidated" && (
-                  <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
-                    <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
+              <View style={{ marginBottom: 8 }}>
+                <View style={styles.row}>
+                  <TouchableOpacity style={{ flex: 1, paddingRight: 8 }} onPress={() => toggleExpand(item)}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text style={styles.rowTitle}>{item.title}</Text>
+                      <Text style={[styles.stateBadge, { color: STATE_COLOR[item.state] ?? "#6b7280" }]}>
+                        {STATE_LABEL[item.state] ?? item.state}
+                      </Text>
+                    </View>
+                    <Text style={styles.meta}>v{item.doc_version} · {item.chunk_count} 块 · {item.doc_type.toUpperCase()} · {item.time?.slice(5, 10)} · 点按{expandId === item.id ? "收起" : "看内容"}</Text>
                   </TouchableOpacity>
+                  {item.state !== "invalidated" && (
+                    <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
+                      <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {expandId === item.id && (
+                  <View style={styles.expandBox}>
+                    {expand === "loading" && <Text style={styles.hint}>加载中…</Text>}
+                    {expand && expand !== "loading" && (expand.chunks ?? []).map((c) => (
+                      <View key={c.seq} style={styles.chunkCard}>
+                        <Text style={styles.chunkMeta}>
+                          #{c.seq}{c.heading_path && c.heading_path.length > 0 && ` · ${c.heading_path.join(" › ")}`}
+                          {c.block_kind === 2 && " · 表格"}
+                        </Text>
+                        <Text style={styles.chunkText}>{c.text}</Text>
+                      </View>
+                    ))}
+                  </View>
                 )}
               </View>
             )}
@@ -174,7 +209,11 @@ const styles = StyleSheet.create({
   tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
   tabText: { fontSize: 11, color: "#374151" },
   tabTextOn: { color: "#fff", fontWeight: "600" },
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  expandBox: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, marginTop: 6 },
+  chunkCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
+  chunkMeta: { fontSize: 10, color: "#9ca3af", marginBottom: 4 },
+  chunkText: { fontSize: 12, color: "#374151", lineHeight: 18 },
   rowTitle: { fontSize: 14, fontWeight: "600" },
   meta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
   hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24, lineHeight: 20 },

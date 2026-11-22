@@ -12,6 +12,12 @@ interface Doc {
   reviewer_id?: string | null; review_note?: string | null; reviewed_at?: string | null;
 }
 
+interface DocDetail {
+  doc_id: string; title: string; state: string; doc_version: number;
+  creator_name: string; source_trust: string;
+  chunks: { seq: number; text: string; heading_path: string[]; block_kind: number }[];
+}
+
 const SPACE_LABELS: Record<string, string> = {
   corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
   competitor: "竞对情报", manual_upload: "个人上传",
@@ -23,6 +29,14 @@ export default function PendingReview() {
   const [msg, setMsg] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Doc | null>(null);
   const [note, setNote] = useState("");
+  const [previewId, setPreviewId] = useState<string | null>(null);
+
+  // 审核决策要有内容依据（maker-checker 不是只看标题）：展开即拉取全文 chunk 序列
+  const detail = useQuery({
+    queryKey: ["kb-doc-detail", previewId],
+    queryFn: () => api.get<DocDetail>(`/kb/documents/${previewId}`),
+    enabled: previewId != null,
+  });
 
   const proposed = useQuery({
     queryKey: ["kb-pending"],
@@ -80,6 +94,9 @@ export default function PendingReview() {
                   <td className="px-4 py-2.5 text-gray-500">{fmtTime(d.time)}</td>
                   <td className="px-4 py-2.5">{overdue ? <span className="text-xs text-red-600">已超时</span> : <span className="text-xs text-gray-400">在时限内</span>}</td>
                   <td className="px-4 py-2.5 space-x-2">
+                    <button className="text-blue-700 border border-blue-300 rounded px-2 py-1 text-xs hover:bg-blue-50"
+                      onClick={() => { setPreviewId(previewId === d.id ? null : d.id); setMsg(null); }}>
+                      {previewId === d.id ? "收起" : "看内容"}</button>
                     <button className="text-green-700 border border-green-300 rounded px-2 py-1 text-xs hover:bg-green-50 disabled:opacity-40"
                       disabled={review.isPending}
                       onClick={() => review.mutate({ id: d.id, decision: "approve" })}>批准</button>
@@ -91,6 +108,24 @@ export default function PendingReview() {
             })}
           </tbody>
         </table>
+        {previewId && (
+          <div className="border-t bg-gray-50 px-4 py-3 text-sm space-y-2 max-h-96 overflow-y-auto">
+            {detail.isLoading && <div className="text-gray-400">加载中…</div>}
+            {detail.error && <div className="text-red-600">内容加载失败（可能无权查看）</div>}
+            {detail.data?.data?.chunks.map((c) => (
+              <div key={c.seq} className="rounded bg-white border px-3 py-2">
+                <div className="text-xs text-gray-400 mb-1">
+                  #{c.seq}{c.heading_path.length > 0 && ` · ${c.heading_path.join(" › ")}`}
+                  {c.block_kind === 2 && " · 表格"}
+                </div>
+                <div className="whitespace-pre-wrap text-gray-700">{c.text}</div>
+              </div>
+            ))}
+            {!detail.isLoading && detail.data?.data && detail.data.data.chunks.length === 0 && (
+              <div className="text-gray-400">无可见内容块</div>
+            )}
+          </div>
+        )}
         {!proposed.isLoading && !items.length && (
           <div className="p-8 text-sm text-gray-400 text-center">没有待审文档（competitor/policy 空间入库会到这里）</div>
         )}

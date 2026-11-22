@@ -65,6 +65,7 @@ async def run_capture(
     membership_id: int,
     raw_text: str,
     source_channel: str = "web_ui",
+    realname: str = "",
 ) -> dict:
     """AI 录入主流程（判定链 6 步压缩版；I1 6 步对照见 BUILD_ARCHITECTURE §5.4）。"""
     from datetime import UTC, datetime
@@ -152,7 +153,7 @@ async def run_capture(
         status=1, turns=1, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
         model=result.model, endpoint_id=result.endpoint_id,
         latency_ms=result.latency_ms, first_token_ms=result.first_token_ms,
-        degraded=result.degraded, creator_id=user_id, creator_name=f"成员{user_id}",
+        degraded=result.degraded, creator_id=user_id, creator_name=realname or f"成员{user_id}",
     ))
     action_id = new_id()
     session.add(AiAction(

@@ -138,13 +138,29 @@ def main() -> int:
     check("K15 proposed 不参与检索（审核前该文档 0 命中）", all(h["doc_id"] != doc3_id for h in d15["hits"]),
           f"hits={len(d15['hits'])}")
 
-    # K16 maker-checker：自审被拒 → 他人审核通过
-    r = c.post(f"{BASE}/kb/documents/{doc3_id}/review", headers=H, json={"decision": "approve"})
-    check("K16 创建人自审被拒 422（maker-checker）", r.status_code == 422 and "maker-checker" in r.text, r.text[:120])
+    # K15b 文档详情（回归 F11：审核决策要有内容依据）——审核人（scope≥2）可看 proposed 全文，
+    # scope=1 普通成员不可看（与不存在不可区分），创建人本人可看
     c.post(f"{BASE}/org/members", headers=H,
            json={"email": f"kb_rev_{TS}@e2e.cn", "realname": "审核员", "password": PASSWORD, "role_codes": ["sales_manager"]})
     tok_rev = c.post(f"{BASE}/auth/login", json={"email": f"kb_rev_{TS}@e2e.cn", "password": PASSWORD}).json()["data"]["access_token"]
     HRV = {"Authorization": f"Bearer {tok_rev}", "X-Tenant-Id": tid}
+    c.post(f"{BASE}/org/members", headers=H,
+           json={"email": f"kb_rep_{TS}@e2e.cn", "realname": "销售代表", "password": PASSWORD, "role_codes": ["sales_rep"]})
+    tok_rep2 = c.post(f"{BASE}/auth/login", json={"email": f"kb_rep_{TS}@e2e.cn", "password": PASSWORD}).json()["data"]["access_token"]
+    HRP = {"Authorization": f"Bearer {tok_rep2}", "X-Tenant-Id": tid}
+    r = c.get(f"{BASE}/kb/documents/{doc3_id}", headers=HRV)
+    d15b = r.json().get("data", {}) if r.status_code == 200 else {}
+    check("K15b 审核人可看 proposed 详情全文（maker-checker 有内容依据）",
+          r.status_code == 200 and d15b.get("state") == "proposed" and len(d15b.get("chunks", [])) >= 1,
+          f"{r.status_code} chunks={len(d15b.get('chunks', []))}")
+    r = c.get(f"{BASE}/kb/documents/{doc3_id}", headers=HRP)
+    check("K15c scope=1 非创建人看 proposed 详情 404（IDOR 不可区分）", r.status_code == 404, str(r.status_code))
+    r = c.get(f"{BASE}/kb/documents/{doc3_id}", headers=H)
+    check("K15d 创建人看本人 proposed 详情 200", r.status_code == 200, str(r.status_code))
+
+    # K16 maker-checker：自审被拒 → 他人审核通过
+    r = c.post(f"{BASE}/kb/documents/{doc3_id}/review", headers=H, json={"decision": "approve"})
+    check("K16 创建人自审被拒 422（maker-checker）", r.status_code == 422 and "maker-checker" in r.text, r.text[:120])
     r = c.post(f"{BASE}/kb/documents/{doc3_id}/review", headers=HRV, json={"decision": "approve", "note": "来源可靠，通过"})
     check("K16b 他人审核 approve → active", r.status_code == 200 and r.json()["data"]["state"] == "active", r.text[:120])
 

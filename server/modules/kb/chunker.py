@@ -69,9 +69,12 @@ def split_markdown_blocks(content: str) -> list[Block]:
                 buf.append(line.rstrip())
             continue
         buf.append(line.rstrip())
-    flush_buf()
+    # 文档以表格结尾：先按表格原子化收口，再 flush 残余文本
+    # （修复前先 flush_buf 把表格当普通块（kind=1）冲掉，buf 清空后表格分支永不触发）
     if in_table and buf:
         blocks.append(Block(list(current), "\n".join(buf).strip(), block_kind=2))
+        buf.clear()
+    flush_buf()
     return blocks
 
 
@@ -84,6 +87,13 @@ def _split_long_text(text: str) -> list[str]:
     chunks: list[str] = []
     cur = ""
     for sent in sentences:
+        # 单句超上限（无句读的长串：代码/URL/base64 等）→ 保底硬切，否则 800 上限失效
+        while len(sent) > TARGET_MAX:
+            head, sent = sent[:TARGET_MAX], sent[TARGET_MAX:]
+            if cur.strip():
+                chunks.append(cur.strip())
+                cur = ""
+            chunks.append(head)
         if _CLAUSE_HEAD.match(sent.strip()) and cur.strip() and len(cur) > TARGET_MIN:
             chunks.append(cur.strip())
             cur = sent
@@ -95,13 +105,15 @@ def _split_long_text(text: str) -> list[str]:
             cur += sent
     if cur.strip():
         chunks.append(cur.strip())
-    # 相邻块补尾句 overlap（≤15% 目标长度）
+    # 相邻块补尾句 overlap（≤15% 目标长度；以剩余预算截取——修复前无条件 +60 字会把 800 字块撑到 860）
     out: list[str] = []
     for i, ch in enumerate(chunks):
         if i > 0:
             prev_tail = chunks[i - 1][-60:]
             if len(prev_tail) < int(TARGET_MAX * OVERHEAD_RATIO):
-                ch = prev_tail + ch
+                budget = TARGET_MAX - len(ch)
+                if budget > 0:
+                    ch = prev_tail[-budget:] + ch
         out.append(ch)
     return out
 
@@ -119,11 +131,13 @@ def split_chunks(content: str) -> list[Block]:
                 out.append(Block(block.heading_path, part, block_kind=1))
         elif len(block.text) >= 30:  # 过碎的块（纯空行/单行标题）不入库
             out.append(block)
-    # 相邻同 heading 的过短块合并（凑 300 字下限）
+    # 相邻同 heading 的过短块合并（凑 300 字下限；合并后不得超过 800 上限——
+    # 修复前只看前块 <300，299+799 会并成 1098 字超限块，违反 KB §4.4 单块口径）
     merged: list[Block] = []
     for b in out:
         if merged and merged[-1].heading_path == b.heading_path and merged[-1].block_kind == 1 \
-                and b.block_kind == 1 and len(merged[-1].text) < TARGET_MIN:
+                and b.block_kind == 1 and len(merged[-1].text) < TARGET_MIN \
+                and len(merged[-1].text) + len(b.text) + 1 <= TARGET_MAX:
             merged[-1].text = merged[-1].text + "\n" + b.text
         else:
             merged.append(b)

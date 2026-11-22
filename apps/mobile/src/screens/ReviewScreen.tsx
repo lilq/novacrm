@@ -1,7 +1,8 @@
-/** 待审区（P38，双端 1:1）：proposed 文档审核（maker-checker：创建人不可自审，KB §12）。 */
+/** 待审区（P38，双端 1:1）：proposed 文档审核（maker-checker：创建人不可自审，KB §12）。
+ * 审核决策要有内容依据：「看内容」展开全文 chunk 序列（GET /kb/documents/{id}，审核人 scope≥2 放行）。 */
 
 import React, { useCallback, useState } from "react";
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
+import { View, Text, FlatList, ScrollView, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
 
@@ -9,6 +10,10 @@ interface Doc {
   id: string; space_key: string; title: string; doc_type: string;
   doc_version: number; state: string; chunk_count: number; time: string;
   creator_id: string; creator_name: string;
+}
+interface DocDetail {
+  doc_id: string; title: string; state: string; doc_version: number; creator_name: string;
+  chunks: { seq: number; text: string; heading_path: string[] | null; block_kind: number }[];
 }
 
 const SPACE_LABELS: Record<string, string> = {
@@ -22,6 +27,20 @@ export default function ReviewScreen() {
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<Doc | null>(null);
   const [note, setNote] = useState("");
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<DocDetail | "loading" | null>(null);
+
+  const togglePreview = async (d: Doc) => {
+    if (previewId === d.id) { setPreviewId(null); setPreview(null); return; }
+    setPreviewId(d.id);
+    setPreview("loading");
+    try {
+      setPreview(await apiGet<DocDetail>(`/kb/documents/${d.id}`));
+    } catch {
+      setPreview(null);
+      Alert.alert("无法查看内容", "可能无权查看（仅创建人与审核人可见）");
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,6 +104,9 @@ export default function ReviewScreen() {
               <Text style={styles.meta}>{item.time?.slice(0, 16).replace("T", " ")} 提交</Text>
             </View>
             <View style={{ gap: 8 }}>
+              <TouchableOpacity style={[styles.btn, styles.view]} onPress={() => togglePreview(item)}>
+                <Text style={[styles.btnText, { color: "#2563eb" }]}>{previewId === item.id ? "收起" : "看内容"}</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={[styles.btn, styles.approve]} onPress={() => approve(item)} disabled={busy}>
                 <Text style={styles.btnText}>批准</Text>
               </TouchableOpacity>
@@ -96,6 +118,20 @@ export default function ReviewScreen() {
         )}
         ListEmptyComponent={<Text style={styles.hint}>没有待审文档（competitor 空间入库会到这里）</Text>}
       />
+      {previewId && (
+        <ScrollView style={styles.preview} contentContainerStyle={{ padding: 12 }}>
+          {preview === "loading" && <Text style={styles.hint}>加载中…</Text>}
+          {preview && preview !== "loading" && (preview.chunks ?? []).map((c) => (
+            <View key={c.seq} style={styles.chunkCard}>
+              <Text style={styles.chunkMeta}>
+                #{c.seq}{c.heading_path && c.heading_path.length > 0 && ` · ${c.heading_path.join(" › ")}`}
+                {c.block_kind === 2 && " · 表格"}
+              </Text>
+              <Text style={styles.chunkText}>{c.text}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      )}
 
       <Modal visible={!!rejecting} transparent animationType="slide" onRequestClose={() => setRejecting(null)}>
         <View style={styles.modalMask}>
@@ -130,9 +166,14 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11, color: "#6b7280", marginTop: 3, lineHeight: 16 },
   hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
   btn: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
+  view: { borderWidth: 1, borderColor: "#93c5fd", backgroundColor: "#fff" },
   approve: { backgroundColor: "#16a34a" },
   reject: { backgroundColor: "#dc2626" },
   btnText: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  preview: { maxHeight: 260, backgroundColor: "#f5f6f8", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb" },
+  chunkCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
+  chunkMeta: { fontSize: 10, color: "#9ca3af", marginBottom: 4 },
+  chunkText: { fontSize: 12, color: "#374151", lineHeight: 18 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
   modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },

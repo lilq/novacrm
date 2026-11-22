@@ -35,6 +35,24 @@ def test_min_effect_semantics():
     assert d1.allowed and d1.effect is Effect.CONFIRM_WRITE  # 不在清单，维持声明档
 
 
+def test_min_effect_capability_intersection():
+    """交集语义（回归 F1）：cap 只能向下压，任何源不得把结果抬高。
+
+    修复前 _min_effect(CONFIRM_WRITE, READ) 返回 CONFIRM_WRITE——skill/overlay 上限
+    （只降不升，〔S32〕/〔D39〕）完全压不住写档，属权限升级缺口。"""
+    from ai.policy.kernel import _min_effect
+
+    assert _min_effect(Effect.CONFIRM_WRITE, Effect.READ) is Effect.READ
+    assert _min_effect(Effect.READ, Effect.CONFIRM_WRITE) is Effect.READ
+    assert _min_effect(Effect.CONFIRM_WRITE, Effect.AUTO_WRITE) is Effect.AUTO_WRITE
+    # FORBIDDEN 是「禁止」不是一种权限级别：参与任何组合一律压为 FORBIDDEN
+    assert _min_effect(Effect.CONFIRM_WRITE, Effect.FORBIDDEN) is Effect.FORBIDDEN
+    assert _min_effect(Effect.FORBIDDEN, Effect.READ) is Effect.FORBIDDEN
+    # global_forbidden 硬闸语义不回归：FORBIDDEN 仍压一切
+    d2 = check_global_forbidden("quote.approve", Effect.CONFIRM_WRITE)
+    assert d2.effect is Effect.FORBIDDEN
+
+
 def test_validate_effect_enum_no_suggest():
     """权威四值枚举，禁私扩（第十七轮 F2：SUGGEST 已删）。"""
     for v in EFFECTS:

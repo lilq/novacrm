@@ -24,8 +24,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ai.contracts import load_tool_registry
-from ai.policy.kernel import Decision, Effect, _min_effect, declare_effect
+from ai.contracts import EFFECT_ORDER, load_tool_registry
+from ai.policy.kernel import Decision, Effect, declare_effect
 from ai.policy.rbac import has as rbac_has
 from infra.cache import get_valkey
 from infra.config import get_settings
@@ -105,6 +105,7 @@ class ToolCallContext:
     skill_max_effect: Effect | None = None  # skill ∩ tool 上限（判定链步骤 2 另一半）
     fail_counts: dict[str, int] = field(default_factory=dict)
     blacklisted: set[str] = field(default_factory=set)
+    realname: str = ""  # handler 落 creator_name 用真实姓名（缺名兜底「成员{ID}」）
 
 
 class ToolRegistry:
@@ -170,13 +171,16 @@ class ToolRegistry:
         requested = spec.effect
         decision = declare_effect(spec.id, requested)
         if ctx.skill_max_effect is not None:
-            merged = _min_effect(decision.effect, ctx.skill_max_effect)  # 多源取最小（最严格），不放宽
-            if merged is not decision.effect:
-                decision = Decision(merged, "SKILL_CAP")
+            # cap 语义 = 允许的效果上限（只降不升，〔S32〕/〔D39〕）：工具声明档超过 cap 即拒。
+            # 不把 CONFIRM_WRITE 压成 AUTO_WRITE 放行——「需人确认的写」降为「自动写」是风险升级
+            # 不是降级，fail-closed 拒绝才符合「上限」语义。
+            cap = ctx.skill_max_effect
+            if cap is Effect.FORBIDDEN or (
+                requested is not Effect.FORBIDDEN and EFFECT_ORDER[requested.value] > EFFECT_ORDER[cap.value]
+            ):
+                return Decision(Effect.FORBIDDEN, "SKILL_CAP")
         if decision.effect is Effect.FORBIDDEN:
             return decision
-        if requested in WRITE_EFFECTS and decision.effect not in WRITE_EFFECTS:
-            return decision  # 写档被压到 READ → 该调用档不够，拒
         if not rbac_has(ctx.permissions, spec.required_permission):
             return Decision(Effect.FORBIDDEN, "PERM_DENIED:rbac")
         return decision
@@ -205,7 +209,7 @@ class ToolRegistry:
                     result["replayed"] = True
                     return result
             except Exception as exc:  # 缓存不可用 → 宁可多跑一次也不误拒写（幂等是保护不是闸）
-                log.awarning("idempotency check failed", tool=tool_id, error=str(exc))
+                await log.awarning("idempotency check failed", tool=tool_id, error=str(exc))
 
         if spec.handler is None:
             raise ToolUpstream(f"工具 {tool_id} 无 handler（组装层未注入实现）")
@@ -241,7 +245,9 @@ class ToolRegistry:
         ctx.fail_counts[tool_id] = n
         if n >= CONSECUTIVE_FAIL_LIMIT:
             ctx.blacklisted.add(tool_id)
-            log.awarning(f"P1 tool blacklisted for run: {tool_id} failed {n}x", run=ctx.run_id, tenant=ctx.tenant_id)
+            # 同步方法（call 的异常路径调用）：用同步 warning——awarning 返回 coroutine，
+            # 不 await 即丢日志（OPS §4.2 P1 告警静默丢失）
+            log.warning(f"P1 tool blacklisted for run: {tool_id} failed {n}x", run=ctx.run_id, tenant=ctx.tenant_id)
 
     @staticmethod
     def _validate_args(spec: ToolSpec, args: dict) -> None:
@@ -274,7 +280,7 @@ class ToolRegistry:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(dumped)
         except OSError as exc:  # 落盘失败退化为摘要+错误说明，绝不整包回传撑爆上下文
-            log.awarning("large result spill failed", tool=tool_id, error=str(exc))
+            log.warning("large result spill failed", tool=tool_id, error=str(exc))
             return {"truncated": True, "summary": dumped[:MAX_RESULT_SUMMARY_CHARS], "spill_error": str(exc)}
         return {
             "truncated": True,

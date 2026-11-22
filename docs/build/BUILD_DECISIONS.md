@@ -322,11 +322,54 @@
 
 ---
 
+## ADR-035 I3/I4 全量测试与缺陷修复（2026-11-22 实施记录）
+
+- **背景**：I3/I4 功能面完成（ADR-032/033/034）后，按用户要求对两个迭代的全部功能做一轮全面测试（文档验收清单逐条对照 + 单测/红线/E2E/浏览器实机四层），在基线全绿（106 单测、kb 33 + copilot 18 E2E 全过）之下挖出 12 处真实缺陷并全部修复。基线全绿说明既有套件覆盖的是「正常路径」，本轮补的都是「闸门真的被压到时」的路径。
+- **缺陷清单与修复**（按严重度）：
+  1. **权限闸失效（高危，I4）**：`kernel._min_effect` 的实现返回 order 较大一档，对 FORBIDDEN 语义碰巧正确、对 cap 场景完全反向——`_min_effect(CONFIRM_WRITE, cap=READ)` 返回 CONFIRM_WRITE，skill/overlay 上限「只降不升」（〔S32〕/〔D39〕）压不住任何写档；且 `registry.decide` 在写档被压后返回 `allowed=True` 的低档 Decision，调用继续执行。修复：`_min_effect` 改能力交集语义（FORBIDDEN 参与任何组合一律 FORBIDDEN，否则取 order 较小）；`decide` 的 cap 判定改为「工具声明档 > cap → FORBIDDEN/SKILL_CAP」——不把 CONFIRM_WRITE 压成 AUTO_WRITE 放行（「需人确认的写」降为「自动写」是风险升级不是降级）。I5 overlay 六键挂载点依赖此原语，必须先修对。
+  2. **工具 handler 绕过行级数据范围（高危，I4）**：`_task_create`/`_activity_create` 直调 crm service，REST 路由层的 `ensure_owner_visible` 闸不生效——scope=1 成员可给他人商机建任务/写跟进（activity 还会刷新他人对象的 last_time/last_content）。修复：`tool_handlers._ensure_obj_visible`（与路由同口径，PERM_DENIED 不重试）；E2E C13/C13b/C13c/C14 锁定。
+  3. **告警日志静默丢失（中危，I3/I4）**：`log.awarning/aerror` 是 structlog 协程方法，12 处调用中 7 处未 `await`——全部静默丢失且报 RuntimeWarning，含 P1 拉黑告警（OPS §4.2）、KB dropped_unauth 告警、LLM 退避、向量路降级。修复：async 上下文补 `await`（kb/llm_gateway/registry 共 6 处），同步方法（`_count_failure`/`_spill_large_result`）改同步 `log.warning`。
+  4. **切分器三处违反 300–800 契约（中危，I3）**：①文档以表格结尾时表格被 flush 成普通块（`block_kind=2` 原子化丢失，flush 与收口顺序错误）；②过短块合并无上限（290+799 → 1098 字超限块）；③overlap 补充无条件 +60 字（800 字块被撑到 860）；④无句读超长串（代码/URL/base64）整块超限。修复全部落 `chunker.py`，单测 4 例锁定。
+  5. **审核流程缺内容依据（中危，I3）**：P38 待审区审核人只能看到标题/分块数——maker-checker 审不了内容；后端也无文档详情端点，`get_chunk_text` 对 proposed 非创建人一律 404。修复：新增 `GET /kb/documents/{doc_id}`（元数据+全文 chunk 序列；proposed/rejected 仅创建人与审核人〔data_scope≥2〕可见，其余与不存在不可区分）；`get_chunk_text` 同口径放行审核人；前端 P38 加「看内容」展开（已浏览器实机验证：入库 → 看内容 → 他人审核 → 已通过）。
+  6. **留痕失真（低危，I3）**：检索缓存命中路径 `rerank_degraded` 硬编码 True（缓存内已有真实值）；`invalidate_document`/`update_document` 的审计 `before.state` 在赋新值后取值，误记新状态。修复为真实值。
+  7. **缓存不可用未降级（低危，I4）**：`copilot.run_copilot` 的幂等 get/set 无 try/except，valkey 不可达时入口直接 500（registry/KB 均有降级，copilot 漏了）。修复：幂等降级继续（宁可重跑一次不挡入口）。
+  8. **前端错误可读性（低危）**：web `ApiError` 只显示内部码（`KB.INVALID (422)`），服务端可读文案（errors[0]/message）被丢弃；mobile 端已有可读文案。修复：message 优先取服务端文案，code 保留在字段。
+- **验证**：单测+红线 **113 全绿**（新增 7 例：`_min_effect` 交集语义 / decide cap 拒绝 / call 层 SKILL_CAP / chunker 表格尾部 / 合并上限 / 无句读硬切 + 既有 awarning 告警消失）；E2E **kb 36 / copilot 22 / 通用 30 / 闸门 12 / 公海 14 / 简报 10 / 通知 9 = 133 全过**（kb 新增 K15b/c/d 审核内容三态鉴权，copilot 新增 C13–C14 行级闸）；web `tsc -b && vite build` 通过（nginx 挂载 dist 即时生效）、mobile `tsc --noEmit` 通过；CI 三脚本绿；浏览器实机验证 P38 审核看内容闭环（创建人自审 422 → 审核员乙看内容 → 批准 → 已通过）。
+- **影响**：无迁移、无契约变更；`tools/e2e/{kb,copilot}_e2e_test.py` 用例数计入追踪矩阵（下一版更新 §5.5）。
+- **参考**：BUILD_ITERATIONS §6/§7（I3/I4 验收）；AI_DESIGN §4.2/§4.3；TOOLS §4/§8.3；AI_KB_DESIGN §4.4/§5.1/§12。
+
+---
+
+---
+
+## ADR-036 I3/I4 双端对照补齐 + I0–I4 全流程实测（2026-11-22 实施记录）
+
+- **背景**：I3/I4 后端契约与单测/红线/E2E 全绿后，用户要求双端（PC/APP）逐页对照需求与设计查遗漏，再按业务流程对两端做全流程实测（I0→I4 闭环），修复发现的问题。
+- **双端遗漏补齐（对照 ITERATIONS §6/§7 页面清单 + ADR-033 双端 1:1 边界）**：
+  1. **P43 提案记录双端缺 UI**（最重）——提案只存在于发起当次响应，刷新/换设备后未处理提案丢失，违反 I4「提案制 + 可回放」闭环。补：PC AiTeam 新增「提案记录（P43）」Tab（/ai/actions 全量 + 未处理可确认/拒绝）；移动 CopilotScreen 新增「待确认的历史提案」区（useFocusEffect 加载 proposed，同口径确认/拒绝）。
+  2. **P42 运行记录缺 I4 回放面**——表无状态/降级/tool_calls 列。补：状态徽标 + degraded/error 列 + 「回放」展开（effect_declared/effect_decided/args_hash 逐条呈现——「100% 工具调用可回放」的呈现面）。
+  3. **工具透明面（GET /ai/tools）无前端落点**——补 AiTeam「工具透明面」Tab（三工具 × effect/超时/权限/available_to_me）。
+  4. **文档详情双端缺**——GET /kb/documents/{id} 此前只有 PendingReview 用。补：PC Knowledge「查看」行展开、移动 Knowledge 行点按展开（chunk 全文 + heading）。
+  5. **移动 ReviewScreen 缺「看内容」**（PC 已补、APP 未对齐 1:1）——补同款看内容/收起。
+- **全流程实测暴露并修复**（PC 浏览器实机 + 模拟器 APP，llama-server 在线）：
+  1. **审计/creator_name 全链路落「成员{ID}」**——`actor_of` 是 I0 简化，`PrincipalContext` 无 realname。修复：PrincipalContext 加 realname（resolve_membership 取 SysUser.realname）、缓存键升 v3、actor_of/ToolCallContext/copilot/capture/inbox 全链路传真名（缺名兜底「成员{ID}」）。审计留痕、各业务表创建人、待审区显示均恢复真名。
+  2. **M0 验收误杀提炼型标题**（LLM 在线实测）——`_verify_intents` 逐字比对把 LLM 合理提炼的 title（重排/省略连接词）判为幻觉，打回一次仍失败直接标 failed，用户拿不到任何提案。修复：① `_grounded` 实体级判定——数字/日期段必须逐字来自原文（编造红线），中文按 2 字滑窗步进比对（与双字词对齐）命中 ≥0.6 视为合理提炼；② 打回仍失败降级确定性关键词兜底（产出为规则生成、evidence 原文截取，比继续信任 LLM 更保守），兜底也无线索才 failed——「升级人工」的初衷是拦幻觉产出，不是拒绝服务。
+  3. **LLM 在线时编造/改指对象 id**——无 context 时 LLM 仍产 activity/opp 提案（编造对象），context 之外的对象值混进 args。修复：`_align_ctx_args` 对象定位**只认页面上下文**——context 有则覆盖 LLM 输出，无则剥离/丢弃该 intent 转 clarify（「无把握 → 反问，宁可不猜」〔AI1〕，keyword 兜底同口径）；`_ensure_obj_visible` 查无此对象同样 PERM_DENIED（不回显对象存在性，此前 502「商机不存在」暴露了存在性）。
+  4. **e2e_test「LLM 离线 503」用例前提失效**（llama-server 上线后 capture 成功 201）——用例环境条件化：在线断言提案 201，离线断言 503 LLM.UNAVAILABLE；C8 放宽 clarify 为合规行为（LLM 谨慎反问与 keyword「仅定位对象」提案均符合「宁可不猜」口径）；C10b 精确取含 effect_declared 双记的 run。
+- **验证**：
+  - **API 全量**：单测+红线 **114 全绿**（新增 `_grounded` 提炼/编造对照 6 断言）；E2E **7 套件 133 全绿**（通用 30/闸门 12/公海 14/简报 10/通知 9/copilot 22/kb 36）；CI 三脚本 PASS。
+  - **PC 浏览器实机（新租户全流程）**：注册 → 组织建成员 → 建线索（手机号脱敏）→ 立项（客户+联系人+商机）→ 记跟进 → 建任务 → 审计可见 → I1 AI 录入（LLM 431/150 tokens · 9.3s · 证据回指，确认后线索落库）→ I2 简报/公海/看板/Inbox → I3 开 ff_rag 入库（含「查看」详情）→ 待审 → 问一问（top1 0.80/686ms ≤P95 800ms/拒答 0.08<0.35）→ 反馈 → P39 统计 → I4 开 ff_tools AI 助手（LLM 模式提案 → 确认 → 任务落库）→ P43 提案记录 → P42 回放（effect 双记）→ 工具透明面，全链路无阻断。
+  - **APP 模拟器实机**：重建 debug APK 安装（nova_avd，Metro + adb reverse 同源接口）→ 登录 → 工作台（PC 端数据同步可见）→ 知识库行展开看内容 → AI 助手（模型意图分类 → 提案卡 → 历史提案区 → 确认执行「已执行 ✓」）→ 待审区看内容（创建者显示真名）。
+- **影响**：无迁移、无契约变更；P43/P42 前端补齐计入 ITERATIONS §7「增强 P42/P43」验收面；`_grounded`/`_align_ctx_args` 为 M0 判定链新增原语，I5 overlay/Plan 复用。
+- **参考**：BUILD_ITERATIONS §6/§7；AI_DESIGN §4.1/§4.2/§4.3；PRD §5.7.7；ADR-033 决策 7（双端 1:1 边界）。
+
 ---
 
 ## 变更记录
 
 
+- v0.13（2026-11-22）——实施批次十：新增 ADR-036（I3/I4 双端对照补齐：P43 提案记录双端、P42 回放面、工具透明面、文档详情双端、移动待审看内容；I0–I4 全流程实测修复：realname 全链路、M0 grounding 提炼判定与 keyword 降级、对象定位只认 context、查无对象 PERM_DENIED；单测 114 / E2E 133 / CI 三脚本全绿，PC 浏览器 + APP 模拟器实机闭环）。
+- v0.12（2026-11-22）——实施批次九：新增 ADR-035（I3/I4 全量测试与缺陷修复：`_min_effect` 交集语义与 decide SKILL_CAP 权限闸修复〔高危〕、工具 handler 行级数据范围补齐、7 处 awarning 告警静默丢失、chunker 四处切分契约违反、P38 审核看内容〔详情端点+前端〕、缓存命中留痕失真、copilot 缓存降级、web ApiError 可读文案；单测+红线 113 / E2E 133 全绿）。
 - v0.11（2026-11-22）——实施批次八：新增 ADR-034（I4 工具化 Copilot：ToolSpec 注册生效 + api 组装层 handler 注入 + rbac 权限源启用 + M0 提案制 + 运行期契约〔超时/退避/拉黑/落盘/幂等〕 + ff_tools；单测 61/红线 45/copilot E2E 18）。
 - v0.10（2026-11-22）——实施批次七：新增 ADR-033（I3 批次 2 收尾：多头迁移合并裁决 / 待审 maker-checker / 版本化 supersede / 检索契约全项 dev 档实现 / 双端 1:1 补齐 / nginx 429 契约修复 / WS 重连续期修复；单测+红线+E2E 扩至 49/41/108；追踪矩阵 §5.5 更新）。
 - v0.9（2026-11-22）——实施批次六：新增 ADR-032（I3 知识库基础版：Qwen3-Embedding-0.6B 开发档载体 / 五表迁移 / 混合检索与拒答；E2E 套件入仓 tools/e2e；追踪矩阵 §5.5 核销）。

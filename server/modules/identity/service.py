@@ -46,6 +46,8 @@ class PrincipalContext:
     # I4：角色 permissions JSON 聚合并真正消费（rbac.has ∩ tool.required_permission）；
     # 此前种子写入的权限面从未被评估，属「配置存在但无效」的治理假象
     permissions: dict[str, list[str]] = field(default_factory=dict)
+    # 审计/creator_name 用真实姓名（修复前 actor_of 落「成员{ID}」——审计留痕失真）
+    realname: str = ""
 
 
 class LoginError(Exception):
@@ -145,6 +147,10 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
     if ms is None or ms.status in (2, 3):  # 禁用/离职：不产出上下文（角色解析同一处 fail-closed）
         return None
 
+    user_row = (
+        await session.execute(select(SysUser.realname).where(SysUser.id == user_id))
+    ).scalar_one_or_none()
+
     role_rows = (
         await session.execute(
             select(SysRole, SysMembershipRole)
@@ -178,6 +184,7 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
         user_id=user_id, sid="", tenant_id=tenant_id, membership_id=ms.id,
         roles=roles, data_scope=data_scope, dept_path=dept_path, caller_tokens=tokens,
         permissions={d: sorted(s) for d, s in perms.items()},
+        realname=user_row or "",
     )
 
 

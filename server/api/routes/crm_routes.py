@@ -643,6 +643,7 @@ async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provid
         result = await run_capture(
             session, tenant_id=principal.tenant_id, user_id=principal.user_id,
             membership_id=principal.membership_id, raw_text=body.raw_text,
+            realname=principal.realname,
         )
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
@@ -697,7 +698,7 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
         ctx = ToolCallContext(
             run_id=row.run_id or _nid(), tenant_id=principal.tenant_id, user_id=uid,
             permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
-            data_scope=principal.data_scope,
+            data_scope=principal.data_scope, realname=principal.realname,
         )
         try:
             result = await get_registry().call(ctx, tool_id, args)

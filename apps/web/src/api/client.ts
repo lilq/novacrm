@@ -4,8 +4,10 @@
 import { useAuthStore } from "@/stores/auth";
 
 export class ApiError extends Error {
-  constructor(public code: string, public status: number, public detail?: unknown) {
-    super(`${code} (${status})`);
+  constructor(public code: string, public status: number, public detail?: unknown, message?: string) {
+    // message 优先取服务端可读文案（errors[0]/message），错误码保留在 code 字段——
+    // 否则用户只能看到 "KB.INVALID (422)" 这类内部码，可读回执（TOOLS §4）断在呈现层
+    super(message ?? `${code} (${status})`);
   }
 }
 
@@ -62,9 +64,15 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
   }
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    const code = json?.code ?? json?.detail?.code ?? "COMMON.INTERNAL";
+    const d = json?.detail ?? json;
+    const code = json?.code ?? d?.code ?? "COMMON.INTERNAL";
+    const readable =
+      (Array.isArray(d?.errors) && d.errors[0]) ||
+      (typeof d?.message === "string" && d.message) ||
+      (typeof d?.reason === "string" && d.reason) ||
+      undefined;
     if (resp.status === 401) useAuthStore.getState().logout();
-    throw new ApiError(code, resp.status, json);
+    throw new ApiError(code, resp.status, json, readable);
   }
   return { data: json.data as T, total: json.total, unread: json.unread };
 }
