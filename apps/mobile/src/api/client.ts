@@ -66,6 +66,13 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** 带 code/detail 的业务错误（阶段闸门 STAGE.GATE_NOT_PASSED 的结构化 missing 在 detail.detail.missing）。 */
+export class ApiError extends Error {
+  constructor(message: string, public code: string, public detail?: unknown) {
+    super(message);
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const resp = await fetch(`${BASE_URL}${path}`, {
     method,
@@ -82,8 +89,8 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
   const json = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const code = json?.detail?.code ?? json?.code ?? `HTTP ${resp.status}`;
-    const msg = json?.detail?.message; // 503 KILL.RUNNING / LLM.UNAVAILABLE 等可解释信息
-    throw new Error(msg ? `${msg}（${code}）` : code);
+    const msg = json?.detail?.message ?? json?.detail?.errors?.[0]; // 503 KILL/LLM、闸门缺失等可解释信息
+    throw new ApiError(msg ? `${msg}（${code}）` : code, code, json);
   }
   return json.data as T;
 }
@@ -91,6 +98,7 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
 export const api = {
   get: <T,>(path: string) => request<T>("GET", path),
   post: <T,>(path: string, body?: unknown) => request<T>("POST", path, body),
+  patch: <T,>(path: string, body?: unknown) => request<T>("PATCH", path, body),
 };
 
 /** 兼容旧调用方（Workbench/SimpleScreens/LoginScreen/LeadDetail 等） */
@@ -109,4 +117,8 @@ export async function apiGetFull<T>(path: string): Promise<{ data: T; total?: nu
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return request<T>("POST", path, body);
+}
+
+export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>("PATCH", path, body);
 }

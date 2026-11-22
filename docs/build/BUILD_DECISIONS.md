@@ -243,11 +243,29 @@
 
 ---
 
+## ADR-030 商机阶段准入闸门（2026-11-22 用户业务定案）
+
+- **背景**：用户验收看板拖拽时指出——阶段推进只改状态不体现业务价值：进「投标中」需要投标报价、标书等投标信息齐备，中标/失标后才谈合同；裸拖拽把这些业务门槛架空了。这与 TECH §4.3 `crm_opportunity_stage` 的 `system_driven`/`auto_from` 设计语义一致（投标中应由投标申请受理自动推进，TECH 〔T26〕由 rules/ 执行）。
+- **决策**（I2 先落闸门框架，I6 升级为投标申请驱动）：
+  1. **阶段准入闸门**（`crm/service.py STAGE_GATES`，代码内置配置 + `check_stage_gate` 确定性校验，不经 LLM）：
+     - 进「投标中」：投标三要素必填——预计投标时间 `estimate_bid_date` / 招标方式 `bidding_type` / 开标时间 `tender_opening_time`（字段 I0 已有）；标书/报价的完整承载在投标中心（I6 `crm_bid_doc_section`/`crm_quote`），届时补「标书归档 + 报价审定」闸并把 bid 升级为 `system_driven`（投标申请受理自动推进，人工不可拖入）。
+     - 进「合同谈判」：必须已走过「投标中」（`ext.stage_history` 轨迹判定，回退不抹轨迹防绕过）——未投标不谈合同（用户原话口径）。
+     - 终态（赢单/输单）按 TECH 口径核心模板不强制中标/失标报告归档（行业包才强制，〔T10〕/TECH §4.3 report_archived），I6 落报告表后按行业包加闸。
+  2. **拦截体验**：推进失败返回结构化缺失清单（422 `STAGE.GATE_NOT_PASSED` + `missing[]`），PC 看板拖拽被拦 → 当场弹「进阶补全」表单（动态渲染缺失字段）→ PATCH `/opportunities/{id}` 保存 → 自动重推进；APP 看板同款（弹窗内嵌表单）。拒绝裸 422 文案。
+  3. **商机编辑接口**：`PATCH /opportunities/{id}`（投标关键字段白名单编辑 + 数据范围 + 审计），是补全的落点；`_audit` 补 JSON 安全序列化（datetime 等）。
+  4. **阶段轨迹**：每次推进 append 到主表 `ext.stage_history`（不新增表，〔T12〕ext jsonb 口径），同时是前置闸判定依据。
+- **理由**：闸门把「状态变化」变成「业务要素齐备的过程记录」，回复了裸拖拽丢业务语义的问题；配置放代码内置是 I2 最小实现（租户自定义准入属流程配置器 I5+ 的 `fields_flow` 域），I6 数据化到 `auto_from` 由 rules/ 消费。
+- **影响**：看板推进的 422 结构新增 `missing`；PC/APP 看板各加补全表单；`crm_activity` 阶段轨迹在 ext；E2E 闸门套件 8 例。
+- **参考**：TECH §4.3（system_driven/auto_from/〔T10〕〔T26〕）；PRD §5.1 阶段细化（v0.12 ⑰⑱：投标受理自动推进、开标日联动、报告归档后置终态）；PRD 原则 12；BUILD_ITERATIONS I6（投标域）。
+
+---
+
 ---
 
 ## 变更记录
 
 
+- v0.6（2026-11-22）——实施批次三：新增 ADR-030（商机阶段准入闸门：投标三要素/谈判须过投标中/拦截即补全即推进；I6 升级投标申请驱动）。
 - v0.5（2026-11-22）——实施批次二：新增 ADR-029（Scheduler S06 + 通知中心基础版 + 商机看板 P12；同批修复 worker 崩溃循环〔brpop 5s 超时〕、taskiq 子进程 sys.path 缺失、雪花 ID 跨进程冲突三处基础设施 Bug）。
 - v0.4（2026-11-22）——实施批次：新增 ADR-028（公海基础版落库范围 + 幂等/记账/状态机/IDOR/错误码/flag 作用域六类修复；`modules/ai_support` 迁移至 `ai/ledger.py`、`infra/outbox.py`、`rules/models.py`）。
 - v0.3（2026-11-18）——第十八轮：**新增 ADR-021（AI 写操作分层前置门槛 GATE）**、**ADR-022（存量迁移入一期，新增 I0-M）**、**ADR-023（契约冻结在 I0、载体可后置 + 两条 CI 脚本）**、**ADR-024（Tool 接口升级为 ToolSpec v2 + 工具 ID 三处冲突裁决）**、**ADR-025（自治词表对齐 L0/L1/observe 与 (tenant,agent,skill) 粒度）**、**ADR-026（前端栈去 Next.js，补 `ws/` 与 `pg_jieba`）**。**部分取代关系**：ADR-021 取代 ADR-020 中"出站代理 + 主体令牌 + 治理地基"的后移决定（改为分层前移）；ADR-024 落实 ADR-014 对"简化必须可回溯"的要求到工具层；ADR-026 与 ADR-010 共用 TECH 原则 10。**同时修正本文档头部版本号长期停在 v0.1 的问题**（正文与变更记录、以及 `BUILD_REVIEW_R17.md` 的文件清单均已按 v0.2 登记，三份材料对同一文件给出两个版本号）。新建 `BUILD_CONTRACTS.md` 承接 ADR-021/023 的正文表格。
