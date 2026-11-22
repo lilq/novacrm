@@ -18,3 +18,9 @@ httpx>=0.28
 python-multipart>=0.0.12
 cryptography>=43.0
 websockets>=13
+
+# I3 知识库（embedding/解析）
+torch>=2.5
+transformers>=4.51
+sentence-transformers>=3.4
+pypdf>=5.1

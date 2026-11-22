@@ -98,9 +98,10 @@ services:
       dockerfile: Dockerfile
     image: novacrm-api:i0
     container_name: novacrm-api
-    # dev 口径：源码挂载（热更新；生产为镜像内置）
+    # dev 口径：源码挂载（热更新；生产为镜像内置）+ 本地 embedding 模型只读挂载（I3）
     volumes:
       - ../server:/app
+      - /home/lileiqiang/models:/models:ro
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     env_file: ../.env
     environment: &nova_app_env
@@ -141,6 +142,7 @@ services:
     container_name: novacrm-worker
     volumes:
       - ../server:/app
+      - /home/lileiqiang/models:/models:ro
     command: ["taskiq", "worker", "worker.main:broker"]
     env_file: ../.env
     environment:

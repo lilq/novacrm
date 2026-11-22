@@ -32,6 +32,7 @@ I0_FLAG_KEYS = [
     "ff_migration",
     "ff_pool_rules",  # I2 公海（附录 D；默认关闭，演示时开启）
     "ff_daily_brief",  # I2 每日简报（工作台 P01 增强）
+    "ff_rag",  # I3 知识问答（附录 D；默认关闭）
 ]
 
 

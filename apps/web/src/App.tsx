@@ -25,9 +25,12 @@ import AiTeam from "@/pages/AiTeam";
 import Inbox from "@/pages/Inbox";
 import Pool from "@/pages/Pool";
 import Settings from "@/pages/Settings";
+import Ask from "@/pages/Ask";
+import Knowledge from "@/pages/Knowledge";
 
 const NAV = [
   { to: "/", labelKey: "nav.workbench", page: "P01" },
+  { to: "/ask", labelKey: "nav.ask", page: "P02" },
   { to: "/inbox", labelKey: "nav.inbox", page: "P66" },
   { to: "/leads", labelKey: "nav.leads", page: "P03" },
   { to: "/pool", labelKey: "nav.pool", page: "P05" },
@@ -38,6 +41,7 @@ const NAV = [
   { to: "/visits", labelKey: "nav.visits", page: "P21" },
   { to: "/org", labelKey: "nav.org", page: "P48" },
   { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
+  { to: "/knowledge", labelKey: "nav.knowledge", page: "P37" },
   { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
@@ -125,6 +129,8 @@ export default function App() {
       <Route path="/visits" element={<RequireAuth><Visits /></RequireAuth>} />
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />
       <Route path="/fields-flow" element={<RequireAuth><FieldsFlow /></RequireAuth>} />
+      <Route path="/ask" element={<RequireAuth><Ask /></RequireAuth>} />
+      <Route path="/knowledge" element={<RequireAuth><Knowledge /></RequireAuth>} />
       <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
