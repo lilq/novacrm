@@ -6,7 +6,96 @@
 #   - 工具命名：crm.<obj>.<act> / kb.<act> / memory.<act> / mcp.<server_key>.<tool>（TOOLS §3）
 #   - I0 只冻结 v1 已注册集的字段面；工具 handler 随迭代实现（I1 起），未知键报错
 contract_version: 2
-tools: []
+tools:
+  # ===== I4 工具化 Copilot 首批（ITERATIONS §7：写全部 CONFIRM_WRITE——I1 起不开 AUTO_WRITE，I5 GATE-2 前恒提案制） =====
+  - id: crm.task.create
+    description: 创建任务/提醒（AI 提案 → 人确认执行）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id]  # 归属人不可由 AI 改指他人（PRD〔R28〕强值保护：默认本人）
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 52428800
+    args_schema:
+      required: [title]
+      properties:
+        title: {type: string}
+        description: {type: string}
+        deadline: {type: string}      # ISO datetime
+        related: {type: object}       # {obj_type, obj_id}
+    result_schema:
+      properties:
+        task_id: {type: string}
+        title: {type: string}
+    audit: {record_effect_decided: true}
+
+  - id: crm.activity.create
+    description: 写跟进/活动（时间线；自动维护对象 last_time/last_content）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [actor_type]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 52428800
+    args_schema:
+      required: [activity_type, activity_type_id, content]
+      properties:
+        activity_type: {type: integer}      # 1线索/2客户/3商机
+        activity_type_id: {type: integer}
+        content: {type: string}
+        category: {type: string}
+        next_time: {type: string}
+    result_schema:
+      properties:
+        activity_id: {type: string}
+    audit: {record_effect_decided: true}
+
+  - id: crm.opportunity.update
+    description: 补全商机投标要素（估算/招标方式/开标时间等白名单字段；阶段推进本身走闸门不在本工具）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [estimate_amount]  # 金额强值保护：涉金额 grounding 抽查 100%（M0 验收）
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 52428800
+    args_schema:
+      required: [opp_id]
+      properties:
+        opp_id: {type: integer}
+        estimate_bid_date: {type: string}
+        bidding_type: {type: integer}
+        tender_opening_time: {type: string}
+        estimate_amount: {type: number}
+        tender_code: {type: string}
+    result_schema:
+      properties:
+        opp_id: {type: string}
+        updated: {type: array}
+    audit: {record_effect_decided: true}
 # v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
 #   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
 #   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)

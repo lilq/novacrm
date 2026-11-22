@@ -1,0 +1,88 @@
+"""I4 组装层：把业务 handler 绑定到 ai Tool Registry（BUILD_ARCHITECTURE §4 边界的唯一合法通道）。
+
+依赖方向说明（为什么这段代码放在 api/ 而不是 ai/）：
+  check_architecture 禁 ai/ import modules/（G0-2）——AI 域只能持有抽象 handler；
+  api/ 作为组装层同时 import ai 与 modules，启动时把 crm service 的现成函数包成 handler 注入注册表。
+  这样「AI 经 Tool 接口反向调业务」的口径有机器验证的载体，而不是靠自觉。
+
+handler 只负责确定性执行（提案确认后的写）；effect/rbac/幂等/超时/拉黑由 registry 统一把关。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from ai.tools.registry import ToolCallContext, ToolPermDenied, get_registry
+from infra.db import get_session_factory
+from modules.crm import service as crm
+
+ISO_KEYS = ("deadline", "next_time", "estimate_bid_date", "tender_opening_time")
+
+
+def _parse_iso(v: str | None) -> datetime | None:
+    if not v:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise ValueError(f"时间格式非法：{v}（需 ISO 8601）") from exc
+
+
+async def _task_create(ctx: ToolCallContext, args: dict) -> dict:
+    payload = {
+        "title": args["title"],
+        "description": args.get("description"),
+        "deadline": _parse_iso(args.get("deadline")),
+        "related": args.get("related"),
+        # protected_fields: owner_user_id 不接受 args 传入——归属=确认人本人（强值保护〔R28〕）
+    }
+    f = get_session_factory()
+    async with f() as s:
+        task = await crm.create_task(s, ctx.tenant_id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        await s.commit()
+        return {"task_id": str(task.id), "title": task.title}
+
+
+async def _activity_create(ctx: ToolCallContext, args: dict) -> dict:
+    payload = {
+        "activity_type": args["activity_type"],
+        "activity_type_id": args["activity_type_id"],
+        "content": args["content"],
+        "category": args.get("category", "follow"),
+        "next_time": args.get("next_time"),  # service 按 ISO 字符串处理（与 REST 同口径）
+    }
+    f = get_session_factory()
+    async with f() as s:
+        act = await crm.create_activity(s, ctx.tenant_id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        await s.commit()
+        return {"activity_id": str(act.id)}
+
+
+async def _opp_update(ctx: ToolCallContext, args: dict) -> dict:
+    f = get_session_factory()
+    async with f() as s:
+        opp = await crm.get_opportunity(s, ctx.tenant_id, args["opp_id"])
+        # 行级数据范围（判定链步骤 3 的 v1 口径：本人/全租户；与 ensure_owner_visible 一致）
+        if ctx.data_scope == 1 and opp.owner_user_id is not None and opp.owner_user_id != ctx.user_id:
+            raise ToolPermDenied(f"商机 {args['opp_id']} 不在你的数据范围内（PERM_DENIED 不重试）")
+        payload = {k: v for k, v in args.items() if k != "opp_id"}
+        for k in ISO_KEYS & payload.keys():
+            payload[k] = _parse_iso(payload[k])
+        opp = await crm.update_opportunity(s, ctx.tenant_id, opp.id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        await s.commit()
+        return {"opp_id": str(opp.id), "updated": sorted(payload.keys())}
+
+
+HANDLERS = {
+    "crm.task.create": _task_create,
+    "crm.activity.create": _activity_create,
+    "crm.opportunity.update": _opp_update,
+}
+
+
+def register_all() -> None:
+    """启动时注入（api.main 组装点）。未知工具/契约漂移在 registry 内 fail-closed。"""
+    reg = get_registry()
+    for tool_id, handler in HANDLERS.items():
+        reg.register_handler(tool_id, handler)

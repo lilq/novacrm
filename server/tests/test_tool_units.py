@@ -1,0 +1,177 @@
+"""I4 工具层单测：Tool Registry 契约项（超时/拉黑/幂等降级/大结果落盘/参数回执）+ rbac + M0 关键词兜底与验收。
+
+全部确定性断言（红线/契约用例不依赖 LLM 与外部服务；valkey 不可达走已声明的降级路径）。
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+
+import pytest
+
+from ai.copilot import _keyword_classify, _verify_intents
+from ai.policy.kernel import Effect
+from ai.policy.rbac import has as rbac_has
+from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolCallContext,
+                               ToolPermDenied, ToolTimeout, ToolUpstream,
+                               ToolRegistry, get_registry)
+
+
+class _NoValkey:
+    """单测环境注入即时失败的 valkey stub：验证「缓存不可用→幂等降级继续」路径，不卡网络。"""
+
+    async def get(self, k):
+        raise ConnectionError("unit-test: valkey disabled")
+
+    async def set(self, k, v, ex=None):
+        raise ConnectionError("unit-test: valkey disabled")
+
+
+@pytest.fixture(autouse=True)
+def _stub_valkey(monkeypatch):
+    import ai.tools.registry as reg_mod
+
+    monkeypatch.setattr(reg_mod, "get_valkey", lambda: _NoValkey())
+
+
+def _ctx(perms: dict | None = None, scope: int = 3) -> ToolCallContext:
+    return ToolCallContext(run_id=1, tenant_id=1, user_id=1,
+                           permissions=perms if perms is not None else {"crm": ["read", "write"]},
+                           caller_tokens=["p:t:1"], data_scope=scope)
+
+
+# ---------------- 契约注册表 ----------------
+
+def test_registry_loaded_and_specs_full_fields():
+    reg = get_registry()
+    specs = {s["id"]: s for s in reg.list_specs()}
+    assert set(specs) >= {"crm.task.create", "crm.activity.create", "crm.opportunity.update"}
+    for s in specs.values():
+        assert s["effect"] == "CONFIRM_WRITE"          # I4 不开 AUTO_WRITE
+        assert s["timeout_ms"] == 30000                # 工具默认 30s
+        assert s["required_permission"] == "crm.write"
+        assert s["idempotency"].get("key") == "run_id+tool+args_hash"
+
+
+# ---------------- rbac ----------------
+
+def test_rbac_matrix():
+    assert rbac_has({"*": ["*"]}, "crm.write")
+    assert rbac_has({"crm": ["read", "write"]}, "crm.write")
+    assert not rbac_has({"crm": ["read"]}, "crm.write")
+    assert not rbac_has({"report": ["read"]}, "crm.write")
+    assert rbac_has({}, "")  # 无权限要求的工具放行
+
+
+def test_decide_denies_without_permission():
+    reg = ToolRegistry()
+    reg.load()
+    spec = reg.get("crm.task.create")
+    d = reg.decide(_ctx(perms={"report": ["read"]}), spec)
+    assert not d.allowed and "PERM_DENIED" in d.reason
+
+
+# ---------------- 执行契约 ----------------
+
+def _fresh_registry(handler) -> ToolRegistry:
+    reg = ToolRegistry()
+    reg.load()
+    reg.register_handler("crm.task.create", handler)
+    return reg
+
+
+def test_bad_args_readable_receipt():
+    reg = _fresh_registry(lambda ctx, args: {"task_id": "1"})
+    with pytest.raises(ToolBadArgs) as ei:
+        asyncio.run(reg.call(_ctx(), "crm.task.create", {"description": "缺 title"}))
+    assert "title" in str(ei.value)
+    with pytest.raises(ToolBadArgs):
+        asyncio.run(reg.call(_ctx(), "crm.task.create", {"title": "x", "unknown_field": 1}))
+
+
+def test_perm_denied_not_counted_not_retried():
+    async def deny(ctx, args):
+        raise ToolPermDenied("商机不在数据范围内")
+    reg = _fresh_registry(deny)
+    ctx = _ctx(scope=1)
+    for _ in range(6):  # 连续 6 次（超过拉黑阈值）也不应进入失败计数——§4.3 权限拒绝是正确行为
+        with pytest.raises(ToolPermDenied):
+            asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}))
+    assert ctx.fail_counts.get("crm.task.create", 0) == 0
+    assert "crm.task.create" not in ctx.blacklisted
+
+
+def test_timeout_contract_30s_configurable():
+    async def slow(ctx, args):
+        await asyncio.sleep(1.0)
+        return {"task_id": "1"}
+    reg = _fresh_registry(slow)
+    reg._tools["crm.task.create"].timeout_ms = 300
+    with pytest.raises(ToolTimeout) as ei:
+        asyncio.run(reg.call(_ctx(), "crm.task.create", {"title": "t"}))
+    assert "300" in str(ei.value)
+
+
+def test_consecutive_fail_blacklists_tool_for_run():
+    async def boom(ctx, args):
+        raise RuntimeError("上游炸了")
+    reg = _fresh_registry(boom)
+    ctx = _ctx()
+    for i in range(5):
+        with pytest.raises(ToolUpstream):
+            asyncio.run(reg.call(ctx, "crm.task.create", {"title": f"t{i}"}))
+    assert "crm.task.create" in ctx.blacklisted
+    with pytest.raises(ToolBlacklisted):
+        asyncio.run(reg.call(ctx, "crm.task.create", {"title": "again"}))
+
+
+def test_large_result_spills_to_disk_with_summary():
+    async def huge(ctx, args):
+        return {"blob": "字" * 60_000}
+    reg = _fresh_registry(huge)
+    out = asyncio.run(reg.call(_ctx(), "crm.task.create", {"title": "t"}))
+    assert out["truncated"] is True
+    assert len(out["summary"]) <= 600
+    assert out["chars"] > 50_000
+    assert out["file_ref"].startswith(os.path.join("var", "large_results"))
+    assert os.path.exists(out["file_ref"])
+    os.remove(out["file_ref"])  # 测试产物清理
+
+
+# ---------------- M0 关键词兜底（分类器不可用时的双保险） ----------------
+
+def test_keyword_classify_task_with_deadline():
+    intents = _keyword_classify("给客户建个任务：下周三前提交技术方案，截止2026-11-25", None)
+    assert len(intents) == 1 and intents[0]["tool_id"] == "crm.task.create"
+    assert intents[0]["args"]["deadline"].startswith("2026-11-25")
+    assert intents[0]["evidence"] in "给客户建个任务：下周三前提交技术方案，截止2026-11-25"
+
+
+def test_keyword_classify_activity_needs_context():
+    assert _keyword_classify("今天回访了客户聊了很久", None) == []  # 无对象上下文不瞎猜
+    its = _keyword_classify("今天回访了客户聊了很久", {"activity_type": 2, "activity_type_id": 123})
+    assert its and its[0]["tool_id"] == "crm.activity.create"
+
+
+def test_keyword_classify_opp_update_needs_opp():
+    its = _keyword_classify("把这个商机的开标时间要素补全", {"opp_id": 77})
+    assert its and its[0]["tool_id"] == "crm.opportunity.update" and its[0]["args"]["opp_id"] == 77
+    assert _keyword_classify("把这个商机的开标时间要素补全", None) == []
+
+
+def test_verify_intents_citations_and_grounding():
+    text = "中标金额 800 万元，给 E2E 客户建档"
+    # citations 为空 → 不合格
+    assert _verify_intents([{"tool_id": "crm.task.create", "args": {"title": "x"}, "evidence": ""}], text, {"crm.task.create"}, None)
+    # evidence 不在原文 → 不合格
+    assert _verify_intents([{"tool_id": "crm.task.create", "args": {"title": "x"}, "evidence": "这段不存在"}], text, {"crm.task.create"}, None)
+    # 涉金额 grounding：args 里编造金额 → 不合格
+    problems = _verify_intents(
+        [{"tool_id": "crm.opportunity.update", "args": {"opp_id": 1, "estimate_amount": 999}, "evidence": "中标金额"}],
+        text, {"crm.opportunity.update"}, {"opp_id": 1})
+    assert any("estimate_amount" in p for p in problems)
+    # 合规样例通过
+    ok = _verify_intents(
+        [{"tool_id": "crm.task.create", "args": {"title": "给 E2E 客户建档"}, "evidence": "给 E2E 客户建档"}],
+        text, {"crm.task.create"}, None)
+    assert ok == []

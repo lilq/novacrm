@@ -2,7 +2,10 @@
 
 from fastapi import APIRouter
 
-from .routes import auth, health, crm_routes, tasks, org, flags, audit, inbox, fields_flow, pool, brief, kb
+from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Registry（ai/ 不 import modules，G0-2 边界）
+from .routes import auth, health, crm_routes, tasks, org, flags, audit, inbox, fields_flow, pool, brief, kb, copilot
+
+tool_handlers.register_all()  # 启动即绑定；ToolSpec 契约漂移在 registry 内 fail-closed
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
@@ -17,3 +20,4 @@ api_router.include_router(fields_flow.router)
 api_router.include_router(pool.router)
 api_router.include_router(brief.router)
 api_router.include_router(kb.router)
+api_router.include_router(copilot.router)
