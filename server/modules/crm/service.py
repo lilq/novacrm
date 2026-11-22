@@ -37,14 +37,17 @@ async def _audit(
     session: AsyncSession, tenant_id: int, actor: tuple[int, str], action: str,
     target_type: str, target_id: int | None, before: dict | None = None, after: dict | None = None,
 ) -> None:
-    """业务写审计（P54 口径：append-only；I8 加哈希链）。"""
+    """业务写审计（P54 口径：append-only；I8 加哈希链）。before/after 做 JSON 安全化（datetime 等）。"""
+    import json
+
     uid, uname = actor
     session.add(
         SysAuditLog(
             id=new_id(), tenant_id=tenant_id, category="CRM", actor_type=1,
             actor_id=uid, actor_name=uname, action=action,
             target_type=target_type, target_id=str(target_id) if target_id else None,
-            before=before, after=after,
+            before=json.loads(json.dumps(before, default=str, ensure_ascii=False)) if before else None,
+            after=json.loads(json.dumps(after, default=str, ensure_ascii=False)) if after else None,
         )
     )
 
@@ -279,7 +282,15 @@ async def get_opportunity(session: AsyncSession, tenant_id: int, opp_id: int) ->
 
 
 async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id: int, stage_code: str, actor: tuple[int, str]) -> CrmOpportunity:
-    """阶段推进（I0 人工拖拽/编辑；I5 起走 Plan 人确认）。stage_code 必须属于该商机的阶段模板。"""
+    """阶段推进（I0 人工拖拽/编辑；I5 起走 Plan 人确认）。stage_code 必须属于该商机的阶段模板。
+
+    阶段准入闸门（2026-11-22 用户业务定案：推进必须业务要素齐备，不是裸改状态）：
+      - bid（投标中）：投标三要素必填（预计投标时间/招标方式/开标时间）——标书与报价的
+        完整承载在投标中心（I6，届时升级为投标申请受理自动推进 system_driven）
+      - negotiation（合同谈判）：必须已走过「投标中」（ext.stage_history 轨迹）——
+        未投标不谈合同
+    不满足 → StageGateError（含缺失清单，前端当场补全后重推进）。
+    """
     opp = await get_opportunity(session, tenant_id, opp_id)
     uid, uname = actor
     if opp.stage_code and opp.stage_code == stage_code:
@@ -296,14 +307,90 @@ async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id
         ).scalars().all()
         if valid and stage_code not in valid:
             raise ValidationError(f"非法阶段 {stage_code}（模板可用：{valid}）")
+
+    # ---- 阶段准入闸门 ----
+    missing = check_stage_gate(opp, stage_code)
+    if missing:
+        raise StageGateError(f"进入「{STAGE_GATE_LABELS.get(stage_code, stage_code)}」还缺 {len(missing)} 项业务要素", missing)
+
     opp.stage_code = stage_code
     opp.modifier_id, opp.modifier_name = uid, uname
+    # 阶段轨迹（合同谈判等前置校验依据；stage_history [{code, at}]）
+    ext = dict(opp.ext or {})
+    history = list(ext.get("stage_history") or [])
+    history.append({"code": stage_code, "at": datetime.now(UTC).isoformat(timespec="seconds")})
+    ext["stage_history"] = history
+    opp.ext = ext
     await session.flush()
-    await _audit(session, tenant_id, actor, "opportunity.stage", "crm_opportunity", opp.id, after={"stage_code": stage_code})
+    await _audit(session, tenant_id, actor, "opportunity.stage", "crm_opportunity", opp.id,
+                 after={"stage_code": stage_code, "gate_passed": True})
     session.add(
         CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
                     category="stage_change", content=f"阶段推进至 {stage_code}", creator_id=uid, creator_name=uname)
     )
+    return opp
+
+
+class StageGateError(Exception):
+    """阶段准入闸门不满足（路由层转 422 + 缺失清单）。"""
+
+    code = "STAGE.GATE_NOT_PASSED"
+
+    def __init__(self, msg: str, missing: list[dict]) -> None:
+        super().__init__(msg)
+        self.missing = missing
+
+
+# 阶段准入配置（用户业务定案 2026-11-22；I6 投标中心上线后 bid 升级为投标申请驱动并加标书/报价归档闸）
+STAGE_GATE_LABELS = {"bid": "投标中", "negotiation": "合同谈判"}
+STAGE_GATE_FIELDS: dict[str, list[dict]] = {
+    "bid": [
+        {"field": "estimate_bid_date", "label": "预计投标时间", "type": "date"},
+        {"field": "bidding_type", "label": "招标方式（1公开/2邀请/3定向议标）", "type": "select", "options": [1, 2, 3]},
+        {"field": "tender_opening_time", "label": "开标时间", "type": "datetime"},
+    ],
+}
+
+
+def check_stage_gate(opp: CrmOpportunity, target_stage: str) -> list[dict]:
+    """返回进入目标阶段缺失的业务要素清单（空 = 通过）。确定性校验，不经 LLM。"""
+    missing: list[dict] = []
+    # 字段闸：bid 三要素
+    for spec in STAGE_GATE_FIELDS.get(target_stage, []):
+        val = getattr(opp, spec["field"], None)
+        if val is None or val == "":
+            missing.append({"field": spec["field"], "label": spec["label"], "type": spec["type"],
+                            "options": spec.get("options")})
+    # 前置阶段闸：合同谈判必须已走过投标中（轨迹）
+    if target_stage == "negotiation":
+        history_codes = {h.get("code") for h in (opp.ext or {}).get("stage_history", [])}
+        if opp.stage_code:
+            history_codes.add(opp.stage_code)
+        if "bid" not in history_codes:
+            missing.append({"field": "_prerequisite_bid", "label": "须先经过「投标中」阶段（未投标不谈合同）",
+                            "type": "prerequisite"})
+    return missing
+
+
+async def update_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, actor: tuple[int, str],
+                             payload: dict) -> CrmOpportunity:
+    """编辑商机投标关键信息（进阶补全的落点；仅负责人/全租户权限者，路由层已做数据范围）。"""
+    opp = await get_opportunity(session, tenant_id, opp_id)
+    uid, uname = actor
+    editable = {"estimate_bid_date", "bidding_type", "tender_opening_time", "estimate_amount", "tender_code"}
+    before = {k: getattr(opp, k) for k in editable}
+    changed = {}
+    for k, v in (payload or {}).items():
+        if k not in editable:
+            continue
+        if getattr(opp, k) != v:
+            setattr(opp, k, v)
+            changed[k] = v
+    if changed:
+        opp.modifier_id, opp.modifier_name = uid, uname
+        await session.flush()
+        await _audit(session, tenant_id, actor, "opportunity.update", "crm_opportunity", opp.id,
+                     before={k: str(v) for k, v in before.items() if k in changed}, after=changed)
     return opp
 
 

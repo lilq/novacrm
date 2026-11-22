@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
@@ -72,6 +74,7 @@ def _opp_dto(opp: CrmOpportunity) -> dict:
         "owner_user_id": opp.owner_user_id, "end_type": opp.end_type,
         "close_reason_code": opp.close_reason_code, "end_reason": opp.end_reason,
         "estimate_bid_date": opp.estimate_bid_date, "tender_code": opp.tender_code,
+        "bidding_type": opp.bidding_type, "tender_opening_time": opp.tender_opening_time,
         "window_expired": bool((opp.ext or {}).get("window_expired")), "lead_id": opp.lead_id,
         "last_time": opp.last_time, "gmt_create_time": opp.gmt_create_time,
     }
@@ -255,6 +258,42 @@ async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends
         opp = await crm.update_opportunity_stage(session, principal.tenant_id, opp_id, stage, actor_of(principal))
     except crm.ValidationError as exc:  # 非法阶段码（模板校验）→ 422 可解释错误
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    except crm.StageGateError as exc:  # 阶段准入闸门 → 422 + 结构化缺失清单（前端当场补全）
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": [str(exc)], "missing": exc.missing}) from exc
+    await session.commit()
+    return {"code": "OK", "data": _opp_dto(opp)}
+
+
+class OppUpdate(BaseModel):
+    """投标关键信息编辑（阶段准入闸门的补全落点）。"""
+
+    estimate_bid_date: str | None = None
+    bidding_type: int | None = Field(default=None, ge=1, le=3)  # 1公开/2邀请/3定向议标
+    tender_opening_time: str | None = None
+    estimate_amount: float | None = None
+    tender_code: str | None = Field(default=None, max_length=128)
+
+
+@router.patch("/opportunities/{opp_id}")
+async def update_opportunity(opp_id: int, body: OppUpdate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """编辑投标关键信息（仅负责人/全租户权限者；字段级编辑落审计）。"""
+    opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp_existing.owner_user_id)
+    payload = body.model_dump(exclude_unset=True)
+    if "estimate_bid_date" in payload and payload["estimate_bid_date"]:
+        try:
+            payload["estimate_bid_date"] = datetime.fromisoformat(payload["estimate_bid_date"]).replace(tzinfo=None)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["estimate_bid_date 格式非法"]}) from exc
+    if "tender_opening_time" in payload and payload["tender_opening_time"]:
+        try:
+            payload["tender_opening_time"] = datetime.fromisoformat(payload["tender_opening_time"]).replace(tzinfo=None)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["tender_opening_time 格式非法"]}) from exc
+    try:
+        opp = await crm.update_opportunity(session, principal.tenant_id, opp_id, actor_of(principal), payload)
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
     await session.commit()
     return {"code": "OK", "data": _opp_dto(opp)}
 
