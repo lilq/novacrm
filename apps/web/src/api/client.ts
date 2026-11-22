@@ -39,6 +39,11 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** WS 重连等「不经过 REST 401 拦截器」的入口用：主动续期 access token（修复过期 token 无限重连循环）。 */
+export async function refreshNow(): Promise<boolean> {
+  return tryRefresh();
+}
+
 async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<{ data: T; total?: number; unread?: number }> {
   const { token, tenantId } = useAuthStore.getState();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -68,4 +73,6 @@ export const api = {
   get: <T,>(path: string) => request<T>("GET", path),
   post: <T,>(path: string, body?: unknown) => request<T>("POST", path, body),
   patch: <T,>(path: string, body?: unknown) => request<T>("PATCH", path, body),
+  put: <T,>(path: string, body?: unknown) => request<T>("PUT", path, body),
+  del: <T,>(path: string) => request<T>("DELETE", path),
 };

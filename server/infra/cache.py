@@ -12,7 +12,10 @@ _client: Redis | None = None
 def get_valkey() -> Redis:
     global _client
     if _client is None:
-        _client = Redis.from_url(get_settings().valkey_url, decode_responses=True)
+        # socket 超时必设：valkey 不可达时快速失败进各调用点的降级分支，
+        # 而不是让请求线程挂在默认 connect 超时上（WSL 实测未监听端口会黑洞到 ~5s）
+        _client = Redis.from_url(get_settings().valkey_url, decode_responses=True,
+                                 socket_connect_timeout=2, socket_timeout=2)
     return _client
 
 

@@ -66,6 +66,11 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** WS 重连等「不经过 REST 401 拦截器」的入口用：主动续期 access token（防过期 token 无限重连）。 */
+export async function refreshSession(): Promise<boolean> {
+  return tryRefresh();
+}
+
 /** 带 code/detail 的业务错误（阶段闸门 STAGE.GATE_NOT_PASSED 的结构化 missing 在 detail.detail.missing）。 */
 export class ApiError extends Error {
   constructor(message: string, public code: string, public detail?: unknown) {
@@ -99,6 +104,8 @@ export const api = {
   get: <T,>(path: string) => request<T>("GET", path),
   post: <T,>(path: string, body?: unknown) => request<T>("POST", path, body),
   patch: <T,>(path: string, body?: unknown) => request<T>("PATCH", path, body),
+  put: <T,>(path: string, body?: unknown) => request<T>("PUT", path, body),
+  del: <T,>(path: string) => request<T>("DELETE", path),
 };
 
 /** 兼容旧调用方（Workbench/SimpleScreens/LoginScreen/LeadDetail 等） */
@@ -117,6 +124,10 @@ export async function apiGetFull<T>(path: string): Promise<{ data: T; total?: nu
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return request<T>("POST", path, body);
+}
+
+export async function apiDelete<T>(path: string): Promise<T> {
+  return request<T>("DELETE", path);
 }
 
 export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {

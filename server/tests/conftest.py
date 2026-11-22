@@ -13,3 +13,5 @@ if str(SERVER_ROOT) not in sys.path:
 os.environ.setdefault("NOVA_FIELD_ENCRYPTION_KEY", "dGVzdC1vbmx5LTMyLWJ5dGVzLWFhYmJjY2RkZGVlZmc=")  # 32B base64
 os.environ.setdefault("NOVA_JWT_SECRET", "test-only-jwt-secret-for-unit-tests-0123456789abcdef")  # ≥32B
 os.environ.setdefault("NOVA_ENV", "dev")
+# 单测不依赖外部 valkey：指到必然拒连的端口，验证「缓存不可用→降级继续」路径且测试不卡网
+os.environ.setdefault("NOVA_VALKEY_URL", "redis://127.0.0.1:1/0")

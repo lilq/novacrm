@@ -3,7 +3,7 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { apiGet, apiGetFull, apiPost, session } from "../api/client";
+import { apiGet, apiGetFull, apiPost, refreshSession, session } from "../api/client";
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
@@ -201,11 +201,13 @@ export function InboxScreen() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // WS 实时（TECH §7〔T13〕）：notification 事件 → 刷新未读；断线 5s 重连
+  // WS 实时（TECH §7〔T13〕）：notification 事件 → 刷新未读；断线重连前先续期 token
+  //（WS 握手被拒不经过 REST 401 拦截器，旧实现会拿过期 token 5s 高频空转——API 日志已实证）
   React.useEffect(() => {
     let ws: WebSocket | null = null;
     let closed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let failBackoff = 5000; // token 续期失败退 60s，防过期会话无限重连
     const connect = () => {
       if (closed) return;
       ws = new WebSocket(session.wsUrl());
@@ -215,7 +217,14 @@ export function InboxScreen() {
           if (msg.type === "notification") load();
         } catch { /* 忽略非 JSON 帧（ping） */ }
       };
-      ws.onclose = () => { if (!closed) timer = setTimeout(connect, 5000); };
+      ws.onclose = () => {
+        if (closed) return;
+        timer = setTimeout(async () => {
+          const ok = await refreshSession();
+          failBackoff = ok ? 5000 : 60000;
+          connect(); // 被拒则再入 onclose 链，按当前 failBackoff 慢速重试
+        }, failBackoff);
+      };
       ws.onerror = () => ws?.close();
     };
     connect();
