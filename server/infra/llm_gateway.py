@@ -61,6 +61,10 @@ def _llm_api_key(ep: dict) -> str:
     return os.environ.get("NOVA_LLM_CLOUD_KEY", "")
 
 
+class LocalPoolFull(RuntimeError):
+    """local_only 租户本地池打满（〔D44〕：只排队/拒新任务，禁止溢出云端）。"""
+
+
 async def chat_completion(
     *,
     tenant_id: int,
@@ -73,10 +77,17 @@ async def chat_completion(
     agent_id: str = "a3_project",
     skill_version: str = "v1",
     run_id: int | None = None,
+    require_serving: str | None = None,
 ) -> LlmResult:
     """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。
 
     run_id 由调用方传入（一次 run 的记账归因口径）；不传则网关自生成（独立调用场景）。
+
+    **GATE-2 G2-4 / 〔D44〕local_only 溢出断言**：`require_serving="local"` 时
+    （仅本地租户，调用方由 ff_local_only 得出），选中端点 serving 不符即 ContractError
+    fail-closed——即使调用方误传云端 endpoint_id 也**不可能外发**；本地池打满（并发计数
+    ≥ max_concurrency，BYOK 端点同口径不豁免——〔D44〕BYOK 不得覆盖 local_only）抛
+    LocalPoolFull（interactive 由调用方转 429 排队/拒新，standard/batch 落队列等待）。
     """
     ep = None
     for e in _load_endpoints():
@@ -87,6 +98,11 @@ async def chat_completion(
         raise ContractError(f"未登记的 endpoint_id: {endpoint_id}（G0-6）")
     if ep.get("status") and ep["status"] != "active":
         raise ContractError(f"端点 {endpoint_id} status={ep.get('status')} 不可引用")
+    if require_serving is not None and ep.get("serving") != require_serving:
+        # 断言执行点：仅本地租户 × 非本地端点 = 合规级错误（AI_DESIGN〔AI83〕），直接拒绝
+        raise ContractError(
+            f"local_only 溢出断言：租户 require_serving={require_serving}，"
+            f"端点 {endpoint_id} serving={ep.get('serving')}——禁止外发（〔D44〕/G2-4）")
 
     base = _llm_base_url(ep)
     if not base:
@@ -94,6 +110,63 @@ async def chat_completion(
     model = ep.get("model")
     if not model:
         raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
+
+    # 本地池并发闸（〔D44〕容量口径 = max_concurrency × 副本数；v1 单副本，副本数 I8 落库接管）
+    if require_serving is not None:
+        limit = int(ep.get("max_concurrency") or 4)
+        async with _pool_slot(endpoint_id, limit):
+            return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
+                                    base=base, model=model, system=system,
+                                    user_content=user_content, temperature=temperature,
+                                    max_tokens=max_tokens, response_json=response_json,
+                                    agent_id=agent_id, skill_version=skill_version,
+                                    run_id=run_id)
+    return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
+                            base=base, model=model, system=system, user_content=user_content,
+                            temperature=temperature, max_tokens=max_tokens,
+                            response_json=response_json, agent_id=agent_id,
+                            skill_version=skill_version, run_id=run_id)
+
+
+_pool_sem: dict[str, int] = {}
+_pool_lock = None
+
+
+def _pool_lock_get():
+    global _pool_lock
+    if _pool_lock is None:
+        import asyncio
+        _pool_lock = asyncio.Lock()
+    return _pool_lock
+
+
+def _pool_slot(endpoint_id: str, limit: int):
+    """进程内并发信号量（v1 单进程口径；多副本时 Valkey 计数 I8 接管）。池满抛 LocalPoolFull。"""
+    import asyncio
+
+    class _Slot:
+        async def __aenter__(self):
+            async with _pool_lock_get():
+                cur = _pool_sem.get(endpoint_id, 0)
+                if cur >= limit:
+                    raise LocalPoolFull(
+                        f"本地池已满（{endpoint_id} 并发 {cur}/{limit}）——仅本地租户只排队/拒新任务，"
+                        f"禁止溢出云端（〔D44〕/G2-4）")
+                _pool_sem[endpoint_id] = cur + 1
+                _pool_sem[f"{endpoint_id}:max"] = max(_pool_sem.get(f"{endpoint_id}:max", 0), cur + 1)
+
+        async def __aexit__(self, *exc):
+            async with _pool_lock_get():
+                _pool_sem[endpoint_id] = max(0, _pool_sem.get(endpoint_id, 1) - 1)
+
+    return _Slot()
+
+
+async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
+                     system: str, user_content: str, temperature: float, max_tokens: int,
+                     response_json: bool, agent_id: str, skill_version: str,
+                     run_id: int | None) -> LlmResult:
+    """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
     t0 = time.perf_counter()
 

@@ -34,12 +34,17 @@ async def copilot_propose(body: CopilotBody, session: AsyncSession = Depends(pro
         raise HTTPException(status_code=403, detail={"code": "COPILOT.DISABLED",
                                                      "message": "AI 工具助手未开启（ff_tools），请管理员在设置页开启"})
     from ai.gateway import KillSwitchActive
+    from infra.llm_gateway import LocalPoolFull
 
     try:
         result = await run_copilot_safe(session, principal, body)
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效，所有 AI 入口暂停；业务读写不受影响"}) from exc
+    except LocalPoolFull as exc:
+        # 〔D44〕本地池打满：interactive 保 3s 首字——按档拒新任务（排队重试由客户端退避），绝不溢出云端
+        raise HTTPException(status_code=429, detail={"code": "QUEUE.FULL", "message": str(exc)},
+                             headers={"Retry-After": "30"}) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail={"code": "EFFECT.FORBIDDEN", "reason": str(exc)}) from exc
     except ValueError as exc:
@@ -52,12 +57,16 @@ async def copilot_propose(body: CopilotBody, session: AsyncSession = Depends(pro
 
 async def run_copilot_safe(session: AsyncSession, principal: PrincipalContext, body: CopilotBody) -> dict:
     from ai.copilot import run_copilot
+    from .flags import is_flag_on
 
+    # I6 〔D44〕local_only 溢出断言：仅本地租户（ff_local_only）→ 网关只允许 serving=local 端点
+    require_serving = "local" if await is_flag_on(principal.tenant_id, "ff_local_only") else None
     return await run_copilot(
         session, tenant_id=principal.tenant_id, user_id=principal.user_id,
         membership_id=principal.membership_id, permissions=principal.permissions,
         data_scope=principal.data_scope, caller_tokens=list(principal.caller_tokens),
         text=body.text, context=body.context, source_channel="web_ui", realname=principal.realname,
+        require_serving=require_serving,
     )
 
 

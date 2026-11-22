@@ -66,6 +66,7 @@ async def run_capture(
     raw_text: str,
     source_channel: str = "web_ui",
     realname: str = "",
+    require_serving: str | None = None,  # I6 local_only 溢出断言
 ) -> dict:
     """AI 录入主流程（判定链 6 步压缩版；I1 6 步对照见 BUILD_ARCHITECTURE §5.4）。"""
     from datetime import UTC, datetime
@@ -121,6 +122,7 @@ async def run_capture(
     result = await chat_completion(
         tenant_id=tenant_id,
         endpoint_id=ENDPOINT_ID,
+        require_serving=require_serving,
         system=system_prompt(),
         user_content=f"原始记录：\n{raw_text}\n\n请按 SKILL 规则输出 JSON。",
         temperature=0.1,

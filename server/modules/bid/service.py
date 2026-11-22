@@ -1,0 +1,336 @@
+"""投标域服务（I6）：状态机流转 + 报价审定制 + 三库 + 到期预警口径。
+
+- 状态机〔T22〕：待受理(0)→制作中(1)→已提交审定(2)→已同步CRM(3)→已递交(4)；拒绝(20)/撤回(21)。
+- 报价审定制（PRD §3.2/§5.10）：审定通过才对销售可见——sales_visible 谓词 status=2（数据层），
+  同步 CRM 把审定报价回写商机 estimate_amount + 台账。
+- 分册版本：每次保存 version+1 追加行（P29 版本对比读全版本链）。
+- 资质到期：〔R43〕expired_at < now 即检索/引用不可见；60/30 天预警由 rules/ 作业执行。
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from infra.snowflake import new_id
+from modules.identity.models import SysAuditLog
+
+from .models import (BidDocSection, BidLedger, BidMember, BidRequest, BidTemplate,
+                     Performance, Qualify, Quote, TechDoc, TenderDoc, TenderingInfo)
+
+
+class BidError(Exception):
+    def __init__(self, msg: str, code: str = "BID.INVALID", errors: list[str] | None = None) -> None:
+        super().__init__(msg)
+        self.code, self.errors = code, errors or [msg]
+
+
+class BidNotFound(BidError):
+    def __init__(self) -> None:
+        super().__init__("投标记录不存在", code="COMMON.NOT_FOUND")
+
+
+class BidStateError(BidError):
+    def __init__(self, msg: str) -> None:
+        super().__init__(msg, code="BID.STATE")
+
+
+async def _audit(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                 action: str, target_id: int, before: dict, after: dict) -> None:
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=tenant_id, category="BID", actor_type=1,
+        actor_id=actor[0], actor_name=actor[1], action=action,
+        target_type="bid_request", target_id=target_id, before=before, after=after,
+    ))
+
+
+# ── 角色判定（PRD §3.2 投标双角色；行业包租户生效） ──────────────────────────
+
+def is_bid_head(principal) -> bool:
+    return "bid_head" in principal.roles or principal.data_scope == 3 or "tenant_admin" in principal.roles
+
+
+def is_bid_member_of(principal, req: BidRequest) -> bool:
+    if req.requester_id == principal.user_id:
+        return True
+    for a in (req.assignees or []):
+        if int(a.get("user_id") or 0) == principal.user_id:
+            return True
+    return False
+
+
+def can_view_request(principal, req: BidRequest) -> bool:
+    """查看面：负责人全量；投标人员=被分配项目；销售=本人发起；管理员全量。"""
+    if is_bid_head(principal):
+        return True
+    return is_bid_member_of(principal, req)
+
+
+async def create_request(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                         payload: dict) -> BidRequest:
+    """销售发起投标申请（〔T22〕status=0 待受理；同商机唯一进行中由部分唯一索引兜底）。"""
+    req = BidRequest(
+        id=new_id(), tenant_id=tenant_id,
+        opp_id=payload.get("opp_id"), tender_name=(payload.get("tender_name") or "")[:255],
+        tender_code=(payload.get("tender_code") or "")[:128] or None,
+        requester_id=actor[0], requester_name=actor[1],
+        required_time=payload.get("required_time"), status=0,
+        creator_id=actor[0], creator_name=actor[1], gmt_create_time=datetime.now(UTC),
+    )
+    if not req.tender_name:
+        raise BidError("tender_name 必填")
+    if not req.opp_id:
+        raise BidError("opp_id 必填（投标申请挂商机）")
+    session.add(req)
+    await _audit(session, tenant_id, actor, "bid.request.create", req.id, {},
+                 {"tender_name": req.tender_name, "opp_id": str(req.opp_id)})
+    await session.flush()
+    return req
+
+
+async def accept_request(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                         req: BidRequest, head_id: int) -> BidRequest:
+    """投标部负责人受理（0→1）并登记负责人。"""
+    if not req.can(1):
+        raise BidStateError(f"非法流转 {req.status} → 1（〔T22〕状态机）")
+    req.status, req.tender_dept_head_id = 1, head_id
+    req.modifier_id, req.modifier_name = actor
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, "bid.request.accept", req.id,
+                 {"status": 0}, {"status": 1, "head_id": head_id})
+    await session.flush()
+    return req
+
+
+async def assign_members(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                         req: BidRequest, members: list[dict]) -> list[BidMember]:
+    """负责人分配投标人员（覆盖式；[{user_id, name, lead}]）。仅 0 受理后（1/2）可调整。"""
+    if req.status not in (1, 2):
+        raise BidStateError(f"仅制作中/审定中可调整分配（当前 {req.status}）")
+    rows = await session.execute(
+        select(BidMember).where(BidMember.tenant_id == tenant_id, BidMember.request_id == req.id))
+    for old in rows.scalars():
+        await session.delete(old)
+    out = []
+    for m in members[:20]:
+        row = BidMember(id=new_id(), tenant_id=tenant_id, request_id=req.id,
+                        user_id=int(m["user_id"]), user_name=(m.get("name") or "")[:128] or None,
+                        role=1 if m.get("lead") else 2, gmt_create_time=datetime.now(UTC))
+        session.add(row)
+        out.append(row)
+    req.assignees = [{"user_id": int(m["user_id"]), "name": m.get("name"), "lead": bool(m.get("lead"))}
+                     for m in members[:20]]
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, "bid.request.assign", req.id, {},
+                 {"members": req.assignees})
+    await session.flush()
+    return out
+
+
+async def submit_for_review(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                            req: BidRequest) -> BidRequest:
+    """投标人员提交审定（1→2）。"""
+    if not req.can(2):
+        raise BidStateError(f"非法流转 {req.status} → 2（〔T22〕状态机）")
+    req.status = 2
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, "bid.request.submit", req.id,
+                 {"status": 1}, {"status": 2})
+    await session.flush()
+    return req
+
+
+async def decide_review(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                        req: BidRequest, decision: str, reason: str | None) -> BidRequest:
+    """负责人审定（2→1 打回 / 2→3 同步 CRM）。打回必填理由；同步 CRM 回写商机 + 台账（人工把关）。"""
+    if req.status != 2:
+        raise BidStateError(f"仅审定中（2）可审（当前 {req.status}）")
+    if decision == "reject":
+        if not (reason or "").strip():
+            raise BidError("打回必填理由", code="BID.REASON_REQUIRED")
+        req.status, req.reject_reason = 1, reason[:400]
+    else:  # approve → 同步 CRM（审定报价回写商机 + 台账行）
+        req.status = 3
+        quotes = (await session.execute(
+            select(Quote).where(Quote.tenant_id == tenant_id, Quote.request_id == req.id,
+                                Quote.status == 2).order_by(Quote.version.desc()))).scalars().all()
+        if quotes:
+            from modules.crm.models import CrmOpportunity
+            opp = (await session.execute(
+                select(CrmOpportunity).where(CrmOpportunity.id == req.opp_id,
+                                             CrmOpportunity.tenant_id == tenant_id))).scalar_one_or_none()
+            if opp is not None and quotes[0].amount:
+                opp.estimate_amount = quotes[0].amount  # 审定报价 → 商机预估金额
+        ledger = (await session.execute(
+            select(BidLedger).where(BidLedger.tenant_id == tenant_id, BidLedger.opp_id == req.opp_id))).scalar_one_or_none()
+        if ledger is None and req.opp_id:
+            ledger = BidLedger(id=new_id(), tenant_id=tenant_id, opp_id=req.opp_id,
+                               creator_id=actor[0], creator_name=actor[1],
+                               gmt_create_time=datetime.now(UTC))
+            session.add(ledger)
+        if ledger is not None and quotes:
+            ledger.bid_amount = quotes[0].amount
+            ledger.gmt_modified_time = datetime.now(UTC)
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, f"bid.request.{decision}", req.id,
+                 {"status": 2}, {"status": req.status, "reason": reason})
+    await session.flush()
+    return req
+
+
+async def deliver(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                  req: BidRequest) -> BidRequest:
+    """递交（3→4；投标结果回填由销售侧在商机终态完成）。"""
+    if not req.can(4):
+        raise BidStateError(f"非法流转 {req.status} → 4（须先同步 CRM）")
+    req.status = 4
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, "bid.request.deliver", req.id,
+                 {"status": 3}, {"status": 4})
+    await session.flush()
+    return req
+
+
+async def withdraw_or_reject(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                             req: BidRequest, target: int, reason: str | None) -> BidRequest:
+    """撤回（1/2→21）或受理拒绝（0→20，必填理由）。"""
+    if not req.can(target):
+        raise BidStateError(f"非法流转 {req.status} → {target}")
+    if target == 20 and not (reason or "").strip():
+        raise BidError("拒绝受理必填理由", code="BID.REASON_REQUIRED")
+    req.status = target
+    req.reject_reason = (reason or req.reject_reason or "")[:400] if target == 20 else req.reject_reason
+    req.gmt_modify_time = datetime.now(UTC)
+    await _audit(session, tenant_id, actor, f"bid.request.{ 'reject' if target == 20 else 'withdraw' }",
+                 req.id, {"status": req.status}, {"reason": reason})
+    await session.flush()
+    return req
+
+
+# ── 三分册 ────────────────────────────────────────────────────────────────
+
+SECTION_NAMES = {1: "商务标", 2: "资信标", 3: "技术标"}
+
+
+async def save_section(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                       req: BidRequest, section_type: int, content: str,
+                       citations: list | None = None, status: int = 0) -> BidDocSection:
+    """分册保存（追加新版本行——P29 版本对比读全链；打回后 0 草稿可改）。"""
+    if section_type not in SECTION_NAMES:
+        raise BidError(f"非法分册类型 {section_type}（1商务/2资信/3技术）")
+    last = (await session.execute(
+        select(BidDocSection).where(
+            BidDocSection.tenant_id == tenant_id, BidDocSection.request_id == req.id,
+            BidDocSection.section_type == section_type).order_by(BidDocSection.version.desc())
+    )).scalars().first()
+    row = BidDocSection(
+        id=new_id(), tenant_id=tenant_id, request_id=req.id, section_type=section_type,
+        content=content, version=(last.version + 1) if last else 1, status=status,
+        citations=citations, creator_id=actor[0], creator_name=actor[1],
+        gmt_create_time=datetime.now(UTC), gmt_modified_time=datetime.now(UTC))
+    session.add(row)
+    await session.flush()
+    return row
+
+
+# ── 报价（〔T54〕唯一版本 + 审定制） ──────────────────────────────────────
+
+async def save_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                     req: BidRequest, amount: float, note: str | None = None) -> Quote:
+    """投标人员报价（草稿/改价→新版本行；同版本覆盖由 UNIQUE(tenant,opp,version) 兜底）。"""
+    if amount is None or amount <= 0:
+        raise BidError("报价金额必须大于 0")
+    last = (await session.execute(
+        select(Quote).where(Quote.tenant_id == tenant_id, Quote.opp_id == req.opp_id)
+        .order_by(Quote.version.desc()).limit(1))).scalars().first()
+    version = (last.version + 1) if last else 1
+    row = Quote(id=new_id(), tenant_id=tenant_id, opp_id=req.opp_id, request_id=req.id,
+                amount=amount, version=version, status=0, note=(note or "")[:400] or None,
+                creator_id=actor[0], creator_name=actor[1],
+                gmt_create_time=datetime.now(UTC))
+    session.add(row)
+    await session.flush()
+    return row
+
+
+def quote_visible_to(principal, q: Quote) -> bool:
+    """报价可见性（〔R15〕数据层口径）：审定（2）/已同步（3）全员可见；
+    草稿/待审定仅投标角色（负责人/创建人）可见——sales 不可见未审定报价。"""
+    if q.status in (2, 3):
+        return True
+    return q.creator_id == principal.user_id or principal.data_scope == 3 or "tenant_admin" in principal.roles or "bid_head" in principal.roles
+
+
+async def review_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                       q: Quote, decision: str, note: str | None = None) -> Quote:
+    """负责人审定报价（1待审定 → 2已审定 / 0打回草稿）。报价审定属 global_forbidden——仅人工。"""
+    if q.status != 1:
+        raise BidStateError(f"仅待审定（1）报价可审（当前 {q.status}）")
+    q.status = 2 if decision == "approve" else 0
+    q.reviewer_id, q.reviewer_name, q.reviewed_at = actor[0], actor[1], datetime.now(UTC)
+    if note:
+        q.note = note[:400]
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=tenant_id, category="BID", actor_type=1,
+        actor_id=actor[0], actor_name=actor[1], action=f"bid.quote.{decision}",
+        target_type="crm_quote", target_id=q.id,
+        before={"amount": q.amount, "status": 1}, after={"status": q.status}))
+    await session.flush()
+    return q
+
+
+async def submit_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                       q: Quote) -> Quote:
+    """投标人员提交报价待审（0→1）。"""
+    if q.status != 0:
+        raise BidStateError(f"仅草稿（0）报价可提交（当前 {q.status}）")
+    q.status = 1
+    await session.flush()
+    return q
+
+
+# ── 资质到期（〔R43〕/ 预警 60/30 天） ────────────────────────────────────
+
+def qualify_visible(q: Qualify, now: datetime | None = None) -> bool:
+    """〔R43〕已过期资质对 AI 检索与标书引用不可见（列表页仍可管理查看）。"""
+    now = now or datetime.now(UTC)
+    return q.status == 1 and q.expired_at.replace(tzinfo=UTC) >= now
+
+
+def qualify_warn_level(q: Qualify, now: datetime | None = None) -> int | None:
+    """预警档位：60 天/30 天（rules/ 每轮调用）；无预警返回 None。"""
+    now = now or datetime.now(UTC)
+    days = (q.expired_at.replace(tzinfo=UTC) - now).days
+    if 0 <= days <= 60:
+        return 60 if days > 30 else 30
+    return None
+
+
+async def list_library(session: AsyncSession, tenant_id: int, kind: str, *,
+                       only_valid: bool = False, keyword: str | None = None,
+                       limit: int = 100):
+    """三库列表（资质/业绩/技术）。only_valid=True 供 AI 引用（〔R43〕过滤过期）。"""
+    model = {"qualify": Qualify, "performance": Performance, "tech": TechDoc}[kind]
+    q = select(model).where(model.tenant_id == tenant_id, model.deleted_at.is_(None))
+    if only_valid and kind == "qualify":
+        q = q.where(Qualify.expired_at >= datetime.now(UTC), Qualify.status == 1)
+    if keyword:
+        kw = f"%{keyword}%"
+        if kind == "qualify":
+            q = q.where(Qualify.name.ilike(kw))
+        elif kind == "performance":
+            q = q.where(Performance.project_name.ilike(kw) | Performance.customer_name.ilike(kw))
+        else:
+            q = q.where(TechDoc.title.ilike(kw))
+    rows = (await session.execute(q.order_by(model.id.desc()).limit(min(limit, 200)))).scalars().all()
+    return list(rows)
+
+
+async def get_request(session: AsyncSession, tenant_id: int, request_id: int) -> BidRequest:
+    row = (await session.execute(
+        select(BidRequest).where(BidRequest.id == request_id, BidRequest.tenant_id == tenant_id,
+                                 BidRequest.deleted_at.is_(None)))).scalar_one_or_none()
+    if row is None:
+        raise BidNotFound()
+    return row

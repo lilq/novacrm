@@ -210,3 +210,60 @@ async def rule_pool_recall(session: AsyncSession, tenant_id: int) -> RuleResult:
 
     await session.flush()
     return RuleResult(rule_code="pool_recall", affected=affected)
+
+
+# ── I6 投标域规则 ──────────────────────────────────────────────────────────
+
+QUALIFY_WARN_DAYS = (60, 30)  # 资质到期预警 60/30 天（TECH §4.4 crm_qualify；rules/ 执行）
+
+
+@registry.register("qualify_expiry_warn", "资质到期预警（60/30 天两档；〔R43〕过期即检索不可见）")
+async def rule_qualify_expiry_warn(session: AsyncSession, tenant_id: int) -> RuleResult:
+    """资质到期预警（TECH §4.4「到期预警 60/30 天，由 rules/ 执行」）。
+
+    - 60/30 天两档各写一条时间线（确定性产出 actor_type=rule；不重复——ext.warned 维度去重）
+    - 已过期资质标 status 不变（列表仍可管理），〔R43〕的检索可见性由引用侧过滤（bid.list_library only_valid）
+    """
+    from modules.bid.models import Qualify
+
+    now = datetime.now(UTC)
+    affected = 0
+    rows = (
+        await session.execute(
+            select(Qualify).where(
+                Qualify.tenant_id == tenant_id,
+                Qualify.deleted_at.is_(None),
+                Qualify.status == 1,
+            )
+        )
+    ).scalars().all()
+    for q in rows:
+        expired_at = q.expired_at if q.expired_at.tzinfo else q.expired_at.replace(tzinfo=UTC)
+        days = (expired_at - now).days
+        if days > QUALIFY_WARN_DAYS[0]:
+            continue
+        level = 30 if days <= QUALIFY_WARN_DAYS[1] else 60
+        ext = dict(q.ext or {})
+        warned: dict = ext.get("warned") or {}
+        if warned.get(str(level)):
+            continue  # 该档已预警过（每档只发一次）
+        warned[str(level)] = now.strftime("%Y-%m-%d")
+        ext["warned"] = warned
+        q.ext = ext
+        q.modifier_id, q.modifier_name = 0, "rule"
+        affected += 1
+        label = f"{q.cert_type or '资质'}·{q.name}"
+        if days < 0:
+            content = f"资质已过期：{label}（{expired_at:%Y-%m-%d} 到期）——已对检索/标书引用不可见（〔R43〕）"
+        else:
+            content = f"资质到期预警（{level} 天档）：{label} 将于 {expired_at:%Y-%m-%d} 到期（剩 {days} 天），请及时复审换证"
+        session.add(
+            CrmActivity(
+                id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=q.id,
+                category="qualify_warning",
+                content=content,
+                actor_type=ACTOR_TYPE_RULE, creator_id=0, creator_name="rules",
+            )
+        )
+    await session.flush()
+    return RuleResult(rule_code="qualify_expiry_warn", affected=affected)

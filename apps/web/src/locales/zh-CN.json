@@ -28,7 +28,9 @@
     "invoices": "发票",
     "approvals": "审批中心",
     "aiGov": "AI 治理台",
-    "aiConfig": "AI 配置"
+    "aiConfig": "AI 配置",
+    "bid": "投标中心",
+    "bidLibrary": "三库与模板"
   },
   "pool": {
     "leadsTitle": "线索公海",

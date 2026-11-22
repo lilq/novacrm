@@ -24,6 +24,8 @@ import AuditLogs from "@/pages/AuditLogs";
 import AiTeam from "@/pages/AiTeam";
 import Approval from "@/pages/Approval";
 import Contracts from "@/pages/Contracts";
+import Bid from "@/pages/Bid";
+import BidLibrary from "@/pages/BidLibrary";
 import Receivables from "@/pages/Receivables";
 import Invoices from "@/pages/Invoices";
 import AiGovernance from "@/pages/AiGovernance";
@@ -54,6 +56,8 @@ const NAV = [
   { to: "/kb-review", labelKey: "nav.kbReview", page: "P38" },
   { to: "/kb-provenance", labelKey: "nav.kbProvenance", page: "P39" },
   { to: "/lead-import", labelKey: "nav.leadImport", page: "P06" },
+  { to: "/bid", labelKey: "nav.bid", page: "P26" },
+  { to: "/bid-library", labelKey: "nav.bidLibrary", page: "P32" },
   { to: "/contracts", labelKey: "nav.contracts", page: "P15" },
   { to: "/receivables", labelKey: "nav.receivables", page: "P16" },
   { to: "/invoices", labelKey: "nav.invoices", page: "P17" },
@@ -155,6 +159,8 @@ export default function App() {
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
       <Route path="/lead-import" element={<RequireAuth><LeadImport /></RequireAuth>} />
+      <Route path="/bid" element={<RequireAuth><Bid /></RequireAuth>} />
+      <Route path="/bid-library" element={<RequireAuth><BidLibrary /></RequireAuth>} />
       <Route path="/contracts" element={<RequireAuth><Contracts /></RequireAuth>} />
       <Route path="/receivables" element={<RequireAuth><Receivables /></RequireAuth>} />
       <Route path="/invoices" element={<RequireAuth><Invoices /></RequireAuth>} />

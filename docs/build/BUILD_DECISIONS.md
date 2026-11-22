@@ -402,3 +402,49 @@
 
 - v0.2（2026-11-18）：第十七轮。新增 ADR-016（APP 轨道）/ADR-017（全表权威名）/ADR-018（身份组织域六表+5 角色）/ADR-019（Plan 账本单轨迁移）/ADR-020（W1 治理地基与 SECURITY 基线错位补登）；ADR-012 扩为全表适用，ADR-013 补漏项指向。
 - v0.1（2026-11-18）：第十六轮补建。展开 ADR-001~011（自 ARCHITECTURE §13 索引），新增 ADR-012（表名对齐）/ADR-013（安全基线错位登记）/ADR-014（简化映射登记）/ADR-015（目录归位）。
+
+---
+
+## ADR-038 · I6 纵向切片实施决策（投标/上传闸门/local_only/语音）
+
+**日期**：2026-11-22 ｜ **状态**：已实施（I6 批次 1–3）
+
+1. **上传统一闸门落位 `infra/upload_gate.py`**：七步闸门前四步（大小/三重判定/ZIP+PDF 结构闸/ClamAV
+   同步闸）为纯函数 + 门控结果对象（allow/quarantine/reject × scan_status × quarantined 位）。
+   魔数表用纯 Python 常量而非 python-magic——容器无 libmagic 系统依赖（ADR-032 同款离线原则），
+   覆盖 pdf/zip/office/图片/音频 16 类。ClamAV 语义三分：clean 入库；**未配置（dev permissive）
+   → allow + scan_status=pending**（文件可用、审计留痕、巡检消费——不阻断解析/转写链路）；
+   **超时/不可达 → 隔离（quarantined=1）+ file-worker 异步复检**（禁未扫入库）；enforce（生产）
+   扫描未完成一律拒。病毒库 24h 未更新走 freshclam 卷 mtime 检查（TECH §1.2ter）。
+2. **存储双轨**：`infra/storage.py` boto3（SeaweedFS S3，S3v4 路径式）+ 预签名三档
+   （5/15/60min，attachment 强制下载）；dev/离线环境 60s 熔断退本地目录（`local:` key scheme，
+   预签名改走鉴权受限下载路由）；prod S3 不可达直接抛错不静默降级。
+3. **投标域表按 TECH §4.4 权威 11 表落地**（迁移 c7d81e92f446；mixin 表带 GATE-0 治理列）。
+   状态机〔T22〕以 `BidRequest.TRANSITIONS` 显式迁移表表达（fail-closed：非法流转 409）。
+   报价审定制〔T54〕：UNIQUE(tenant,opp,version) + status∈{2,3} 才对非投标角色可见
+   （`quote_visible_to` 数据层谓词，单测锁定）；审定同步 CRM 回写商机 estimate_amount + 台账。
+4. **报价审定/打回无 AI 路径**（global_forbidden〔R16〕）：service/api 层无工具注册、无 LLM 调用，
+   UI 明示「人工把关」。
+5. **local_only 溢出断言执行点选在 `infra/llm_gateway.chat_completion(require_serving=...)`**：
+   选中端点 serving 与 require 不符即 ContractError（在发起 HTTP 前 fail-closed——即使调用方误传
+   云端 endpoint_id 也不可能外发）；本地池并发闸为进程内信号量（v1 单进程；Valkey 计数随 I8
+   多副本接管），池满抛 LocalPoolFull → interactive 路由层转 429 QUEUE.FULL（Retry-After 30）。
+   租户口径 = ff_local_only flag（租户级）；BYOK 无豁免（serving 校验对任意端点一致）。
+   E2E 断言：ff_local_only 开启后 llm_calls 云端调用数 = 0、local 端点有记账。
+6. **招标解析落位 `modules/bid/extract.py`**（worker file-worker 队列执行体）：PDF 文本层
+   （pypdf）/docx XML/xlsx；平均每页 <20 字符判扫描件 → need_ocr 人工兜底（doc-parse 挂载点
+   留 NOVA_OCR_URL，未部署即兜底队列，不给「降级 OCR」路径）。LLM 五要素抽取（项目/截止/资质/
+   评分点/保证金）+ 逐字段原文回指 citations；缺失 ≥2 → parse_low_confidence=1 + 人工兜底。
+   LLM 服务经 infra.llm_gateway（modules 不直接调 LLM，BUILD §4）。
+7. **worker 任务会话无外层提交方**：parse/recheck/voice 三任务执行体在 session 块尾部显式
+   commit（实测发现：不 commit 随 close 回滚，抽取结果丢失——E2E I6-10b 抓获）。
+8. **asr 路由档**：NOVA_ASR_URL（FunASR/faster-whisper-server OpenAI 兼容）优先 → 本地
+   faster-whisper（manifest 登记，MIT）兜底；两者皆不可用 → 任务挂起 pending_asr，**不外发
+   云端**（〔D44〕同款方向约束）。纪要：LLM 结构化（要点/承诺/风险/下一步/任务建议）→
+   跟进时间线 + 任务生成；LLM 不可用降级为转写原文前 500 字。
+9. **compose**：clamav + file-worker 进 `docs` profile（BUILD §10.1 口径）；file-worker 同镜像
+   独立 TASKIQ_QUEUE=file-worker + NOVA_CLAMAV_ADDR，仅内网（egress-deny 拓扑天然满足）。
+   nginx client_max_body_size 210m（标书包 200MB 档）。
+10. **已知留待**：doc-convert（LibreOffice fonts_missing 契约）与 vllm 独立容器随 GPU 节点部署
+   （本批次验证了 serving=local 路由契约与 dev 档 llama.cpp 端点的等价路径）；P29 富文本差异
+   视图、P31 分析报告页、APP 拍照 OCR（ADR-016）随 I7/后续批次。

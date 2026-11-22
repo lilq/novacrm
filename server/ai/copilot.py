@@ -108,7 +108,8 @@ def _parse_json(content: str) -> dict:
 
 
 async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict | None,
-                        catalog: list[dict], retry_note: str | None = None):
+                        catalog: list[dict], retry_note: str | None = None,
+                        require_serving: str | None = None):
     user = f"用户输入：\n{text}\n\n页面上下文（可能为空）：{json.dumps(context or {}, ensure_ascii=False)}"
     if retry_note:
         user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
@@ -117,6 +118,7 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
         system=system_prompt(catalog), user_content=user,
         temperature=0.1, max_tokens=1200, response_json=True,
         agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
+        require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
     )
 
 
@@ -240,6 +242,7 @@ async def run_copilot(
     session: AsyncSession, *, tenant_id: int, user_id: int, membership_id: int,
     permissions: dict[str, list[str]], data_scope: int, caller_tokens: list[str],
     text: str, context: dict | None = None, source_channel: str = "web_ui", realname: str = "",
+    require_serving: str | None = None,  # I6 local_only 溢出断言（api 层由 ff_local_only 得出）
 ) -> dict:
     from datetime import UTC, datetime
 
@@ -305,7 +308,7 @@ async def run_copilot(
     clarify: str | None = None
     llm_result = None
     try:
-        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog)
+        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving)
         data = _parse_json(llm_result.content)
         intents = data.get("intents") or []
         clarify = data.get("clarify")
@@ -320,7 +323,8 @@ async def run_copilot(
             # 打回一次（附不合格原因）
             try:
                 llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context,
-                                                 catalog=catalog, retry_note="; ".join(problems)[:500])
+                                                 catalog=catalog, retry_note="; ".join(problems)[:500],
+                                                 require_serving=require_serving)
                 data = _parse_json(llm_result.content)
                 intents = data.get("intents") or []
                 clarify = data.get("clarify")

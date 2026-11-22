@@ -638,12 +638,15 @@ async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provid
     from ai.capture import run_capture
     from ai.gateway import KillSwitchActive
     from infra.llm_gateway import LlmUnavailable
+    from .flags import is_flag_on
 
+    # I6 〔D44〕local_only 溢出断言（同 copilot 口径）
+    require_serving = "local" if await is_flag_on(principal.tenant_id, "ff_local_only") else None
     try:
         result = await run_capture(
             session, tenant_id=principal.tenant_id, user_id=principal.user_id,
             membership_id=principal.membership_id, raw_text=body.raw_text,
-            realname=principal.realname,
+            realname=principal.realname, require_serving=require_serving,
         )
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
