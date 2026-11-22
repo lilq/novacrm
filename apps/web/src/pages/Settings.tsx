@@ -10,12 +10,13 @@ interface FlagsResp { [key: string]: FlagRow[] }
 const FLAG_LABELS: Record<string, string> = {
   ff_daily_brief: "每日简报（工作台跟进建议）",
   ff_pool_rules: "线索/客户公海（自动回收与领取）",
+  ff_rag: "知识问答（问一问 P02，混合检索）",
   ff_org_roles: "组织与角色",
   ff_mobile_app: "APP 端能力",
   ff_kill_switch: "AI 全局止血（开启后所有 AI 入口暂停）",
 };
 
-const TOGGLEABLE = ["ff_daily_brief", "ff_pool_rules"];
+const TOGGLEABLE = ["ff_daily_brief", "ff_pool_rules", "ff_rag"];
 
 export default function Settings() {
   const { t } = useTranslation();

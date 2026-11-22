@@ -23,6 +23,11 @@ packages:
   python-multipart: {license: Apache-2.0, source: FastAPI 上传依赖}
   cryptography: {license: Apache-2.0/BSD, source: TECH §1.2ter 〔T108〕}
   websockets: {license: BSD-3-Clause, source: "uvicorn[standard] WS 依赖"}
+  # I3 知识库（AI_KB_DESIGN §4：解析/切分/嵌入/检索）
+  torch: {license: BSD-3-Clause, source: "I3 embedding 运行时（CPU 版；TECH §1.2te bge-m3/Qwen3-Embedding 本地不出域）"}
+  transformers: {license: Apache-2.0, source: "I3 embedding 模型加载（Qwen3-Embedding-0.6B dev 档）"}
+  sentence-transformers: {license: Apache-2.0, source: "I3 sentence-transformers 格式模型加载"}
+  pypdf: {license: BSD-3-Clause, source: "I3 文本层 PDF 解析（扫描版 OCR 链路 I6 doc-parse）"}
 
 images:
   pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}
