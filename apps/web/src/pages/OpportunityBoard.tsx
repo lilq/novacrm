@@ -214,10 +214,12 @@ export default function OpportunityBoard() {
       return;
     }
     if (s.is_terminal && s.end_type === 3) {
-      // 关闭：通用退出（无报告要求）
+      // 合同签订：中标（end_type=1）后拖入即置「合同签订」；未中标会被闸门拦
       api.post(`/opportunities/${card.id}/end`, { end_type: 3 })
         .then(() => { setMsg(null); qc.invalidateQueries({ queryKey: ["opps-board"] }); })
-        .catch((e) => setMsg(e instanceof Error ? e.message : "关闭失败"));
+        .catch((e) => setMsg(e instanceof ApiError
+          ? ((e.detail as { detail?: { errors?: string[] } } | undefined)?.detail?.errors?.[0] ?? e.message)
+          : "置合同签订失败"));
       setDragId(null);
       return;
     }
@@ -265,8 +267,15 @@ export default function OpportunityBoard() {
                   </div>
                 ))}
                 {endedList.map((c) => (
-                  <div key={c.id} className="bg-gray-50 rounded px-3 py-2 text-sm opacity-60">
+                  <div
+                    key={c.id}
+                    draggable={c.end_type === 1}
+                    onDragStart={() => c.end_type === 1 && setDragId(c.id)}
+                    className={`bg-gray-50 rounded px-3 py-2 text-sm ${c.end_type === 1 ? "cursor-grab opacity-75" : "opacity-60"}`}
+                    title={c.end_type === 1 ? "中标后拖至「合同签订」列完成签约" : undefined}
+                  >
                     <div className="font-medium truncate line-through">{c.project_name}</div>
+                    {c.end_type === 1 && <div className="text-[10px] text-gray-400 mt-0.5">可拖至「合同签订」</div>}
                   </div>
                 ))}
                 {!list.length && !endedList.length && <div className="text-xs text-gray-300 text-center py-4">{t("board.emptyCol")}</div>}

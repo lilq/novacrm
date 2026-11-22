@@ -159,9 +159,14 @@ export default function BoardScreen() {
                 </TouchableOpacity>
               ))}
               {endedList.map((c) => (
-                <View key={c.id} style={[styles.card, { opacity: 0.55 }]}>
+                <TouchableOpacity
+                  key={c.id}
+                  style={[styles.card, { opacity: c.end_type === 1 ? 0.75 : 0.55 }]}
+                  onPress={() => c.end_type === 1 && openCard(c)}
+                >
                   <Text style={[styles.cardTitle, { textDecorationLine: "line-through", color: "#6b7280" }]} numberOfLines={2}>{c.project_name}</Text>
-                </View>
+                  {c.end_type === 1 && <Text style={[styles.cardMeta, { color: "#2563eb" }]}>点击 → 合同签订</Text>}
+                </TouchableOpacity>
               ))}
               {!list.length && !endedList.length && <Text style={styles.colEmpty}>空</Text>}
             </View>
@@ -187,9 +192,23 @@ export default function BoardScreen() {
                 </Text>
               </TouchableOpacity>
             ))}
-            {/* 终态（中标/失标/关闭）：进入报告/关闭流程 */}
+            {/* 终态（中标/失标/合同签订）：进入报告/签约流程 */}
             <View style={{ borderTopWidth: 1, borderTopColor: "#e5e7eb", marginVertical: 8 }} />
-            <Text style={styles.gateErr}>置终态（须先归档分析报告）：</Text>
+            <Text style={styles.gateErr}>{pick?.end_type === 1 ? "中标后下一步：" : "置终态（须先归档分析报告）："}</Text>
+            {pick?.end_type === 1 && (
+              <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#0ea5e9", borderColor: "#0ea5e9" }]}
+                onPress={async () => {
+                  if (!pick) return;
+                  setBusy(true);
+                  try {
+                    await apiPost(`/opportunities/${pick.id}/end`, { end_type: 3 });
+                    setPick(null);
+                    await load();
+                  } catch (e) { setGateMsg(e instanceof Error ? e.message : "置合同签订失败"); } finally { setBusy(false); }
+                }} disabled={busy}>
+                <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>📝 合同签订（对应合同管理）</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity style={[styles.stageOption, { borderColor: "#16a34a" }]}
               onPress={() => pick && setReportFor({ opp: pick, endType: 1, name: "中标" })} disabled={busy}>
               <Text style={[styles.stageOptionText, { color: "#16a34a" }]}>🏆 中标（填中标分析报告）</Text>

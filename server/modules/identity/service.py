@@ -105,7 +105,7 @@ async def seed_default_stage_template(session: AsyncSession, tenant_id: int) -> 
         {"code": "opened", "name": "已开标", "rate": 70, "order": 3},
         {"code": "won", "name": "中标", "rate": 100, "order": 4, "terminal": True, "end_type": 1},
         {"code": "lost", "name": "失标", "rate": 0, "order": 5, "terminal": True, "end_type": 2},
-        {"code": "closed", "name": "关闭", "rate": 0, "order": 6, "terminal": True, "end_type": 3},
+        {"code": "closed", "name": "合同签订", "rate": 100, "order": 6, "terminal": True, "end_type": 3},
     ):
         session.add(
             CrmOpportunityStage(

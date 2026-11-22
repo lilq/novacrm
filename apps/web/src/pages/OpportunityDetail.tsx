@@ -105,11 +105,11 @@ export default function OpportunityDetail() {
 
       {o.end_type == null && (
         <div className="bg-white rounded-lg shadow p-5 space-y-3">
-          <div className="text-sm font-medium">商机终态（赢单/输单/关闭——业务闭环终点；I5 起走 Plan 人确认）</div>
+          <div className="text-sm font-medium">商机终态（中标/失标/合同签订——业务闭环终点；中标/失标须先归档分析报告，I5 起走 Plan 人确认）</div>
           <div className="flex gap-2 text-sm">
-            <button onClick={() => setEnd.mutate(1)} disabled={setEnd.isPending} className="bg-green-600 text-white rounded px-4 py-1.5">🏆 赢单</button>
-            <button onClick={() => setEnd.mutate(2)} disabled={setEnd.isPending} className="bg-red-600 text-white rounded px-4 py-1.5">输单</button>
-            <button onClick={() => setEnd.mutate(3)} disabled={setEnd.isPending} className="border rounded px-4 py-1.5">关闭</button>
+            <button onClick={() => setEnd.mutate(1)} disabled={setEnd.isPending} className="bg-green-600 text-white rounded px-4 py-1.5">🏆 中标</button>
+            <button onClick={() => setEnd.mutate(2)} disabled={setEnd.isPending} className="bg-red-600 text-white rounded px-4 py-1.5">失标</button>
+            <button onClick={() => setEnd.mutate(3)} disabled={setEnd.isPending} className="border rounded px-4 py-1.5">📝 合同签订</button>
           </div>
         </div>
       )}
