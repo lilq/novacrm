@@ -1,0 +1,125 @@
+/** I4 Copilot 面板（P01 增强）：自由文本 → M0 意图路由 → 提案卡（人确认→确定性执行）。
+ * 口径：M0 不直接写库——所有写动作以 ai_action(proposed) 出现，确认/拒绝走 /ai/actions/{id}/confirm。 */
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "@/api/client";
+
+interface CopilotAction {
+  action_id: string; tool_id: string; description: string;
+  args: Record<string, unknown>; evidence: string | null; status: string; effect: string;
+}
+interface CopilotResp {
+  run_id: string; status: string; actions: CopilotAction[];
+  restricted: { tool_id: string; reason: string }[]; clarify: string | null;
+  classify_mode: string; degraded: boolean; replayed?: boolean;
+  reject_reasons?: string[];
+}
+
+const TOOL_LABEL: Record<string, string> = {
+  "crm.task.create": "建任务",
+  "crm.activity.create": "写跟进",
+  "crm.opportunity.update": "补全商机要素",
+};
+
+export default function CopilotDialog({
+  context, onClose,
+}: {
+  context?: { opp_id?: number; activity_type?: number; activity_type_id?: number };
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const [resp, setResp] = useState<CopilotResp | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [decided, setDecided] = useState<Record<string, string>>({});
+
+  const ask = useMutation({
+    mutationFn: () => api.post<CopilotResp>("/ai/copilot", { text: text.trim(), context: context ?? null }),
+    onSuccess: (r) => { setErr(null); setResp(r.data); },
+    onError: (e) => setErr(e instanceof ApiError ? e.message : "助手暂时不可用"),
+  });
+
+  const decide = useMutation({
+    mutationFn: ({ actionId, confirm }: { actionId: string; confirm: boolean }) =>
+      api.post<{ status: string; result?: Record<string, unknown> }>(`/ai/actions/${actionId}/confirm`, { confirm }),
+    onSuccess: (r, vars) => {
+      setDecided((m) => ({ ...m, [vars.actionId]: r.data.status }));
+      void qc.invalidateQueries({ queryKey: ["tasks"] });
+      void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
+      void qc.invalidateQueries({ queryKey: ["inbox-messages"] });
+    },
+    onError: (e) => setErr(e instanceof ApiError ? e.message : "执行失败"),
+  });
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="bg-white rounded-lg p-6 w-[680px] max-h-[85vh] overflow-auto space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">🤖 AI 助手（建任务 / 写跟进 / 补全要素——全部先提案、你确认才执行）</h3>
+          {context && <span className="text-[10px] text-gray-400">上下文: {JSON.stringify(context)}</span>}
+        </div>
+
+        <textarea
+          className="w-full border rounded px-3 py-2 text-sm" rows={4}
+          placeholder="例如：给客户建个任务：下周三前提交技术方案，截止2026-11-25"
+          value={text} onChange={(e) => setText(e.target.value)} autoFocus
+        />
+        <div className="flex items-center gap-2">
+          <button disabled={text.trim().length < 10 || ask.isPending} onClick={() => ask.mutate()}
+            className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">
+            {ask.isPending ? "路由解析中…" : "让助手规划"}
+          </button>
+          {resp && <span className="text-xs text-gray-400">
+            路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}{resp.degraded ? "（模型不可用已降级）" : ""}
+            {resp.replayed ? " · 同内容重放" : ""}
+          </span>}
+        </div>
+
+        {err && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{err}</div>}
+
+        {resp?.clarify && (
+          <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">❓ {resp.clarify}</div>
+        )}
+        {resp?.status === "failed" && (
+          <div className="text-sm text-red-700 bg-red-50 rounded px-3 py-2">
+            产出未通过验收（已打回一次）：{(resp.reject_reasons ?? []).join("；")} —— 已升级人工
+          </div>
+        )}
+
+        {(resp?.actions ?? []).map((a) => (
+          <div key={a.action_id} className="border rounded-lg p-3 text-sm space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-gray-700">{TOOL_LABEL[a.tool_id] ?? a.tool_id}</span>
+              <span className="text-[10px] text-gray-400">{a.tool_id} · {a.effect}</span>
+              {decided[a.action_id] && (
+                <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : "text-gray-500"}`}>
+                  {decided[a.action_id] === "executed" ? "已执行 ✓" : decided[a.action_id]}
+                </span>
+              )}
+            </div>
+            <div className="text-gray-500 text-xs">{a.description}</div>
+            <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>
+            {a.evidence && <div className="text-xs text-green-700">原文依据：「{a.evidence}」</div>}
+            {!decided[a.action_id] && (
+              <div className="flex gap-2 justify-end">
+                <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50"
+                  onClick={() => decide.mutate({ actionId: a.action_id, confirm: false })}>拒绝</button>
+                <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50"
+                  disabled={decide.isPending}
+                  onClick={() => decide.mutate({ actionId: a.action_id, confirm: true })}>✅ 确认执行</button>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {(resp?.restricted ?? []).length > 0 && (
+          <div className="text-xs text-gray-500 bg-gray-50 rounded p-2 space-y-1">
+            {resp!.restricted.map((x, i) => (
+              <div key={i}>⛔ {x.tool_id}：{x.reason}（权限/治理拒绝是正确行为，不会重试）</div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

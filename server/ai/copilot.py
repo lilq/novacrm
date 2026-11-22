@@ -1,0 +1,326 @@
+"""I4 m0_copilot：自由文本 → 意图路由 → 工具提案（全部 CONFIRM_WRITE，M0 不持写工具）。
+
+口径（PRD §5.7.7 / AI_DESIGN §4.2 / ITERATIONS §7「M0 结果验收」）：
+- M0 不直接写业务数据：写意图 → ai_action(kind=copilot, status=proposed) 提案卡，人确认后
+  由确定性 handler 执行（复用 I1 capture 已定型的「提案-确认」闭环）
+- 路由两类入口（〔AI1〕）：本节自由文本入口用 LLM 意图分类（结构化 JSON）；
+  LLM 不可用/低置信 → 确定性关键词兜底；仍不确定 → 反问（clarify），不瞎猜
+- 结果验收：schema 校验 + citations 非空（逐字回指原文，与 capture 同一幻觉拦截）
+  + grounding 抽查（涉金额 100%、其余每 5 取 1 ≈20%）→ 不合格打回一次（附原因）
+  → 仍失败标 failed（AgentRun.status=2）
+- 无权限工具被拒并留痕：registry.decide（global_forbidden 取最小 + rbac）→ 受限说明，不重试（§4.3）
+- 委派深度 ≤1：本模块产出的提案确认走确定性 handler，不再回到 M0（origin=agent 重路由随 I5 Plan）
+- 记账：agent_runs(agent_id=m0_copilot, skill=router.classify, tool_calls JSON) + outbox 事件
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ai.ledger import AgentRun, AiAction
+from ai.policy.rbac import has as rbac_has
+from ai.tools.registry import ToolCallContext, ToolError, ToolNotFound, get_registry
+from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.log import get_logger
+from infra.snowflake import new_id
+
+log = get_logger("copilot")
+
+AGENT_ID = "m0_copilot"
+SKILL_TAG = "router.classify"
+SKILL_VERSION = "v1"
+ENDPOINT_ID = "ep_qwen3_8b_local_dev"
+
+
+def system_prompt(catalog: list[dict]) -> str:
+    """意图分类器指令段（预算校验在 run_copilot：SYSTEM≤30%）。"""
+    tools = json.dumps(catalog, ensure_ascii=False)
+    return (
+        "你是 NovaCRM M0 主 Agent 的意图路由器。你不执行任何写操作，只输出「意图提案」JSON。\n"
+        f"可用工具（唯一合法集合，禁止输出集合外的 tool_id）：{tools}\n"
+        "输出 JSON 结构：\n"
+        '{"intents":[{"tool_id":"<工具ID>","args":{仅允许该工具 args_schema 中的字段},"evidence":"从用户原文逐字摘抄的一段（非空，必须原文存在）"}],'
+        '"clarify":null 或 "需要向用户确认的问题"}\n'
+        "硬规则：\n"
+        "1) evidence 必须逐字来自用户原文；args 的每个取值必须来自原文或 context，不得编造\n"
+        "2) 意图不明确 → intents=[] 并给出 clarify；宁可不猜\n"
+        "3) 涉金额/投标要素等关键值，必须在原文中有对应字面\n"
+        "4) 只输出 JSON，不要解释"
+    )
+
+
+# ---------------- 确定性关键词兜底（分类器失败时的双保险，AI_DESIGN §4.2） ----------------
+
+_KEYWORD_RULES: list[tuple[tuple[str, ...], str]] = [
+    (("任务", "提醒", "待办", "截止", "安排"), "crm.task.create"),
+    (("跟进", "回访", "拜访", "沟通", "电话", "会谈"), "crm.activity.create"),
+    (("要素", "开标时间", "招标方式", "预计投标", "投标时间", "补全"), "crm.opportunity.update"),
+]
+
+
+def _keyword_classify(text: str, context: dict | None) -> list[dict]:
+    ctx = context or {}
+    out: list[dict] = []
+    for keywords, tool_id in _KEYWORD_RULES:
+        if not any(k in text for k in keywords):
+            continue
+        evidence = text[:120]
+        if tool_id == "crm.task.create":
+            args: dict = {"title": text[:100].strip()}
+            m = re.search(r"(20\d{2})[-/年.](\d{1,2})[-/月.](\d{1,2})", text)
+            if m:
+                args["deadline"] = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}T09:00:00"
+            if ctx.get("activity_type") and ctx.get("activity_type_id"):
+                args["related"] = {"obj_type": int(ctx["activity_type"]), "obj_id": int(ctx["activity_type_id"])}
+            out.append({"tool_id": tool_id, "args": args, "evidence": evidence})
+        elif tool_id == "crm.activity.create":
+            if ctx.get("activity_type") and ctx.get("activity_type_id"):
+                out.append({"tool_id": tool_id, "args": {
+                    "activity_type": int(ctx["activity_type"]), "activity_type_id": int(ctx["activity_type_id"]),
+                    "content": text[:500],
+                }, "evidence": evidence})
+        else:  # crm.opportunity.update：v1 兜底只定位对象，要素取值留给人确认时补
+            if ctx.get("opp_id"):
+                out.append({"tool_id": tool_id, "args": {"opp_id": int(ctx["opp_id"])}, "evidence": evidence})
+    return out
+
+
+# ---------------- LLM 意图分类 ----------------
+
+def _parse_json(content: str) -> dict:
+    import re as _re
+
+    text = _re.sub(r"<think>.*?</think>", "", content.strip(), flags=_re.S).strip()
+    if text.startswith("```"):
+        text = _re.sub(r"^```(?:json)?\s*", "", text)
+        text = _re.sub(r"```\s*$", "", text)
+    m = _re.search(r"\{.*\}", text, _re.S)
+    if not m:
+        raise ValueError(f"LLM 输出中未找到 JSON 对象（拒收）：{content[:150]}…")
+    data = json.loads(m.group(0))
+    if not isinstance(data, dict):
+        raise ValueError("LLM 输出必须是 JSON 对象")
+    return data
+
+
+async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict | None,
+                        catalog: list[dict], retry_note: str | None = None):
+    user = f"用户输入：\n{text}\n\n页面上下文（可能为空）：{json.dumps(context or {}, ensure_ascii=False)}"
+    if retry_note:
+        user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
+    return await chat_completion(
+        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID,
+        system=system_prompt(catalog), user_content=user,
+        temperature=0.1, max_tokens=1200, response_json=True,
+        agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
+    )
+
+
+# ---------------- 结果验收（M0 验收职责，ITERATIONS §7） ----------------
+
+def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], context: dict | None) -> list[str]:
+    """citations 非空 + 逐字回指 + grounding 抽查（涉金额 100%；其余每 5 取 1）。返回不合格原因清单。"""
+    problems: list[str] = []
+    ctx_values = {str(v) for v in (context or {}).values()}
+    money_re = re.compile(r"\d+(?:\.\d+)?\s*(?:万|元|亿)")
+    for i, it in enumerate(intents):
+        tid = str(it.get("tool_id") or "")
+        if tid not in allowed_ids:
+            problems.append(f"intent#{i} 工具未登记或不可用：{tid}")
+            continue
+        ev = str(it.get("evidence") or "")
+        if len(ev) < 2 or ev not in text:
+            problems.append(f"intent#{i} citations 为空或回指失败（evidence 不在原文中）")
+        args = it.get("args") or {}
+        mentions_money = money_re.search(text) is not None or any("amount" in k for k in args)
+        deep_check = mentions_money or (i % 5 == 0)  # 涉金额 100%；其余 ~20% 抽样
+        if deep_check:
+            for k, v in args.items():
+                if k in ("opp_id", "activity_type", "activity_type_id") or v is None:
+                    continue  # 对象定位参数来自 context，不做原文 grounding
+                sval = str(v)
+                if not sval:
+                    continue
+                if sval in text or sval in ctx_values:
+                    continue
+                if k in ("title", "content") and sval[:20] and (sval[:20] in text):
+                    continue  # 截断摘抄
+                problems.append(f"intent#{i} args.{k} 未在原文/上下文中接地（grounding 抽查失败）")
+    return problems
+
+
+# ---------------- 主流程 ----------------
+
+async def run_copilot(
+    session: AsyncSession, *, tenant_id: int, user_id: int, membership_id: int,
+    permissions: dict[str, list[str]], data_scope: int, caller_tokens: list[str],
+    text: str, context: dict | None = None, source_channel: str = "web_ui",
+) -> dict:
+    from datetime import UTC, datetime
+
+    from ai.gateway import check_kill_switch
+    from infra.cache import get_valkey
+    from infra.outbox import DomainEvent
+
+    # 步骤 1：身份与全局止血（G0-4；AI 入口第二判点在 M0 下发前——〔AI31〕）
+    async def _flag_checker(t, key):
+        from api.routes.flags import is_flag_on
+
+        return await is_flag_on(t, key)
+
+    await check_kill_switch(_flag_checker, tenant_id=tenant_id)
+
+    text = (text or "").strip()
+    if len(text) < 10:
+        raise ValueError("输入文本过短（≥10 字符）")
+
+    reg = get_registry()
+    run_id = new_id()
+    ctx = ToolCallContext(run_id=run_id, tenant_id=tenant_id, user_id=user_id,
+                          permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope)
+
+    # 步骤 2：可用工具目录（注册 ∩ rbac 权限交集——判定链步骤 2 拆分：白名单与 Effect 定级分离）
+    catalog, allowed_ids = [], set()
+    for spec in reg.list_specs():
+        if not spec["handler_bound"]:
+            continue
+        if not rbac_has(permissions, spec["required_permission"]):
+            continue
+        catalog.append({"tool_id": spec["id"], "description": spec["description"],
+                        "args_schema": (reg.get(spec["id"]).args_schema or {})})
+        allowed_ids.add(spec["id"])
+    if not catalog:
+        return {"run_id": str(run_id), "status": "no_tools", "actions": [], "restricted": [],
+                "clarify": "当前没有你可用（权限内）的 AI 工具。", "classify_mode": "none"}
+
+    # G1-5 装配预算（指令 ≤30%）
+    budget = int(32768 * 0.6)
+    est_system = int(len(system_prompt(catalog)) * 0.6)
+    if est_system > budget * 0.3:
+        raise RuntimeError(f"SYSTEM 段超预算（{est_system} > {int(budget * 0.3)}）——按 G1-5 拒跑")
+
+    # 幂等（内容寻址，24h）：同文本重放不产生第二组提案
+    args_hash = hashlib.sha256(json.dumps({"t": tenant_id, "u": user_id, "x": text, "c": context or {}},
+                                          ensure_ascii=False).encode()).hexdigest()[:32]
+    idem_key = f"copilot:{args_hash}"
+    prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    if prior:
+        replay = json.loads(prior)
+        replay["replayed"] = True
+        return replay
+
+    # 路由（两类入口分开）+ 结果验收（打回一次）
+    classify_mode = "llm"
+    degraded = False
+    clarify: str | None = None
+    llm_result = None
+    try:
+        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog)
+        data = _parse_json(llm_result.content)
+        intents = data.get("intents") or []
+        clarify = data.get("clarify")
+    except (LlmUnavailable, ValueError):
+        classify_mode = "keyword_fallback"
+        degraded = True
+        intents = _keyword_classify(text, context)
+
+    if classify_mode == "llm":
+        problems = _verify_intents(intents, text, allowed_ids, context)
+        if problems and (intents or not clarify):
+            # 打回一次（附不合格原因）
+            try:
+                llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context,
+                                                 catalog=catalog, retry_note="; ".join(problems)[:500])
+                data = _parse_json(llm_result.content)
+                intents = data.get("intents") or []
+                clarify = data.get("clarify")
+            except (LlmUnavailable, ValueError):
+                classify_mode = "keyword_fallback"
+                degraded = True
+                intents = _keyword_classify(text, context)
+            problems = _verify_intents(intents, text, allowed_ids, context) if classify_mode == "llm" else problems
+            if problems and classify_mode == "llm":
+                # 仍失败 → 标 failed（升级人工）
+                session.add(AgentRun(
+                    id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+                    trigger=source_channel, queue_class="interactive",
+                    status=2, turns=2,
+                    tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
+                    model=(llm_result.model if llm_result else "none"), endpoint_id=(llm_result.endpoint_id if llm_result else ENDPOINT_ID),
+                    latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
+                    degraded=degraded, error=f"M0 验收失败（打回一次仍不合格）：{'; '.join(problems)[:400]}",
+                    creator_id=user_id, creator_name=f"成员{user_id}",
+                ))
+                await session.flush()
+                return {"run_id": str(run_id), "status": "failed", "actions": [], "restricted": [],
+                        "clarify": None, "reject_reasons": problems, "classify_mode": classify_mode, "degraded": degraded}
+
+    if not intents and not clarify:
+        clarify = "没看懂你想要的动作（建任务/写跟进/补全投标要素？），请补充说明。"
+
+    # 产提案（每 intent 过一个 ToolSpec 闸：effect 定级 + rbac + 参数校验——100% 可回放）
+    actions: list[dict] = []
+    restricted: list[dict] = []
+    tool_calls_record: list[dict] = []
+    for it in intents:
+        try:
+            spec = reg.get(it["tool_id"])
+            decision = reg.decide(ctx, spec)
+            reg._validate_args(spec, it.get("args") or {})  # 参数级收紧：不可执行的建议不配成为提案
+        except (ToolNotFound, ToolError) as exc:
+            restricted.append({"tool_id": it.get("tool_id"), "reason": f"{getattr(exc, 'code', 'TOOL.ERROR')}: {exc}"})
+            tool_calls_record.append({"tool_id": it.get("tool_id"), "verdict": "rejected", "reason": str(exc)})
+            continue
+        if not decision.allowed or decision.effect.value == "FORBIDDEN":
+            restricted.append({"tool_id": spec.id, "reason": f"受限说明：{decision.reason}（不重试）"})
+            tool_calls_record.append({"tool_id": spec.id, "verdict": "denied", "reason": decision.reason})
+            continue
+        action_id = new_id()
+        session.add(AiAction(
+            id=action_id, tenant_id=tenant_id, run_id=run_id,
+            kind="copilot", target_type=spec.id.split(".")[1],
+            diff={"tool_call": {"tool_id": spec.id, "args": it.get("args") or {}}},
+            evidence={"quote": it.get("evidence"), "classify_mode": classify_mode, "evidence_tier": "explicit"},
+            status="proposed", proposed_by=user_id,
+        ))
+        actions.append({"action_id": str(action_id), "tool_id": spec.id, "description": spec.description,
+                        "args": it.get("args"), "evidence": it.get("evidence"), "status": "proposed",
+                        "effect": decision.effect.value})
+        tool_calls_record.append({"tool_id": spec.id, "verdict": "proposed",
+                                  "effect_declared": spec.effect.value, "effect_decided": decision.effect.value,
+                                  "args_hash": hashlib.sha256(json.dumps(it.get("args") or {}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
+
+    # 记账（agent_runs + tool_calls——I8 前从 agent_runs+ai_action 可重建调用链，ITERATIONS §7）
+    session.add(AgentRun(
+        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+        trigger=source_channel, queue_class="interactive",
+        status=1, turns=(2 if classify_mode == "llm" and llm_result and degraded is False and len(tool_calls_record) else 1),
+        tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
+        model=(llm_result.model if llm_result else "keyword_rules"), endpoint_id=(llm_result.endpoint_id if llm_result else None),
+        latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
+        degraded=degraded, tool_calls=tool_calls_record,
+        creator_id=user_id, creator_name=f"成员{user_id}",
+    ))
+    if actions:
+        session.add(DomainEvent(
+            id=new_id(), tenant_id=tenant_id, event_type="ai.copilot.proposed",
+            actor=f"user:{user_id}",
+            payload_ref={"run_id": run_id, "action_ids": [a["action_id"] for a in actions]},
+            occurred_at=datetime.now(UTC),
+        ))
+    await session.flush()
+
+    out = {
+        "run_id": str(run_id), "status": "proposed" if actions else ("clarify" if clarify else "empty"),
+        "actions": actions, "restricted": restricted, "clarify": clarify,
+        "classify_mode": classify_mode, "degraded": degraded,
+        "tokens": {"in": (llm_result.tokens_in if llm_result else 0), "out": (llm_result.tokens_out if llm_result else 0)},
+        "latency_ms": (llm_result.latency_ms if llm_result else 0),
+        "idempotency_key": idem_key,
+    }
+    await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    return out

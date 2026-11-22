@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -108,16 +109,40 @@ async def chat_completion(
     payload["chat_template_kwargs"] = {"enable_thinking": False}
 
     # 非流式调用（capture 场景一次性取结果；流式 UI 场景 I1 后续按 queue_class 分流）
+    # 重试契约（TOOLS §8.3）：429/读超时指数退避 ≤3 次；连接拒绝不重试（端点不在线，退避无意义，快速降级）
     async with httpx.AsyncClient(timeout=120) as client:
-        try:
-            resp = await client.post(
-                f"{base}/chat/completions",
-                headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
-                json=payload,
-            )
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError) as exc:
-            log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
-            raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
+        attempt = 0
+        while True:
+            try:
+                resp = await client.post(
+                    f"{base}/chat/completions",
+                    headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+            except (httpx.ConnectError, httpx.HTTPError) as exc:
+                log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
+                raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
+            except httpx.TimeoutException as exc:
+                if attempt < 3:
+                    wait = min(float(2 ** attempt), 15.0)
+                    log.awarning("llm timeout, backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
+                    await asyncio.sleep(wait)
+                    attempt += 1
+                    continue
+                log.error("llm endpoint unreachable after retries", endpoint=endpoint_id, error=str(exc))
+                raise LlmUnavailable(f"LLM 端点超时（{endpoint_id}，退避 3 次后放弃）") from exc
+            if resp.status_code == 429 and attempt < 3:
+                ra = resp.headers.get("retry-after")
+                try:
+                    base_wait = max(float(ra), 1.0) if ra else 1.0
+                except ValueError:
+                    base_wait = 1.0
+                wait = min(base_wait * (2 ** attempt), 15.0)
+                log.awarning("llm rate limited (429), backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
+                await asyncio.sleep(wait)
+                attempt += 1
+                continue
+            break
         if resp.status_code != 200:
             text = resp.text[:300]
             log.error("llm call failed", endpoint=endpoint_id, status=resp.status_code, body=text)

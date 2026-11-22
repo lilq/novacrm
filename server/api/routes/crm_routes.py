@@ -680,6 +680,53 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
         await session.commit()
         return {"code": "OK", "data": {"action_id": str(action_id), "status": "rejected"}}
 
+    # I4 分支：kind=copilot → 经 Tool Registry 确定性执行（超时/幂等/rbac/拉黑契约都在 registry 内）
+    if (row.kind or "") == "copilot":
+        call_spec = (row.diff or {}).get("tool_call") or {}
+        tool_id = call_spec.get("tool_id")
+        args = call_spec.get("args") or {}
+        if not tool_id:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 tool_call，无法执行"]})
+        from datetime import datetime, timezone
+
+        from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolError,
+                                       ToolNotFound, ToolPermDenied, ToolTimeout,
+                                       ToolCallContext, get_registry)
+        from infra.snowflake import new_id as _nid
+
+        ctx = ToolCallContext(
+            run_id=row.run_id or _nid(), tenant_id=principal.tenant_id, user_id=uid,
+            permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
+            data_scope=principal.data_scope,
+        )
+        try:
+            result = await get_registry().call(ctx, tool_id, args)
+        except ToolPermDenied as exc:
+            # §4.3：权限拒绝是正确行为不是故障——可读受限回执，不重试
+            row.status = "failed"; row.error = str(exc); row.modifier_id, row.modifier_name = uid, uname
+            await session.commit()
+            raise HTTPException(status_code=403, detail={"code": "TOOL.PERM_DENIED", "message": str(exc)}) from exc
+        except ToolBlacklisted as exc:
+            raise HTTPException(status_code=409, detail={"code": "TOOL.BLACKLISTED", "message": str(exc)}) from exc
+        except ToolNotFound as exc:
+            raise HTTPException(status_code=422, detail={"code": "TOOL.NOT_REGISTERED", "errors": [str(exc)]}) from exc
+        except ToolBadArgs as exc:
+            raise HTTPException(status_code=422, detail={"code": "TOOL.BAD_ARGS", "errors": [str(exc)]}) from exc
+        except ToolTimeout as exc:
+            raise HTTPException(status_code=504, detail={"code": "TOOL.TIMEOUT", "message": str(exc)}) from exc
+        except ToolError as exc:
+            raise HTTPException(status_code=502, detail={"code": exc.code, "message": str(exc)}) from exc
+        target = result.get("task_id") or result.get("activity_id") or result.get("opp_id")
+        row.status = "executed"
+        row.confirmed_by = uid
+        row.executed_at = datetime.now(timezone.utc)
+        row.target_type = f"tool:{tool_id}"
+        row.target_id = str(target) if target else None
+        row.modifier_id, row.modifier_name = uid, uname
+        await session.commit()
+        return {"code": "OK", "data": {"action_id": str(action_id), "status": "executed",
+                                       "tool_id": tool_id, "result": result}}
+
     payload = (row.diff or {}).get("create_lead", {})
     if not payload.get("project_name"):
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 project_name，无法写库"]})
@@ -726,11 +773,16 @@ async def ai_runs(session: AsyncSession = Depends(provide_session), principal: P
     from ai.ledger import AgentRun
 
     rows = (await session.execute(select(AgentRun).where(AgentRun.tenant_id == principal.tenant_id, AgentRun.deleted_at.is_(None)).order_by(AgentRun.id.desc()).limit(50))).scalars().all()
+    # I4 回放面：tool_calls/degraded/turns 等进 DTO（ITERATIONS §7「100% 工具调用可回放」）
     return {"code": "OK", "data": [{"id": str(r.id), "agent_id": r.agent_id, "skill": r.skill,
                                     "skill_version": r.skill_version, "status": r.status,
+                                    "trigger": r.trigger, "queue_class": r.queue_class, "turns": r.turns,
+                                    "tool_calls": r.tool_calls,
+                                    "degraded": r.degraded, "degrade_reason": r.degrade_reason,
                                     "tokens_in": r.tokens_in, "tokens_out": r.tokens_out,
                                     "model": r.model, "endpoint_id": r.endpoint_id,
                                     "latency_ms": r.latency_ms, "first_token_ms": r.first_token_ms,
+                                    "error": r.error,
                                     "time": r.gmt_create_time} for r in rows]}
 
 

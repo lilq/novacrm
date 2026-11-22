@@ -43,6 +43,9 @@ class PrincipalContext:
     data_scope: int = 1  # 取角色最大范围
     dept_path: str = "/"
     caller_tokens: list[str] = field(default_factory=list)
+    # I4：角色 permissions JSON 聚合并真正消费（rbac.has ∩ tool.required_permission）；
+    # 此前种子写入的权限面从未被评估，属「配置存在但无效」的治理假象
+    permissions: dict[str, list[str]] = field(default_factory=dict)
 
 
 class LoginError(Exception):
@@ -151,6 +154,11 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
     ).all()
     roles = [r.code for r, _ in role_rows]
     data_scope = max((r.data_scope for r, _ in role_rows), default=1)
+    # 权限并集（多角色取宽）：domain → actions
+    perms: dict[str, set[str]] = {}
+    for r, _ in role_rows:
+        for domain, acts in (r.permissions or {}).items():
+            perms.setdefault(domain, set()).update(acts)
 
     dept_path = "/"
     if ms.dept_id:
@@ -169,6 +177,7 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
     return PrincipalContext(
         user_id=user_id, sid="", tenant_id=tenant_id, membership_id=ms.id,
         roles=roles, data_scope=data_scope, dept_path=dept_path, caller_tokens=tokens,
+        permissions={d: sorted(s) for d, s in perms.items()},
     )
 
 

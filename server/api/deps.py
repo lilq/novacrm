@@ -59,7 +59,8 @@ async def require_principal(
 
     # 角色解析缓存：key 带 sid（角色变更 → acl_epoch+1 失效，I1 GATE-1 落纪元；I0 按会话缓存）
     v = get_valkey()
-    cache_key = f"principal:{user_id}:{tenant_id}"
+    # v2：PrincipalContext 新增 permissions 聚合字段（I4）——旧缓存形状缺键会静默丢权限，换 key 版本强制换代
+    cache_key = f"principal:v2:{user_id}:{tenant_id}"
     import json as _json
 
     cached = await v.get(cache_key)
@@ -70,7 +71,7 @@ async def require_principal(
     if principal is None:
         raise HTTPException(status_code=403, detail={"code": "TENANT.NOT_MEMBER"})
     principal.sid = payload.get("sid", "")
-    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens")}
+    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens", "permissions")}
     await v.set(cache_key, _json.dumps(data), ex=900)
     return principal
 

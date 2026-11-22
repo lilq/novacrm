@@ -33,6 +33,7 @@ I0_FLAG_KEYS = [
     "ff_pool_rules",  # I2 公海（附录 D；默认关闭，演示时开启）
     "ff_daily_brief",  # I2 每日简报（工作台 P01 增强）
     "ff_rag",  # I3 知识问答（附录 D；默认关闭）
+    "ff_tools",  # I4 工具化 Copilot（附录 D；默认关闭——M0 写意图只产提案卡）
 ]
 
 

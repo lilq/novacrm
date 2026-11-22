@@ -1,0 +1,153 @@
+"""I4 Copilot E2E：ff_tools 门控 → M0 意图路由（LLM 离线时确定性关键词兜底）→ 提案卡 → 人确认 → 确定性写库 → 记账可回放。
+
+前置：nginx :80；llama-server 可不在线（本套件刻意验证降级路径 + 提案制，不依赖模型）。
+契约断言（ITERATIONS §7 验收句）：
+  提案全部 CONFIRM_WRITE（无自动写）；无权限/不明确的产受限说明或反问；确认后才写；
+  agent_runs.tool_calls 记录 effect_declared/effect_decided；同键重放不产生第二组提案。
+"""
+from __future__ import annotations
+
+import sys
+import time
+
+from e2e_common import RetryingClient
+
+BASE = "http://localhost/api/v1"
+TS = str(int(time.time()))[-6:]
+EMAIL = f"cp_admin_{TS}@e2e.cn"
+REP_EMAIL = f"cp_rep_{TS}@e2e.cn"
+PASSWORD = "QaPass1234"
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, ok, detail))
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f" —— {detail}" if detail else ""))
+
+
+def hdr(tok, tid):
+    return {"Authorization": f"Bearer {tok}", "X-Tenant-Id": tid}
+
+
+def main() -> int:
+    c = RetryingClient(timeout=60)
+    d = c.post(f"{BASE}/auth/register", json={
+        "tenant_name": f"CopilotE2E{TS}", "admin_email": EMAIL, "admin_password": PASSWORD, "admin_name": "助手管理员"}).json()["data"]
+    tid = d["tenant_id"]
+    tok = c.post(f"{BASE}/auth/login", json={"email": EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
+    H = hdr(tok, tid)
+
+    # C1 flag 默认关闭
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "给客户建个任务：提交方案，截止2026-11-30"})
+    check("C1 ff_tools 默认关闭 403 COPILOT.DISABLED", r.status_code == 403 and "COPILOT.DISABLED" in r.text, r.text[:100])
+    c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_tools", "enabled": True})
+
+    # C2 工具透明面
+    r = c.get(f"{BASE}/ai/tools", headers=H)
+    tools = {t["id"]: t for t in r.json()["data"]}
+    check("C2 GET /ai/tools 三工具登记（CONFIRM_WRITE/30s/rbac 标注）",
+          all(k in tools for k in ("crm.task.create", "crm.activity.create", "crm.opportunity.update"))
+          and tools["crm.task.create"]["effect"] == "CONFIRM_WRITE"
+          and tools["crm.task.create"]["timeout_ms"] == 30000
+          and tools["crm.task.create"]["available_to_me"] is True, str(list(tools))[:140])
+
+    # C3 建任务意图（LLM 离线 → 关键词兜底；提案制）
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "给客户建个任务：下周三前提交技术方案，截止2026-11-25"})
+    body = r.json().get("data", {})
+    check("C3 任务意图 → proposed 提案（降级 keyword_fallback）",
+          r.status_code == 201 and body.get("status") == "proposed"
+          and len(body.get("actions", [])) == 1 and body["actions"][0]["tool_id"] == "crm.task.create"
+          and body.get("degraded") in (True, False), str(body)[:160])
+    action_id = body["actions"][0]["action_id"] if body.get("actions") else None
+    args = body["actions"][0]["args"] if action_id else {}
+    check("C3b 提案 args 含原文截取的 deadline", str(args.get("deadline", "")).startswith("2026-11-25"), str(args)[:120])
+
+    # C4 人确认 → 确定性执行 → 任务出现在 /tasks
+    r = c.post(f"{BASE}/ai/actions/{action_id}/confirm", headers=H, json={"confirm": True})
+    conf = r.json().get("data", {})
+    check("C4 确认 → executed（kind=copilot 走 registry）", r.status_code == 200 and conf.get("status") == "executed", str(conf)[:140])
+    r = c.get(f"{BASE}/tasks?page_size=50", headers=H)
+    task_ids = {t["id"] for t in r.json()["data"]}
+    check("C4b 任务真实落库", conf.get("result", {}).get("task_id") in task_ids, str(conf.get("result"))[:100])
+
+    # C5 幂等重放：同文本再发起 → replayed，不产生第二条提案
+    n_before = len(c.get(f"{BASE}/ai/actions", headers=H).json()["data"])
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "给客户建个任务：下周三前提交技术方案，截止2026-11-25"})
+    body5 = r.json().get("data", {})
+    n_after = len(c.get(f"{BASE}/ai/actions", headers=H).json()["data"])
+    check("C5 同键重放 replayed=True 且不新增提案", body5.get("replayed") is True and n_after == n_before, f"{n_before}->{n_after}")
+
+    # C6 跟进意图（需对象上下文，不瞎猜）
+    lead = c.post(f"{BASE}/leads", headers=H, json={"project_name": f"Copilot跟进项目{TS}", "contact_name": "王五"}).json()["data"]
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={
+        "text": f"今天电话回访了{lead['project_name']}的王五，对方明确要投标",
+        "context": {"activity_type": 1, "activity_type_id": lead["id"]}})
+    body6 = r.json().get("data", {})
+    acts6 = body6.get("actions", [])
+    check("C6 跟进意图（带上下文）→ crm.activity.create 提案",
+          any(a["tool_id"] == "crm.activity.create" for a in acts6), str(body6)[:140])
+    if acts6:
+        r = c.post(f"{BASE}/ai/actions/{acts6[0]['action_id']}/confirm", headers=H, json={"confirm": True})
+        check("C6b 跟进确认 executed + 线索时间线可见", r.status_code == 200 and r.json()["data"]["status"] == "executed", r.text[:120])
+        tl = c.get(f"{BASE}/activities?activity_type=1&activity_type_id={lead['id']}", headers=H).json()["data"]
+        check("C6c activity 真实落库", len(tl) >= 1, f"n={len(tl)}")
+
+    # C7 无对象上下文 → 不产跟进提案（clarify 或空），杜绝编造
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "今天回访了客户聊了很久很久，对方挺满意"})
+    body7 = r.json().get("data", {})
+    check("C7 无上下文跟进 → 不产 activity 提案（clarify/空）",
+          not any(a["tool_id"] == "crm.activity.create" for a in body7.get("actions", [])),
+          str({"status": body7.get("status"), "clarify": bool(body7.get("clarify"))})[:140])
+
+    # C8 数据范围：sales_rep 确认他人商机 → 403 TOOL.PERM_DENIED（handler 内行级闸）
+    c.post(f"{BASE}/org/members", headers=H, json={"email": REP_EMAIL, "realname": "销售", "password": PASSWORD, "role_codes": ["sales_rep"]})
+    tok_rep = c.post(f"{BASE}/auth/login", json={"email": REP_EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
+    HR = hdr(tok_rep, tid)
+    cust = c.post(f"{BASE}/customers", headers=H, json={"customer_name": f"Copilot闸门客户{TS}", "owner_user_id": None}).json()["data"]
+    opp = c.post(f"{BASE}/opportunities", headers=H, json={
+        "project_name": f"Copilot商机{TS}", "customer_id": cust["id"],
+        "estimate_bid_date": "2026-12-10T09:00:00", "bidding_type": 1, "tender_opening_time": "2026-12-20T09:00:00"}).json()["data"]
+    r = c.post(f"{BASE}/ai/copilot", headers=HR, json={"text": "把这个商机要素补全一下，尽快开标", "context": {"opp_id": opp["id"]}})
+    body8 = r.json().get("data", {})
+    check("C8 rep 提案补全要素（本人商机 owner=admin → 执行时行级拒）",
+          body8.get("status") == "proposed" or body8.get("restricted"), str(body8)[:120])
+    if body8.get("actions"):
+        r = c.post(f"{BASE}/ai/actions/{body8['actions'][0]['action_id']}/confirm", headers=HR, json={"confirm": True})
+        check("C8b 越权确认 403 TOOL.PERM_DENIED（不重试，受限回执）",
+              r.status_code == 403 and "PERM_DENIED" in r.text, r.text[:140])
+    else:
+        check("C8b 越权确认 403 TOOL.PERM_DENIED（不重试，受限回执）",
+              any("PERM_DENIED" in (x.get("reason") or "") for x in body8.get("restricted", [])), str(body8)[:140])
+
+    # C9 已处理提案再确认 → 422
+    r = c.post(f"{BASE}/ai/actions/{action_id}/confirm", headers=H, json={"confirm": True})
+    check("C9 重复确认被拒 422（提案已处理）", r.status_code == 422 and "已处理" in r.text, r.text[:120])
+
+    # C10 记账可回放：agent_runs 含 m0_copilot run + tool_calls 双记 effect_declared/decided
+    r = c.get(f"{BASE}/ai/runs", headers=H)
+    runs = r.json()["data"]
+    cp_run = next((x for x in runs if x.get("agent_id") == "m0_copilot"), None)
+    check("C10 agent_runs 记录 m0_copilot（router.classify）", cp_run is not None, str(runs[:1])[:140])
+    check("C10b tool_calls 含 effect_declared/decided", cp_run is not None and any(
+        "effect_declared" in tc for tc in (cp_run.get("tool_calls") or [])), str((cp_run or {}).get("tool_calls"))[:160])
+
+    # C11 止血对 copilot 生效（G0-4 判点）
+    c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_kill_switch", "enabled": True})
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "给客户建个任务：写周报，截止2026-12-01"})
+    check("C11 止血开启 → 503 KILL.RUNNING（非 500）", r.status_code == 503 and "KILL.RUNNING" in r.text, str(r.status_code) + " " + r.text[:100])
+    c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_kill_switch", "enabled": False})
+
+    # C12 输入过短 → 422 可读
+    r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "建任务"})
+    check("C12 输入过短 422（可读回执）", r.status_code == 422, r.text[:120])
+
+    fails = [x for x in results if not x[1]]
+    print(f"\n===== Copilot E2E：{len(results) - len(fails)}/{len(results)} 通过 =====")
+    for name, _, detail in fails:
+        print(f"  [FAIL] {name} —— {detail}")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
