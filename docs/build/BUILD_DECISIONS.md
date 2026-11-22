@@ -289,11 +289,46 @@
 
 ---
 
+## ADR-033 I3 批次 2 收尾：生命周期 / 检索契约 / 双端补齐 + 两处缺陷修复（2026-11-22 实施记录）
+
+- **背景**：ADR-032 的 I3 基础版只落了 P02/P37 与「能检索」，代码注释自标「随批次 2」的欠账（待审 maker-checker、八态、obj_principals 过滤、缓存、上限、回原文、反馈、P38/P39/P40、移动端 1:1）全部未还；本轮按 ITERATIONS §6 验收面收尾。
+- **决策**：
+  1. **多头迁移合并**：本会话与并行会话各建了一个批次 2 迁移（`a3d71e05cb84` / `a7c51e92f834`，同 down_revision 造成 alembic 双 head）。裁决：**采纳并行会话的列命名**（`reviewer_id`、feedback `useful/query/comment`、`valid_from/valid_to`——有效期参与召回过滤本就是契约 §3.4 项），本会话迁移续后（`f2b93cd90124→a7c51e92f834→a3d71e05cb84`），只补 `reviewed_at`（待审 SLA 3 工作日计时）、`doc_version`（反馈版本归因）、GIN 索引、obj_principals 回填、search_log 留痕列。存量文档必须回填 `obj_principals={p:t:<tenant>}`，否则新召回过滤会把全部存量拒掉。
+  2. **入库状态闸 v1 简化**：competitor/policy 空间 → proposed 入待审；其余空间 active 直接生效（含 active 文档的更新直接生效，不重走审核——重走会让日常维护不可用，审核语义留给 policy/competitor 两类）。maker-checker 只强制「审核人≠创建人」，驳回必须带理由；rejected 文档修订后重回 proposed。
+  3. **八态 → v1 落 4 态**：active/proposed/rejected/invalidated；`superseded` 不显式存状态而由「检索只命中 `c.doc_version = d.doc_version`」达成（旧版可查不可检 + `[已过期 vX，现行 vY]` 标注）；draft/retired/quarantined 随 I8 治理台启用。
+  4. **rerank 载体缺位的显式降级**：开发档无 TEI bge-reranker → `_rerank()` 以 RRF 名次归一占位并**恒记 `rerank_degraded=true`** 落 kb_search_log——契约允许 300ms 超时降级，但不允许静默降级；生产换模型只替换该函数。融合权重按 KB §6.1 全式实现（被采纳率来自 kb_feedback 聚合，冷启动 0）。
+  5. **「单 run ≤6 检索」的窗口等价**：v1 没有会话 run 载体（Ask 每问独立 HTTP 调用），以 `user×tenant 60s 窗 kb_search_log 计数 ≤6` 实现，超限 429 `KB.RATE_LIMIT`+Retry-After。登记为等价实现，I4 有 run 语义后改挂 run_id。
+  6. **两处缺陷修复（测试暴露）**：① nginx 入口粗筛限流回 503+HTML，违反统一 JSON 错误契约且打断客户端解析——改 `limit_req_status 429` + `error_page 429 = @rate_limited` 返回 `COMMON.RATE_LIMITED`（服务端自产 429 如 AUTH.RATE_LIMITED 透传不受影响，proxy_intercept_errors 默认 off）；② 双端 WS 断线重连不续期 access token，过期后 5s 高频空转刷 401（API 日志实证）——重连前主动 `refreshNow()/refreshSession()`，续期失败退 60s 慢重连。另：E2E 套件接入 `RetryingClient`（429 仅对 `COMMON.RATE_LIMITED` 退避 ≤3 次，业务级 429 不重试以免把上限契约测成永不撞限）。
+  7. **双端 1:1 边界**：移动端补齐 Ask（回原文+反馈）/Knowledge（状态徽标+失效+待审入口）/Review（批准/驳回）/Settings ff_rag 开关；文件上传保持 Web-only（PRD §6：复杂编辑类 APP 只读或简化）。
+- **验证**：单测 49（新增 test_kb_units 8）；红线 41（新增 authz/test_kb_overreach 6：召回内过滤/缓存指纹/τ 位置/无权不可区分）；E2E 108（kb 套件 13→33：maker-checker、版本 supersede、失效、obj_principals 越权、缓存命中、429 上限、反馈统计）；CI 三脚本绿；web `tsc -b && vite build` 通过并经 Playwright 实机验证 P38/P39/Ask 反馈闭环；mobile `tsc --noEmit` 通过。
+- **参考**：BUILD_ITERATIONS §6（I3 验收）；AI_KB_DESIGN §5.1/§6.1/§12；BUILD_CONTRACTS §3.4。
+
+---
+
+## ADR-034 I4 工具化 Copilot：ToolSpec 生效 + M0 提案制 + 运行期契约（2026-11-22 实施记录）
+
+- **背景**：I3 收尾后按 ITERATIONS 进入 I4。GATE-1 已绿（I1 起 AI 写在提案制下运行），I4 的口径是「AI 不只回答，还能做事——但仍需确认」：注册表从 `tools: []` 变成可执行工具面，运行期契约（超时/退避/拉黑/落盘/分页）从文档数字变成代码里可被用例覆盖的行为。
+- **决策**：
+  1. **依赖方向的机器化**：`ai/` 禁 import `modules/`（G0-2）→ 工具 handler 由 **api 组装层注入**（`api/tool_handlers.py` 在 router 装载时 `register_all()` 绑定 crm service 现成函数）；registry 只持有抽象 handler。这样「AI 经 Tool 接口反向调业务」由 CI 断言保证，不靠自觉。
+  2. **权限源启用**：`SysRole.permissions` 此前种子写入但从不评估（配置存在但无效）——`resolve_membership` 聚合角色权限并集入 `PrincipalContext.permissions`（缓存 key 升 v2 防旧形状丢权限），`ai/policy/rbac.py::has()` 成为判定链步骤 2 的功能权限源；required_permission 词表与内置角色对齐（crm.read/crm.write）。
+  3. **M0 不持写工具（PRD §5.7.7）**：copilot 的全部写意图 → `ai_action(kind=copilot, status=proposed, diff.tool_call)`；确认走 `ai_action_confirm` 新增分支 → `registry.call()` 确定性执行（超时 30s/幂等 run_id+tool+args_hash 24h/PERM_DENIED 不重试产受限回执/同工具连 5 败拉黑/>50k 字符落盘 var/large_results 给摘要+引用）。I5 的 Plan/撤销窗口不在本期。
+  4. **意图路由双保险（〔AI1〕）**：LLM 分类（结构化 JSON，含证据逐字回指）；llama-server 离线 → 确定性关键词兜底；无对象上下文的跟进/补要素意图 **不瞎猜**（clarify 反问）；验收不合格打回一次 → 仍失败标 failed 升级人工。涉金额 grounding 100%、其余 ~20%（每 5 取 1，确定性抽样）。
+  5. **run 载体缺位的等价实现**：v1 无 TaskCard/队列 run 对象——「单 run 检索 ≤6」已在 I3 用窗口计数；「同工具连续 5 次失败本次 run 拉黑」以 ToolCallContext（每次 copilot 调用/每次确认执行一个上下文）承载并单测覆盖；run 语义完整化随 I5 Plan。
+  6. **ff_tools 门控（附录 D 补列）**：默认关闭；三处登记（flags.py I0_FLAG_KEYS + web/mobile Settings 开关清单）；止血对 copilot 入口同样生效（E2E C11 验证）。
+  7. **网关重试契约**：llm_gateway 对 429/读超时指数退避 ≤3（尊重 Retry-After，上限 15s）；连接拒绝不重试（快速降级给 keyword 兜底/LLM.UNAVAILABLE）；valkey 客户端补 socket 超时 2s（WSL 实测未监听端口会黑洞 ~5s，卡死所有降级分支）。
+- **验证**：单测 61（新增 test_tool_units 12：超时/拉黑/落盘/参数回执/rbac 矩阵/兜底分类/验收 grounding）；红线 45（新增 test_tool_registry_redlines 4：注册表无 AUTO_WRITE、global_forbidden 无工具化、伪造 tool_id 在验收拦截、未登记工具 fail-closed）；E2E copilot 套件 18 例（提案→确认→落库→时间线可见、重放幂等、越权 403 不重试、止血 503、agent_runs.tool_calls 双记可回放）。CI 三脚本绿（check_architecture 87 文件）。
+- **遗留（显式，不静默）**：M0 的 `router.classify` 未建 SKILL.md（提示词在代码内，GATE-1 skill lint 载体待补）；`tool_call_log` 独立表与 `effect_declared/decided` 落库随 I8；AUTO_WRITE/observe 影子档/撤销窗口属 I5 GATE-2，本期红线断言「注册表不得出现 AUTO_WRITE」；`/ai/copilot` 前端入口：Web Dashboard 助手面板 + Mobile CopilotScreen 已落，⌘K 全局会话入口随 I5 增强。
+- **参考**：BUILD_ITERATIONS §7（I4 范围/验收/M0 验收）；BUILD_CONTRACTS §3.5（超时/重试/分页数值）；AI_DESIGN §4.2/§5；TOOLS §4/§8.3。
+
+---
+
 ---
 
 ## 变更记录
 
 
+- v0.11（2026-11-22）——实施批次八：新增 ADR-034（I4 工具化 Copilot：ToolSpec 注册生效 + api 组装层 handler 注入 + rbac 权限源启用 + M0 提案制 + 运行期契约〔超时/退避/拉黑/落盘/幂等〕 + ff_tools；单测 61/红线 45/copilot E2E 18）。
+- v0.10（2026-11-22）——实施批次七：新增 ADR-033（I3 批次 2 收尾：多头迁移合并裁决 / 待审 maker-checker / 版本化 supersede / 检索契约全项 dev 档实现 / 双端 1:1 补齐 / nginx 429 契约修复 / WS 重连续期修复；单测+红线+E2E 扩至 49/41/108；追踪矩阵 §5.5 更新）。
 - v0.9（2026-11-22）——实施批次六：新增 ADR-032（I3 知识库基础版：Qwen3-Embedding-0.6B 开发档载体 / 五表迁移 / 混合检索与拒答；E2E 套件入仓 tools/e2e；追踪矩阵 §5.5 核销）。
 - v0.8（2026-11-22）——实施批次五：终态命名与合同签订（用户定案）——赢单→中标、输单→失标、关闭→**合同签订**（对应合同管理；前置=中标报告归档，关联合同强制校验随 I5）；迁移 `e9a4c2d85517` + 中标后允许补置合同签订（end_type 1→3 特例放行，报告天然已归档）。
 - v0.7（2026-11-22）——实施批次四：新增 ADR-031（默认阶段模板重塑为业务流程 + 中标/失标分析报告归档闸 + 顺序推进闸 + crm_win_loss_report 提前落库 + 招标方式中文化）。
