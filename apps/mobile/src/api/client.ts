@@ -13,6 +13,17 @@ export const session = {
     tenantId = tid;
     refreshToken = rt ?? null;
   },
+  /** WS 连接等需要直接读凭证的场景（TECH §7〔T13〕） */
+  auth(): { token: string | null; tenantId: number | null } {
+    return { token, tenantId };
+  },
+  wsUrl(): string {
+    // adb reverse tcp:18080 → nginx 后，WS 与 REST 同宿主（ws:// 127.0.0.1:18080/ws）
+    const q: string[] = [];
+    if (token) q.push(`token=${token}`);
+    if (tenantId) q.push(`X-Tenant-Id=${tenantId}`);
+    return `ws://127.0.0.1:18080/ws${q.length ? `?${q.join("&")}` : ""}`;
+  },
   setAuthLostHandler(fn: () => void) {
     onAuthLost = fn;
   },
@@ -85,6 +96,15 @@ export const api = {
 /** 兼容旧调用方（Workbench/SimpleScreens/LoginScreen/LeadDetail 等） */
 export async function apiGet<T>(path: string): Promise<T> {
   return request<T>("GET", path);
+}
+
+/** 完整响应（含 total/unread 附带字段；Inbox 未读徽标等场景）。 */
+export async function apiGetFull<T>(path: string): Promise<{ data: T; total?: number; unread?: number }> {
+  const resp = await fetch(`${BASE_URL}${path}`, { headers: headers() });
+  if (resp.status === 401 && (await tryRefresh())) return apiGetFull<T>(path);
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(json?.detail?.code ?? json?.code ?? `HTTP ${resp.status}`);
+  return { data: json.data as T, total: json.total, unread: json.unread };
 }
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {

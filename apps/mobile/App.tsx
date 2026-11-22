@@ -12,6 +12,9 @@ import LeadDetailScreen from "./src/screens/LeadDetailScreen";
 import VisitSignScreen from "./src/screens/VisitSignScreen";
 import AiCaptureScreen from "./src/screens/AiCaptureScreen";
 import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/screens/SimpleScreens";
+import PoolScreen from "./src/screens/PoolScreen";
+import BoardScreen from "./src/screens/BoardScreen";
+import SettingsScreen from "./src/screens/SettingsScreen";
 import { session } from "./src/api/client";
 
 const Tab = createBottomTabNavigator();
@@ -29,6 +32,7 @@ function MainTabs() {
       <Tab.Screen name="Workbench" options={{ title: "工作台", tabBarIcon: tabIcon("🏠") }} component={WorkbenchScreen} />
       <Tab.Screen name="Leads" options={{ title: "线索", tabBarIcon: tabIcon("📋") }} component={LeadsScreen} />
       <Tab.Screen name="Customers" options={{ title: "客户", tabBarIcon: tabIcon("🏢") }} component={Customer360Screen} />
+      <Tab.Screen name="Pool" options={{ title: "公海", tabBarIcon: tabIcon("🌊") }} component={PoolScreen} />
       <Tab.Screen name="Tasks" options={{ title: "任务", tabBarIcon: tabIcon("✅") }} component={TasksScreen} />
       <Tab.Screen name="Visits" options={{ title: "签到", tabBarIcon: tabIcon("📍") }} component={VisitSignScreen} />
       <Tab.Screen name="Inbox" options={{ title: "Inbox", tabBarIcon: tabIcon("📥") }} component={InboxScreen} />
@@ -56,6 +60,8 @@ export default function App() {
               <RootStack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
               <RootStack.Screen name="LeadDetail" component={LeadDetailScreen} options={{ title: "线索详情" }} />
               <RootStack.Screen name="AiCapture" component={AiCaptureScreen} options={{ title: "AI 录入" }} />
+              <RootStack.Screen name="Board" component={BoardScreen} options={{ title: "商机看板" }} />
+              <RootStack.Screen name="Settings" component={SettingsScreen} options={{ title: "设置" }} />
             </>
           ) : (
             <RootStack.Screen name="Login" options={{ headerShown: false }}>

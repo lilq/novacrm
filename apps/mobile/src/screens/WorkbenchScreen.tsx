@@ -1,4 +1,4 @@
-/** 工作台（只读骨架：待办 + 线索概览）。 */
+/** 工作台（P01，双端 1:1）：AI 录入 + 每日简报 + 快捷入口 + 待办 + 线索概览。 */
 
 import React from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
@@ -8,12 +8,21 @@ import { apiGet } from "../api/client";
 
 interface Todo { id: number; title: string; deadline: string | null; overdue: boolean }
 interface Lead { id: number; project_name: string; status: number; stale: boolean }
+interface BriefItem { type: string; obj_type: string; obj_id: number; title: string; reason: string; suggestion: string }
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
+const BRIEF_ICON: Record<string, string> = {
+  overdue_task: "⚠️",
+  lead_due: "📞",
+  commitment_due: "🤝",
+  customer_stale: "🏢",
+  pool_hint: "🌊",
+};
 
 export default function WorkbenchScreen({ navigation }: { navigation: { navigate: (s: string, p?: object) => void } }) {
   const [todos, setTodos] = React.useState<Todo[]>([]);
   const [leads, setLeads] = React.useState<Lead[]>([]);
+  const [brief, setBrief] = React.useState<BriefItem[] | null>(null); // null = 未开启/未加载（403 静默）
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,6 +32,12 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
     try {
       setTodos(await apiGet<Todo[]>("/inbox/todos"));
       setLeads(await apiGet<Lead[]>("/leads?page_size=5"));
+      try {
+        const b = await apiGet<BriefItem[]>("/brief");
+        setBrief(b);
+      } catch {
+        setBrief(null); // BRIEF.DISABLED（未开启）→ 不展示简报区
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
     } finally {
@@ -33,6 +48,12 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
   React.useEffect(() => {
     load();
   }, [load]);
+
+  const shortcuts: { label: string; target: string }[] = [
+    { label: "🌊 公海", target: "Pool" },
+    { label: "📊 商机看板", target: "Board" },
+    { label: "⚙️ 设置", target: "Settings" },
+  ];
 
   return (
     <FlatList
@@ -45,6 +66,32 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
           <TouchableOpacity style={styles.aiButton} onPress={() => navigation.navigate("AiCapture")}>
             <Text style={styles.aiButtonText}>🤖 AI 录入（说一遍拜访经过 → 自动生成线索）</Text>
           </TouchableOpacity>
+
+          <View style={styles.shortcutRow}>
+            {shortcuts.map((s) => (
+              <TouchableOpacity key={s.target} style={styles.shortcut} onPress={() => navigation.navigate(s.target)}>
+                <Text style={styles.shortcutText}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {brief && brief.length > 0 && (
+            <View style={styles.briefCard}>
+              <Text style={styles.briefTitle}>今日简报</Text>
+              {brief.slice(0, 5).map((b, i) => (
+                <View key={`${b.type}-${b.obj_id}-${i}`} style={styles.briefItem}>
+                  <Text style={{ fontSize: 14, marginRight: 6 }}>{BRIEF_ICON[b.type] ?? "📌"}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>{b.title}</Text>
+                    <Text style={styles.meta}>{b.reason}</Text>
+                    <Text style={[styles.meta, { color: "#9ca3af" }]}>建议：{b.suggestion}</Text>
+                  </View>
+                </View>
+              ))}
+              <Text style={styles.briefNote}>确定性规则聚合（AI 关闭照常出数）</Text>
+            </View>
+          )}
+
           {error && <Text style={styles.error}>{error}</Text>}
           <Text style={styles.section}>我的待办</Text>
           {todos.slice(0, 5).map((t) => (
@@ -72,6 +119,13 @@ const styles = StyleSheet.create({
   container: { padding: 16, backgroundColor: "#f5f6f8" },
   aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 12 },
   aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
+  shortcutRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
+  shortcut: { flex: 1, backgroundColor: "#fff", borderRadius: 10, padding: 10, alignItems: "center" },
+  shortcutText: { fontSize: 13, color: "#374151" },
+  briefCard: { backgroundColor: "#fff", borderRadius: 12, padding: 12, marginBottom: 12 },
+  briefTitle: { fontSize: 15, fontWeight: "600", marginBottom: 8 },
+  briefItem: { flexDirection: "row", alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6", paddingVertical: 8 },
+  briefNote: { fontSize: 11, color: "#d1d5db", marginTop: 6 },
   section: { fontSize: 16, fontWeight: "600", marginTop: 12, marginBottom: 8 },
   row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between" },
   rowTitle: { fontSize: 14, flex: 1, marginRight: 8 },

@@ -3,7 +3,7 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { apiGet, apiPost } from "../api/client";
+import { apiGet, apiGetFull, apiPost, session } from "../api/client";
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
@@ -180,33 +180,124 @@ export function TasksScreen() {
   );
 }
 
+/** Inbox（P66）：待办/消息双 Tab；消息接 notification（WS 实时刷新未读，断线 5s 重连）。 */
 export function InboxScreen() {
+  const [tab, setTab] = useState<"todos" | "messages">("todos");
   const [todos, setTodos] = useState<{ id: number; title: string; overdue: boolean; deadline: string | null }[]>([]);
+  const [messages, setMessages] = useState<{ id: number; category: string; title: string; content: string | null; read: boolean; time: string }[]>([]);
+  const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
-    try { setTodos(await apiGet("/inbox/todos")); } finally { setLoading(false); }
+    try {
+      setTodos(await apiGet("/inbox/todos"));
+      const full = await apiGetFull<{ id: number; category: string; title: string; content: string | null; read: boolean; time: string }[]>("/inbox/messages");
+      setMessages(full.data);
+      setUnread(full.unread ?? 0);
+    } finally {
+      setLoading(false);
+    }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // WS 实时（TECH §7〔T13〕）：notification 事件 → 刷新未读；断线 5s 重连
+  React.useEffect(() => {
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(session.wsUrl());
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data as string);
+          if (msg.type === "notification") load();
+        } catch { /* 忽略非 JSON 帧（ping） */ }
+      };
+      ws.onclose = () => { if (!closed) timer = setTimeout(connect, 5000); };
+      ws.onerror = () => ws?.close();
+    };
+    connect();
+    return () => { closed = true; if (timer) clearTimeout(timer); ws?.close(); };
+  }, [load]);
+
+  const markRead = async (id: number) => {
+    try { await apiPost(`/inbox/messages/${id}/read`, {}); await load(); } catch { /* 已读失败静默 */ }
+  };
+  const readAll = async () => {
+    try { await apiPost("/inbox/messages/read-all", {}); await load(); } catch { /* 静默 */ }
+  };
+  const ICON: Record<string, string> = { task_assigned: "📋", task_completed: "✅", pool_recalled: "🌊", pool_claimed: "🤝", system: "📣" };
+
   return (
-    <FlatList
-      data={todos}
-      keyExtractor={(i) => String(i.id)}
-      contentContainerStyle={{ padding: 16 }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
-      renderItem={({ item }) => (
-        <View style={styles.row}>
-          <Text style={styles.rowTitle}>{item.overdue ? "⚠ " : ""}{item.title}</Text>
-          <Text style={styles.meta}>{item.deadline?.slice(0, 10) ?? "无期限"}</Text>
+    <View style={{ flex: 1 }}>
+      <View style={styles.tabs}>
+        <TouchableOpacity style={[styles.tab, tab === "todos" && styles.tabOn]} onPress={() => setTab("todos")}>
+          <Text style={[styles.tabText, tab === "todos" && styles.tabTextOn]}>待办（{todos.length}）</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.tab, tab === "messages" && styles.tabOn]} onPress={() => setTab("messages")}>
+          <Text style={[styles.tabText, tab === "messages" && styles.tabTextOn]}>消息{unread > 0 ? `（${unread}）` : ""}</Text>
+        </TouchableOpacity>
+      </View>
+      {tab === "todos" ? (
+        <FlatList
+          data={todos}
+          keyExtractor={(i) => String(i.id)}
+          contentContainerStyle={{ padding: 16 }}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+          renderItem={({ item }) => (
+            <View style={styles.row}>
+              <Text style={styles.rowTitle}>{item.overdue ? "⚠ " : ""}{item.title}</Text>
+              <Text style={styles.meta}>{item.deadline?.slice(0, 10) ?? "无期限"}</Text>
+            </View>
+          )}
+          ListEmptyComponent={<Text style={styles.empty}>🎉 没有待办</Text>}
+        />
+      ) : (
+        <View style={{ flex: 1 }}>
+          {unread > 0 && (
+            <TouchableOpacity style={styles.readAllButton} onPress={readAll}>
+              <Text style={{ color: "#2563eb", fontSize: 13 }}>全部已读</Text>
+            </TouchableOpacity>
+          )}
+          <FlatList
+            data={messages}
+            keyExtractor={(i) => String(i.id)}
+            contentContainerStyle={{ padding: 16 }}
+            refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={[styles.row, !item.read && styles.rowUnread]}
+                onPress={() => !item.read && markRead(item.id)}
+              >
+                <Text style={{ fontSize: 16, marginRight: 8 }}>{ICON[item.category] ?? "📣"}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rowTitle, item.read && { color: "#6b7280" }]}>{item.title}</Text>
+                  {item.content ? <Text style={styles.meta}>{item.content}</Text> : null}
+                  <Text style={[styles.meta, { color: "#d1d5db" }]}>{item.time?.slice(0, 16).replace("T", " ")}</Text>
+                </View>
+                {!item.read && <View style={styles.unreadDot} />}
+              </TouchableOpacity>
+            )}
+            ListEmptyComponent={<Text style={styles.empty}>暂无消息</Text>}
+          />
         </View>
       )}
-      ListEmptyComponent={<Text style={styles.empty}>🎉 没有待办</Text>}
-    />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  rowUnread: { backgroundColor: "#eff6ff" },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#2563eb" },
+  readAllButton: { alignItems: "flex-end", paddingHorizontal: 16, paddingTop: 12 },
+  tabs: { flexDirection: "row", padding: 12, gap: 8 },
+  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 10, padding: 8, alignItems: "center" },
+  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  tabText: { fontSize: 13, color: "#374151" },
+  tabTextOn: { color: "#fff", fontWeight: "600" },
   rowTitle: { fontSize: 14, flexShrink: 1, marginRight: 8 },
   meta: { fontSize: 12, color: "#6b7280" },
   empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
