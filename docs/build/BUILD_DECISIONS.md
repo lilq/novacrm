@@ -213,11 +213,43 @@
 - **影响**：OPS §1.1 开放问题 1（厂商待定）新增选型维度；I0 前端新增 i18n 资源文件与 fmtTime/fmtDate（本次执行）；后端无需变更（UTC 存储已合规）。
 - **参考**：PRD §5.9（海外工程新闻采集源）、§11（i18n 预留）、v0.21（合规基线）；TECH §1.2（商业例外）、§4.1（intl 字段）、§7〔T14〕（离线同步）；OPS §1.1；TRACEABILITY §2.4（APP 矩阵）。
 
+## ADR-028 公海基础版落库范围与本次修复批次（2026-11-22 实施记录）
+
+- **背景**：I1 AI 录入闭环后启动 I2 基础能力。按 `BUILD_ITERATIONS` §5（I2）与 TECH §4.2 多公海模型、PRD §5.1 公海规则，选择「线索/客户公海」作为首个 I2 纵向切片；同批对已交付 I0/I1 做了一次全量测试与缺陷修复。
+- **决策**：
+  1. **公海基础版落 2 表**（符合复杂度预算）：`crm_pool`（规则参数内嵌 `rule jsonb`，默认模板 pending_days=3 / follow_days=15(线索)、30(客户) / cooldown_days=7 / protect_days=30 / limit_hold=50）+ `crm_pool_relation`（进出留痕 + 原负责人冷却截止）；`crm_pool_rule`/`crm_pool_setting` 独立表随 I2 完整版拆出。
+  2. **自动回收由 rules/ 确定性执行**（`rules_builtin.pool_recall`，〔R3〕不经 LLM）：线索待处理 3 天未首跟 / 跟进中 15 天未更新退池（培育/已立项/无效不回收，〔R19〕）；客户 30 天无跟进退池，**回收判定含名下商机跟进**，且〔R13〕名下有进行中商机（end_type IS NULL）豁免。
+  3. **API 面 `/pool/*` 受 `ff_pool_rules` 门控**（附录 D：默认关闭）；领取校验冷却期（任意一条退池记录的原负责人冷却未到期均不可领）与在手上限（50 条）。
+  4. **flag 写入改为租户级默认**（`scope=tenant|platform`）：此前 `/flags/set` 一律写平台级行，租户管理员可影响全平台（越权面）；止血判定（G0-4）改为平台级 + 本租户级两层同查。
+  5. **同批修复**（测试驱动）：`ai/` 记账模型从 `modules/ai_support` 迁回 `ai/ledger.py` + `infra/outbox.py` + `rules/models.py`（消除 ai→modules AST 违规）；AI 录入幂等键改内容寻址（Valkey 24h，此前键含 new_id 幂等失效）；`run_id` 贯穿 agent_runs/llm_calls（此前两表各生成 id，对账断裂）；线索 status=3 只能经立项事务（此前手动置 3 产生无客户/商机的脏状态）；详情接口补行级数据范围（IDOR）；KILL.RUNNING / LLM.UNAVAILABLE 可解释错误（此前裸 500）；dev 端点配置拆分 `model_endpoints.dev.yaml`（〔O72〕扫描对象=生产文件，此前检查恒红形同虚设）。
+- **理由**：公海是 I2 中最能演示「规则引擎确定性运行（PRD 原则 12）+ 账对得上」的切片；两表 + jsonb 参数在基础版足够，完整版拆表不迁移数据（rule jsonb 平移）。冷却期取「任意历史退池记录」而非「最近一条」，因为多轮退池后只查最近一条会让更早的负责人绕过冷却。
+- **影响**：Alembic `a1c3e5f70123`；web 新增 P05/P09 合一入口（`/pool`，双 Tab）；`ff_pool_rules` 进 I0_FLAG_KEYS；`crm_visit` 时间线归属修正（关联商机时商机+客户双落）。
+- **参考**：BUILD_ITERATIONS §5；TECH §4.2；PRD §5.1〔R3〕〔R13〕〔R19〕；OPS 〔O72〕；CONTRACTS §3.1（幂等 24h）。
+
+---
+
+## ADR-029 I2 批次二：调度、通知与看板基础版（2026-11-22 实施记录）
+
+- **背景**：公海基础版交付后，I2 剩余闭环中最关键的缺口是「规则引擎没有任何自动触发点」（E2E 只能手跑）与「WS 扇出已实现但零业务事件」。
+- **决策**：
+  1. **Scheduler 落 S06**：APScheduler 单实例（`scheduler/main.py`，compose 独立容器），30 分钟一轮把活跃租户（status≠4）逐个经 taskiq kiq 入队，规则本体仍在 worker 执行（〔R3〕确定性、actor_type=rule）；启动 60s 先跑一轮。〔O9〕的分片 ≤20/批与 0–30min 错峰抖动留 I2 完整版（单机全量入队暂够）。
+  2. **通知中心基础版**：`notification` 表（迁移 `b7d92aa44561`）+ `modules/notification/service.notify()`——业务事务内落行 + `infra/events.publish_event` 实时推送（Stream 24h 补发 + pub/sub）；推送失败不阻断业务。事件源 v1 最小集：任务派发/完成、公海自动回收/手动退回、公海领取（通知上一手负责人）。category 词表封闭枚举。Inbox `/inbox/messages` 接真数据（未读数/单条已读/全部已读，越权 404）。
+  3. **事件发布下沉 `infra/events.py`**：publish_event/stream_key/channel_key 从 api/ws_gateway 移入 infra——模块层要发事件，模块 import api 属反向依赖；ws_gateway 只承载 WS 会话。
+  4. **商机看板 P12**：按默认模板阶段分列 + HTML5 拖拽（仅进行中商机、终态列不渲染）；`update_opportunity_stage` 补模板校验（此前任意字符串可写入 stage_code）。
+  5. **同批修复（调度接线暴露的三个真 Bug）**：① worker 崩溃循环——redis-py 8 阻塞池默认 5s 读超时打断 brpop 长阻塞，`ListQueueBroker(socket_timeout=None)` 修复（worker 自 I0 起静默 crash-loop，无人入队故未暴露）；② taskiq 子进程 `import rules` 失败——`import_object` 的 `add_cwd_in_path` 上下文在导入后把 /app 从 sys.path 移除，fork 子进程继承缺路径；路径自举必须在**任务执行时**做（模块顶层自举会被清掉）；③ **雪花 ID 跨进程冲突**——所有容器默认 machine_id=1 且 worker 子进程继承生成器状态，同毫秒同序列重复 ID（rule_job_log 主键冲突实证，TECH §11-3「worker 节点用环境变量区分 machine_id」的实际落实）：machine 位改为 `env 基数×32 + pid%32`，compose 分配 api=1/worker=2/scheduler=3，实测 20/20 任务 ID 全唯一。
+- **理由**：通知走「落库为主、推送为辅」保证不丢；调度入队与执行分离保持 scheduler 无业务写；雪花 machine 位按服务基数 + PID 散列在单机部署下零冲突，跨机多副本的正式分配随 I2 完整版（OPS 主机拓扑）落。
+- **影响**：compose 新增 scheduler 服务；`ff_pool_rules` 之外新增通知不设 flag（站内信属 P0 基础能力，PRD §5.0.5）；web 新增 /board 路由与 Inbox 消息 Tab 真数据（30s 轮询，WS 客户端接入随迭代补）。
+- **参考**：BUILD_ITERATIONS §5（I2）；TECH §6（notification）、§7〔T13〕（WS 补发）、§11-3（雪花）；OPS §1.2（S06）、〔O9〕；PRD §5.0.5（站内信 P0）、原则 12。
+
+---
+
 ---
 
 ## 变更记录
 
 
+- v0.5（2026-11-22）——实施批次二：新增 ADR-029（Scheduler S06 + 通知中心基础版 + 商机看板 P12；同批修复 worker 崩溃循环〔brpop 5s 超时〕、taskiq 子进程 sys.path 缺失、雪花 ID 跨进程冲突三处基础设施 Bug）。
+- v0.4（2026-11-22）——实施批次：新增 ADR-028（公海基础版落库范围 + 幂等/记账/状态机/IDOR/错误码/flag 作用域六类修复；`modules/ai_support` 迁移至 `ai/ledger.py`、`infra/outbox.py`、`rules/models.py`）。
 - v0.3（2026-11-18）——第十八轮：**新增 ADR-021（AI 写操作分层前置门槛 GATE）**、**ADR-022（存量迁移入一期，新增 I0-M）**、**ADR-023（契约冻结在 I0、载体可后置 + 两条 CI 脚本）**、**ADR-024（Tool 接口升级为 ToolSpec v2 + 工具 ID 三处冲突裁决）**、**ADR-025（自治词表对齐 L0/L1/observe 与 (tenant,agent,skill) 粒度）**、**ADR-026（前端栈去 Next.js，补 `ws/` 与 `pg_jieba`）**。**部分取代关系**：ADR-021 取代 ADR-020 中"出站代理 + 主体令牌 + 治理地基"的后移决定（改为分层前移）；ADR-024 落实 ADR-014 对"简化必须可回溯"的要求到工具层；ADR-026 与 ADR-010 共用 TECH 原则 10。**同时修正本文档头部版本号长期停在 v0.1 的问题**（正文与变更记录、以及 `BUILD_REVIEW_R17.md` 的文件清单均已按 v0.2 登记，三份材料对同一文件给出两个版本号）。新建 `BUILD_CONTRACTS.md` 承接 ADR-021/023 的正文表格。
 
 - v0.2（2026-11-18）：第十七轮。新增 ADR-016（APP 轨道）/ADR-017（全表权威名）/ADR-018（身份组织域六表+5 角色）/ADR-019（Plan 账本单轨迁移）/ADR-020（W1 治理地基与 SECURITY 基线错位补登）；ADR-012 扩为全表适用，ADR-013 补漏项指向。
