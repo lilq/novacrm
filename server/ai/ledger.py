@@ -1,8 +1,14 @@
-"""AI 域与协作域骨架（TECH §6）：I0 只落空骨架表 + 契约列口径，不承载任何 AI 逻辑。
+"""AI 域记账表 ORM（Evidence Kernel 落点，BUILD_ARCHITECTURE §5.3）。
 
-- agent_runs / ai_action / ai_eval_gate 为 BUILD_ARCHITECTURE §6 v1 核心 19 表成员
-- domain_events 事务性 outbox（TECH 〔T20〕）：业务写入与事件同事务落库，rules/ 与 AI 触发器消费
-- rule_job_log：rules/ 执行留痕（TECH §6）
+归属说明（check_architecture G0-2 边界）：agent_runs / ai_action / ai_eval_gate / llm_calls
+是 AI 内核自己的记账/评测账本，不是业务表——AI 写自己的账本不违反
+「ai/ 不直接写业务表（只经 Tool → modules）」（§4）；此前放在 modules/ai_support
+导致 ai/ 反向 import modules，被 AST 机检正确拦下（2026-11-22 迁回 ai/ 域）。
+
+- agent_runs：一次 AI 运行（TECH §6 权威名；v1 暂合并 llm_calls 的记账列之外字段）
+- ai_action：v1 AI 动作账本（ADR-006/019）；kind=plan 在 I5 迁入 ai_plan
+- ai_eval_gate：轻量评测落库（TECH §6 ai_eval_gate 字段子集）
+- llm_calls：LLM 调用记账（TECH §6：计费/配额事实源；llm_gateway 每次调用一行）
 """
 
 from datetime import datetime
@@ -14,7 +20,7 @@ from infra.db import AuditMixin, Base, TenantMixin, utcnow
 
 
 class AgentRun(Base, TenantMixin, AuditMixin):
-    """一次 AI 运行（TECH §6 权威名；I0 空骨架，I1 起按 run_envelope 契约写入）。"""
+    """一次 AI 运行（TECH §6 权威名；I1 起按 run_envelope 契约写入）。"""
 
     __tablename__ = "agent_runs"
     __table_args__ = (
@@ -93,39 +99,12 @@ class AiEvalGate(Base):
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class DomainEvent(Base):
-    """事务性 outbox（TECH 〔T20〕）：业务写入与事件同事务落库；dispatcher 轮询投递，消费方按 id 幂等。"""
-
-    __tablename__ = "domain_events"
-    __table_args__ = (Index("ix_domain_events_dispatch", "dispatched_at", "id"),)
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
-    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
-    event_type: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    actor: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    actor_type: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
-    payload_ref: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    attempts: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
-
-
-class RuleJobLog(Base, TenantMixin, AuditMixin):
-    """rules/ 执行留痕（TECH §6）：供「为什么被回收/为什么自动推进」追溯。"""
-
-    __tablename__ = "rule_job_log"
-    __table_args__ = (Index("ix_rule_job_time", "tenant_id", "rule_code", "gmt_create_time"),)
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
-    rule_code: Mapped[str] = mapped_column(String(128), nullable=False)
-    target_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    action: Mapped[str] = mapped_column(String(64), nullable=True)
-    result: Mapped[str] = mapped_column(String(32), nullable=False, default="ok")
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-
 class LlmCall(Base):
-    """LLM 调用记账（TECH §6：计费/配额事实源；每次经 llm_gateway 的调用一行）。"""
+    """LLM 调用记账（TECH §6：计费/配额事实源；每次经 llm_gateway 的调用一行）。
+
+    run_id 与 agent_runs.id 同值（一次 run 的每次模型调用可归因到 run——2026-11-22 修复：
+    此前 gateway 与 capture 各自 new_id，两表永远 join 不上，对账口径断裂）。
+    """
 
     __tablename__ = "llm_calls"
 

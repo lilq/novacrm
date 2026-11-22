@@ -69,7 +69,11 @@ def load_global_forbidden() -> GlobalForbidden:
 
 @lru_cache
 def load_endpoints() -> list[dict]:
-    """G0-6：模型端点登记表。请求未登记 endpoint_id 即拒；kind=dev 不进路由与 fallback。"""
+    """G0-6：模型端点登记表。请求未登记 endpoint_id 即拒；kind=dev 不进路由与 fallback。
+
+    生产配置 = model_endpoints.yaml（禁 kind=dev，〔O72〕发布扫描对象）；
+    NOVA_ENV != prod 时合并 model_endpoints.dev.yaml（开发档，ADR-011：dev 结果只作 smoke 级）。
+    """
     data = _load_yaml(CONFIG_DIR / "model_endpoints.yaml")
     _reject_unknown_keys(data, {"contract_version", "endpoints"}, "model_endpoints.yaml")
     allowed = {
@@ -84,7 +88,23 @@ def load_endpoints() -> list[dict]:
             raise ContractError("model_endpoints.yaml: endpoint_id 必填")
         if ep.get("ctx_window") is None:  # NOT NULL（C-04）
             raise ContractError(f"model_endpoints.yaml: {ep['endpoint_id']} ctx_window NOT NULL")
+        if ep.get("kind") == "dev":  # 生产路由配置禁 dev 端点（双保险，扫描另见 check_manifest）
+            raise ContractError(f"model_endpoints.yaml: {ep['endpoint_id']} kind=dev 禁入生产配置（〔O72〕）")
         out.append(ep)
+
+    # 开发档合并加载（仅非 prod 环境；dev 文件缺失不报错——生产 CI 无此文件也合法）
+    if os.environ.get("NOVA_ENV", "dev") != "prod":
+        dev_path = CONFIG_DIR / "model_endpoints.dev.yaml"
+        if dev_path.exists():
+            dev = _load_yaml(dev_path)
+            _reject_unknown_keys(dev, {"contract_version", "endpoints"}, "model_endpoints.dev.yaml")
+            for ep in dev.get("endpoints", []):
+                _reject_unknown_keys(ep, allowed, "model_endpoints.dev.yaml")
+                if not ep.get("endpoint_id") or ep.get("ctx_window") is None:
+                    raise ContractError("model_endpoints.dev.yaml: endpoint_id / ctx_window 必填")
+                if ep.get("kind") != "dev":
+                    raise ContractError(f"model_endpoints.dev.yaml: {ep['endpoint_id']} 必须是 kind=dev（prod 端点请登记主文件）")
+                out.append(ep)
     return out
 
 

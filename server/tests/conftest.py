@@ -1,0 +1,15 @@
+"""pytest 公共夹具：server/ 为包根 + 测试专用密钥（真实密钥不入仓，测试值仅内存使用）。"""
+
+import os
+import sys
+from pathlib import Path
+
+SERVER_ROOT = Path(__file__).resolve().parent.parent
+if str(SERVER_ROOT) not in sys.path:
+    sys.path.insert(0, str(SERVER_ROOT))
+
+# 单测需要三列制加密与 JWT 可用：在 infra.config 被首次实例化前注入测试密钥。
+# 注意：get_settings 有 lru_cache，必须早于任何 infra 导入（本文件最先被加载）。
+os.environ.setdefault("NOVA_FIELD_ENCRYPTION_KEY", "dGVzdC1vbmx5LTMyLWJ5dGVzLWFhYmJjY2RkZGVlZmc=")  # 32B base64
+os.environ.setdefault("NOVA_JWT_SECRET", "test-only-jwt-secret-for-unit-tests-0123456789abcdef")  # ≥32B
+os.environ.setdefault("NOVA_ENV", "dev")

@@ -67,6 +67,7 @@ async def create_task(body: TaskCreate, session: AsyncSession = Depends(provide_
 
 @router.post("/{task_id}/complete")
 async def complete_task(task_id: int, body: dict | None = None, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
-    task = await crm.complete_task(session, principal.tenant_id, task_id, actor_of(principal), (body or {}).get("note", ""))
+    task = await crm.complete_task(session, principal.tenant_id, task_id, actor_of(principal), (body or {}).get("note", ""),
+                                   restrict_owner_user_id=principal.user_id if principal.data_scope == 1 else None)
     await session.commit()
     return {"code": "OK", "data": _dto(task)}

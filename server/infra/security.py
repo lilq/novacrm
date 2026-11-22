@@ -119,10 +119,12 @@ def blind_index(tenant_id: int, plaintext: str) -> str:
 
 
 def mask_mobile(plaintext: str) -> str:
-    """138****1234 形态（TECH 〔T11〕示例）。"""
+    """138****1234 形态（TECH 〔T11〕示例）；带国际区号（如 +86）时取末 11 位再掩码。"""
     digits = "".join(ch for ch in plaintext if ch.isdigit())
+    if len(digits) > 11:
+        digits = digits[-11:]  # 剔除国家码等前缀（+86 …）
     if len(digits) == 11:
         return digits[:3] + "****" + digits[7:]
-    if len(digits) >= 4:
+    if len(digits) >= 5:
         return "*" * (len(digits) - 4) + digits[-4:]
-    return "****"
+    return "****"  # 过短（≤4 位）整体掩码，避免零星号裸露

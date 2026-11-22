@@ -2,25 +2,16 @@
 # 出处：AI_DESIGN §8.4；TECH 〔T90〕/§6；EVAL 〔E50〕；OPS 〔O72〕
 # 语义：
 #   - 请求未登记 endpoint_id → 拒绝（运行期 + lint 双检）
-#   - kind=dev 端点不进路由与 fallback 候选池（ADR-011）；生产配置引用 dev 端点 → 发布拒绝（〔O72〕）
+#   - **本文件是生产路由配置**：kind=dev 端点禁止出现在此（〔O72〕发布拒绝，
+#     check_manifest.py / check_contracts.py 双保险扫描）
+#   - 开发档端点登记在 model_endpoints.dev.yaml（NOVA_ENV != prod 时由 ai.contracts 合并加载；
+#     kind=dev 不进路由与 fallback 候选池，ADR-011）
 #   - ctx_window NOT NULL：CAC 装配预算基数的唯一来源（CONTRACTS §3.2）
-#   - I0 无任何端点（AI 未上线）；I1 接入 litellm 时在此登记，禁止裸名权重（TECH 原则 12）
+#   - I1 生产云端点（litellm）接入时在此登记，禁止裸名权重（TECH 原则 12）
 contract_version: 2
-endpoints:
-  # I1 开发档（TECH §1.2quater：llama.cpp @ RTX 5090 24GB；kind=dev → evidence_tier=smoke，
-  # 不进生产路由与 fallback；权重 Qwen3-8B GGUF Q4_K_M，ModelScope 下载）
-  - endpoint_id: ep_qwen3_8b_local_dev
-    kind: dev
-    provider: local_llama_cpp
-    ctx_window: 32768       # NOT NULL：CAC 装配预算基数
-    out_max: 2048
-    capabilities: [chat, streaming, json]
-    serving: local
-    data_policy_fit: local_only
-    status: active
-    model: /home/lileiqiang/models/Qwen/Qwen3.8-27B-GGUF-unsloth/Qwen3.8-27B-UD-Q4_K_XL.gguf
+endpoints: []  # 生产端点（kind=prod）；当前 I1 开发档全部走 model_endpoints.dev.yaml
 
-# 形态示例（I1 首个端点登记时参照，未知键报错）：
+# 形态示例（首个 prod 端点登记时参照，未知键报错）：
 # endpoints:
 #   - endpoint_id: ep_deepseek_chat
 #     kind: prod            # prod | dev
@@ -33,3 +24,5 @@ endpoints:
 #     status: active        # candidate | active | retired
 #     weight_revision: null
 #     sha256: null
+#     model: deepseek-chat
+#     base_url: null        # 云端点由 NOVA_LLM_CLOUD_URL 注入

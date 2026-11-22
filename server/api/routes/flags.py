@@ -30,31 +30,39 @@ I0_FLAG_KEYS = [
     "ff_org_roles",
     "ff_mobile_app",
     "ff_migration",
+    "ff_pool_rules",  # I2 公海（附录 D；默认关闭，演示时开启）
 ]
 
 
 async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
-    """开关查询（Valkey 缓存 5s；平台级租户级两层，任一开启即 on）。"""
+    """开关查询（Valkey 缓存 5s；平台级租户级两层，任一开启即 on）。
+
+    范围必须限定：平台级(NULL) + **本租户** 行（2026-11-22 修复：此前不过滤租户，
+    任一其他租户的租户级行会触发本租户的判定——跨租户污染）。
+    """
     v = get_valkey()
     cache_key = f"flag:{tenant_id}:{flag_key}"
     cached = await v.get(cache_key)
     if cached is not None:
         return cached == "1"
-    from modules.identity.models import SysFeatureFlag as FF
-
-    rows = await _query_flags(flag_key)
-    on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 租户级任一开启
+    rows = await _query_flags(flag_key, tenant_id)
+    on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 本租户级任一开启
     await v.set(cache_key, "1" if on else "0", ex=5)
     return on
 
 
-async def _query_flags(flag_key: str):
+async def _query_flags(flag_key: str, tenant_id: int | None):
     from sqlalchemy import or_
 
     session_gen = provide_session()
     session = await session_gen.__anext__()
     try:
-        rows = (await session.execute(select(SysFeatureFlag).where(SysFeatureFlag.flag_key == flag_key))).scalars().all()
+        conds = [SysFeatureFlag.flag_key == flag_key]
+        if tenant_id is None:
+            conds.append(SysFeatureFlag.tenant_id.is_(None))  # 平台级查询只看 NULL 行
+        else:
+            conds.append(or_(SysFeatureFlag.tenant_id.is_(None), SysFeatureFlag.tenant_id == tenant_id))
+        rows = (await session.execute(select(SysFeatureFlag).where(*conds))).scalars().all()
         return list(rows)
     finally:
         await session_gen.aclose()
@@ -73,20 +81,29 @@ async def list_flags(principal: PrincipalContext = Depends(require_principal), s
 class FlagUpdate(BaseModel):
     flag_key: str
     enabled: bool
+    scope: str = "tenant"  # tenant（默认，租户级）/ platform（平台级；P65 平台运营前仅 dev 演示用）
 
 
 @router.post("/set")
 async def set_flag(body: FlagUpdate, principal: PrincipalContext = Depends(require_principal), session: AsyncSession = Depends(provide_session)):
-    """设置平台级开关（止血：秒级生效——写库后清缓存）。I8 升级为五态 ai_kill_switch_state。"""
+    """设置开关（2026-11-22 修复：此前一律写平台级行——租户管理员可影响全平台，越权面）。
+
+    scope=tenant（默认）：写本租户行，只影响本租户；scope=platform：写 NULL 行（平台运营域，
+    生产环境应归属 P65 平台运营后台的独立登录域，当前 dev 演示保留）。两层任一开启即生效。
+    """
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
-    row = (await session.execute(select(SysFeatureFlag).where(SysFeatureFlag.flag_key == body.flag_key, SysFeatureFlag.tenant_id.is_(None)))).scalar_one_or_none()
+    scope_tenant_id = None if body.scope == "platform" else principal.tenant_id
+    row = (await session.execute(select(SysFeatureFlag).where(
+        SysFeatureFlag.flag_key == body.flag_key,
+        SysFeatureFlag.tenant_id.is_(None) if scope_tenant_id is None else SysFeatureFlag.tenant_id == scope_tenant_id,
+    ))).scalar_one_or_none()
     if row is None:
-        row = SysFeatureFlag(id=new_id(), tenant_id=None, flag_key=body.flag_key, enabled=body.enabled)
+        row = SysFeatureFlag(id=new_id(), tenant_id=scope_tenant_id, flag_key=body.flag_key, enabled=body.enabled)
         session.add(row)
     else:
         row.enabled = body.enabled
     await session.commit()
     await get_valkey().delete(f"flag:None:{body.flag_key}")
     await get_valkey().delete(f"flag:{principal.tenant_id}:{body.flag_key}")
-    return {"code": "OK", "data": {"flag_key": body.flag_key, "enabled": body.enabled}}
+    return {"code": "OK", "data": {"flag_key": body.flag_key, "enabled": body.enabled, "scope": body.scope}}

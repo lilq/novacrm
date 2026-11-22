@@ -34,7 +34,7 @@ def test_ai_action_evidence_baseline():
 
     确定性断言：直接查 ORM 元数据，不依赖数据库运行（G1 本地可跑）。
     """
-    import modules.ai_support.models as m
+    import ai.ledger as m
 
     cols = set(m.AiAction.__table__.columns.keys())
     for field in ("evidence", "base_field_versions", "undo_payload", "confirmed_by", "diff"):

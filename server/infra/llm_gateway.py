@@ -24,6 +24,10 @@ from infra.snowflake import new_id
 log = get_logger("llm_gateway")
 
 
+class LlmUnavailable(RuntimeError):
+    """LLM 端点不可达/超时/上游非 200（路由层转 503 LLM.UNAVAILABLE，TECH §7 错误码命名空间）。"""
+
+
 @dataclass
 class LlmResult:
     content: str
@@ -67,8 +71,12 @@ async def chat_completion(
     response_json: bool = False,
     agent_id: str = "a3_project",
     skill_version: str = "v1",
+    run_id: int | None = None,
 ) -> LlmResult:
-    """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。"""
+    """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。
+
+    run_id 由调用方传入（一次 run 的记账归因口径）；不传则网关自生成（独立调用场景）。
+    """
     ep = None
     for e in _load_endpoints():
         if e["endpoint_id"] == endpoint_id:
@@ -82,8 +90,10 @@ async def chat_completion(
     base = _llm_base_url(ep)
     if not base:
         raise RuntimeError(f"端点 {endpoint_id} 缺 base_url 配置")
-    model = ep["model"]
-    run_id = new_id()
+    model = ep.get("model")
+    if not model:
+        raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
+    run_id = run_id or new_id()
     t0 = time.perf_counter()
 
     payload: dict[str, Any] = {
@@ -99,15 +109,19 @@ async def chat_completion(
 
     # 非流式调用（capture 场景一次性取结果；流式 UI 场景 I1 后续按 queue_class 分流）
     async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.post(
-            f"{base}/chat/completions",
-            headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
-            json=payload,
-        )
+        try:
+            resp = await client.post(
+                f"{base}/chat/completions",
+                headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
+                json=payload,
+            )
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError) as exc:
+            log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
+            raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
         if resp.status_code != 200:
             text = resp.text[:300]
             log.error("llm call failed", endpoint=endpoint_id, status=resp.status_code, body=text)
-            raise RuntimeError(f"LLM 调用失败 HTTP {resp.status_code}: {text[:120]}")
+            raise LlmUnavailable(f"LLM 调用失败 HTTP {resp.status_code}: {text[:120]}")
         data = resp.json()
         content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
         usage = data.get("usage", {}) or {}
@@ -140,8 +154,8 @@ async def _record_llm_call(**kw) -> None:
     """llm_calls 记账（TECH §6 计费事实源；失败不阻断主流程但告警日志）。"""
     from sqlalchemy import insert
 
+    from ai.ledger import LlmCall
     from infra.db import get_session_factory
-    from modules.ai_support.models import LlmCall
 
     try:
         factory = get_session_factory()

@@ -1,0 +1,20 @@
+# 开发档端点登记（TECH §1.2quater / ADR-011 / OPS 〔O72〕口径）
+#
+# 与 model_endpoints.yaml（生产路由配置）的关系：
+#   - 仅 NOVA_ENV != prod 时由 ai.contracts.load_endpoints() 合并加载
+#   - kind=dev → evidence_tier=smoke，不进生产路由与 fallback 候选池
+#   - 本文件不进生产发布配置（check_manifest / check_contracts 只扫生产文件）
+contract_version: 2
+endpoints:
+  # I1 开发档（llama.cpp @ RTX 5090 24GB；权重 Qwen3.8-27B GGUF UD-Q4_K_XL，
+  # ModelScope 下载；kind=dev → evidence_tier=smoke）
+  - endpoint_id: ep_qwen3_8b_local_dev
+    kind: dev
+    provider: local_llama_cpp
+    ctx_window: 32768       # NOT NULL：CAC 装配预算基数
+    out_max: 2048
+    capabilities: [chat, streaming, json]
+    serving: local
+    data_policy_fit: local_only
+    status: active
+    model: /home/lileiqiang/models/Qwen/Qwen3.8-27B-GGUF-unsloth/Qwen3.8-27B-UD-Q4_K_XL.gguf
