@@ -210,9 +210,9 @@
     },
     "inProgress": "进行中",
     "endType": {
-      "won": "赢单",
-      "lost": "输单",
-      "closed": "关闭"
+      "won": "中标",
+      "lost": "失标",
+      "closed": "合同签订"
     },
     "windowExpired": "超窗预警",
     "detail": {
@@ -225,7 +225,8 @@
       "amount": "预计金额",
       "advanceTitle": "阶段推进（I5 起走 Plan 人确认；I0 人工直接推进）",
       "timeline": "时间线"
-    }
+    },
+    "winRate": "中标率"
   },
   "tasks": {
     "title": "任务",

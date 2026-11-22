@@ -64,7 +64,7 @@ DEFAULT_STAGE_TEMPLATE = {
         {"code": "opened", "name": "已开标", "rate": 70, "order": 3},
         {"code": "won", "name": "中标", "rate": 100, "order": 4, "terminal": True, "end_type": 1},
         {"code": "lost", "name": "失标", "rate": 0, "order": 5, "terminal": True, "end_type": 2},
-        {"code": "closed", "name": "关闭", "rate": 0, "order": 6, "terminal": True, "end_type": 3},
+        {"code": "closed", "name": "合同签订", "rate": 100, "order": 6, "terminal": True, "end_type": 3},
     ],
 }
 
@@ -344,7 +344,7 @@ class StageGateError(Exception):
 # 阶段准入配置（legacy PRD §5.3 + TECH §4.4 权威流程：有效项目→投标中→已开标→中标/失标终态；
 # 用户业务定案 2026-11-22：推进必须业务要素齐备，不是裸改状态）
 STAGE_GATE_LABELS = {"valid": "有效项目", "bidding": "投标中", "opened": "已开标",
-                     "won": "中标", "lost": "失标", "closed": "关闭"}
+                     "won": "中标", "lost": "失标", "closed": "合同签订"}
 # 非终态阶段顺序（顺序推进/回退一格，防跳阶段——legacy PRD §5.3 规则 3）
 NON_TERMINAL_ORDER = {"valid": 1, "bidding": 2, "opened": 3}
 STAGE_GATE_FIELDS: dict[str, list[dict]] = {
@@ -635,14 +635,17 @@ async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, ac
                           end_type: int, close_reason_code: str | None = None, end_reason: str | None = None) -> CrmOpportunity:
     """商机终态置位（TECH §4.3 〔T10〕）：1中标/2失标/3关闭。
 
-    终态报告闸（legacy PRD §5.3/§5.10 + 用户 2026-11-22 定案）：
+    终态闸（legacy PRD §5.3/§5.10 + 用户 2026-11-22 定案）：
       - 中标（1）/失标（2）：对应分析报告必须已归档（crm_win_loss_report status=2），
         归档后 report_archived=true 才允许置位；置位时 stage_code 同步 won/lost
       - 失标必填输单原因（close_reason_code 枚举 + end_reason 备注，供归因统计）
-      - 关闭（3）：通用退出，不要求报告
+      - 合同签订（3，用户定案：终实为中标后签订合同、对应合同管理）：前置 = 中标报告已归档；
+        关联合同的强制校验随 I5 合同模块落（「中标后引导签合同」，legacy PRD §5.4）
     """
     opp = await get_opportunity(session, tenant_id, opp_id)
-    if opp.end_type is not None:
+    # 中标（1）后允许补置合同签订（3）——中标→签合同两段流程（用户 2026-11-22 定案）；
+    # 其余重复置位拒绝
+    if opp.end_type is not None and not (opp.end_type == 1 and end_type == 3):
         raise ValidationError(f"商机已处于终态（{opp.end_type}），不可重复置位")
     if end_type not in (1, 2, 3):
         raise ValidationError("非法终态")
@@ -665,13 +668,29 @@ async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, ac
             missing.append({"field": "close_reason_code", "type": "select",
                             "label": "输单原因（枚举：price/qualification/technology/competitor/give_up/other）",
                             "options": ["price", "qualification", "technology", "competitor", "give_up", "other"]})
-        if missing:
-            raise StageGateError(f"置「{STAGE_GATE_LABELS.get('won' if end_type == 1 else 'lost')}」还缺 {len(missing)} 项", missing)
+    if end_type == 3:
+        # 合同签订（用户 2026-11-22 定案：关闭列实为中标后签订合同，对应合同管理）：
+        # 前置 = 中标分析报告已归档（走过中标）；关联合同的强制校验随 I5 合同模块落
+        won_archived = (
+            await session.execute(
+                select(CrmWinLossReport.id).where(
+                    CrmWinLossReport.tenant_id == tenant_id, CrmWinLossReport.opp_id == opp_id,
+                    CrmWinLossReport.type == 1, CrmWinLossReport.status == 2,
+                    CrmWinLossReport.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if won_archived is None:
+            missing.append({"field": "_prerequisite_won", "type": "prerequisite",
+                            "label": "合同签订须先中标并归档中标分析报告（合同管理模块上线后将强制关联合同）"})
+    if missing:
+        label_key = {1: "won", 2: "lost", 3: "closed"}[end_type]
+        raise StageGateError(f"置「{STAGE_GATE_LABELS.get(label_key)}」还缺 {len(missing)} 项", missing)
     uid, uname = actor
     opp.end_type = end_type
     opp.close_reason_code = close_reason_code
     opp.end_reason = end_reason
-    opp.stage_code = {1: "won", 2: "lost", 3: "closed"}[end_type]  # 阶段与终态同义（看板统计口径一致）
+    opp.stage_code = {1: "won", 2: "lost", 3: "closed"}[end_type]  # 阶段与终态同义（closed=合同签订，看板统计口径一致）
     opp.report_archived = True if end_type in (1, 2) else opp.report_archived
     opp.modifier_id, opp.modifier_name = uid, uname
     await session.flush()
@@ -680,7 +699,7 @@ async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, ac
                                                    "stage_code": opp.stage_code})
     session.add(
         CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
-                    category="end", content=f"商机终态：{['', '中标', '失标', '关闭'][end_type]}",
+                    category="end", content=f"商机终态：{['', '中标', '失标', '合同签订'][end_type]}",
                     creator_id=uid, creator_name=uname)
     )
     return opp
