@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -443,12 +443,23 @@ class WinLossReportBody(BaseModel):
     """中标/失标分析报告（开标后必做环节，legacy PRD §5.10；归档后允许置终态）。"""
 
     type: int  # 1中标/2失标
-    summary: str = Field(min_length=10, max_length=2000)  # 分析摘要（必填）
+    summary: str = Field(min_length=1, max_length=2000)
     price_review: str | None = None       # 报价水平（赢点）／价格差距（输点）
     qualification: str | None = None      # 资质匹配／资质短板
     technology: str | None = None         # 技术方案／技术不足
     competitor: str | None = None         # 客户关系（赢）／竞对情况（输）
     reason: str | None = None             # 成因小结
+
+    @field_validator("summary")
+    @classmethod
+    def _summary_len(cls, v: str) -> str:
+        """摘要长度校验给出中文错误（pydantic 默认英文提示对用户不可读）。"""
+        v = (v or "").strip()
+        if len(v) < 10:
+            raise ValueError(f"分析摘要至少 10 个字（当前 {len(v)} 字）")
+        if len(v) > 2000:
+            raise ValueError("分析摘要过长（≤2000 字）")
+        return v
 
 
 @router.post("/opportunities/{opp_id}/win-loss-report", status_code=201)
