@@ -96,21 +96,23 @@ async def seed_default_stage_template(session: AsyncSession, tenant_id: int) -> 
     )
     session.add(template)
     await session.flush()
+    # 阶段集对齐业务流程（legacy PRD §5.3 + 用户 2026-11-22 定案）：
+    # 有效项目 → 投标中（投标申请受理自动推进，投标中心 I6 前以投标三要素准入闸过渡）→
+    # 已开标（待填写中标/失标分析报告）→ 中标/失标（终态，报告归档后方可置位）
     for spec in (
-        {"code": "init", "name": "初步接触", "rate": 10, "order": 1},
-        {"code": "research", "name": "方案研究", "rate": 25, "order": 2},
-        {"code": "proposal", "name": "方案编制", "rate": 45, "order": 3},
-        {"code": "bid", "name": "投标中", "rate": 70, "order": 4},
-        {"code": "negotiation", "name": "合同谈判", "rate": 85, "order": 5},
-        {"code": "won", "name": "赢单", "rate": 100, "order": 6, "terminal": True, "end_type": 1},
-        {"code": "lost", "name": "输单", "rate": 0, "order": 7, "terminal": True, "end_type": 2},
-        {"code": "closed", "name": "关闭", "rate": 0, "order": 8, "terminal": True, "end_type": 3},
+        {"code": "valid", "name": "有效项目", "rate": 20, "order": 1},
+        {"code": "bidding", "name": "投标中", "rate": 50, "order": 2, "system_driven": True},
+        {"code": "opened", "name": "已开标", "rate": 70, "order": 3},
+        {"code": "won", "name": "中标", "rate": 100, "order": 4, "terminal": True, "end_type": 1},
+        {"code": "lost", "name": "失标", "rate": 0, "order": 5, "terminal": True, "end_type": 2},
+        {"code": "closed", "name": "关闭", "rate": 0, "order": 6, "terminal": True, "end_type": 3},
     ):
         session.add(
             CrmOpportunityStage(
                 id=new_id(), tenant_id=tenant_id, template_id=template.id,
                 code=spec["code"], name=spec["name"], rate=spec["rate"], order_num=spec["order"],
                 is_terminal=spec.get("terminal", False), end_type=spec.get("end_type"),
+                system_driven=spec.get("system_driven", False),
                 creator_id=0, creator_name="system",
             )
         )
