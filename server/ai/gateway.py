@@ -16,9 +16,15 @@ class KillSwitchActive(Exception):
     code = "KILL.RUNNING"
 
 
-async def check_kill_switch(flag_checker) -> None:
-    """flag_checker(tenant_id|None, flag_key) -> bool。任一层级开启即触发。"""
+async def check_kill_switch(flag_checker, tenant_id: int | None = None) -> None:
+    """flag_checker(tenant_id|None, flag_key) -> bool。平台级 + 本租户级任一开启即触发。
+
+    2026-11-22：flag 写入改为租户级默认（flags.set_flag），止血判定必须两层都查，
+    否则租户级 ff_kill_switch 行对 AI 入口不可见。
+    """
     if await flag_checker(None, "ff_kill_switch"):
+        raise KillSwitchActive()
+    if tenant_id is not None and await flag_checker(tenant_id, "ff_kill_switch"):
         raise KillSwitchActive()
 
 

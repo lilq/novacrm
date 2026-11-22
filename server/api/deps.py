@@ -35,7 +35,10 @@ async def ws_auth(ws: WebSocket, x_tenant_id: str | None = None):
         _ws_raise("AUTH.UNAUTHENTICATED")
     if not x_tenant_id:
         _ws_raise("TENANT.REQUIRED", 400)
-    return payload, int(x_tenant_id)
+    try:
+        return payload, int(x_tenant_id)
+    except ValueError as exc:
+        raise _http_error("TENANT.REQUIRED", 400) from exc  # 非数字租户头按缺参处理，不 500
 
 
 async def require_principal(
@@ -75,3 +78,13 @@ async def require_principal(
 def actor_of(principal: PrincipalContext) -> tuple[int, str]:
     """(creator_id, creator_name) 简化形态；realname 由前端展示（I0 记 id+『成员』）。"""
     return principal.user_id, f"成员{principal.user_id}"
+
+
+def ensure_owner_visible(principal: PrincipalContext, owner_user_id: int | None) -> None:
+    """行级数据范围（v1：scope=1 仅本人；2/3 全租户——与列表口径一致，2026-11-22 补详情面）。
+
+    拒绝与「不存在」不可区分：404 COMMON.NOT_FOUND（GATE-1 G1-1 口径——
+    此前列表做了 scope 过滤、详情可按 id 直取任意行，属 IDOR 缺口）。
+    """
+    if principal.data_scope == 1 and owner_user_id is not None and owner_user_id != principal.user_id:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})

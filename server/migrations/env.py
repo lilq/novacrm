@@ -16,7 +16,9 @@ from infra.config import get_settings  # noqa: E402
 from infra.db import Base  # noqa: E402
 import modules.identity.models  # noqa: E402,F401
 import modules.crm.models  # noqa: E402,F401
-import modules.ai_support.models  # noqa: E402,F401
+import ai.ledger  # noqa: E402,F401  # AI 记账表（2026-11-22 从 modules/ai_support 迁入 ai/ 域）
+import infra.outbox  # noqa: E402,F401  # 事务性 outbox domain_events
+import rules.models  # noqa: E402,F401  # rule_job_log
 
 config = context.config
 

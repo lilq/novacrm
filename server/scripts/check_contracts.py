@@ -26,6 +26,8 @@ REQUIRED_CONTRACT_FILES = {
     "contracts.yaml": ("contract_version",),
     "global_forbidden.yaml": ("contract_version",),
 }
+# 开发档端点（NOVA_ENV != prod 加载；存在时仅校验结构，2026-11-22）
+OPTIONAL_FILES = ("model_endpoints.dev.yaml",)
 
 
 def main() -> int:
@@ -47,11 +49,21 @@ def main() -> int:
     if gf.get("config_overridable") is not False:
         problems.append("global_forbidden: config_overridable 必须为 false（不可配置突破）")
 
-    # G0-6 kind=dev 检查（与 check_manifest 双保险）
+    # G0-6 kind=dev 检查（与 check_manifest 双保险）：只扫生产路由配置
     endpoints = yaml.safe_load((CONFIG / "model_endpoints.yaml").read_text(encoding="utf-8")) or {}
     for ep in endpoints.get("endpoints", []):
         if ep.get("kind") == "dev":
-            problems.append(f"model_endpoints: {ep['endpoint_id']} kind=dev 出现在配置（〔O72〕发布拒绝）")
+            problems.append(f"model_endpoints: {ep['endpoint_id']} kind=dev 出现在生产配置（〔O72〕发布拒绝）")
+
+    # 开发档文件（可选）：存在时仅结构校验
+    dev_path = CONFIG / "model_endpoints.dev.yaml"
+    if dev_path.exists():
+        dev = yaml.safe_load(dev_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(dev.get("contract_version"), int):
+            problems.append("model_endpoints.dev.yaml: contract_version 必须是整数")
+        for ep in dev.get("endpoints", []):
+            if ep.get("kind") != "dev":
+                problems.append(f"model_endpoints.dev.yaml: {ep.get('endpoint_id')} 必须是 kind=dev（prod 端点请登记主文件）")
 
     # admission 词表
     adm = yaml.safe_load((CONFIG / "admission.yaml").read_text(encoding="utf-8"))

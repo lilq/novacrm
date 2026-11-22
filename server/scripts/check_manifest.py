@@ -57,16 +57,32 @@ def check_images(registry: dict[str, dict]) -> list[str]:
 
 
 def check_dev_endpoints() -> list[str]:
-    """OPS〔O72〕：生产配置引用 kind=dev 端点 / :8080 → 发布拒绝。"""
+    """OPS〔O72〕：生产配置引用 kind=dev 端点 / :8080 → 发布拒绝。
+
+    扫描对象 = model_endpoints.yaml（生产路由配置）。开发档端点登记在
+    model_endpoints.dev.yaml（NOVA_ENV != prod 加载，ADR-011），此处只校验其结构、
+    不做 kind=dev 拒绝——2026-11-22 修复：此前连开发环境也拒绝，检查永远红、形同虚设。
+    """
     problems = []
     endpoints = SERVER / "ai" / "config" / "model_endpoints.yaml"
     text = endpoints.read_text(encoding="utf-8")
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("kind:") and s.split(":", 1)[1].strip() == "dev":
-            problems.append(f"ai/config/model_endpoints.yaml: kind=dev 端点出现在配置（〔O72〕发布拒绝）：{line.strip()}")
+            problems.append(f"ai/config/model_endpoints.yaml: kind=dev 端点出现在生产配置（〔O72〕发布拒绝）：{line.strip()}")
         if ":8080" in s and ("base_url" in s or "endpoint" in s):
             problems.append(f"ai/config/model_endpoints.yaml: 疑似开发端点 :8080（〔O72〕发布拒绝）：{s}")
+    # dev 文件：仅结构 lint（endpoint_id/ctx_window 必填；kind 必须是 dev）
+    dev_path = SERVER / "ai" / "config" / "model_endpoints.dev.yaml"
+    if dev_path.exists():
+        import yaml
+
+        data = yaml.safe_load(dev_path.read_text(encoding="utf-8")) or {}
+        for ep in data.get("endpoints", []):
+            if not ep.get("endpoint_id") or ep.get("ctx_window") is None:
+                problems.append("ai/config/model_endpoints.dev.yaml: endpoint_id / ctx_window 必填")
+            if ep.get("kind") != "dev":
+                problems.append(f"ai/config/model_endpoints.dev.yaml: {ep.get('endpoint_id')} 必须是 kind=dev（prod 端点请登记主文件）")
     return problems
 
 

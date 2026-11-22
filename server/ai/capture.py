@@ -17,12 +17,12 @@ from dataclasses import asdict, dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ai.ledger import AgentRun, AiAction
 from ai.policy.kernel import Effect, declare_effect
 from ai.skill_loader import get_skill
 from infra.llm_gateway import chat_completion
 from infra.log import get_logger
 from infra.snowflake import new_id
-from modules.ai_support.models import AgentRun, AiAction
 
 log = get_logger("capture")
 
@@ -67,9 +67,9 @@ async def run_capture(
     source_channel: str = "web_ui",
 ) -> dict:
     """AI 录入主流程（判定链 6 步压缩版；I1 6 步对照见 BUILD_ARCHITECTURE §5.4）。"""
-    from sqlalchemy import select
+    from datetime import UTC, datetime
 
-    from modules.ai_support.models import DomainEvent
+    from infra.outbox import DomainEvent
 
     # ---- 步骤 1：身份 + 注册校验（kill switch / skill 注册）----
     skill = get_skill(SKILL_ID, SKILL_VERSION)  # 未注册 → SkillLintError
@@ -81,7 +81,7 @@ async def run_capture(
 
         return await is_flag_on(t, key)
 
-    await check_kill_switch(_flag_checker)
+    await check_kill_switch(_flag_checker, tenant_id=tenant_id)
     if not raw_text or len(raw_text) < 10:
         raise ValueError("输入文本过短（≥10 字符）")
 
@@ -99,11 +99,24 @@ async def run_capture(
     if not ok:
         raise RuntimeError(reason)
 
-    # ---- G1-6 幂等键：run_id + tool + args_hash（持久化 24h）----
-    args_hash = hashlib.sha256(json.dumps({"text": raw_text}, ensure_ascii=False).encode()).hexdigest()[:32]
-    idem_key = f"{new_id()}:{SKILL_ID}:{args_hash}"
+    # ---- G1-6 幂等：内容寻址键（tenant+user+原文）持久化 24h，同键重放返回首次提案 ----
+    # （2026-11-22 修复：此前键内掺 new_id()，每次调用键都不同，幂等完全失效）
+    args_hash = hashlib.sha256(
+        json.dumps({"tenant": tenant_id, "user": user_id, "text": raw_text}, ensure_ascii=False).encode()
+    ).hexdigest()[:32]
+    idem_key = f"{SKILL_ID}:{args_hash}"
+    from infra.cache import get_valkey
+
+    prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    if prior:
+        replay = json.loads(prior)
+        replay["replayed"] = True  # 同键重放：不产生第二条 run/ai_action（CONTRACTS §3.1）
+        return replay
 
     # ---- 步骤 5：执行（LLM 抽取 + JSON 校验 + 证据逐字回指）----
+    # run_id 由调用方生成并贯穿：agent_runs.id == llm_calls.run_id（记账对账口径，
+    # 2026-11-22 修复：此前 gateway 与本处各生成一个 id，两表永远 join 不上）
+    run_id = new_id()
     result = await chat_completion(
         tenant_id=tenant_id,
         endpoint_id=ENDPOINT_ID,
@@ -114,24 +127,24 @@ async def run_capture(
         response_json=True,
         agent_id="a3_project",
         skill_version=SKILL_VERSION,
+        run_id=run_id,
     )
 
     extraction = _parse_json(result.content)
     evidence = extraction.get("evidence") or {}
-    # 证据逐字回指校验（citation 红线：抽出的关键字段必须在原文中逐字存在）
+    # 证据逐字回指校验（citation 红线：evidence 片段与字段值都必须在原文中逐字存在）
     violations = []
     for f in EVIDENCE_REQUIRED:
         val = extraction.get(f)
-        quote = evidence.get(f)
-        if val and (not quote or str(val) not in str(quote) and str(quote) not in raw_text):
-            violations.append(f)
-        elif val and str(quote) not in raw_text:
+        if not val:
+            continue
+        quote = str(evidence.get(f) or "")
+        if not quote or quote not in raw_text or str(val) not in raw_text:
             violations.append(f)
     if violations:
         raise ValueError(f"证据回指失败（幻觉拦截）：{violations} 的 evidence 片段不在原文中——该字段拒绝输出")
 
     # ---- 步骤 6：记账（agent_runs + ai_action proposed + outbox 事件）----
-    run_id = new_id()
     session.add(AgentRun(
         id=run_id, tenant_id=tenant_id, agent_id="a3_project",
         skill=SKILL_ID, skill_version=SKILL_VERSION,
@@ -164,11 +177,11 @@ async def run_capture(
     session.add(DomainEvent(
         id=new_id(), tenant_id=tenant_id, event_type="ai.capture.proposed",
         actor=f"user:{user_id}", payload_ref={"action_id": action_id, "run_id": run_id},
-        occurred_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
+        occurred_at=datetime.now(UTC),
     ))
     await session.flush()
 
-    return {
+    out = {
         "action_id": str(action_id), "run_id": str(run_id),
         "status": "proposed",
         "extraction": extraction,
@@ -178,6 +191,9 @@ async def run_capture(
         "evidence_tier": result.evidence_tier,
         "idempotency_key": idem_key,
     }
+    # 幂等键持久化 24h（CONTRACTS §3.1；记账行已随调用方 commit，重放只读此缓存）
+    await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    return out
 
 
 def _parse_json(content: str) -> dict:

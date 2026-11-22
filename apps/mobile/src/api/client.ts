@@ -69,7 +69,11 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
     onAuthLost?.();
   }
   const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(json?.detail?.code ?? json?.code ?? `HTTP ${resp.status}`);
+  if (!resp.ok) {
+    const code = json?.detail?.code ?? json?.code ?? `HTTP ${resp.status}`;
+    const msg = json?.detail?.message; // 503 KILL.RUNNING / LLM.UNAVAILABLE 等可解释信息
+    throw new Error(msg ? `${msg}（${code}）` : code);
+  }
   return json.data as T;
 }
 

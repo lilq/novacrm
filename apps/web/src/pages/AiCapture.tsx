@@ -1,7 +1,16 @@
 /** P01 快捷 AI 录入：粘贴拜访/沟通文本 → 大模型结构化抽取（证据回指）→ 人确认写库。 */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/api/client";
+import { api, ApiError } from "@/api/client";
+
+/** 503 KILL.RUNNING / LLM.UNAVAILABLE 等错误 → 优先展示后端 message，否则回退错误码。 */
+function errMsg(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    const msg = (e.detail as { detail?: { message?: string } } | undefined)?.detail?.message;
+    return msg || `操作失败（${e.message}）`;
+  }
+  return fallback;
+}
 
 interface CaptureResult {
   action_id: string;
@@ -27,7 +36,7 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
       setResult(d.data);
       setError(null);
     },
-    onError: (e) => setError(e instanceof Error ? e.message : "解析失败"),
+    onError: (e) => setError(errMsg(e, "解析失败")),
   });
   const confirm = useMutation({
     mutationFn: (confirm: boolean) => api.post(`/ai/actions/${result!.action_id}/confirm`, { confirm }),

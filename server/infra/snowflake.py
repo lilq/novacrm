@@ -23,7 +23,12 @@ class Snowflake:
             machine_id = int(os.environ.get("NOVA_MACHINE_ID", "1"))
         if not 0 <= machine_id <= _MACHINE_MAX:
             raise ValueError(f"machine_id out of range [0,{_MACHINE_MAX}]")
-        self._machine = machine_id
+        # 机器位混入 PID 散列（2026-11-22 修复）：taskiq fork 的子进程/同机多容器若共用同一
+        # machine_id，同毫秒同序列会生成重复 ID（rule_job_log 主键冲突实证）。
+        # env 基数 ×32 + pid%32：compose 各服务设不同 NOVA_MACHINE_ID（api=1/worker=2/scheduler=3），
+        # 同容器内 fork 子进程按 PID 散开；跨进程同模冲突概率 ≈ pid 差为 32 的倍数，可忽略。
+        pid_offset = os.getpid() % 32
+        self._machine = min(_MACHINE_MAX, machine_id * 32 + pid_offset)
         self._lock = threading.Lock()
         self._last_ts = 0
         self._seq = 0
