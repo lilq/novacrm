@@ -1,0 +1,195 @@
+/** 问一问（P02，双端 1:1）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40）。 */
+
+import React, { useState } from "react";
+import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from "react-native";
+import { apiGet, apiPost, ApiError } from "../api/client";
+
+interface Hit {
+  chunk_id: string; doc_id: string; doc_version: number; seq: number;
+  title: string; space_key: string; heading_path: string[] | null;
+  block_kind: number;
+  quote: string; cosine: number | null; fused?: number;
+}
+interface AskResp {
+  refused: boolean; refuse_reason: string | null; hits: Hit[];
+  top_cosine: number | null; vector_enabled: boolean; latency_ms: number;
+  rerank_degraded?: boolean; cache_hit?: boolean;
+}
+interface ChunkFull {
+  doc_id: string; title: string; doc_version: number; current_version: number;
+  seq: number; text: string; heading_path: string[] | null; block_kind: number;
+  state: string; stale_note: string | null;
+}
+interface Turn { q: string; resp: AskResp | null; error?: string }
+
+const SPACE_LABELS: Record<string, string> = {
+  corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
+  competitor: "竞对情报", manual_upload: "个人上传",
+};
+
+export default function AskScreen() {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [openHit, setOpenHit] = useState<string | null>(null);
+  const [fullChunk, setFullChunk] = useState<Record<string, ChunkFull | "loading">>({});
+  const [fbDone, setFbDone] = useState<Record<string, boolean>>({});
+  const [kbDisabled, setKbDisabled] = useState(false);
+
+  const ask = async () => {
+    const query = q.trim();
+    if (query.length < 2 || busy) return;
+    setBusy(true);
+    setQ("");
+    let turn: Turn = { q: query, resp: null };
+    try {
+      const resp = await apiPost<AskResp>("/kb/search", { query });
+      turn.resp = resp;
+      setKbDisabled(false);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "KB.DISABLED") setKbDisabled(true);
+      turn.error = e instanceof ApiError ? e.message : "检索失败";
+    } finally {
+      setBusy(false);
+      setTurns((t) => [...t, turn]);
+    }
+  };
+
+  // 引用回原文：展开时拉全文（服务端再鉴权；旧版本带 [已过期] 标注）
+  const toggleHit = async (h: Hit) => {
+    if (openHit === h.chunk_id) { setOpenHit(null); return; }
+    setOpenHit(h.chunk_id);
+    if (fullChunk[h.chunk_id]) return;
+    setFullChunk((m) => ({ ...m, [h.chunk_id]: "loading" }));
+    try {
+      const full = await apiGet<ChunkFull>(`/kb/documents/${h.doc_id}/chunks/${h.seq}?doc_version=${h.doc_version}`);
+      setFullChunk((m) => ({ ...m, [h.chunk_id]: full }));
+    } catch {
+      setFullChunk((m) => { const cp = { ...m }; delete cp[h.chunk_id]; return cp; });
+    }
+  };
+
+  const sendFeedback = async (turnQ: string, h: Hit, useful: boolean) => {
+    try {
+      await apiPost("/kb/feedback", {
+        query: turnQ, chunk_id: h.chunk_id, doc_id: h.doc_id, doc_version: h.doc_version, useful,
+      });
+      setFbDone((m) => ({ ...m, [h.chunk_id]: true }));
+    } catch { /* 反馈失败不打断问答 */ }
+  };
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={{ flex: 1 }}>
+        {kbDisabled && (
+          <View style={styles.disabledBar}><Text style={{ color: "#b45309", fontSize: 12 }}>知识问答未开启（ff_rag）：请到「设置」开启</Text></View>
+        )}
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
+          {!turns.length && (
+            <Text style={styles.empty}>向知识库提问，答案带原文引用；没有依据的问题会被拒答（不编造）。{"\n\n"}例：「幕墙龙骨装好后要做哪些试验？」</Text>
+          )}
+          {turns.map((t, i) => (
+            <View key={i} style={{ marginBottom: 14 }}>
+              <View style={styles.qBubble}>
+                <Text style={{ color: "#fff", fontSize: 14 }}>{t.q}</Text>
+              </View>
+              {t.error ? (
+                <View style={styles.errBox}><Text style={styles.errText}>{t.error}</Text></View>
+              ) : t.resp && (
+                <View style={{ marginTop: 8 }}>
+                  {t.resp.refused ? (
+                    <View style={styles.refuseBox}>
+                      <Text style={{ color: "#b45309", fontSize: 13, lineHeight: 19 }}>⚠️ {t.resp.refuse_reason}</Text>
+                    </View>
+                  ) : (
+                    t.resp.hits.map((h) => (
+                      <View key={h.chunk_id} style={styles.hitCard}>
+                        <TouchableOpacity onPress={() => toggleHit(h)}>
+                          <Text style={styles.hitTitle}>
+                            [{SPACE_LABELS[h.space_key] ?? h.space_key}] {h.title}
+                          </Text>
+                          {h.heading_path && h.heading_path.length > 0 && (
+                            <Text style={styles.hitPath}>{h.heading_path.join(" › ")}</Text>
+                          )}
+                          <Text style={styles.hitQuote} numberOfLines={openHit === h.chunk_id ? undefined : 2}>{h.quote}</Text>
+                        </TouchableOpacity>
+                        {openHit === h.chunk_id && (
+                          <>
+                            <Text style={styles.hitRef}>
+                              引用：{h.title} · v{h.doc_version} · chunk#{h.seq}
+                              {h.block_kind === 2 ? " · 表格" : ""}{h.fused != null ? ` · 融合分 ${h.fused}` : ""}
+                            </Text>
+                            {fullChunk[h.chunk_id] === "loading" && <Text style={styles.meta}>加载原文…</Text>}
+                            {fullChunk[h.chunk_id] && fullChunk[h.chunk_id] !== "loading" && (
+                              <>
+                                {(fullChunk[h.chunk_id] as ChunkFull).stale_note && (
+                                  <Text style={{ color: "#b45309", fontSize: 11, marginTop: 4 }}>{(fullChunk[h.chunk_id] as ChunkFull).stale_note}</Text>
+                                )}
+                                <Text style={{ fontSize: 12, color: "#374151", marginTop: 6, lineHeight: 19 }}>
+                                  {(fullChunk[h.chunk_id] as ChunkFull).text}
+                                </Text>
+                              </>
+                            )}
+                            <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
+                              {fbDone[h.chunk_id] ? (
+                                <Text style={{ color: "#9ca3af", fontSize: 12 }}>已反馈 ✓</Text>
+                              ) : (
+                                <>
+                                  <TouchableOpacity style={styles.fbBtn} onPress={() => sendFeedback(t.q, h, true)}>
+                                    <Text style={{ fontSize: 12, color: "#166534" }}>👍 有用</Text>
+                                  </TouchableOpacity>
+                                  <TouchableOpacity style={styles.fbBtn} onPress={() => sendFeedback(t.q, h, false)}>
+                                    <Text style={{ fontSize: 12, color: "#991b1b" }}>👎 不准确</Text>
+                                  </TouchableOpacity>
+                                </>
+                              )}
+                            </View>
+                          </>
+                        )}
+                      </View>
+                    ))
+                  )}
+                  <Text style={styles.meta}>
+                    {t.resp.vector_enabled ? "向量+关键词混合" : "仅关键词"} · {t.resp.latency_ms}ms · top1 相似 {t.resp.top_cosine ?? "-"}
+                    {t.resp.cache_hit ? " · 缓存" : ""}{t.resp.rerank_degraded ? " · rerank 降级" : ""}
+                  </Text>
+                </View>
+              )}
+            </View>
+          ))}
+        </ScrollView>
+        <View style={styles.inputRow}>
+          <TextInput
+            style={styles.input}
+            placeholder="向知识库提问…"
+            value={q}
+            onChangeText={setQ}
+            onSubmitEditing={ask}
+          />
+          <TouchableOpacity style={[styles.askBtn, (busy || q.trim().length < 2) && { opacity: 0.5 }]} onPress={ask} disabled={busy}>
+            <Text style={{ color: "#fff", fontWeight: "600", fontSize: 14 }}>{busy ? "…" : "提问"}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32, lineHeight: 21 },
+  disabledBar: { backgroundColor: "#fffbeb", borderBottomWidth: 1, borderBottomColor: "#fcd34d", padding: 10 },
+  qBubble: { alignSelf: "flex-end", backgroundColor: "#2563eb", borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 8, maxWidth: "85%" },
+  errBox: { backgroundColor: "#fef2f2", borderRadius: 10, padding: 10, marginTop: 8 },
+  errText: { color: "#dc2626", fontSize: 13 },
+  refuseBox: { backgroundColor: "#fffbeb", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 10, padding: 10, marginTop: 8 },
+  hitCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
+  hitTitle: { fontSize: 13, fontWeight: "600", color: "#374151" },
+  hitPath: { fontSize: 11, color: "#3b82f6", marginTop: 2 },
+  hitQuote: { fontSize: 12, color: "#6b7280", marginTop: 4, lineHeight: 18 },
+  hitRef: { fontSize: 11, color: "#9ca3af", marginTop: 6, backgroundColor: "#f5f6f8", padding: 6, borderRadius: 6 },
+  fbBtn: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  meta: { fontSize: 10, color: "#d1d5db", textAlign: "right", marginTop: 2 },
+  inputRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: "#fff", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb" },
+  input: { flex: 1, backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, fontSize: 14 },
+  askBtn: { backgroundColor: "#2563eb", borderRadius: 10, paddingHorizontal: 16, justifyContent: "center" },
+});

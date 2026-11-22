@@ -1,0 +1,140 @@
+/** 待审区（P38，双端 1:1）：proposed 文档审核（maker-checker：创建人不可自审，KB §12）。 */
+
+import React, { useCallback, useState } from "react";
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { apiGet, apiPost, ApiError } from "../api/client";
+
+interface Doc {
+  id: string; space_key: string; title: string; doc_type: string;
+  doc_version: number; state: string; chunk_count: number; time: string;
+  creator_id: string; creator_name: string;
+}
+
+const SPACE_LABELS: Record<string, string> = {
+  corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
+  competitor: "竞对情报", manual_upload: "个人上传",
+};
+
+export default function ReviewScreen() {
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState<Doc | null>(null);
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setDocs(await apiGet<Doc[]>("/kb/documents?state=proposed&page_size=200"));
+    } catch (e) {
+      Alert.alert("加载失败", e instanceof Error ? e.message : "");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const approve = async (d: Doc) => {
+    setBusy(true);
+    try {
+      await apiPost(`/kb/documents/${d.id}/review`, { decision: "approve" });
+      Alert.alert("已通过", `《${d.title}》进入检索面`);
+      await load();
+    } catch (e) {
+      Alert.alert("审核失败", e instanceof ApiError ? e.message : "请重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doReject = async () => {
+    if (!rejecting) return;
+    if (note.trim().length < 2) { Alert.alert("提示", "驳回必须附理由"); return; }
+    setBusy(true);
+    try {
+      await apiPost(`/kb/documents/${rejecting.id}/review`, { decision: "reject", note: note.trim() });
+      setRejecting(null); setNote("");
+      Alert.alert("已驳回", "作者修订后将重回待审");
+      await load();
+    } catch (e) {
+      Alert.alert("审核失败", e instanceof ApiError ? e.message : "请重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>待审区（{docs.length}）</Text>
+        <Text style={styles.headerHint}>竞对/制度类内容强制双人审：你审别人的，别人审你的</Text>
+      </View>
+      <FlatList
+        data={docs}
+        keyExtractor={(i) => i.id}
+        contentContainerStyle={{ padding: 16 }}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+        renderItem={({ item }) => (
+          <View style={styles.row}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={styles.rowTitle}>{item.title}</Text>
+              <Text style={styles.meta}>
+                [{SPACE_LABELS[item.space_key] ?? item.space_key}] · v{item.doc_version} · {item.chunk_count} 块 · 创建：{item.creator_name}
+              </Text>
+              <Text style={styles.meta}>{item.time?.slice(0, 16).replace("T", " ")} 提交</Text>
+            </View>
+            <View style={{ gap: 8 }}>
+              <TouchableOpacity style={[styles.btn, styles.approve]} onPress={() => approve(item)} disabled={busy}>
+                <Text style={styles.btnText}>批准</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.btn, styles.reject]} onPress={() => { setRejecting(item); setNote(""); }} disabled={busy}>
+                <Text style={styles.btnText}>驳回</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+        ListEmptyComponent={<Text style={styles.hint}>没有待审文档（competitor 空间入库会到这里）</Text>}
+      />
+
+      <Modal visible={!!rejecting} transparent animationType="slide" onRequestClose={() => setRejecting(null)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modalBody}>
+            <Text style={styles.modalTitle}>驳回《{rejecting?.title}》（必须附理由）</Text>
+            <TextInput
+              style={[styles.input, { height: 100 }]} multiline
+              placeholder="驳回理由：来源不明 / 内容失实 / 需补充…"
+              value={note} onChangeText={setNote}
+            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setRejecting(null)}>
+                <Text style={{ textAlign: "center", color: "#374151" }}>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#dc2626" }]} onPress={doReject} disabled={busy}>
+                <Text style={styles.btnText}>确认驳回</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { backgroundColor: "#fff", padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
+  headerTitle: { fontSize: 15, fontWeight: "600" },
+  headerHint: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
+  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  rowTitle: { fontSize: 14, fontWeight: "600" },
+  meta: { fontSize: 11, color: "#6b7280", marginTop: 3, lineHeight: 16 },
+  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+  btn: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
+  approve: { backgroundColor: "#16a34a" },
+  reject: { backgroundColor: "#dc2626" },
+  btnText: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
+  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
+  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
+});

@@ -11,7 +11,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, DateTime, Index, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Index, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -46,12 +46,20 @@ class KbDocument(Base, TenantMixin, AuditMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     doc_type: Mapped[str] = mapped_column(String(16), nullable=False, default="md")  # md/txt/pdf
     doc_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    state: Mapped[str] = mapped_column(String(16), nullable=False, default="active")  # draft/active（八态 I3 批次2 补）
+    # 八态中的 v1 子集：active/proposed/rejected/invalidated（superseded 由版本化达成，批次 2）
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     source_trust: Mapped[str] = mapped_column(String(32), nullable=False, default="tenant_authored")  # 〔D19〕
     data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)  # 覆盖 TenantMixin 默认（显式）
     content_sha: Mapped[str] = mapped_column(String(64), nullable=False)  # 内容 sha256（幂等）
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     file_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 原文件（sys_file）
+    # maker-checker 留痕（批次 2；命名裁决：采纳并行会话定稿的 reviewer_id，reviewed_at 为本续迁移补）
+    reviewer_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 审核人（KB §12：≠作者）
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 有效期（契约 §3.4：valid_from/to 参与召回过滤，过期不可检索；到期预警随 I6 三库）
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ext: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
@@ -98,11 +106,39 @@ class KbSearchLog(Base):
     refuse_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     vector_enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 批次 2 契约留痕（迁移 a3d71e05cb84）：rerank 降级 / 缓存命中 / 重排后权限复核丢弃数
+    rerank_degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dropped_unauth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class KbFeedback(Base):
+    """问答反馈（P40，KB §6.1 被采纳率来源；行为记录非业务对象，不带全套治理列）。
+
+    批次 2 定稿（并行会话命名裁决）：useful 布尔 + query/comment 文本；
+    doc_version 为本续迁移补（引用版本归因）；chunk 级反馈供被采纳率聚合。"""
+
+    __tablename__ = "kb_feedback"
+    __table_args__ = (
+        Index("ix_kb_feedback_tenant", "tenant_id", "gmt_create_time"),
+        Index("ix_kb_feedback_chunk", "chunk_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    doc_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    doc_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    chunk_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    useful: Mapped[bool] = mapped_column(Boolean, nullable=False)  # True=采纳 / False=不准确
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class SysFile(Base, TenantMixin, AuditMixin):
-    """上传文件登记（TECH §6；原文文件载体——删除权限联到 chunk 的起点）。"""
+    """上传文件登记（TECH §6；解析原文的文件载体——删除权限联到 chunk 的起点）。"""
 
     __tablename__ = "sys_file"
     __table_args__ = (

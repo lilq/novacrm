@@ -7,12 +7,19 @@
 
 ```bash
 cd server && source .venv/bin/activate
-python ../tools/e2e/e2e_test.py        # 主链路（注册/线索/立项/跟进/任务/规则/止血/WS）
-python ../tools/e2e/pool_e2e_test.py   # 公海（flag 门控/自动回收/领取/冷却/R13 豁免）
-python ../tools/e2e/notify_e2e_test.py # 通知中心 + WS 实时推送 + 商机阶段校验
-python ../tools/e2e/brief_e2e_test.py  # 每日简报四类聚合 + 一键记录
-python ../tools/e2e/gate_e2e_test.py   # 商机阶段准入闸门 + 分析报告归档终态闸
+python ../tools/e2e/e2e_test.py        # 主链路（注册/线索/立项/跟进/任务/规则/止血/WS）30 例
+python ../tools/e2e/pool_e2e_test.py   # 公海（flag 门控/自动回收/领取/冷却/R13 豁免）14 例
+python ../tools/e2e/notify_e2e_test.py # 通知中心 + WS 实时推送 + 商机阶段校验 9 例
+python ../tools/e2e/brief_e2e_test.py  # 每日简报四类聚合 + 一键记录 10 例
+python ../tools/e2e/gate_e2e_test.py   # 商机阶段准入闸门 + 分析报告归档终态闸 12 例
+python ../tools/e2e/kb_e2e_test.py     # 知识库 33 例：检索/拒答/隔离 + 批次2（待审 maker-checker/
+                                       # 版本 supersede/失效/obj_principals 越权/缓存/429 上限/反馈）
+python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 18 例：ff_tools 门控/提案→确认→落库/幂等重放/
+                                        # 越权 403 不重试/止血 503/agent_runs.tool_calls 可回放/clarify 不瞎猜
 ```
+
+全套共 126 例。所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）
+指数退避 ≤3 次（TOOLS §4 契约）；业务级 429（如 KB.RATE_LIMIT 检索上限）不重试，交给断言。
 
 ## 说明
 

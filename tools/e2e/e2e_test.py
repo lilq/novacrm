@@ -11,6 +11,8 @@ import time
 
 import httpx
 
+from e2e_common import RetryingClient
+
 BASE = "http://localhost/api/v1"
 TS = str(int(time.time()))[-6:]
 ADMIN_EMAIL = f"qa_admin_{TS}@e2e.cn"
@@ -30,7 +32,7 @@ def hdr(tok: str, tid: str) -> dict:
 
 
 def main() -> int:
-    c = httpx.Client(timeout=30)
+    c = RetryingClient(timeout=30)
 
     # ---------- A 注册 / 登录 ----------
     r = c.post(f"{BASE}/auth/register", json={

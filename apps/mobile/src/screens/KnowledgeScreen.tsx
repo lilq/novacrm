@@ -1,0 +1,189 @@
+/** 知识库（P37，双端 1:1 移动形态）：空间 Tab + 文档列表（状态徽标）+ 粘贴文本入库 + 失效 + 待审入口（文件上传保持 Web-only，PRD §6 复杂编辑类 APP 简化）。 */
+
+import React, { useCallback, useState } from "react";
+import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { apiGet, apiPost, apiDelete, ApiError } from "../api/client";
+
+interface Doc {
+  id: string; space_key: string; title: string; doc_type: string;
+  doc_version: number; state: string; chunk_count: number; time: string;
+  creator_name?: string;
+}
+
+const STATE_LABEL: Record<string, string> = {
+  active: "已上架", proposed: "待审核", rejected: "已驳回", invalidated: "已失效",
+};
+const STATE_COLOR: Record<string, string> = {
+  active: "#16a34a", proposed: "#b45309", rejected: "#dc2626", invalidated: "#9ca3af",
+};
+
+const SPACES: [string, string][] = [
+  ["corp_manual", "企业知识"],
+  ["bid_lib", "标书库"],
+  ["tech_lib", "技术库"],
+  ["competitor", "竞对情报"],
+  ["manual_upload", "个人上传"],
+];
+
+export default function KnowledgeScreen({ navigation }: { navigation: { navigate: (s: string, p?: object) => void } }) {
+  const [space, setSpace] = useState("corp_manual");
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [pending, setPending] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  const [showText, setShowText] = useState(false);
+  const [form, setForm] = useState({ title: "", content: "" });
+  const [busy, setBusy] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setDocs(await apiGet<Doc[]>(`/kb/documents?space_key=${space}&page_size=100`));
+      setDisabled(false);
+      try { setPending((await apiGet<Doc[]>("/kb/documents?state=proposed&page_size=200")).length); } catch { /* 待审计数失败不阻断列表 */ }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "KB.DISABLED") setDisabled(true);
+      setDocs([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [space]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const invalidate = (d: Doc) => {
+    Alert.alert("失效确认", `失效《${d.title}》？失效后不可见、不可检索。`, [
+      { text: "取消", style: "cancel" },
+      {
+        text: "失效", style: "destructive",
+        onPress: async () => {
+          try {
+            await apiDelete(`/kb/documents/${d.id}`);
+            await load();
+          } catch (e) {
+            Alert.alert("失效失败", e instanceof ApiError ? e.message : "仅创建人或管理员可操作");
+          }
+        },
+      },
+    ]);
+  };
+
+  const submit = async () => {
+    const summaryLen = (form.content ?? "").trim().length;
+    if (!form.title.trim()) { setFormErr("标题必填"); return; }
+    if (summaryLen < 30) { setFormErr(`内容过短（≥30 字符，当前 ${summaryLen}）`); return; }
+    setBusy(true);
+    setFormErr(null);
+    try {
+      await apiPost("/kb/documents/text", { space_key: space, title: form.title.trim(), content: form.content.trim() });
+      setShowText(false);
+      setForm({ title: "", content: "" });
+      await load();
+    } catch (e) {
+      setFormErr(e instanceof Error ? e.message : "入库失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={styles.reviewBar}>
+        <Text style={styles.reviewHint}>文件上传请在 PC 端操作（移动端粘贴入库）</Text>
+        <TouchableOpacity style={styles.reviewChip} onPress={() => navigation.navigate("KbReview")}>
+          <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>🔍 待审区{pending > 0 ? `（${pending}）` : ""}</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.tabs}>
+        {SPACES.map(([k, v]) => (
+          <TouchableOpacity key={k} style={[styles.tab, space === k && styles.tabOn]} onPress={() => setSpace(k)}>
+            <Text style={[styles.tabText, space === k && styles.tabTextOn]} numberOfLines={1}>{v}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {disabled ? (
+        <Text style={styles.hint}>知识库未开启：请管理员在「设置」页开启知识问答（ff_rag）</Text>
+      ) : (
+        <>
+          <FlatList
+            data={docs}
+            keyExtractor={(i) => i.id}
+            contentContainerStyle={{ padding: 16 }}
+            refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+            renderItem={({ item }) => (
+              <View style={styles.row}>
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={styles.rowTitle}>{item.title}</Text>
+                    <Text style={[styles.stateBadge, { color: STATE_COLOR[item.state] ?? "#6b7280" }]}>
+                      {STATE_LABEL[item.state] ?? item.state}
+                    </Text>
+                  </View>
+                  <Text style={styles.meta}>v{item.doc_version} · {item.chunk_count} 块 · {item.doc_type.toUpperCase()} · {item.time?.slice(5, 10)}</Text>
+                </View>
+                {item.state !== "invalidated" && (
+                  <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
+                    <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+            ListEmptyComponent={<Text style={styles.hint}>该空间暂无文档（右下角 ＋ 粘贴文本入库；文件上传随批次 2）</Text>}
+          />
+          <TouchableOpacity style={styles.fab} onPress={() => { setShowText(true); setFormErr(null); }}>
+            <Text style={{ color: "#fff", fontSize: 24 }}>＋</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
+      <Modal visible={showText} transparent animationType="slide" onRequestClose={() => setShowText(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modalBody}>
+            <Text style={styles.modalTitle}>粘贴文本入库（{SPACES.find(([k]) => k === space)?.[1]}）</Text>
+            <TextInput style={styles.input} placeholder="文档标题 *" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} />
+            <TextInput
+              style={[styles.input, { height: 140 }]} multiline
+              placeholder="粘贴制度/方案/答问口径（支持 Markdown 标题与表格）…"
+              value={form.content} onChangeText={(v) => setForm({ ...form, content: v })}
+            />
+            {formErr ? <Text style={styles.formErr}>{formErr}</Text> : null}
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setShowText(false)}>
+                <Text style={{ textAlign: "center" }}>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.button, { flex: 1 }]} onPress={submit} disabled={busy}>
+                <Text style={styles.buttonText}>{busy ? "切分+嵌入中…" : "入库"}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  reviewBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
+  reviewHint: { fontSize: 11, color: "#9ca3af", flex: 1, paddingRight: 8 },
+  reviewChip: { backgroundColor: "#2563eb", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  stateBadge: { fontSize: 10, fontWeight: "600" },
+  invalBtn: { borderWidth: 1, borderColor: "#fca5a5", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  tabs: { flexDirection: "row", padding: 10, gap: 6 },
+  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 4, alignItems: "center" },
+  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  tabText: { fontSize: 11, color: "#374151" },
+  tabTextOn: { color: "#fff", fontWeight: "600" },
+  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  rowTitle: { fontSize: 14, fontWeight: "600" },
+  meta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
+  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24, lineHeight: 20 },
+  fab: { position: "absolute", right: 20, bottom: 24, width: 52, height: 52, borderRadius: 26, backgroundColor: "#2563eb", alignItems: "center", justifyContent: "center", elevation: 4 },
+  modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
+  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
+  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
+  formErr: { color: "#dc2626", fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 10 },
+  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 13, alignItems: "center" },
+  buttonText: { color: "#fff", fontWeight: "600" },
+});

@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     # 限流（SECURITY §4.2：写 API 60/min 令牌桶，Valkey）
     write_rate_per_min: int = 60
 
+    # 上传原文本地落盘（ADR-032：v1 本地目录；SeaweedFS 预签名随后续批次）
+    upload_dir: str = "var/uploads"
+    # 工具大结果落盘（>50k 字符，TOOLS §8.3 / AI_DESIGN §9-5；I4）
+    large_results_dir: str = "var/large_results"
+
 
 @lru_cache
 def get_settings() -> Settings:

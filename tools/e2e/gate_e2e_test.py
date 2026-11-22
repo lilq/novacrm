@@ -10,6 +10,8 @@ import time
 
 import httpx
 
+from e2e_common import RetryingClient
+
 BASE = "http://localhost/api/v1"
 TS = str(int(time.time()))[-6:]
 EMAIL = f"gate_{TS}@e2e.cn"
@@ -24,7 +26,7 @@ def check(name, ok, detail=""):
 
 
 def main() -> int:
-    c = httpx.Client(timeout=30)
+    c = RetryingClient(timeout=30)
     d = c.post(f"{BASE}/auth/register", json={
         "tenant_name": f"闸门E2E{TS}", "admin_email": EMAIL, "admin_password": PASSWORD, "admin_name": "闸管员"}).json()["data"]
     tid = d["tenant_id"]

@@ -8,6 +8,8 @@ import time
 
 import httpx
 
+from e2e_common import RetryingClient
+
 BASE = "http://localhost/api/v1"
 TS = str(int(time.time()))[-6:]
 ADMIN_EMAIL = f"pool_admin_{TS}@e2e.cn"
@@ -47,7 +49,7 @@ asyncio.run(main())
 
 
 def main() -> int:
-    c = httpx.Client(timeout=30)
+    c = RetryingClient(timeout=30)
     r = c.post(f"{BASE}/auth/register", json={
         "tenant_name": f"公海E2E{TS}", "admin_email": ADMIN_EMAIL, "admin_password": PASSWORD, "admin_name": "公海管理员"})
     tenant_id = r.json()["data"]["tenant_id"]

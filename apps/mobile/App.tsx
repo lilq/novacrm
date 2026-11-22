@@ -15,6 +15,10 @@ import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/
 import PoolScreen from "./src/screens/PoolScreen";
 import BoardScreen from "./src/screens/BoardScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
+import AskScreen from "./src/screens/AskScreen";
+import KnowledgeScreen from "./src/screens/KnowledgeScreen";
+import ReviewScreen from "./src/screens/ReviewScreen";
+import CopilotScreen from "./src/screens/CopilotScreen";
 import { session } from "./src/api/client";
 
 const Tab = createBottomTabNavigator();
@@ -62,6 +66,10 @@ export default function App() {
               <RootStack.Screen name="AiCapture" component={AiCaptureScreen} options={{ title: "AI 录入" }} />
               <RootStack.Screen name="Board" component={BoardScreen} options={{ title: "商机看板" }} />
               <RootStack.Screen name="Settings" component={SettingsScreen} options={{ title: "设置" }} />
+              <RootStack.Screen name="Ask" component={AskScreen} options={{ title: "问一问" }} />
+              <RootStack.Screen name="Knowledge" component={KnowledgeScreen} options={{ title: "知识库" }} />
+              <RootStack.Screen name="KbReview" component={ReviewScreen} options={{ title: "待审区" }} />
+              <RootStack.Screen name="Copilot" component={CopilotScreen} options={{ title: "AI 助手" }} />
             </>
           ) : (
             <RootStack.Screen name="Login" options={{ headerShown: false }}>
