@@ -276,11 +276,25 @@
 
 ---
 
+## ADR-032 知识库基础版与 embedding 开发档载体（2026-11-22 实施记录）
+
+- **背景**：I2 收尾后进入 I3 知识库。AI_KB_DESIGN 权威口径（bge-m3@TEI 1024 维、HNSW iterative_scan、jieba 混合检索、τ=0.35 拒答、结构感知切分）需在无 GPU/TEI 的开发机上先跑通闭环。
+- **决策**：
+  1. **embedding 开发档载体 = 本地 Qwen3-Embedding-0.6B**（1024 维，与 bge-m3 同维度规格），sentence-transformers 进程内加载（CPU 单条 ~0.5s），模型目录 compose 只读挂载 /models；`embed_profile=dev_qwen3_emb_0.6b_1024` 入 chunk（〔K33〕同档强一致）。TEI@bge-m3 生产档上线时新增 profile + 影子双写，不混用索引。
+  2. **容器依赖离线安装**：egress 默认拒绝（GATE-0 正确行为）下容器 pip 无外网——WSL 侧 `pip download --platform manylinux --python-version 312` → docker cp → `pip install --no-index`。requirements.txt 照常登记（生产镜像 build 时有网）。
+  3. **kb_chunk 的 vector/tsv 列不入 ORM 映射**（SQLAlchemy 无法解析 PG 专有类型注解），service 层 SQL 语句读写（`CAST(:v AS vector)`——psycopg 命名参数后跟 `::` 会被误解析为类型转换）。
+  4. **阶段闸门之外的知识入库不受 ff_rag 管**（管理员先建内容，检索开关只管问答面）；检索拒答/命中/时延全量落 kb_search_log。
+- **影响**：迁移 `f2b93cd90124`；P02/P37 两页上线（ff_rag 开启后可见）；tools/e2e 新增 kb 套件 13 例。
+- **参考**：AI_KB_DESIGN §4/§5/§6；TECH 〔T62〕〔T63〕；REVIEW N98（P0）；BUILD_ITERATIONS §6（I3）。
+
+---
+
 ---
 
 ## 变更记录
 
 
+- v0.9（2026-11-22）——实施批次六：新增 ADR-032（I3 知识库基础版：Qwen3-Embedding-0.6B 开发档载体 / 五表迁移 / 混合检索与拒答；E2E 套件入仓 tools/e2e；追踪矩阵 §5.5 核销）。
 - v0.8（2026-11-22）——实施批次五：终态命名与合同签订（用户定案）——赢单→中标、输单→失标、关闭→**合同签订**（对应合同管理；前置=中标报告归档，关联合同强制校验随 I5）；迁移 `e9a4c2d85517` + 中标后允许补置合同签订（end_type 1→3 特例放行，报告天然已归档）。
 - v0.7（2026-11-22）——实施批次四：新增 ADR-031（默认阶段模板重塑为业务流程 + 中标/失标分析报告归档闸 + 顺序推进闸 + crm_win_loss_report 提前落库 + 招标方式中文化）。
 - v0.6（2026-11-22）——实施批次三：新增 ADR-030（商机阶段准入闸门：投标三要素/谈判须过投标中/拦截即补全即推进；I6 升级投标申请驱动）。
