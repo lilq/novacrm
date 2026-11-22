@@ -39,8 +39,16 @@ class Decision:
 
 
 def _min_effect(a: Effect, b: Effect) -> Effect:
-    """取最小权限（最严格档）：READ < AUTO_WRITE < CONFIRM_WRITE < FORBIDDEN，多源交集只向下压。"""
-    return a if EFFECT_ORDER[a.value] >= EFFECT_ORDER[b.value] else b
+    """取最小权限（能力交集）：任一源 FORBIDDEN → FORBIDDEN；否则取能力最弱档（order 较小）。
+
+    为什么 FORBIDDEN 要单列：EFFECT_ORDER 把它编为最大值（终态优先级），但它不是一种
+    「权限级别」而是「禁止」——按能力集排序它是空集（最严），必须压过一切组合。
+    反例（修复前）：_min_effect(CONFIRM_WRITE, cap=READ) 返回 CONFIRM_WRITE——
+    skill/overlay 上限只降不升的口径（〔S32〕/〔D39〕）完全压不住写档，属权限升级缺口。
+    """
+    if a is Effect.FORBIDDEN or b is Effect.FORBIDDEN:
+        return Effect.FORBIDDEN
+    return a if EFFECT_ORDER[a.value] <= EFFECT_ORDER[b.value] else b
 
 
 def check_global_forbidden(op: str, requested: Effect) -> Decision:
