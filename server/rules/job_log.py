@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.snowflake import new_id
-from modules.ai_support.models import RuleJobLog
+from .models import RuleJobLog
 from .engine import RuleResult
 
 

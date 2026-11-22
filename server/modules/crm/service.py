@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.snowflake import new_id
@@ -24,6 +24,8 @@ from .models import (
     CrmLead,
     CrmLeadLog,
     CrmOpportunity,
+    CrmPool,
+    CrmPoolRelation,
     CrmStageTemplate,
     CrmTask,
     CrmOpportunityStage,
@@ -239,12 +241,19 @@ async def get_customer(session: AsyncSession, tenant_id: int, customer_id: int) 
     return row
 
 
-async def list_customers(session: AsyncSession, tenant_id: int, keyword: str | None = None, page: int = 1, page_size: int = 50) -> tuple[list[CrmCustomer], int]:
-    """列表：P95 <500ms 基线口径；分页默认 50 硬上限 500（TOOLS §4，I4 起全局生效，先落约定）。"""
+async def list_customers(session: AsyncSession, tenant_id: int, keyword: str | None = None, page: int = 1, page_size: int = 50,
+                         only_owner_user_id: int | None = None) -> tuple[list[CrmCustomer], int]:
+    """列表：P95 <500ms 基线口径；分页默认 50 硬上限 500（TOOLS §4，I4 起全局生效，先落约定）。
+
+    only_owner_user_id：数据范围=本人（scope=1）时传 user_id（2026-11-22 补——此前客户列表
+    全租户可见，与线索/商机/任务的口径不一致）。
+    """
     from sqlalchemy import func
 
     page_size = min(page_size, 500)
     conds = [CrmCustomer.tenant_id == tenant_id, CrmCustomer.deleted_at.is_(None)]
+    if only_owner_user_id is not None:
+        conds.append(CrmCustomer.owner_user_id == only_owner_user_id)
     if keyword:
         conds.append(CrmCustomer.customer_name.ilike(f"%{keyword}%"))
     total = (await session.execute(select(func.count()).select_from(CrmCustomer).where(*conds))).scalar_one()
@@ -270,11 +279,23 @@ async def get_opportunity(session: AsyncSession, tenant_id: int, opp_id: int) ->
 
 
 async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id: int, stage_code: str, actor: tuple[int, str]) -> CrmOpportunity:
-    """阶段推进（I0 人工拖拽/编辑；I5 起走 Plan 人确认）。"""
+    """阶段推进（I0 人工拖拽/编辑；I5 起走 Plan 人确认）。stage_code 必须属于该商机的阶段模板。"""
     opp = await get_opportunity(session, tenant_id, opp_id)
     uid, uname = actor
     if opp.stage_code and opp.stage_code == stage_code:
         return opp
+    # 模板校验（2026-11-22 补：此前任意字符串可写入，看板/统计口径会被脏 stage 打穿）
+    if opp.stage_template_id:
+        valid = (
+            await session.execute(
+                select(CrmOpportunityStage.code).where(
+                    CrmOpportunityStage.template_id == opp.stage_template_id,
+                    CrmOpportunityStage.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        if valid and stage_code not in valid:
+            raise ValidationError(f"非法阶段 {stage_code}（模板可用：{valid}）")
     opp.stage_code = stage_code
     opp.modifier_id, opp.modifier_name = uid, uname
     await session.flush()
@@ -335,23 +356,36 @@ async def create_task(session: AsyncSession, tenant_id: int, actor: tuple[int, s
     session.add(task)
     await session.flush()
     await _audit(session, tenant_id, actor, "task.create", "crm_task", task.id, after={"title": task.title})
+    # 派给他人 → 站内信通知负责人（I2 通知中心；本人创建不通知）
+    if task.owner_user_id != uid:
+        from modules.notification.service import notify
+
+        await notify(session, tenant_id, task.owner_user_id, "task_assigned",
+                     f"新任务：{task.title}", content=task.description, ref={"obj_type": "task", "obj_id": task.id}, actor=actor)
     return task
 
 
-async def complete_task(session: AsyncSession, tenant_id: int, task_id: int, actor: tuple[int, str], note: str = "") -> CrmTask:
+async def complete_task(session: AsyncSession, tenant_id: int, task_id: int, actor: tuple[int, str], note: str = "",
+                        restrict_owner_user_id: int | None = None) -> CrmTask:
     task = (
         await session.execute(
             select(CrmTask).where(CrmTask.id == task_id, CrmTask.tenant_id == tenant_id, CrmTask.deleted_at.is_(None))
         )
     ).scalar_one_or_none()
-    if task is None:
-        raise NotFound("任务不存在")
+    if task is None or (restrict_owner_user_id is not None and task.owner_user_id != restrict_owner_user_id):
+        raise NotFound("任务不存在")  # 越权与不存在不可区分（G1-1 口径）
     uid, uname = actor
     task.status = 1
     task.completed_at = datetime.now(UTC)
     task.complete_note = note or None
     task.modifier_id, task.modifier_name = uid, uname
     await session.flush()
+    # 完成通知创建人（非本人完成时，I2 通知中心）
+    if task.creator_id and task.creator_id != uid:
+        from modules.notification.service import notify
+
+        await notify(session, tenant_id, task.creator_id, "task_completed",
+                     f"任务已完成：{task.title}", ref={"obj_type": "task", "obj_id": task.id}, actor=actor)
     return task
 
 
@@ -477,10 +511,11 @@ async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, ac
 
 
 async def soft_delete(session: AsyncSession, tenant_id: int, obj_type: str, obj_id: int,
-                      actor: tuple[int, str]) -> None:
+                      actor: tuple[int, str], restrict_owner_user_id: int | None = None) -> None:
     """软删两态（TECH 〔T1〕）：deleted_at 置位 + archive_state=1（回收站，30 天可恢复）。
 
     只对 I0 已交付的对象开放：lead(1) / customer(2) / task(3) / opportunity(4)。
+    restrict_owner_user_id：scope=1 仅可删自己的数据（2026-11-22 补 IDOR 缺口）。
     """
     uid, uname = actor
     model = {1: CrmLead, 2: CrmCustomer, 3: CrmTask, 4: CrmOpportunity}.get(obj_type)
@@ -491,7 +526,7 @@ async def soft_delete(session: AsyncSession, tenant_id: int, obj_type: str, obj_
             select(model).where(model.id == obj_id, model.tenant_id == tenant_id, model.deleted_at.is_(None))
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or (restrict_owner_user_id is not None and row.owner_user_id != restrict_owner_user_id):
         raise NotFound("对象不存在或已删除")
     row.deleted_at = datetime.now(UTC)
     row.archive_state = 1  # 回收站（可恢复 30 天）
@@ -501,7 +536,8 @@ async def soft_delete(session: AsyncSession, tenant_id: int, obj_type: str, obj_
                  after={"archive_state": 1})
 
 
-async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: int, actor: tuple[int, str]) -> None:
+async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: int, actor: tuple[int, str],
+                  restrict_owner_user_id: int | None = None) -> None:
     """回收站恢复：deleted_at 清空 + archive_state 归 0。"""
     uid, uname = actor
     model = {1: CrmLead, 2: CrmCustomer, 3: CrmTask, 4: CrmOpportunity}.get(obj_type)
@@ -515,7 +551,7 @@ async def restore(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: 
             )
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or (restrict_owner_user_id is not None and row.owner_user_id != restrict_owner_user_id):
         raise NotFound("回收站中不存在该记录（可能已封存）")
     row.deleted_at = None
     row.archive_state = 0
@@ -564,10 +600,13 @@ async def create_visit_plan(session: AsyncSession, tenant_id: int, actor: tuple[
 
 async def visit_signin(session: AsyncSession, tenant_id: int, visit_id: int, actor: tuple[int, str],
                        sign_lat: float | None, sign_lng: float | None,
-                       record_content: str | None, location_text: str | None) -> CrmVisit:
+                       record_content: str | None, location_text: str | None,
+                       restrict_creator_user_id: int | None = None) -> CrmVisit:
     """② 到场打卡：GPS 自动采集 + 拜访记录提交 —— 签到与跟进记录**合一存储**。
 
     打卡即跟进：时间线生成带定位的拜访记录（category=visit）。
+    时间线归属（2026-11-22 修复）：关联商机时落商机维度（activity_type=3）、客户维度
+    补一条（客户 360 与商机详情两条时间线都完整可见）；此前一律落客户且商机分支为死代码。
     """
     uid, uname = actor
     visit = (
@@ -575,7 +614,7 @@ async def visit_signin(session: AsyncSession, tenant_id: int, visit_id: int, act
             select(CrmVisit).where(CrmVisit.id == visit_id, CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None))
         )
     ).scalar_one_or_none()
-    if visit is None:
+    if visit is None or (restrict_creator_user_id is not None and visit.creator_id != restrict_creator_user_id):
         raise NotFound("拜访计划不存在")
     if visit.status != 0:
         raise ValidationError(f"该计划状态为 {visit.status}（0计划中），已打卡或取消不可重复操作")
@@ -590,22 +629,39 @@ async def visit_signin(session: AsyncSession, tenant_id: int, visit_id: int, act
     await session.flush()
 
     # 打卡即跟进：时间线生成带定位的拜访记录（这是"提交跟进"的本体）
-    target_type = 2 if visit.customer_id else (3 if visit.opp_id else 1)
-    target_id = visit.customer_id or visit.opp_id or visit.lead_id
     loc = location_text or (f"{sign_lat:.5f}, {sign_lng:.5f}" if sign_lat is not None else None)
-    session.add(
-        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=target_type, activity_type_id=target_id,
-                    category="visit",
-                    content=f"[拜访签到] {visit.purpose or ''}{'：' if visit.purpose else ''}{record_content or ''}（位置：{loc}）",
-                    lng=sign_lng, lat=sign_lat, location_text=loc,
-                    creator_id=uid, creator_name=uname)
-    )
+    content = f"[拜访签到] {visit.purpose or ''}{'：' if visit.purpose else ''}{record_content or ''}（位置：{loc}）"
+    if visit.opp_id:
+        # 商机维度（主）+ 客户维度（客户 360 同步可见）
+        session.add(
+            CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=visit.opp_id,
+                        category="visit", content=content, related_ids={"visit_id": visit.id, "customer_id": visit.customer_id},
+                        lng=sign_lng, lat=sign_lat, location_text=loc,
+                        creator_id=uid, creator_name=uname)
+        )
+        if visit.customer_id:
+            session.add(
+                CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=2, activity_type_id=visit.customer_id,
+                            category="visit", content=content, related_ids={"visit_id": visit.id, "opp_id": visit.opp_id},
+                            lng=sign_lng, lat=sign_lat, location_text=loc,
+                            creator_id=uid, creator_name=uname)
+            )
+    else:
+        target_type = 2 if visit.customer_id else 1
+        target_id = visit.customer_id or visit.lead_id
+        session.add(
+            CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=target_type, activity_type_id=target_id,
+                        category="visit", content=content, related_ids={"visit_id": visit.id},
+                        lng=sign_lng, lat=sign_lat, location_text=loc,
+                        creator_id=uid, creator_name=uname)
+        )
     await _audit(session, tenant_id, actor, "visit.signin", "crm_visit", visit.id,
                  after={"status": 1, "sign_lat": sign_lat, "sign_lng": sign_lng, "has_content": bool(record_content)})
     return visit
 
 
-async def cancel_visit(session: AsyncSession, tenant_id: int, visit_id: int, actor: tuple[int, str], reason: str | None = None) -> CrmVisit:
+async def cancel_visit(session: AsyncSession, tenant_id: int, visit_id: int, actor: tuple[int, str], reason: str | None = None,
+                       restrict_creator_user_id: int | None = None) -> CrmVisit:
     """取消拜访计划。"""
     uid, uname = actor
     visit = (
@@ -613,7 +669,7 @@ async def cancel_visit(session: AsyncSession, tenant_id: int, visit_id: int, act
             select(CrmVisit).where(CrmVisit.id == visit_id, CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None))
         )
     ).scalar_one_or_none()
-    if visit is None:
+    if visit is None or (restrict_creator_user_id is not None and visit.creator_id != restrict_creator_user_id):
         raise NotFound("拜访计划不存在")
     if visit.status != 0:
         raise ValidationError("仅计划中的拜访可取消")
@@ -627,14 +683,20 @@ async def cancel_visit(session: AsyncSession, tenant_id: int, visit_id: int, act
 
 
 async def list_visits(session: AsyncSession, tenant_id: int, status: int | None = None,
-                      page: int = 1, page_size: int = 50):
-    """拜访列表：按状态过滤（0我的计划 / 1已完成拜访）。"""
+                      page: int = 1, page_size: int = 50, only_creator_user_id: int | None = None):
+    """拜访列表：按状态过滤（0我的计划 / 1已完成拜访）。
+
+    only_creator_user_id：scope=1 仅看自己的拜访（2026-11-22 补——此前「我的计划」页签
+    实际返回全租户所有人的计划，标签与行为不符）。
+    """
     from sqlalchemy import func
 
     page_size = min(page_size, 500)
     conds = [CrmVisit.tenant_id == tenant_id, CrmVisit.deleted_at.is_(None)]
     if status is not None:
         conds.append(CrmVisit.status == status)
+    if only_creator_user_id is not None:
+        conds.append(CrmVisit.creator_id == only_creator_user_id)
     total = (await session.execute(select(func.count()).select_from(CrmVisit).where(*conds))).scalar_one()
     rows = (
         await session.execute(
@@ -642,3 +704,209 @@ async def list_visits(session: AsyncSession, tenant_id: int, status: int | None 
         )
     ).scalars().all()
     return rows, total
+
+
+# ---------------- 公海（TECH §4.2 多公海；PRD §5.1 规则；I2 基础版） ----------------
+
+POOL_RULE_DEFAULTS = {
+    1: {"pending_days": 3, "follow_days": 15, "cooldown_days": 7, "protect_days": 0, "limit_hold": 50},
+    2: {"pending_days": 0, "follow_days": 30, "cooldown_days": 7, "protect_days": 30, "limit_hold": 50},
+}
+
+
+class PoolError(Exception):
+    code = "POOL.INVALID"
+
+    def __init__(self, msg: str) -> None:
+        super().__init__(msg)
+        self.errors = [msg]
+
+
+async def ensure_default_pool(session: AsyncSession, tenant_id: int, obj_type: int) -> CrmPool:
+    """懒创建默认公海（TECH §10〔T55〕：公海池配置从默认模板初始化，不搬旧值）。"""
+    pool = (
+        await session.execute(
+            select(CrmPool).where(
+                CrmPool.tenant_id == tenant_id, CrmPool.obj_type == obj_type,
+                CrmPool.is_default.is_(True), CrmPool.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if pool is not None:
+        return pool
+    pool = CrmPool(
+        id=new_id(), tenant_id=tenant_id,
+        name="默认公海" if obj_type == 1 else "默认客户公海",
+        obj_type=obj_type, rule=dict(POOL_RULE_DEFAULTS[obj_type]), is_default=True,
+        creator_id=0, creator_name="system",
+    )
+    session.add(pool)
+    await session.flush()
+    return pool
+
+
+async def recall_to_pool(session: AsyncSession, tenant_id: int, obj_type: int, obj, reason: int,
+                         actor: tuple[int, str] | None, note: str = "") -> None:
+    """退池（通用）：owner 清空 + pool_time 置位 + relation 冷却记录 + 日志/审计。
+
+    actor=None 表示规则引擎写入（actor_type=rule，〔R3〕确定性执行）。
+    """
+    uid, uname = actor or (0, "rule")
+    pool = await ensure_default_pool(session, tenant_id, obj_type)
+    now = datetime.now(UTC)
+    cooldown = int((pool.rule or {}).get("cooldown_days", POOL_RULE_DEFAULTS[obj_type]["cooldown_days"]))
+    last_owner = obj.owner_user_id
+
+    obj.owner_user_id = None
+    obj.pool_time = now
+    obj.pre_owner_user_id = last_owner
+    obj.protect_until = None
+    obj.modifier_id, obj.modifier_name = uid, uname
+    obj.actor_type = ACTOR_TYPE_RULE if actor is None else 1
+    await session.flush()
+
+    session.add(CrmPoolRelation(
+        id=new_id(), tenant_id=tenant_id, pool_id=pool.id, obj_type=obj_type, obj_id=obj.id,
+        entry_reason=reason, last_owner_user_id=last_owner,
+        cooldown_until=now + timedelta(days=cooldown) if last_owner else None,
+        note=note, actor_type=obj.actor_type, creator_id=uid, creator_name=uname,
+    ))
+    # 原负责人通知（自动回收/手动退回均告知，I2 通知中心；规则写入 actor=None）
+    if last_owner:
+        from modules.notification.service import notify
+
+        obj_name = getattr(obj, "project_name", None) or getattr(obj, "customer_name", "")
+        kind = "线索" if obj_type == 1 else "客户"
+        title = f"您的{kind}「{obj_name}」已退回公海" if reason != 1 else f"您的{kind}「{obj_name}」超期未跟进，已自动回收进公海"
+        await notify(session, tenant_id, last_owner, "pool_recalled", title, content=note or None,
+                     ref={"obj_type": "lead" if obj_type == 1 else "customer", "obj_id": obj.id},
+                     actor=actor or (0, "rules"))
+    if obj_type == 1:
+        session.add(CrmLeadLog(
+            id=new_id(), tenant_id=tenant_id, lead_id=obj.id, oper_type=7,
+            origin={"owner_user_id": last_owner}, target={"pool_id": pool.id},
+            note=note or "退回公海", actor_type=obj.actor_type, creator_id=uid, creator_name=uname,
+        ))
+
+
+async def claim_from_pool(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: int,
+                          actor: tuple[int, str]) -> None:
+    """领取：在池校验 + 冷却期（原负责人 M 天内不可再领，PRD §5.1）+ 在手上限。"""
+    uid, uname = actor
+    model = CrmLead if obj_type == 1 else CrmCustomer
+    obj = (
+        await session.execute(
+            select(model).where(model.id == obj_id, model.tenant_id == tenant_id, model.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if obj is None:
+        raise NotFound("公海中不存在该记录")
+    if obj.owner_user_id is not None:
+        raise PoolError("该记录已被他人领取")
+    pool = await ensure_default_pool(session, tenant_id, obj_type)
+    rule = pool.rule or POOL_RULE_DEFAULTS[obj_type]
+
+    # 该对象的全部退池记录（倒序）：冷却判定 + 领取通知的「上一手负责人」
+    rel_rows = (
+        await session.execute(
+            select(CrmPoolRelation).where(
+                CrmPoolRelation.tenant_id == tenant_id, CrmPoolRelation.obj_type == obj_type,
+                CrmPoolRelation.obj_id == obj_id, CrmPoolRelation.deleted_at.is_(None),
+            ).order_by(CrmPoolRelation.id.desc())
+        )
+    ).scalars().all()
+    now_ts = datetime.now(UTC)
+    # 冷却期：任意一条退池记录中，本人为原负责人且冷却未到期 → 不可领
+    # （2026-11-22 修复：此前只查最近一条，多轮退池后旧负责人可绕过冷却）
+    active_cooldown = [r for r in rel_rows if r.last_owner_user_id == uid and r.cooldown_until and r.cooldown_until > now_ts]
+    if active_cooldown:
+        until = max(r.cooldown_until for r in active_cooldown)
+        raise PoolError(f"冷却期内不可再领取（{until:%Y-%m-%d %H:%M} 前您不可领取该记录）")
+    rel = rel_rows[0] if rel_rows else None  # 最新一条 = 本次领取的上一手
+
+    # 在手上限（BUILD_ITERATIONS I2：在手 50 条）
+    hold = (
+        await session.execute(
+            select(func.count()).select_from(model).where(
+                model.tenant_id == tenant_id, model.owner_user_id == uid, model.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one()
+    if hold >= int(rule.get("limit_hold", 50)):
+        raise PoolError(f"已达在手上限（{rule.get('limit_hold', 50)} 条），请先跟进存量或联系管理员")
+
+    obj.owner_user_id = uid
+    obj.pool_time = None
+    obj.assigned_at = datetime.now(UTC)
+    obj.pre_owner_user_id = None
+    obj.modifier_id, obj.modifier_name = uid, uname
+    if obj_type == 2:
+        obj.protect_until = datetime.now(UTC) + timedelta(days=int(rule.get("protect_days", 30)))
+    obj.actor_type = 1
+    await session.flush()
+
+    # 领取通知原负责人（I2 通知中心）
+    if rel is not None and rel.last_owner_user_id and rel.last_owner_user_id != uid:
+        from modules.notification.service import notify
+
+        obj_name = getattr(obj, "project_name", None) or getattr(obj, "customer_name", "")
+        kind = "线索" if obj_type == 1 else "客户"
+        await notify(session, tenant_id, rel.last_owner_user_id, "pool_claimed",
+                     f"您退回的{kind}「{obj_name}」已被成员{uid}领取",
+                     ref={"obj_type": "lead" if obj_type == 1 else "customer", "obj_id": obj.id}, actor=(uid, uname))
+    if obj_type == 1:
+        session.add(CrmLeadLog(
+            id=new_id(), tenant_id=tenant_id, lead_id=obj.id, oper_type=2,
+            origin={"pool_id": pool.id}, target={"user_id": uid},
+            note="从公海领取", actor_type=1, creator_id=uid, creator_name=uname,
+        ))
+
+
+async def return_to_pool(session: AsyncSession, tenant_id: int, obj_type: int, obj_id: int,
+                         actor: tuple[int, str]) -> None:
+    """手动退回公海（负责人本人；scope=1 他人记录不可退）。"""
+    uid, uname = actor
+    model = CrmLead if obj_type == 1 else CrmCustomer
+    obj = (
+        await session.execute(
+            select(model).where(model.id == obj_id, model.tenant_id == tenant_id, model.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if obj is None or obj.owner_user_id is None:
+        raise NotFound("记录不存在或已在公海")
+    if obj.owner_user_id != uid:
+        raise NotFound("仅负责人可退回公海")
+    await recall_to_pool(session, tenant_id, obj_type, obj, reason=2, actor=actor, note="手动退回公海")
+
+
+async def list_pool(session: AsyncSession, tenant_id: int, obj_type: int, viewer_user_id: int | None,
+                    page: int = 1, page_size: int = 50):
+    """公海列表：在池对象 + 当前用户领取资格（冷却/无主）。"""
+    from sqlalchemy import func
+
+    page_size = min(page_size, 500)
+    model = CrmLead if obj_type == 1 else CrmCustomer
+    conds = [model.tenant_id == tenant_id, model.deleted_at.is_(None), model.owner_user_id.is_(None)]
+    total = (await session.execute(select(func.count()).select_from(model).where(*conds))).scalar_one()
+    rows = (
+        await session.execute(
+            select(model).where(*conds).order_by(model.pool_time.desc().nullslast(), model.id.desc())
+            .offset((page - 1) * page_size).limit(page_size)
+        )
+    ).scalars().all()
+
+    # 批量取最近退池记录（冷却判定）
+    ids = [r.id for r in rows]
+    rel_map: dict[int, CrmPoolRelation] = {}
+    if ids:
+        rels = (
+            await session.execute(
+                select(CrmPoolRelation).where(
+                    CrmPoolRelation.tenant_id == tenant_id, CrmPoolRelation.obj_type == obj_type,
+                    CrmPoolRelation.obj_id.in_(ids), CrmPoolRelation.deleted_at.is_(None),
+                ).order_by(CrmPoolRelation.id.desc())
+            )
+        ).scalars().all()
+        for rel in rels:
+            rel_map.setdefault(rel.obj_id, rel)  # 首个 = 最新（id 倒序）
+    return rows, total, rel_map

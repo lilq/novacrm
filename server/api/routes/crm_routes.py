@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.db import provide_session
 from modules.crm import service as crm
 from modules.crm.models import CrmLead, CrmOpportunity
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, ensure_owner_visible, require_principal
 from modules.identity.service import PrincipalContext
 
 router = APIRouter(tags=["crm"])
@@ -119,12 +119,15 @@ async def create_lead(body: LeadCreate, session: AsyncSession = Depends(provide_
 @router.get("/leads/{lead_id}")
 async def get_lead(lead_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     lead = await crm.get_lead(session, principal.tenant_id, lead_id)
+    ensure_owner_visible(principal, lead.owner_user_id)  # scope=1 详情不可越权读（G1-1：与不存在不可区分）
     return {"code": "OK", "data": _lead_dto(lead)}
 
 
 @router.post("/leads/{lead_id}/establish")
 async def establish(lead_id: int, body: EstablishBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """立项（手动确认；I0 一个事务生成 客户+联系人+商机并回填链路）。"""
+    lead = await crm.get_lead(session, principal.tenant_id, lead_id)
+    ensure_owner_visible(principal, lead.owner_user_id)
     try:
         customer, contact, opp = await crm.establish_lead(
             session, principal.tenant_id, lead_id, actor_of(principal),
@@ -146,8 +149,13 @@ async def establish(lead_id: int, body: EstablishBody, session: AsyncSession = D
 @router.post("/leads/{lead_id}/status")
 async def set_lead_status(lead_id: int, body: dict, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     status = int(body.get("status", -1))
-    if status not in (0, 1, 2, 3, 4):
-        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["非法状态"]})
+    # 3=已立项只能经 /establish 立项事务置位（一个事务生成客户+联系人+商机并回填链路，
+    # PRD §5.1 立项规则 5；2026-11-22 修复：此前手动置 3 产生「已立项但无客户/商机」脏状态）
+    if status not in (0, 1, 2, 4):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
+                                                     "errors": ["非法状态（3=已立项须经立项事务）"]})
+    lead = await crm.get_lead(session, principal.tenant_id, lead_id)
+    ensure_owner_visible(principal, lead.owner_user_id)
     lead = await crm.update_lead_status(session, principal.tenant_id, lead_id, status, actor_of(principal), body.get("note", ""))
     await session.commit()
     return {"code": "OK", "data": _lead_dto(lead)}
@@ -163,7 +171,10 @@ async def list_customers(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
 ):
-    rows, total = await crm.list_customers(session, principal.tenant_id, keyword, page, page_size)
+    rows, total = await crm.list_customers(
+        session, principal.tenant_id, keyword, page, page_size,
+        only_owner_user_id=principal.user_id if principal.data_scope == 1 else None,
+    )
     return {
         "code": "OK", "total": total,
         "data": [
@@ -181,6 +192,7 @@ async def get_customer(customer_id: int, session: AsyncSession = Depends(provide
     from sqlalchemy import select
 
     cust = await crm.get_customer(session, principal.tenant_id, customer_id)
+    ensure_owner_visible(principal, cust.owner_user_id)  # scope=1 客户 360 不可越权读
     contacts = (await session.execute(select(crm.CrmContact).where(crm.CrmContact.customer_id == customer_id, crm.CrmContact.tenant_id == principal.tenant_id, crm.CrmContact.deleted_at.is_(None)))).scalars().all()
     opps = (await session.execute(select(CrmOpportunity).where(CrmOpportunity.customer_id == customer_id, CrmOpportunity.tenant_id == principal.tenant_id, CrmOpportunity.deleted_at.is_(None)))).scalars().all()
     acts = (await session.execute(select(crm.CrmActivity).where(crm.CrmActivity.activity_type == 2, crm.CrmActivity.activity_type_id == customer_id, crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)).order_by(crm.CrmActivity.id.desc()).limit(50))).scalars().all()
@@ -224,6 +236,7 @@ async def get_opportunity(opp_id: int, session: AsyncSession = Depends(provide_s
     from sqlalchemy import select
 
     opp = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp.owner_user_id)  # scope=1 商机详情不可越权读
     acts = (await session.execute(select(crm.CrmActivity).where(crm.CrmActivity.activity_type == 3, crm.CrmActivity.activity_type_id == opp_id, crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)).order_by(crm.CrmActivity.id.desc()).limit(50))).scalars().all()
     return {
         "code": "OK",
@@ -236,7 +249,12 @@ async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends
     stage = (body.get("stage_code") or "").strip()
     if not stage:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["stage_code 必填"]})
-    opp = await crm.update_opportunity_stage(session, principal.tenant_id, opp_id, stage, actor_of(principal))
+    opp = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp.owner_user_id)
+    try:
+        opp = await crm.update_opportunity_stage(session, principal.tenant_id, opp_id, stage, actor_of(principal))
+    except crm.ValidationError as exc:  # 非法阶段码（模板校验）→ 422 可解释错误
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     await session.commit()
     return {"code": "OK", "data": _opp_dto(opp)}
 
@@ -325,10 +343,12 @@ async def create_opportunity(body: OppCreate, session: AsyncSession = Depends(pr
     from datetime import date, datetime
 
     payload = body.model_dump()
-    if body.estimate_bid_date:  # 空串转 None（表单未填时前端可能传 ""）
-        payload["estimate_bid_date"] = datetime.fromisoformat(body.estimate_bid_date).replace(tzinfo=None)
-    else:
-        payload["estimate_bid_date"] = None
+    try:
+        payload["estimate_bid_date"] = (
+            datetime.fromisoformat(body.estimate_bid_date).replace(tzinfo=None) if body.estimate_bid_date else None
+        )
+    except ValueError as exc:  # 非法时间串 → 422 可解释错误（此前裸 500）
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["estimate_bid_date 格式非法"]}) from exc
     try:
         opp = await crm.create_opportunity(session, principal.tenant_id, actor_of(principal), payload)
     except crm.ValidationError as exc:
@@ -359,6 +379,8 @@ class OppEnd(BaseModel):
 @router.post("/opportunities/{opp_id}/end")
 async def end_opportunity(opp_id: int, body: OppEnd, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """商机终态置位（赢单/输单/关闭）——业务闭环终点。I5 起走 Plan 人确认。"""
+    opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp_existing.owner_user_id)
     try:
         opp = await crm.end_opportunity(session, principal.tenant_id, opp_id, actor_of(principal),
                                         body.end_type, body.close_reason_code, body.end_reason)
@@ -378,7 +400,8 @@ async def delete_obj(obj_type: str, obj_id: int, session: AsyncSession = Depends
     if type_id is None:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [f"非法对象类型 {obj_type}"]})
     try:
-        await crm.soft_delete(session, principal.tenant_id, type_id, obj_id, actor_of(principal))
+        await crm.soft_delete(session, principal.tenant_id, type_id, obj_id, actor_of(principal),
+                              restrict_owner_user_id=principal.user_id if principal.data_scope == 1 else None)
     except crm.NotFound as exc:
         raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
     await session.commit()
@@ -416,7 +439,8 @@ async def recycle_bin(session: AsyncSession = Depends(provide_session), principa
 @router.post("/recycle/{obj_type}/{obj_id}/restore")
 async def restore_obj(obj_type: int, obj_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     try:
-        await crm.restore(session, principal.tenant_id, obj_type, obj_id, actor_of(principal))
+        await crm.restore(session, principal.tenant_id, obj_type, obj_id, actor_of(principal),
+                          restrict_owner_user_id=principal.user_id if principal.data_scope == 1 else None)
     except (crm.NotFound, crm.ValidationError) as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
     await session.commit()
@@ -437,7 +461,10 @@ async def create_visit_plan(body: VisitPlanCreate, session: AsyncSession = Depen
     from datetime import datetime
 
     payload = body.model_dump()
-    payload["plan_time"] = datetime.fromisoformat(body.plan_time)
+    try:
+        payload["plan_time"] = datetime.fromisoformat(body.plan_time)
+    except ValueError as exc:  # 非法时间串 → 422 可解释错误（此前裸 500）
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["plan_time 格式非法"]}) from exc
     try:
         visit = await crm.create_visit_plan(session, principal.tenant_id, actor_of(principal), payload)
     except crm.ValidationError as exc:
@@ -460,7 +487,8 @@ async def visit_signin(visit_id: int, body: VisitSigninBody, session: AsyncSessi
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["未采集定位——拜访真实性验证需要 GPS"]})
     try:
         visit = await crm.visit_signin(session, principal.tenant_id, visit_id, actor_of(principal),
-                                       body.sign_lat, body.sign_lng, body.record_content, body.location_text)
+                                       body.sign_lat, body.sign_lng, body.record_content, body.location_text,
+                                       restrict_creator_user_id=principal.user_id if principal.data_scope == 1 else None)
     except crm.NotFound as exc:
         raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
     except crm.ValidationError as exc:
@@ -473,7 +501,8 @@ async def visit_signin(visit_id: int, body: VisitSigninBody, session: AsyncSessi
 @router.post("/visits/{visit_id}/cancel")
 async def cancel_visit(visit_id: int, body: dict | None = None, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     try:
-        await crm.cancel_visit(session, principal.tenant_id, visit_id, actor_of(principal), (body or {}).get("reason"))
+        await crm.cancel_visit(session, principal.tenant_id, visit_id, actor_of(principal), (body or {}).get("reason"),
+                               restrict_creator_user_id=principal.user_id if principal.data_scope == 1 else None)
     except (crm.NotFound, crm.ValidationError) as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code}) from exc
     await session.commit()
@@ -488,11 +517,14 @@ async def list_visits(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
 ):
-    """拜访列表（P21）：计划与已完成分开呈现。"""
+    """拜访列表（P21）：计划与已完成分开呈现。scope=1 仅看自己的拜访。"""
     status_int = None
     if status not in (None, ""):
         status_int = int(status)
-    rows, total = await crm.list_visits(session, principal.tenant_id, status_int, page, page_size)
+    rows, total = await crm.list_visits(
+        session, principal.tenant_id, status_int, page, page_size,
+        only_creator_user_id=principal.user_id if principal.data_scope == 1 else None,
+    )
     return {
         "code": "OK", "total": total,
         "data": [{"id": v.id, "customer_id": v.customer_id, "opp_id": v.opp_id, "lead_id": v.lead_id,
@@ -514,14 +546,23 @@ async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provid
     """AI 录入：拜访/沟通文本 → LLM 结构化抽取 → 证据回指校验 → ai_action(proposed) 提案卡。
 
     人确认后才写库（I1 不开 AUTO_WRITE）；全部经 llm_gateway 出口（G1-6）。
+    错误契约（TECH §7 命名空间）：止血 503 KILL.RUNNING / 模型不可达 503 LLM.UNAVAILABLE，
+    不可裸 500（2026-11-22 修复：G0-4 机检要求 AI 入口返回 KILL.RUNNING）。
     """
     from ai.capture import run_capture
+    from ai.gateway import KillSwitchActive
+    from infra.llm_gateway import LlmUnavailable
 
     try:
         result = await run_capture(
             session, tenant_id=principal.tenant_id, user_id=principal.user_id,
             membership_id=principal.membership_id, raw_text=body.raw_text,
         )
+    except KillSwitchActive as exc:
+        raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
+                                                     "message": "AI 全局止血生效，所有 AI 入口暂停；业务读写不受影响"}) from exc
+    except LlmUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail={"code": "EFFECT.FORBIDDEN", "reason": str(exc)}) from exc
     except ValueError as exc:
@@ -537,7 +578,7 @@ class AiConfirmBody(BaseModel):
 @router.post("/ai/actions/{action_id}/confirm")
 async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """人确认/拒绝 AI 提案（ADR-005：AI 只提案、确定性代码执行）。确认后写库（建线索）。"""
-    from modules.ai_support.models import AiAction
+    from ai.ledger import AiAction
 
     row = (
         await session.execute(select(AiAction).where(AiAction.id == int(action_id), AiAction.tenant_id == principal.tenant_id, AiAction.deleted_at.is_(None)))
@@ -581,7 +622,7 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
 @router.get("/ai/actions")
 async def ai_actions(status: str | None = None, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """AI 提案列表（P43 骨架）。"""
-    from modules.ai_support.models import AiAction
+    from ai.ledger import AiAction
 
     conds = [AiAction.tenant_id == principal.tenant_id, AiAction.deleted_at.is_(None)]
     if status:
@@ -596,7 +637,7 @@ async def ai_actions(status: str | None = None, session: AsyncSession = Depends(
 @router.get("/ai/runs")
 async def ai_runs(session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """P42 Agent 运行记录（agent_runs 记账）。"""
-    from modules.ai_support.models import AgentRun
+    from ai.ledger import AgentRun
 
     rows = (await session.execute(select(AgentRun).where(AgentRun.tenant_id == principal.tenant_id, AgentRun.deleted_at.is_(None)).order_by(AgentRun.id.desc()).limit(50))).scalars().all()
     return {"code": "OK", "data": [{"id": str(r.id), "agent_id": r.agent_id, "skill": r.skill,
@@ -613,7 +654,7 @@ async def ai_usage(session: AsyncSession = Depends(provide_session), principal: 
     from datetime import datetime, timedelta, timezone as tz
 
     from sqlalchemy import func
-    from modules.ai_support.models import LlmCall
+    from ai.ledger import LlmCall
 
     since = datetime.now(tz.utc) - timedelta(days=7)
     rows = (

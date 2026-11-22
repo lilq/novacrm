@@ -105,6 +105,7 @@ services:
     env_file: ../.env
     environment: &nova_app_env
       NOVA_ROLE: api
+      NOVA_MACHINE_ID: "1"  # 雪花机器位基数（×32 + pid%32 混入，见 infra/snowflake.py）
       HTTP_PROXY: http://172.30.0.10:8080
       HTTPS_PROXY: http://172.30.0.10:8080
       # 内部服务流量不走代理（smokescreen 拒绝私网段）
@@ -145,6 +146,7 @@ services:
     environment:
       <<: *nova_app_env
       NOVA_ROLE: worker
+      NOVA_MACHINE_ID: "2"
       TASKIQ_QUEUE: interactive
     depends_on:
       postgres-primary:
@@ -152,6 +154,29 @@ services:
       valkey:
         condition: service_healthy
       egress-proxy:
+        condition: service_healthy
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    restart: unless-stopped
+
+  # S06 scheduler（I2）：APScheduler 单实例，规则作业按租户入队（worker 执行）
+  scheduler:
+    image: novacrm-api:i0
+    container_name: novacrm-scheduler
+    volumes:
+      - ../server:/app
+    command: ["python", "-m", "scheduler.main"]  # 模块方式：/app 进 sys.path（脚本方式会找不到 infra）
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: scheduler
+      NOVA_MACHINE_ID: "3"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      valkey:
         condition: service_healthy
     networks:
       internal:

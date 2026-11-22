@@ -288,3 +288,50 @@ class CrmVisit(Base, TenantMixin, AuditMixin):
     sign_photo_file: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 签到照片（I2）
     score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     ext: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class CrmPool(Base, TenantMixin, AuditMixin):
+    """公海池（TECH §4.2 多公海模型；I2 基础版：规则参数内嵌 rule jsonb）。
+
+    rule 参数（PRD §5.1 默认模板，〔R3〕全部由规则引擎确定性执行）：
+      pending_days   待处理超 N 天未首次跟进回收（线索，默认 3）
+      follow_days    跟进中超 N 天未更新回收（线索 15 / 客户 30）
+      cooldown_days  退池后原负责人冷却期天数（默认 7，沿用 hxss 语义）
+      protect_days   客户保护期天数（默认 30；线索无保护期）
+      limit_hold     单人在手上限（默认 50，BUILD_ITERATIONS I2「在手 50 条」）
+    crm_pool_rule / crm_pool_setting 独立表随 I2 完整版拆出。
+    """
+
+    __tablename__ = "crm_pool"
+    __table_args__ = (
+        Index("uq_pool_name", "tenant_id", "obj_type", "name", unique=True,
+              postgresql_where=text("deleted_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    obj_type: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1线索公海/2客户公海
+    rule: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class CrmPoolRelation(Base, TenantMixin, AuditMixin):
+    """公海进出记录（TECH §4.2）：退池/入池留痕 + 原负责人冷却期。
+
+    一条 = 一次「进入公海」事件；领取时不删本行（历史可追溯），领取改写主表 owner。
+    """
+
+    __tablename__ = "crm_pool_relation"
+    __table_args__ = (
+        Index("ix_pool_rel_obj", "tenant_id", "obj_type", "obj_id"),
+        Index("ix_pool_rel_pool", "tenant_id", "pool_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    pool_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    obj_type: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1线索/2客户
+    obj_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    entry_reason: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 1自动回收/2手动退回/3无主入池
+    last_owner_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 退池前负责人
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # 原负责人冷却截止
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)

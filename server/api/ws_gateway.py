@@ -4,6 +4,7 @@
 - 连接鉴权后按 membership 订阅 `ws:{tenant_id}:{user_id}`
 - 每个事件带单调 event_id；重连携带 last_event_id 从 Valkey Stream 补发
 - WS 建连 <2s 是 I0 验收项（BUILD_ITERATIONS §3）
+- 发布入口下沉 infra/events.py（模块层复用同一 key 口径），本文件只承载 WS 会话
 """
 
 from __future__ import annotations
@@ -14,35 +15,12 @@ import json
 from fastapi import WebSocket, WebSocketDisconnect
 
 from infra.cache import get_valkey
+from infra.events import channel_key, publish_event, stream_key  # noqa: F401  # 兼容旧 import
 from infra.log import get_logger
 
 log = get_logger("ws")
 
 STREAM_TTL = 24 * 3600  # TECH §7：Valkey Stream 保留 24h
-
-
-def stream_key(tenant_id: int, user_id: int) -> str:
-    return f"ws:stream:{tenant_id}:{user_id}"
-
-
-def channel_key(tenant_id: int, user_id: int) -> str:
-    return f"ws:chan:{tenant_id}:{user_id}"
-
-
-async def publish_event(tenant_id: int, user_id: int, event_type: str, payload: dict) -> str:
-    """业务侧事件发布入口：写 Stream（补发用）+ pub/sub（在线扇出）。返回 Stream entry id（单调）。"""
-    v = get_valkey()
-    event_id = await v.xadd(
-        stream_key(tenant_id, user_id),
-        {"e": json.dumps({"type": event_type, **payload}, ensure_ascii=False, default=str)},
-    )
-    entry_id = event_id.decode() if isinstance(event_id, bytes) else str(event_id)
-    await v.expire(stream_key(tenant_id, user_id), STREAM_TTL)
-    await v.publish(
-        channel_key(tenant_id, user_id),
-        json.dumps({"event_id": entry_id, "type": event_type, **payload}, ensure_ascii=False, default=str),
-    )
-    return entry_id
 
 
 async def ws_endpoint(ws: WebSocket, auth_fn) -> None:

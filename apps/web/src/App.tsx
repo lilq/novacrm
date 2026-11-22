@@ -21,13 +21,17 @@ import FieldsFlow from "@/pages/FieldsFlow";
 import AuditLogs from "@/pages/AuditLogs";
 import AiTeam from "@/pages/AiTeam";
 import Inbox from "@/pages/Inbox";
+import Pool from "@/pages/Pool";
+import OpportunityBoard from "@/pages/OpportunityBoard";
 
 const NAV = [
   { to: "/", labelKey: "nav.workbench", page: "P01" },
   { to: "/inbox", labelKey: "nav.inbox", page: "P66" },
   { to: "/leads", labelKey: "nav.leads", page: "P03" },
+  { to: "/pool", labelKey: "nav.pool", page: "P05" },
   { to: "/customers", labelKey: "nav.customers", page: "P07" },
   { to: "/opportunities", labelKey: "nav.opportunities", page: "P11" },
+  { to: "/board", labelKey: "nav.board", page: "P12" },
   { to: "/tasks", labelKey: "nav.tasks", page: "P19" },
   { to: "/visits", labelKey: "nav.visits", page: "P21" },
   { to: "/org", labelKey: "nav.org", page: "P48" },
@@ -107,10 +111,12 @@ export default function App() {
       <Route path="/inbox" element={<RequireAuth><Inbox /></RequireAuth>} />
       <Route path="/leads" element={<RequireAuth><Leads /></RequireAuth>} />
       <Route path="/leads/:id" element={<RequireAuth><LeadDetail /></RequireAuth>} />
+      <Route path="/pool" element={<RequireAuth><Pool /></RequireAuth>} />
       <Route path="/customers" element={<RequireAuth><Customers /></RequireAuth>} />
       <Route path="/customers/:id" element={<RequireAuth><Customer360 /></RequireAuth>} />
       <Route path="/opportunities" element={<RequireAuth><Opportunities /></RequireAuth>} />
       <Route path="/opportunities/:id" element={<RequireAuth><OpportunityDetail /></RequireAuth>} />
+      <Route path="/board" element={<RequireAuth><OpportunityBoard /></RequireAuth>} />
       <Route path="/tasks" element={<RequireAuth><Tasks /></RequireAuth>} />
       <Route path="/visits" element={<RequireAuth><Visits /></RequireAuth>} />
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />
