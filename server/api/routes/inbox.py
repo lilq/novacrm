@@ -75,7 +75,7 @@ async def mark_read(notification_id: int, session: AsyncSession = Depends(provid
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
     if n.read_at is None:
         n.read_at = datetime.now(UTC)
-        n.modifier_id, n.modifier_name = principal.user_id, f"成员{principal.user_id}"
+        n.modifier_id, n.modifier_name = principal.user_id, principal.realname or f"成员{principal.user_id}"
         await session.commit()
     return {"code": "OK", "data": {"id": n.id, "read": True}}
 
@@ -90,7 +90,7 @@ async def mark_all_read(session: AsyncSession = Depends(provide_session), princi
             Notification.tenant_id == principal.tenant_id, Notification.user_id == principal.user_id,
             Notification.read_at.is_(None), Notification.deleted_at.is_(None),
         )
-        .values(read_at=datetime.now(UTC), modifier_id=principal.user_id, modifier_name=f"成员{principal.user_id}")
+        .values(read_at=datetime.now(UTC), modifier_id=principal.user_id, modifier_name=principal.realname or f"成员{principal.user_id}")
     )
     await session.commit()
     return {"code": "OK", "data": {"read_all": True}}

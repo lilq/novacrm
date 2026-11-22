@@ -12,11 +12,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+
 from ai.tools.registry import ToolCallContext, ToolPermDenied, get_registry
 from infra.db import get_session_factory
 from modules.crm import service as crm
+from modules.crm.models import CrmCustomer, CrmLead, CrmOpportunity
 
 ISO_KEYS = ("deadline", "next_time", "estimate_bid_date", "tender_opening_time")
+
+# activity_type → 对象模型（1线索/2客户/3商机；与 REST 路由口径一致）
+_OBJ_MODELS = {1: CrmLead, 2: CrmCustomer, 3: CrmOpportunity}
 
 
 def _parse_iso(v: str | None) -> datetime | None:
@@ -29,7 +35,34 @@ def _parse_iso(v: str | None) -> datetime | None:
         raise ValueError(f"时间格式非法：{v}（需 ISO 8601）") from exc
 
 
+async def _ensure_obj_visible(ctx: ToolCallContext, activity_type: int, obj_id: int) -> None:
+    """行级数据范围（判定链步骤 3，与 api.deps.ensure_owner_visible 同口径）：
+    scope=1 仅本人——目标对象 owner 不是本人即 PERM_DENIED（不重试）。
+    REST 路由层有此闸，但工具 handler 直接调 service 会绕过它，必须在此补齐；
+    查无此对象同样 PERM_DENIED——LLM 在线时可能编造/错抄对象 id（实测 C14：
+    编造 id 查不到 → owner=None 被放行 → handler 里 502「不存在」回显了对象存在性），
+    工具语义下统一按「不在你的数据范围内」拒绝，越权与不存在不可区分。"""
+    if ctx.data_scope != 1 or not obj_id:
+        return
+    model = _OBJ_MODELS.get(activity_type)
+    if model is None:
+        raise ToolPermDenied(f"related.obj_type={activity_type} 不在可关联范围（1线索/2客户/3商机）")
+    f = get_session_factory()
+    async with f() as s:
+        row = (
+            await s.execute(select(model).where(model.id == obj_id, model.tenant_id == ctx.tenant_id))
+        ).scalar_one_or_none()
+    if row is None:
+        raise ToolPermDenied("目标对象不在你的数据范围内（PERM_DENIED 不重试）")
+    owner = getattr(row, "owner_user_id", None)
+    if owner is not None and owner != ctx.user_id:
+        raise ToolPermDenied("目标对象不在你的数据范围内（PERM_DENIED 不重试）")
+
+
 async def _task_create(ctx: ToolCallContext, args: dict) -> dict:
+    related = args.get("related") or {}
+    if related.get("obj_type") and related.get("obj_id"):
+        await _ensure_obj_visible(ctx, int(related["obj_type"]), int(related["obj_id"]))
     payload = {
         "title": args["title"],
         "description": args.get("description"),
@@ -39,12 +72,13 @@ async def _task_create(ctx: ToolCallContext, args: dict) -> dict:
     }
     f = get_session_factory()
     async with f() as s:
-        task = await crm.create_task(s, ctx.tenant_id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        task = await crm.create_task(s, ctx.tenant_id, (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"), payload)
         await s.commit()
         return {"task_id": str(task.id), "title": task.title}
 
 
 async def _activity_create(ctx: ToolCallContext, args: dict) -> dict:
+    await _ensure_obj_visible(ctx, int(args["activity_type"]), int(args["activity_type_id"]))
     payload = {
         "activity_type": args["activity_type"],
         "activity_type_id": args["activity_type_id"],
@@ -54,7 +88,7 @@ async def _activity_create(ctx: ToolCallContext, args: dict) -> dict:
     }
     f = get_session_factory()
     async with f() as s:
-        act = await crm.create_activity(s, ctx.tenant_id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        act = await crm.create_activity(s, ctx.tenant_id, (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"), payload)
         await s.commit()
         return {"activity_id": str(act.id)}
 
@@ -69,7 +103,7 @@ async def _opp_update(ctx: ToolCallContext, args: dict) -> dict:
         payload = {k: v for k, v in args.items() if k != "opp_id"}
         for k in ISO_KEYS & payload.keys():
             payload[k] = _parse_iso(payload[k])
-        opp = await crm.update_opportunity(s, ctx.tenant_id, opp.id, (ctx.user_id, f"成员{ctx.user_id}"), payload)
+        opp = await crm.update_opportunity(s, ctx.tenant_id, opp.id, (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"), payload)
         await s.commit()
         return {"opp_id": str(opp.id), "updated": sorted(payload.keys())}
 

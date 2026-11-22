@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from ai.copilot import _keyword_classify, _verify_intents
+from ai.copilot import _grounded, _keyword_classify, _verify_intents
 from ai.policy.kernel import Effect
 from ai.policy.rbac import has as rbac_has
 from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolCallContext,
@@ -69,6 +69,45 @@ def test_decide_denies_without_permission():
     spec = reg.get("crm.task.create")
     d = reg.decide(_ctx(perms={"report": ["read"]}), spec)
     assert not d.allowed and "PERM_DENIED" in d.reason
+
+
+def test_decide_skill_cap_read_blocks_write_tool():
+    """回归 F2：skill 上限 READ 时写工具必须被拒（SKILL_CAP）。
+
+    修复前 decide 返回 allowed=True 的 CONFIRM_WRITE——上限压档闸形同虚设。"""
+    reg = ToolRegistry()
+    reg.load()
+    spec = reg.get("crm.task.create")  # CONFIRM_WRITE
+    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                          caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.READ)
+    d = reg.decide(ctx, spec)
+    assert not d.allowed and d.effect is Effect.FORBIDDEN and d.reason == "SKILL_CAP"
+    # cap=AUTO_WRITE < 工具档 CONFIRM_WRITE：同样拒（上限只降不升）
+    ctx2 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.AUTO_WRITE)
+    d2 = reg.decide(ctx2, spec)
+    assert not d2.allowed and d2.reason == "SKILL_CAP"
+    # cap 不低于工具档时不受影响；无 cap 时维持声明档
+    ctx3 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.CONFIRM_WRITE)
+    assert reg.decide(ctx3, spec).allowed
+    assert reg.decide(_ctx(), spec).allowed
+
+
+async def _noop(ctx, args):
+    return {"task_id": "1"}
+
+
+def test_call_blocked_when_skill_cap_read():
+    """端到端（call 层）：cap=READ 下执行写工具 → ToolPermDenied，不落 handler。"""
+    reg = ToolRegistry()
+    reg.load()
+    reg.register_handler("crm.task.create", _noop)
+    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                          caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.READ)
+    with pytest.raises(ToolPermDenied) as ei:
+        asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}))
+    assert "SKILL_CAP" in str(ei.value)
 
 
 # ---------------- 执行契约 ----------------
@@ -175,3 +214,17 @@ def test_verify_intents_citations_and_grounding():
         [{"tool_id": "crm.task.create", "args": {"title": "给 E2E 客户建档"}, "evidence": "给 E2E 客户建档"}],
         text, {"crm.task.create"}, None)
     assert ok == []
+
+
+def test_grounded_paraphrase_vs_fabrication():
+    """回归（PC 实测暴露）：title 提炼型字段的接地判定——词面重叠放行合理提炼，拦住编造实体。"""
+    text = "帮会展中心幕墙项目建个任务：本周五前提交深化方案初稿，截止2026-11-27"
+    # 合理提炼（词序重排/省略）：词面重叠 ≥0.6 → 接地
+    assert _grounded("提交深化方案初稿", text, set())
+    assert _grounded("会展中心幕墙项目提交深化方案初稿", text, set())
+    # 编造实体（原文没有的项目名/数字）→ 不接地
+    assert not _grounded("滨江产业园幕墙项目提交方案", text, set())
+    assert not _grounded("截止2027-01-15提交方案", text, set())
+    # 逐字/上下文仍最优先
+    assert _grounded("会展中心幕墙项目", text, {"会展中心幕墙项目"})
+    assert _grounded("任意值", text, {"任意值"})

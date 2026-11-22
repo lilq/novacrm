@@ -1,27 +1,70 @@
-/** P41 数字员工名册 / P42 Agent 运行记录 / P45 AI 用量（I1 简版）。 */
+/** P41 数字员工名册 / P41+ 工具透明面 / P42 Agent 运行记录（tool_calls 可回放）/ P43 提案记录 / P45 AI 用量。
+ * I4 补齐：P43 提案列表（跨会话找回未处理提案，可直接确认/拒绝）；P42 行展开显示 effect_declared/decided 双记。 */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
 
 interface Agent { id: string; name: string; status: string; skills?: string[]; tools?: string[]; endpoint?: string }
-interface Run { id: string; agent_id: string; skill: string; skill_version: string; status: number; tokens_in: number; tokens_out: number; model: string; endpoint_id: string; latency_ms: number; first_token_ms: number; time: string }
+interface ToolSpec { id: string; description: string; effect: string; timeout_ms: number; required_permission: string; available_to_me: boolean }
+interface ToolCall { tool_id: string; verdict: string; effect_declared?: string; effect_decided?: string; reason?: string; args_hash?: string }
+interface Run {
+  id: string; agent_id: string; skill: string; skill_version: string; status: number;
+  trigger: string; queue_class: string; turns: number;
+  tool_calls: ToolCall[] | null; degraded: boolean; degrade_reason: string | null; error: string | null;
+  tokens_in: number; tokens_out: number; model: string; endpoint_id: string | null;
+  latency_ms: number; first_token_ms: number; time: string;
+}
+interface AiAction {
+  id: string; kind: string; status: string;
+  diff: { tool_call?: { tool_id: string; args: Record<string, unknown> }; create_lead?: Record<string, unknown> } | null;
+  evidence: Record<string, unknown> | null;
+  proposed_by: number; confirmed_by: number | null; time: string;
+}
 interface Usage { day: string; calls: number; tokens_in: number; tokens_out: number }
 
+const STATUS_RUN: Record<number, string> = { 0: "运行中", 1: "成功", 2: "失败" };
+const STATUS_ACTION: Record<string, [string, string]> = {
+  proposed: ["待确认", "bg-amber-100 text-amber-700"],
+  executed: ["已执行", "bg-green-100 text-green-700"],
+  confirmed: ["已确认", "bg-green-100 text-green-700"],
+  rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
+  failed: ["执行失败", "bg-red-100 text-red-700"],
+};
+
 export default function AiTeam() {
-  const [tab, setTab] = useState<"agents" | "runs" | "usage">("agents");
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "usage">("agents");
+  const [openRun, setOpenRun] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
   const agents = useQuery({ queryKey: ["ai-agents"], queryFn: () => api.get<Agent[]>("/ai/agents"), enabled: tab === "agents" });
+  const tools = useQuery({ queryKey: ["ai-tools"], queryFn: () => api.get<ToolSpec[]>("/ai/tools"), enabled: tab === "tools" });
   const runs = useQuery({ queryKey: ["ai-runs"], queryFn: () => api.get<Run[]>("/ai/runs"), enabled: tab === "runs" });
+  const proposals = useQuery({ queryKey: ["ai-actions"], queryFn: () => api.get<AiAction[]>("/ai/actions"), enabled: tab === "proposals" });
   const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => api.get<Usage[]>("/ai/usage"), enabled: tab === "usage" });
+
+  const decide = useMutation({
+    mutationFn: ({ id, confirm }: { id: string; confirm: boolean }) =>
+      api.post<{ status: string }>(`/ai/actions/${id}/confirm`, { confirm }),
+    onSuccess: (_r, vars) => {
+      setMsg(vars.confirm ? "提案已执行" : "提案已拒绝");
+      void qc.invalidateQueries({ queryKey: ["ai-actions"] });
+      void qc.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "操作失败"),
+  });
 
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">AI 团队（数字员工）</h2>
-      <div className="flex gap-2">
-        {[["agents", "数字员工名册（P41）"], ["runs", "Agent 运行记录（P42）"], ["usage", "AI 用量（P45）"]].map(([k, label]) => (
+      <div className="flex gap-2 flex-wrap">
+        {[["agents", "数字员工名册（P41）"], ["tools", "工具透明面"], ["runs", "运行记录（P42）"], ["proposals", "提案记录（P43）"], ["usage", "AI 用量（P45）"]].map(([k, label]) => (
           <button key={k} onClick={() => setTab(k as typeof tab)} className={`px-3 py-1.5 text-sm rounded ${tab === k ? "bg-blue-600 text-white" : "bg-white border"}`}>{label}</button>
         ))}
       </div>
+      {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
+
       {tab === "agents" && (
         <div className="grid grid-cols-3 gap-3">
           {(agents.data?.data ?? []).map((a) => (
@@ -38,6 +81,38 @@ export default function AiTeam() {
           ))}
         </div>
       )}
+
+      {tab === "tools" && (
+        <div className="bg-white rounded-lg shadow overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-gray-500">
+              <tr>
+                <th className="text-left px-4 py-2.5">工具 ID</th>
+                <th className="text-left px-4 py-2.5">说明</th>
+                <th className="text-left px-4 py-2.5">效果档</th>
+                <th className="text-left px-4 py-2.5">超时</th>
+                <th className="text-left px-4 py-2.5">所需权限</th>
+                <th className="text-left px-4 py-2.5">对我可用</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(tools.data?.data ?? []).map((t) => (
+                <tr key={t.id} className="border-t hover:bg-gray-50">
+                  <td className="px-4 py-2.5 font-mono text-xs">{t.id}</td>
+                  <td className="px-4 py-2.5 text-gray-600">{t.description}</td>
+                  <td className="px-4 py-2.5"><span className="text-xs rounded px-1.5 py-0.5 bg-purple-50 text-purple-700">{t.effect}</span></td>
+                  <td className="px-4 py-2.5 text-gray-500">{t.timeout_ms / 1000}s</td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{t.required_permission || "-"}</td>
+                  <td className="px-4 py-2.5">{t.available_to_me
+                    ? <span className="text-green-700 text-xs">✓ 可用</span>
+                    : <span className="text-gray-400 text-xs">无权限</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {tab === "runs" && (
         <div className="bg-white rounded-lg shadow overflow-hidden">
           <table className="w-full text-sm">
@@ -46,27 +121,106 @@ export default function AiTeam() {
                 <th className="text-left px-4 py-2.5">时间</th>
                 <th className="text-left px-4 py-2.5">Agent</th>
                 <th className="text-left px-4 py-2.5">Skill</th>
+                <th className="text-left px-4 py-2.5">状态</th>
+                <th className="text-left px-4 py-2.5">工具调用</th>
                 <th className="text-left px-4 py-2.5">tokens (in/out)</th>
                 <th className="text-left px-4 py-2.5">耗时</th>
-                <th className="text-left px-4 py-2.5">端点</th>
+                <th className="text-left px-4 py-2.5"></th>
               </tr>
             </thead>
             <tbody>
               {(runs.data?.data ?? []).map((r) => (
-                <tr key={r.id} className="border-t hover:bg-gray-50">
+                <tr key={r.id} className="border-t hover:bg-gray-50 align-top">
                   <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(r.time)}</td>
-                  <td className="px-4 py-2.5">{r.agent_id}</td>
+                  <td className="px-4 py-2.5">{r.agent_id}<div className="text-[10px] text-gray-400">{r.trigger}</div></td>
                   <td className="px-4 py-2.5 font-mono text-xs">{r.skill}@{r.skill_version}</td>
+                  <td className="px-4 py-2.5">
+                    <span className={`text-xs rounded px-1.5 py-0.5 ${r.status === 1 ? "bg-green-100 text-green-700" : r.status === 2 ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>
+                      {STATUS_RUN[r.status] ?? r.status}
+                    </span>
+                    {r.degraded && <div className="text-[10px] text-amber-600 mt-0.5">已降级{r.degrade_reason ? `：${r.degrade_reason}` : ""}</div>}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs">
+                    {(r.tool_calls ?? []).length > 0
+                      ? <span className="font-mono">{(r.tool_calls ?? []).map((tc) => `${tc.tool_id}(${tc.verdict})`).join("、")}</span>
+                      : <span className="text-gray-300">-</span>}
+                  </td>
                   <td className="px-4 py-2.5 font-mono text-xs">{r.tokens_in} / {r.tokens_out}</td>
                   <td className="px-4 py-2.5">{r.latency_ms}ms{r.first_token_ms ? `（首字 ${r.first_token_ms}ms）` : ""}</td>
-                  <td className="px-4 py-2.5 text-gray-400 text-xs">{r.endpoint_id}</td>
+                  <td className="px-4 py-2.5">
+                    {(r.tool_calls ?? []).length > 0 || r.error ? (
+                      <button className="text-blue-600 hover:underline text-xs" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
+                        {openRun === r.id ? "收起" : "回放"}
+                      </button>
+                    ) : null}
+                    {r.error && <div className="text-[10px] text-red-500 mt-1 max-w-[220px] truncate" title={r.error}>{r.error}</div>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!runs.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">暂无运行记录（用工作台的「AI 录入」跑一次）</div>}
+          {openRun && (() => {
+            const r = (runs.data?.data ?? []).find((x) => x.id === openRun);
+            if (!r) return null;
+            return (
+              <div className="border-t bg-gray-50 px-4 py-3 text-xs space-y-1">
+                <div className="text-gray-500 font-medium">运行回放：{r.id}（queue={r.queue_class} · turns={r.turns} · endpoint={r.endpoint_id ?? "-"}）</div>
+                {r.error && <div className="text-red-600">失败原因：{r.error}</div>}
+                {(r.tool_calls ?? []).map((tc, i) => (
+                  <div key={i} className="bg-white rounded border px-2 py-1.5 font-mono">
+                    {tc.tool_id} · 判定={tc.verdict}
+                    {tc.effect_declared && ` · effect_declared=${tc.effect_declared}`}
+                    {tc.effect_decided && ` · effect_decided=${tc.effect_decided}`}
+                    {tc.args_hash && ` · args_hash=${tc.args_hash}`}
+                    {tc.reason && <span className="text-red-500"> · {tc.reason}</span>}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          {!runs.isLoading && !runs.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">暂无运行记录（用工作台的「AI 录入 / AI 助手」跑一次）</div>}
         </div>
       )}
+
+      {tab === "proposals" && (
+        <div className="space-y-2">
+          {(proposals.data?.data ?? []).map((a) => {
+            const st = STATUS_ACTION[a.status] ?? [a.status, "bg-gray-100 text-gray-500"];
+            const tc = a.diff?.tool_call;
+            return (
+              <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-gray-700">{tc ? (tc.tool_id ?? a.kind) : a.kind === "capture" ? "AI 录入（建线索）" : a.kind}</span>
+                  <span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
+                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)} · 提案人 #{a.proposed_by}{a.confirmed_by ? ` · 确认人 #${a.confirmed_by}` : ""}</span>
+                </div>
+                {tc && <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(tc.args, null, 2)}</pre>}
+                {!tc && a.diff?.create_lead && (
+                  <div className="text-xs text-gray-500">
+                    线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}
+                    {typeof (a.diff.create_lead as { contact_name?: string }).contact_name === "string" && ` · 联系人：${(a.diff.create_lead as { contact_name?: string }).contact_name}`}
+                  </div>
+                )}
+                {a.evidence && typeof a.evidence === "object" && "quote" in a.evidence && (
+                  <div className="text-xs text-green-700">依据：「{String(a.evidence.quote)}」</div>
+                )}
+                {a.status === "proposed" && (
+                  <div className="flex gap-2 justify-end">
+                    <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decide.isPending}
+                      onClick={() => decide.mutate({ id: a.id, confirm: false })}>拒绝</button>
+                    <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decide.isPending}
+                      onClick={() => decide.mutate({ id: a.id, confirm: true })}>✅ 确认执行</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {!proposals.isLoading && !proposals.data?.data?.length && (
+            <div className="p-8 text-sm text-gray-400 text-center bg-white rounded-lg">暂无提案（用工作台「AI 助手」或商机详情发起）</div>
+          )}
+        </div>
+      )}
+
       {tab === "usage" && (
         <div className="bg-white rounded-lg shadow overflow-hidden">
           <table className="w-full text-sm">

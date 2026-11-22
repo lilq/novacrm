@@ -125,7 +125,7 @@ async def chat_completion(
             except httpx.TimeoutException as exc:
                 if attempt < 3:
                     wait = min(float(2 ** attempt), 15.0)
-                    log.awarning("llm timeout, backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
+                    await log.awarning("llm timeout, backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
                     await asyncio.sleep(wait)
                     attempt += 1
                     continue
@@ -138,7 +138,7 @@ async def chat_completion(
                 except ValueError:
                     base_wait = 1.0
                 wait = min(base_wait * (2 ** attempt), 15.0)
-                log.awarning("llm rate limited (429), backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
+                await log.awarning("llm rate limited (429), backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
                 await asyncio.sleep(wait)
                 attempt += 1
                 continue

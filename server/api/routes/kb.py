@@ -224,6 +224,24 @@ async def invalidate_document(
     return {"code": "OK", "data": result}
 
 
+@router.get("/documents/{doc_id}")
+async def get_document_detail(
+    doc_id: int,
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+):
+    """文档详情（元数据 + 全文 chunk 序列）：P37 查看 / P38 审核前看内容共用。
+
+    proposed/rejected 仅创建人与审核人（管理员）可见——maker-checker 的审核决策必须有内容依据。"""
+    is_reviewer = principal.data_scope >= 2 or "tenant_admin" in principal.roles
+    try:
+        result = await kb.get_document_detail(session, principal.tenant_id, actor_of(principal), doc_id,
+                                              is_reviewer=is_reviewer)
+    except kb.KbNotFound as exc:
+        raise _kb_err(exc) from exc
+    return {"code": "OK", "data": result}
+
+
 @router.get("/documents/{doc_id}/chunks/{seq}")
 async def get_chunk(
     doc_id: int, seq: int, doc_version: int | None = Query(default=None),
@@ -232,9 +250,10 @@ async def get_chunk(
 ):
     """引用回原文（打开时再鉴权，ITERATIONS I3 验收）；旧版本带 [已过期] 标注。"""
     await _rag_on(principal)
+    is_reviewer = principal.data_scope >= 2 or "tenant_admin" in principal.roles
     try:
         result = await kb.get_chunk_text(session, principal.tenant_id, actor_of(principal),
-                                         doc_id, seq, doc_version)
+                                         doc_id, seq, doc_version, is_reviewer=is_reviewer)
     except (kb.KbError, kb.KbNotFound) as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}

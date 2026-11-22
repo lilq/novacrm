@@ -16,6 +16,7 @@ from modules.kb.service import (
     _token_fingerprint,
     _tsquery_tokens,
 )
+from modules.kb.chunker import split_chunks
 
 
 def test_contract_numbers():
@@ -78,3 +79,40 @@ def test_token_fingerprint_order_insensitive_and_stable():
     c = _token_fingerprint(["p:t:1", "p:r:sales_rep"])
     assert a == b  # 排序归一（同一权限集不同顺序 → 同一缓存键）
     assert a != c  # 权限集变 → 缓存必失效（KB §6.3）
+
+
+def _para(n: int, seed: str = "正文内容句子。") -> str:
+    return (seed * (n // len(seed) + 1))[:n]
+
+
+# ---------------- 切分（KB §4.4；回归 F6/F7） ----------------
+
+def test_chunker_table_atomic_mid_document():
+    """表格（文档中部）原子化：block_kind=2 且不跨块切断。"""
+    doc = f"# 标题\n\n{_para(320)}\n\n| 列A | 列B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n{_para(320)}"
+    kinds = [b.block_kind for b in split_chunks(doc)]
+    assert kinds.count(2) == 1
+
+
+def test_chunker_table_atomic_at_document_end():
+    """回归 F6：文档以表格结尾时表格同样原子化（修复前被 flush 成普通块 kind=1）。"""
+    doc = f"# 标题\n\n{_para(320)}\n\n| 列A | 列B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
+    blocks = split_chunks(doc)
+    assert any(b.block_kind == 2 for b in blocks)
+    # 表格整块保留（不被切散、不与正文粘连）
+    tbl = next(b for b in blocks if b.block_kind == 2)
+    assert tbl.text.startswith("|")
+
+
+def test_chunker_merge_respects_upper_bound():
+    """回归 F7：过短块合并不得超过 800 字上限（KB §4.4 单块 300–800）。"""
+    doc = f"# H\n\n{_para(290, '甲')}\n\n{_para(799, '乙')}。\n"
+    sizes = [len(b.text) for b in split_chunks(doc)]
+    assert all(s <= 800 for s in sizes), f"超限块：{sizes}"
+
+
+def test_chunker_no_punctuation_hard_split():
+    """回归 F7b：无句读超长串（代码/URL/base64）保底硬切，整块不得超 800。"""
+    doc = "# H\n\n" + "x" * 2000 + "\n"
+    sizes = [len(b.text) for b in split_chunks(doc)]
+    assert sizes and all(s <= 800 for s in sizes), f"超限块：{sizes}"

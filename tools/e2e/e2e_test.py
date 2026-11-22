@@ -164,13 +164,19 @@ asyncio.run(main())
     r = c.post(f"{BASE}/flags/set", headers=hdr(tok, tenant_id), json={"flag_key": "ff_kill_switch", "enabled": False})
     check("H4 关闭止血", r.status_code == 200)
 
-    # I LLM 离线时错误应可解释（当前实现为 500 COMMON.INTERNAL——期望 503 LLM.UNAVAILABLE）
+    # I LLM 离线时错误应可解释（503 LLM.UNAVAILABLE，非裸 500）。
+    # 环境条件化：开发机 llama-server 在线时 capture 会成功 201——改为验证
+    # 「在线 → 正常提案 201 / 离线 → 503 可解释」两个分支都不得是裸 500。
     r = c.post(f"{BASE}/ai/capture", headers=hdr(tok, tenant_id), json={
         "raw_text": "今天拜访了城建集团王总，讨论了市政道路项目的数字化需求，下一步提供方案。",
     })
-    check("I1 LLM 离线 → 可解释错误（503 LLM.UNAVAILABLE，非裸 500）",
-          r.status_code == 503 and "LLM" in r.text,
-          f"当前 {r.status_code}: {r.text[:160]}")
+    if r.status_code == 201:
+        check("I1 LLM 在线 → capture 正常提案（201，提案制不出直写）",
+              r.json().get("data", {}).get("status") in ("proposed", "replayed"), r.text[:120])
+    else:
+        check("I1 LLM 离线 → 可解释错误（503 LLM.UNAVAILABLE，非裸 500）",
+              r.status_code == 503 and "LLM" in r.text,
+              f"当前 {r.status_code}: {r.text[:160]}")
 
     # J 数据范围（IDOR 家族）：data_scope=1 成员详情越权
     # 新建成员（销售代表，data_scope=1）

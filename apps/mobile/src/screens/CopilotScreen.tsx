@@ -1,9 +1,11 @@
 /** I4 Copilot（P01 增强，双端 1:1）：自由文本 → M0 意图路由 → 提案卡（确认才执行）。
- * 无对象上下文的「跟进/补要素」会被 clarify（不瞎猜）；带上下文的入口从详情页跳转（route params context）。 */
+ * 无对象上下文的「跟进/补要素」会被 clarify（不瞎猜）；带上下文的入口从详情页跳转（route params context）。
+ * 历史提案（P43 双端 1:1）：未处理提案跨会话不丢失——进入本页即加载 proposed 列表，可直接确认/拒绝。 */
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert } from "react-native";
-import { apiPost, ApiError } from "../api/client";
+import { useFocusEffect } from "@react-navigation/native";
+import { apiGet, apiPost, ApiError } from "../api/client";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -13,6 +15,12 @@ interface CopilotResp {
   status: string; actions: CopilotAction[];
   restricted: { tool_id: string; reason: string }[]; clarify: string | null;
   classify_mode: string; degraded: boolean; replayed?: boolean; reject_reasons?: string[];
+}
+interface HistAction {
+  id: string; kind: string; status: string;
+  diff: { tool_call?: { tool_id: string; args: Record<string, unknown> }; create_lead?: Record<string, unknown> } | null;
+  evidence: Record<string, unknown> | null;
+  proposed_by: number; confirmed_by: number | null; time: string;
 }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -26,7 +34,17 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   const [resp, setResp] = useState<CopilotResp | null>(null);
   const [busy, setBusy] = useState(false);
   const [decided, setDecided] = useState<Record<string, string>>({});
+  const [hist, setHist] = useState<HistAction[]>([]);
   const context = route?.params?.context;
+
+  // P43：每次进入/操作后刷新未处理提案（proposed），跨会话不丢
+  const loadHist = useCallback(async () => {
+    try {
+      const all = await apiGet<HistAction[]>("/ai/actions");
+      setHist(all.filter((a) => a.status === "proposed"));
+    } catch { /* 提案历史加载失败不打断主流程 */ }
+  }, []);
+  useFocusEffect(useCallback(() => { loadHist(); }, [loadHist]));
 
   const ask = async () => {
     if (text.trim().length < 10 || busy) return;
@@ -34,6 +52,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
     try {
       const r = await apiPost<CopilotResp>("/ai/copilot", { text: text.trim(), context: context ?? null });
       setResp(r);
+      await loadHist();
     } catch (e) {
       Alert.alert("助手不可用", e instanceof ApiError ? e.message : "稍后再试");
     } finally {
@@ -46,6 +65,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
     try {
       const r = await apiPost<{ status: string }>(`/ai/actions/${actionId}/confirm`, { confirm });
       setDecided((m) => ({ ...m, [actionId]: r.status }));
+      await loadHist();
     } catch (e) {
       Alert.alert("执行失败", e instanceof ApiError ? e.message : "稍后再试");
     } finally {
@@ -115,6 +135,42 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
           )}
         </View>
       )}
+
+      {hist.length > 0 && (
+        <View style={{ marginTop: 18 }}>
+          <Text style={styles.histTitle}>待确认的历史提案（{hist.length}）——换设备/刷新后不丢失</Text>
+          {hist.map((a) => {
+            const tc = a.diff?.tool_call;
+            const done = decided[a.id];
+            return (
+              <View key={a.id} style={styles.card}>
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <Text style={styles.cardTitle}>{tc ? (TOOL_LABEL[tc.tool_id ?? ""] ?? tc.tool_id ?? a.kind) : a.kind === "capture" ? "AI 录入（建线索）" : a.kind}</Text>
+                  {done && (
+                    <Text style={{ marginLeft: "auto", fontSize: 12, color: done === "executed" || done === "confirmed" ? "#16a34a" : "#6b7280" }}>
+                      {done === "executed" || done === "confirmed" ? "已执行 ✓" : done}
+                    </Text>
+                  )}
+                </View>
+                {tc && <Text style={styles.cardArgs}>{JSON.stringify(tc.args, null, 2)}</Text>}
+                {!tc && a.diff?.create_lead != null && (
+                  <Text style={styles.cardArgs}>线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}</Text>
+                )}
+                {!done && (
+                  <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.id, false)} disabled={busy}>
+                      <Text style={{ color: "#374151", fontSize: 13 }}>拒绝</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.id, true)} disabled={busy}>
+                      <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>确认执行</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -135,4 +191,5 @@ const styles = StyleSheet.create({
   cardEvidence: { fontSize: 11, color: "#16a34a", marginTop: 4 },
   btn: { flex: 1, borderRadius: 8, padding: 10, alignItems: "center" },
   restrictedBox: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10 },
+  histTitle: { fontSize: 13, fontWeight: "600", color: "#374151", marginBottom: 8 },
 });

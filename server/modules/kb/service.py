@@ -308,6 +308,7 @@ async def update_document(
     old_version = doc.doc_version
     new_version = old_version + 1
     # rejected 修订后重回待审；proposed/active 保持原状态语义（active 更新直接生效是 v1 简化，ADR-033）
+    old_state = doc.state
     new_state = "proposed" if doc.state == "rejected" else doc.state
     doc.content_sha = content_sha
     doc.doc_version = new_version
@@ -319,7 +320,7 @@ async def update_document(
                         chunks=chunks, vectors=vectors, source_trust=doc.source_trust,
                         actor=actor, obj_principals=list(doc.obj_principals or _tenant_principals(tenant_id)))
     _audit(session, tenant_id, actor, "kb.document.update", doc.id,
-           before={"version": old_version, "state": doc.state},
+           before={"version": old_version, "state": old_state},
            after={"version": new_version, "state": new_state, "chunks": len(chunks)})
     await session.commit()
     await _invalidate_search_cache(tenant_id)
@@ -329,6 +330,7 @@ async def update_document(
 async def invalidate_document(session: AsyncSession, tenant_id: int, actor: tuple[int, str], doc_id: int) -> dict:
     """失效（软删）：文档 + 全部 chunk 不可见、不可检（P39 失效看板出口）。"""
     doc = await _get_doc(session, tenant_id, doc_id)
+    old_state = doc.state  # 审计 before 取改前值（修复前误记已改后的 invalidated）
     now = datetime.now(timezone.utc)
     doc.state = "invalidated"
     doc.deleted_at = now
@@ -336,20 +338,59 @@ async def invalidate_document(session: AsyncSession, tenant_id: int, actor: tupl
         update(KbChunk).where(KbChunk.tenant_id == tenant_id, KbChunk.doc_id == doc.id).values(deleted_at=now)
     )
     _audit(session, tenant_id, actor, "kb.document.invalidate", doc.id,
-           before={"state": doc.state}, after={"state": "invalidated"})
+           before={"state": old_state}, after={"state": "invalidated"})
     await session.commit()
     await _invalidate_search_cache(tenant_id)
     return {"doc_id": str(doc.id), "state": "invalidated"}
 
 
+async def get_document_detail(
+    session: AsyncSession, tenant_id: int, actor: tuple[int, str], doc_id: int,
+    *, is_reviewer: bool = False,
+) -> dict:
+    """文档详情（元数据 + 全文 chunk 序列；P38 审核 / P37 查看共用）。
+
+    权限口径（与检索面一致，v1 文档级 ACL=租户公开）：
+    - active/superseded：租户成员可读；
+    - proposed/rejected（未生效内容）：创建人（改稿）或审核人/管理员（审核决策要看内容，
+      修复前审核人只能看到标题——maker-checker 审不了内容，属流程缺口）；
+    - 其余（无权）与「不存在」不可区分（IDOR 安全）。"""
+    doc = await _get_doc(session, tenant_id, doc_id)
+    if doc.state in ("proposed", "rejected") and doc.creator_id != actor[0] and not is_reviewer:
+        raise KbNotFound(f"文档不存在：{doc_id}")
+    rows = (
+        await session.execute(
+            sql_text(
+                "SELECT c.seq, c.text, c.heading_path, c.block_kind, c.doc_version "
+                "FROM kb_chunk c WHERE c.tenant_id = :t AND c.doc_id = :d AND c.doc_version = :v "
+                "AND c.deleted_at IS NULL AND c.obj_principals && CAST(:tokens AS text[]) "
+                "ORDER BY c.seq"
+            ),
+            {"t": tenant_id, "d": doc_id, "v": doc.doc_version, "tokens": _tenant_principals(tenant_id)},
+        )
+    ).mappings().all()
+    return {
+        "doc_id": str(doc.id), "space_key": doc.space_key, "title": doc.title,
+        "doc_type": doc.doc_type, "doc_version": doc.doc_version, "state": doc.state,
+        "source_trust": doc.source_trust, "creator_id": str(doc.creator_id),
+        "creator_name": doc.creator_name, "reviewer_id": str(doc.reviewer_id) if doc.reviewer_id else None,
+        "review_note": doc.review_note, "valid_from": doc.valid_from, "valid_to": doc.valid_to,
+        "chunks": [
+            {"seq": r["seq"], "text": r["text"], "heading_path": r["heading_path"] or [],
+             "block_kind": r["block_kind"], "doc_version": r["doc_version"]}
+            for r in rows
+        ],
+    }
+
+
 async def get_chunk_text(
     session: AsyncSession, tenant_id: int, actor: tuple[int, str], doc_id: int, seq: int,
-    doc_version: int | None = None,
+    doc_version: int | None = None, *, is_reviewer: bool = False,
 ) -> dict:
     """引用回原文（再鉴权）：租户 ∧ obj_principals ∧ 未删；
-    非 active 文档仅创建人可看原文（审核场景）；旧版本回看带 [已过期 vX，现行 vY] 标注。"""
+    非 active 文档仅创建人可看原文，审核人/管理员（is_reviewer）为审核决策放行；旧版本回看带 [已过期] 标注。"""
     doc = await _get_doc(session, tenant_id, doc_id)
-    if doc.state not in ("active", "superseded") and doc.creator_id != actor[0]:
+    if doc.state not in ("active", "superseded") and doc.creator_id != actor[0] and not is_reviewer:
         raise KbNotFound(f"文档不存在：{doc_id}")  # 无权与不存在不可区分
     version = doc_version or doc.doc_version
     row = (
@@ -440,7 +481,7 @@ async def _invalidate_search_cache(tenant_id: int) -> None:
         async for key in v.scan_iter(match=f"kb:search:{tenant_id}:*"):
             await v.delete(key)
     except Exception as exc:  # 缓存不可用不阻断写路径
-        log.awarning("kb cache invalidate failed", tenant=tenant_id, error=str(exc))
+        await log.awarning("kb cache invalidate failed", tenant=tenant_id, error=str(exc))
 
 
 def _fuse_score(rerank_norm: float, sim: float, recency: float, trust: float, adoption: float) -> float:
@@ -496,9 +537,11 @@ async def search(
         payload = json.loads(cached)
         payload["cache_hit"] = True
         payload["latency_ms"] = int((time.perf_counter() - t0) * 1000)
+        # rerank_degraded 取缓存内真实值（修复前硬编码 True——留痕失真，违反「不静默降级」口径）
         await _log_search(session, tenant_id, user_id, query, qhash, payload,
                           vector_enabled=payload["vector_enabled"], latency=payload["latency_ms"],
-                          cache_hit=True, rerank_degraded=True, dropped_unauth=0)
+                          cache_hit=True, rerank_degraded=bool(payload.get("rerank_degraded")),
+                          dropped_unauth=0)
         return payload
 
     vector_enabled = False
@@ -507,7 +550,7 @@ async def search(
         qvec = embed_query(query)
         vector_enabled = True
     except Exception as exc:  # 载体不可用 → 关键词路兜底（可解释降级）
-        log.awarning("vector path unavailable, keyword-only", error=str(exc))
+        await log.awarning("vector path unavailable, keyword-only", error=str(exc))
 
     cond = ("AND d.space_key = :space" if space_key else "")
     params: dict = {"t": tenant_id, "q": query, "k": CANDIDATE_POOL, "tokens": tokens}
@@ -535,7 +578,7 @@ async def search(
         """)
         kw_rows = (await session.execute(kw_sql, dict(params, tsq=tsq))).mappings().all()
     except Exception as exc:
-        log.awarning("keyword path failed (tsquery)", error=str(exc), tsq=tsq)
+        await log.awarning("keyword path failed (tsquery)", error=str(exc), tsq=tsq)
         await session.rollback()
 
     # 路 2：向量（HNSW 余弦；embedding <=> :qv 为余弦距离 = 1 - 余弦相似度）
@@ -616,7 +659,7 @@ async def search(
         top = [c for c in top if c["row"]["chunk_id"] in ok_ids]
         dropped_unauth = before - len(top)
         if dropped_unauth > 0:
-            log.awarning("kb dropped_unauth after rerank", tenant=tenant_id, dropped=dropped_unauth)
+            await log.awarning("kb dropped_unauth after rerank", tenant=tenant_id, dropped=dropped_unauth)
         refused = refused or not top
 
     hits = []

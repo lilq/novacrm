@@ -122,6 +122,30 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
 
 # ---------------- 结果验收（M0 验收职责，ITERATIONS §7） ----------------
 
+def _grounded(sval: str, text: str, ctx_values: set[str]) -> bool:
+    """单值接地判定（title/content 提炼型字段）：实体级校验。
+
+    防幻觉的本质是「不得引入原文没有的实体」：
+    - 红线：含数字的段（金额/日期/编号）必须逐字来自原文/上下文——编造数字是 grounding 要拦的核心；
+    - 中文按 2 字步进切段（re.findall 非重叠，天然与中文双字词对齐），命中比例 ≥0.6 视为合理提炼
+      （LLM 重排/省略连接词的标题逐字比对会全部误杀——PC 实测「帮 X 项目建任务」被打回标 failed）；
+    - 逐字在原文/上下文仍是最优先。"""
+    if sval in text or sval in ctx_values:
+        return True
+    segs = re.findall(r"[0-9A-Za-z][0-9A-Za-z:.\-T ]*|[\u4e00-\u9fff]{2}", sval)
+    if not segs:
+        return sval[:2] in text
+    num_segs = [g for g in segs if re.search(r"\d", g)]
+    for g in num_segs:  # 数字/日期段：任一编造即不接地
+        if g.strip() not in text and g.strip() not in ctx_values:
+            return False
+    cjk = [g for g in segs if not re.search(r"\d", g)]
+    if not cjk:
+        return True
+    hits = sum(1 for g in cjk if g in text)
+    return hits / len(cjk) >= 0.6
+
+
 def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], context: dict | None) -> list[str]:
     """citations 非空 + 逐字回指 + grounding 抽查（涉金额 100%；其余每 5 取 1）。返回不合格原因清单。"""
     problems: list[str] = []
@@ -145,12 +169,55 @@ def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], conte
                 sval = str(v)
                 if not sval:
                     continue
-                if sval in text or sval in ctx_values:
+                if k in ("title", "content"):
+                    if _grounded(sval, text, ctx_values):
+                        continue
+                elif sval in text or sval in ctx_values:
                     continue
-                if k in ("title", "content") and sval[:20] and (sval[:20] in text):
-                    continue  # 截断摘抄
                 problems.append(f"intent#{i} args.{k} 未在原文/上下文中接地（grounding 抽查失败）")
     return problems
+
+
+def _align_ctx_args(it: dict, context: dict | None) -> dict | None:
+    """对象定位参数以页面上下文为唯一权威（AI_DESIGN §4.1 带上下文入口的语义）。
+
+    LLM 不得自作主张改指/编造对象——PC 实测（LLM 在线）会把 context 之外的对象 id
+    混进 args（编造或错抄），轻则 502「不存在」，重则把提案指到别人名下的对象：
+    - context 传了对象 → 用 context 覆盖 LLM 输出；
+    - context 没传对象 → LLM args 里的对象字段视为编造，删除/丢弃该 intent
+      （「无把握 → 反问，宁可不猜」〔AI1〕；keyword 兜底同口径，C7 用例锁定）。
+    """
+    tid = it.get("tool_id")
+    args = dict(it.get("args") or {})
+    ctx_obj = bool(context and (
+        (tid in ("crm.activity.create", "crm.task.create") and context.get("activity_type") and context.get("activity_type_id"))
+        or (tid == "crm.opportunity.update" and context.get("opp_id"))
+    ))
+    if tid == "crm.activity.create":
+        if ctx_obj:
+            args["activity_type"] = int(context["activity_type"])
+            args["activity_type_id"] = int(context["activity_type_id"])
+        else:
+            args.pop("activity_type", None)
+            args.pop("activity_type_id", None)
+    elif tid == "crm.opportunity.update":
+        if ctx_obj:
+            args["opp_id"] = int(context["opp_id"])
+        else:
+            args.pop("opp_id", None)
+    elif tid == "crm.task.create":
+        if ctx_obj:
+            args["related"] = {"obj_type": int(context["activity_type"]), "obj_id": int(context["activity_type_id"])}
+        else:
+            args.pop("related", None)  # related 可选：无 context 时 LLM 编的关联对象不可信，剥离成纯任务
+    # 需要定位对象才能执行的意图：无 context 对象 → 丢弃（不瞎猜）
+    needs_obj = tid in ("crm.activity.create", "crm.opportunity.update")
+    has_obj = (tid == "crm.activity.create" and args.get("activity_type") and args.get("activity_type_id")) \
+        or (tid == "crm.opportunity.update" and args.get("opp_id"))
+    if needs_obj and not has_obj:
+        return None
+    it["args"] = args
+    return it
 
 
 # ---------------- 主流程 ----------------
@@ -158,7 +225,7 @@ def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], conte
 async def run_copilot(
     session: AsyncSession, *, tenant_id: int, user_id: int, membership_id: int,
     permissions: dict[str, list[str]], data_scope: int, caller_tokens: list[str],
-    text: str, context: dict | None = None, source_channel: str = "web_ui",
+    text: str, context: dict | None = None, source_channel: str = "web_ui", realname: str = "",
 ) -> dict:
     from datetime import UTC, datetime
 
@@ -181,7 +248,8 @@ async def run_copilot(
     reg = get_registry()
     run_id = new_id()
     ctx = ToolCallContext(run_id=run_id, tenant_id=tenant_id, user_id=user_id,
-                          permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope)
+                          permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope,
+                          realname=realname)
 
     # 步骤 2：可用工具目录（注册 ∩ rbac 权限交集——判定链步骤 2 拆分：白名单与 Effect 定级分离）
     catalog, allowed_ids = [], set()
@@ -207,7 +275,11 @@ async def run_copilot(
     args_hash = hashlib.sha256(json.dumps({"t": tenant_id, "u": user_id, "x": text, "c": context or {}},
                                           ensure_ascii=False).encode()).hexdigest()[:32]
     idem_key = f"copilot:{args_hash}"
-    prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    prior = None
+    try:
+        prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    except Exception as exc:  # 缓存不可用 → 降级继续（宁可重跑一次，不可 500 挡入口）
+        log.awarning("copilot idempotency check failed", error=str(exc))
     if prior:
         replay = json.loads(prior)
         replay["replayed"] = True
@@ -244,20 +316,29 @@ async def run_copilot(
                 intents = _keyword_classify(text, context)
             problems = _verify_intents(intents, text, allowed_ids, context) if classify_mode == "llm" else problems
             if problems and classify_mode == "llm":
-                # 仍失败 → 标 failed（升级人工）
-                session.add(AgentRun(
-                    id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
-                    trigger=source_channel, queue_class="interactive",
-                    status=2, turns=2,
-                    tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
-                    model=(llm_result.model if llm_result else "none"), endpoint_id=(llm_result.endpoint_id if llm_result else ENDPOINT_ID),
-                    latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
-                    degraded=degraded, error=f"M0 验收失败（打回一次仍不合格）：{'; '.join(problems)[:400]}",
-                    creator_id=user_id, creator_name=f"成员{user_id}",
-                ))
-                await session.flush()
-                return {"run_id": str(run_id), "status": "failed", "actions": [], "restricted": [],
-                        "clarify": None, "reject_reasons": problems, "classify_mode": classify_mode, "degraded": degraded}
+                # 打回一次仍不合格：降级确定性关键词兜底（〔AI1〕双保险——兜底产出是规则生成，
+                # evidence 为原文截取，比继续信任 LLM 输出更保守；不是「不合格产出溜出去」）。
+                # 兜底也产不出意图才标 failed 升级人工（验收句口径：不让 LLM 幻觉产出成为提案）。
+                fb = _keyword_classify(text, context)
+                if fb:
+                    classify_mode = "keyword_fallback"
+                    degraded = True
+                    intents = fb
+                    clarify = None
+                else:
+                    session.add(AgentRun(
+                        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+                        trigger=source_channel, queue_class="interactive",
+                        status=2, turns=2,
+                        tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
+                        model=(llm_result.model if llm_result else "none"), endpoint_id=(llm_result.endpoint_id if llm_result else ENDPOINT_ID),
+                        latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
+                        degraded=degraded, error=f"M0 验收失败（打回一次仍不合格，关键词兜底无意图）：{'; '.join(problems)[:400]}",
+                        creator_id=user_id, creator_name=realname or f"成员{user_id}",
+                    ))
+                    await session.flush()
+                    return {"run_id": str(run_id), "status": "failed", "actions": [], "restricted": [],
+                            "clarify": clarify, "reject_reasons": problems, "classify_mode": classify_mode, "degraded": degraded}
 
     if not intents and not clarify:
         clarify = "没看懂你想要的动作（建任务/写跟进/补全投标要素？），请补充说明。"
@@ -266,6 +347,15 @@ async def run_copilot(
     actions: list[dict] = []
     restricted: list[dict] = []
     tool_calls_record: list[dict] = []
+    aligned: list[dict] = []
+    for it in intents:
+        it2 = _align_ctx_args(it, context)  # 对象定位以页面上下文为权威；无对象意图丢弃（不瞎猜）
+        if it2 is None:
+            clarify = clarify or f"意图「{(it.get('args') or {}).get('title') or it.get('tool_id') or '写操作'}」需要先定位具体对象（请在对应详情页发起，或补充对象信息）。"
+            tool_calls_record.append({"tool_id": it.get("tool_id"), "verdict": "clarify", "reason": "无对象上下文，不瞎猜"})
+            continue
+        aligned.append(it2)
+    intents = aligned
     for it in intents:
         try:
             spec = reg.get(it["tool_id"])
@@ -303,7 +393,7 @@ async def run_copilot(
         model=(llm_result.model if llm_result else "keyword_rules"), endpoint_id=(llm_result.endpoint_id if llm_result else None),
         latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
         degraded=degraded, tool_calls=tool_calls_record,
-        creator_id=user_id, creator_name=f"成员{user_id}",
+        creator_id=user_id, creator_name=realname or f"成员{user_id}",
     ))
     if actions:
         session.add(DomainEvent(
@@ -322,5 +412,8 @@ async def run_copilot(
         "latency_ms": (llm_result.latency_ms if llm_result else 0),
         "idempotency_key": idem_key,
     }
-    await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    try:
+        await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    except Exception as exc:  # 幂等写失败不影响结果（损失的是重放去重，不是功能）
+        log.awarning("copilot idempotency store failed", error=str(exc))
     return out

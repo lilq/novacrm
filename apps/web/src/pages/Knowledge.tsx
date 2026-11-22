@@ -11,6 +11,11 @@ interface Doc {
   creator_id: string; creator_name: string;
   reviewer_id?: string | null; review_note?: string | null;
 }
+interface DocDetail {
+  doc_id: string; title: string; state: string; doc_version: number;
+  creator_name: string; source_trust: string;
+  chunks: { seq: number; text: string; heading_path: string[]; block_kind: number }[];
+}
 
 const SPACES: [string, string][] = [
   ["corp_manual", "企业知识"],
@@ -39,7 +44,15 @@ export default function Knowledge() {
   const [textForm, setTextForm] = useState({ title: "", content: "" });
   const [editDoc, setEditDoc] = useState<Doc | null>(null);
   const [editContent, setEditContent] = useState("");
+  const [viewId, setViewId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 文档详情（元数据 + 全文 chunk 序列）：入库前核对内容、版本化更新前看现状
+  const detail = useQuery({
+    queryKey: ["kb-doc-detail", viewId],
+    queryFn: () => api.get<DocDetail>(`/kb/documents/${viewId}`),
+    enabled: viewId != null,
+  });
 
   const docs = useQuery({
     queryKey: ["kb-docs", space],
@@ -89,10 +102,7 @@ export default function Knowledge() {
       qc.invalidateQueries({ queryKey: ["kb-docs"] });
       qc.invalidateQueries({ queryKey: ["kb-pending-count"] });
     },
-    onError: (e) => {
-      const d = e instanceof ApiError ? (e.detail as { detail?: { errors?: string[] } } | undefined)?.detail : undefined;
-      setMsg(d?.errors?.[0] ?? (e instanceof Error ? e.message : "入库失败"));
-    },
+    onError: (e) => setMsg(e instanceof Error ? e.message : "入库失败"),
   });
 
   const saveDoc = useMutation({
@@ -187,6 +197,8 @@ export default function Knowledge() {
                   <td className="px-4 py-2.5 space-x-2">
                     {d.state !== "invalidated" && (
                       <>
+                        <button className="text-gray-600 hover:underline text-xs"
+                          onClick={() => setViewId(viewId === d.id ? null : d.id)}>{viewId === d.id ? "收起" : "查看"}</button>
                         <button className="text-blue-600 hover:underline text-xs"
                           onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</button>
                         <button className="text-red-500 hover:underline text-xs" disabled={invalidateDoc.isPending}
@@ -198,6 +210,24 @@ export default function Knowledge() {
               ))}
             </tbody>
           </table>
+          {viewId && (
+            <div className="border-t bg-gray-50 px-4 py-3 text-sm space-y-2 max-h-96 overflow-y-auto">
+              {detail.isLoading && <div className="text-gray-400">加载中…</div>}
+              {detail.error && <div className="text-red-600">内容加载失败（可能无权查看）</div>}
+              {detail.data?.data?.chunks.map((c) => (
+                <div key={c.seq} className="rounded bg-white border px-3 py-2">
+                  <div className="text-xs text-gray-400 mb-1">
+                    #{c.seq}{c.heading_path.length > 0 && ` · ${c.heading_path.join(" › ")}`}
+                    {c.block_kind === 2 && " · 表格"}
+                  </div>
+                  <div className="whitespace-pre-wrap text-gray-700">{c.text}</div>
+                </div>
+              ))}
+              {!detail.isLoading && detail.data?.data && detail.data.data.chunks.length === 0 && (
+                <div className="text-gray-400">无可见内容块</div>
+              )}
+            </div>
+          )}
           {!docs.isLoading && !docs.data?.data?.length && (
             <div className="p-8 text-sm text-gray-400 text-center">该空间暂无文档（上传 md/txt/pdf 或粘贴文本）</div>
           )}

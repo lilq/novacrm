@@ -57,7 +57,7 @@ async def run_copilot_safe(session: AsyncSession, principal: PrincipalContext, b
         session, tenant_id=principal.tenant_id, user_id=principal.user_id,
         membership_id=principal.membership_id, permissions=principal.permissions,
         data_scope=principal.data_scope, caller_tokens=list(principal.caller_tokens),
-        text=body.text, context=body.context, source_channel="web_ui",
+        text=body.text, context=body.context, source_channel="web_ui", realname=principal.realname,
     )
 
 
