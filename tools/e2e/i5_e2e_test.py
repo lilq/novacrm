@@ -192,6 +192,21 @@ def main() -> int:
         "agent_id": "m0_copilot", "skill": None, "overlay": {"autonomy": "L1"}})
     check("I5-9d overlay 只降不升（L0→L1 被拒）", r.status_code in (403, 422), f"{r.status_code} {r.text[:100]}")
 
+    # ===== GATE-2 G2-2 机检（配置 autonomy=L1 前校验 observe 窗口——被拒并留痕） =====
+    sql(f"DELETE FROM ai_agent_overlay WHERE tenant_id = {tid}")  # 清掉 L0 生效值，构造「无 current」提案
+    r = c.post(f"{BASE}/ai/gov/overlays", headers=H, json={
+        "agent_id": "m0_copilot", "skill": None, "overlay": {"autonomy": "L1"}, "note": "G2-2 机检用例"})
+    ok = r.status_code == 201
+    ov_l1 = r.json()["data"]["overlay_id"] if ok else None
+    check("I5-9e L1 overlay 提案 201（提案不拦，配置=确认时拦）", ok, f"{r.status_code} {r.text[:100]}")
+    r = c.post(f"{BASE}/ai/gov/overlays/{ov_l1}/confirm", headers=hdr(tok_gov, tid), json={"decision": "confirm"})
+    check("I5-9f 确认 L1 被 GATE-2 拒（observe 窗口未跑满 403）",
+          r.status_code == 403 and "GATE2.NOT_SATISFIED" in r.text, f"{r.status_code} {r.text[:140]}")
+    r = c.get(f"{BASE}/audit/logs?category=AI&page_size=10", headers=H).json()
+    check("I5-9g gate2.reject 留痕审计落库（overlay 配 L1 路径）",
+          any(a.get("action") == "gate2.reject" for a in r.get("data", [])), str(r)[:120])
+    sql(f"DELETE FROM ai_agent_overlay WHERE tenant_id = {tid}")
+
 
     fails = [x for x in results if not x[1]]
     print(f"\n===== I5 E2E：{len(results) - len(fails)}/{len(results)} 通过 =====")

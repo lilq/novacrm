@@ -66,6 +66,7 @@ async def _tenant_member_count(session: AsyncSession, tenant_id: int) -> int:
 
 
 async def _gate2_audit(session: AsyncSession, principal: PrincipalContext, agent_id: str, info: dict) -> None:
+    """gate2.reject 留痕（ITERATIONS §8「被拒并留痕」）——自提交：调用点在 raise 前，外层不会 commit。"""
     uid, uname = actor_of(principal)
     session.add(SysAuditLog(
         id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,
@@ -73,6 +74,7 @@ async def _gate2_audit(session: AsyncSession, principal: PrincipalContext, agent
         target_type="ai_agent", target_id=agent_id,
         before={"window": info}, after={"reason": "observe window not satisfied"},
     ))
+    await session.commit()
 
 
 class OverlayBody(BaseModel):
@@ -129,15 +131,34 @@ class OverlayConfirmBody(BaseModel):
 async def confirm_overlay_route(overlay_id: int, body: OverlayConfirmBody,
                                 session: AsyncSession = Depends(provide_session),
                                 principal: PrincipalContext = Depends(require_principal)):
-    """确认/拒绝 overlay（confirmed_by ≠ proposed_by〔R46〕；单管理员须过 24h 冷却）。"""
+    """确认/拒绝 overlay（confirmed_by ≠ proposed_by〔R46〕；单管理员须过 24h 冷却）。
+
+    GATE-2 G2-2 机检：确认 autonomy=L1 的 overlay 前校验 observe 窗口，未跑满即拒并留痕
+    （ITERATIONS §8 验收句「未跑满 observe 的档位在配置 L1 时被拒并留痕」）。
+    """
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅管理员可确认自治配置"]})
-    uid, _ = actor_of(principal)
+    uid, uname = actor_of(principal)
+    row = (
+        await session.execute(
+            select(AiAgentOverlay).where(AiAgentOverlay.id == overlay_id,
+                                         AiAgentOverlay.tenant_id == principal.tenant_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
     try:
         if body.decision == "confirm":
+            if (row.overlay or {}).get("autonomy") == "L1":
+                from ai.plan_service import require_gate2_or_raise
+                await require_gate2_or_raise(session, principal.tenant_id, row.agent_id, row.skill,
+                                             (uid, uname))
             result = await confirm_overlay(session, principal.tenant_id, overlay_id, uid)
         else:
             result = await reject_overlay(session, principal.tenant_id, overlay_id, uid)
+    except Gate2Error as exc:
+        await _gate2_audit(session, principal, row.agent_id, {"skill": row.skill})  # 内部自提交
+        raise HTTPException(status_code=403, detail={"code": "GATE2.NOT_SATISFIED", "message": str(exc)}) from exc
     except PlanError as exc:
         raise _plan_err(exc) from exc
     await session.commit()

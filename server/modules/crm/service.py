@@ -1219,6 +1219,8 @@ async def receivables_approval_done(session: AsyncSession, tenant_id: int, recei
         return
     r.check_status = 2 if status == 1 else 3
     if status == 1:
+        if r.return_time is None:
+            r.return_time = datetime.now(UTC)  # 核销即回款时间（登记时未填则补审批通过时刻）
         c = (
             await session.execute(
                 select(CrmContract).where(CrmContract.id == r.contract_id, CrmContract.tenant_id == tenant_id)

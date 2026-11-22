@@ -8,7 +8,7 @@ import { apiGet, apiPost, ApiError } from "../api/client";
 interface TodoItem {
   task_id: string; instance_id: string; biz_type: string;
   biz: { name?: string; money?: number; check_status?: number };
-  submitter_id: string; due_at: string | null; time: string;
+  submitter_id: string; submitter_name?: string; due_at: string | null; time: string;
 }
 interface MineItem {
   instance_id: string; biz_type: string; status: number;
@@ -103,7 +103,7 @@ export default function ApprovalScreen() {
             return (
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>{BIZ_LABEL[t.biz_type] ?? t.biz_type}{t.biz.name ? ` · ${t.biz.name}` : ""}{money(t.biz.money) && ` · ${money(t.biz.money)}`}</Text>
-                <Text style={styles.meta}>发起人 #{t.submitter_id} · {t.time?.slice(0, 16).replace("T", " ")} 提交{t.due_at ? " · 有 SLA" : ""}</Text>
+                <Text style={styles.meta}>发起人 {t.submitter_name ?? `#${t.submitter_id}`} · {t.time?.slice(0, 16).replace("T", " ")} 提交{t.due_at ? " · 有 SLA" : ""}</Text>
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
                   <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a", flex: 1 }]} onPress={() => approve(t)} disabled={busy}>
                     <Text style={styles.btnText}>同意</Text>

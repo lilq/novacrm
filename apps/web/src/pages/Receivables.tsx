@@ -25,7 +25,8 @@ export default function Receivables() {
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: () => api.get<Contract[]>("/contracts") });
 
   const create = useMutation({
-    mutationFn: () => api.post("/receivables", { contract_id: Number(form.contract_id), money: Number(form.money) }),
+    // 雪花 ID 以字符串传递（Number() 会丢精度导致 404）
+    mutationFn: () => api.post("/receivables", { contract_id: form.contract_id, money: Number(form.money) }),
     onSuccess: () => { setMsg("回款已登记——提交审批通过后核销"); setForm({ contract_id: "", money: "" }); void qc.invalidateQueries({ queryKey: ["receivables-all"] }); },
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "登记失败"),
   });

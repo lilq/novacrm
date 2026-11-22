@@ -18,7 +18,7 @@ interface Invoice {
   id: string; contract_id: string; money: number; title: string | null;
   tax_number: string | null; status: number; time: string;
 }
-interface Opportunity { id: string; project_name: string; end_type: number | null }
+interface Opportunity { id: string; project_name: string; end_type: number | null; customer_id: string | number | null }
 
 const LC: Record<number, [string, string]> = {
   0: ["草稿", "bg-gray-100 text-gray-500"], 1: ["生效", "bg-green-100 text-green-700"],
@@ -37,6 +37,8 @@ export default function Contracts() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ opp_id: "", customer_id: "", name: "", money: "", sign_date: "" });
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState<string | null>(null); // 登记回款的合同 ID
+  const [recvMoney, setRecvMoney] = useState("");
 
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: () => api.get<Contract[]>("/contracts") });
   const opps = useQuery({ queryKey: ["opps-for-contract"], queryFn: () => api.get<Opportunity[]>("/opportunities?page_size=100") });
@@ -55,8 +57,9 @@ export default function Contracts() {
   };
 
   const create = useMutation({
+    // 雪花 ID 以字符串传递（pydantic int 可从字符串解析）；Number() 会丢精度（>2^53）导致 404
     mutationFn: () => api.post("/contracts", {
-      opp_id: Number(form.opp_id), customer_id: Number(form.customer_id), name: form.name,
+      opp_id: form.opp_id, customer_id: form.customer_id, name: form.name,
       money: form.money ? Number(form.money) : null, sign_date: form.sign_date || null,
     }),
     onSuccess: () => { setMsg("合同已创建（草稿）——可提交审批生效"); setCreating(false); refresh(); },
@@ -69,8 +72,8 @@ export default function Contracts() {
   });
   const addReceivable = useMutation({
     mutationFn: ({ contractId, money }: { contractId: string; money: number }) =>
-      api.post("/receivables", { contract_id: Number(contractId), money }),
-    onSuccess: () => { setMsg("回款已登记——提交审批通过后核销合同"); refresh(); },
+      api.post("/receivables", { contract_id: contractId, money }), // 同上：ID 保持字符串
+    onSuccess: () => { setMsg("回款已登记——提交审批通过后核销合同"); setReceiving(null); setRecvMoney(""); refresh(); },
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "登记失败"),
   });
 
@@ -118,8 +121,16 @@ export default function Contracts() {
                         onClick={() => submit.mutate(c.id)}>提交审批</button>
                     )}
                     <button className="text-gray-500 hover:underline text-xs"
-                      onClick={() => addReceivable.mutate({ contractId: c.id, money: 1000 })}
-                      title="快捷登记 1000 元回款（可在台账调整）">登记回款</button>
+                      onClick={() => { setReceiving(receiving === c.id ? null : c.id); setRecvMoney(""); }}>登记回款</button>
+                    {receiving === c.id && (
+                      <span className="inline-flex items-center gap-1">
+                        <input autoFocus type="number" min="0" placeholder="回款金额（元）"
+                          className="border rounded px-2 py-1 text-xs w-32" value={recvMoney}
+                          onChange={(e) => setRecvMoney(e.target.value)} />
+                        <button className="text-blue-600 hover:underline text-xs" disabled={!(Number(recvMoney) > 0) || addReceivable.isPending}
+                          onClick={() => addReceivable.mutate({ contractId: c.id, money: Number(recvMoney) })}>确认</button>
+                      </span>
+                    )}
                   </td>
                 </tr>
               );
@@ -161,12 +172,15 @@ export default function Contracts() {
             <select className="w-full border rounded px-3 py-2 text-sm" value={form.opp_id}
               onChange={(e) => {
                 const opp = wonOpps.find((o) => o.id === e.target.value);
-                setForm({ ...form, opp_id: e.target.value, customer_id: opp ? "" : form.customer_id, name: opp ? `${opp.project_name}合同` : form.name });
+                // 选中商机即自动带出其客户（customer_id 随商机返回），无需手填雪花 ID
+                setForm({ ...form, opp_id: e.target.value,
+                  customer_id: opp?.customer_id != null ? String(opp.customer_id) : form.customer_id,
+                  name: opp ? `${opp.project_name}合同` : form.name });
               }}>
               <option value="">选择中标商机 *</option>
               {wonOpps.map((o) => <option key={o.id} value={o.id}>{o.project_name}</option>)}
             </select>
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder="客户 ID *" value={form.customer_id}
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder="客户 ID *（选择商机自动带出）" value={form.customer_id}
               onChange={(e) => setForm({ ...form, customer_id: e.target.value })} />
             <input className="w-full border rounded px-3 py-2 text-sm" placeholder="合同名称 *" value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })} />

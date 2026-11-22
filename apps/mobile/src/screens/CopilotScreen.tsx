@@ -10,6 +10,7 @@ import { apiGet, apiPost, ApiError } from "../api/client";
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
   args: Record<string, unknown>; evidence: string | null; effect: string;
+  ledger?: string; // "ai_plan" = Plan 单轨（I5 ADR-019）；缺省 = 遗留 ai_action 卡
 }
 interface CopilotResp {
   status: string; actions: CopilotAction[];
@@ -21,6 +22,7 @@ interface HistAction {
   diff: { tool_call?: { tool_id: string; args: Record<string, unknown> }; create_lead?: Record<string, unknown> } | null;
   evidence: Record<string, unknown> | null;
   proposed_by: number; confirmed_by: number | null; time: string;
+  ledger?: string; // "ai_plan" = ai_plan 待确认 Plan；缺省 = ai_action 遗留卡
 }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -37,11 +39,21 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   const [hist, setHist] = useState<HistAction[]>([]);
   const context = route?.params?.context;
 
-  // P43：每次进入/操作后刷新未处理提案（proposed），跨会话不丢
+  // P43：每次进入/操作后刷新未处理提案，跨会话不丢——I5 起新提案在 ai_plan（pending），遗留 capture 卡在 ai_action（proposed）
   const loadHist = useCallback(async () => {
     try {
       const all = await apiGet<HistAction[]>("/ai/actions");
-      setHist(all.filter((a) => a.status === "proposed"));
+      const legacy = all.filter((a) => a.status === "proposed").map((a) => ({ ...a, ledger: undefined as string | undefined }));
+      try {
+        const plans = await apiGet<{ plans: { id: string; op: string; status: string; diff: { tool_call?: { tool_id: string; args: Record<string, unknown> } } | null; reason: string | null; proposed_by: string; time: string }[] }>(`/ai/gov/plans?status=pending`);
+        const planCards: HistAction[] = (plans.plans ?? []).map((p) => ({
+          id: p.id, kind: "plan", status: p.status,
+          diff: { tool_call: p.diff?.tool_call ? { tool_id: p.diff.tool_call.tool_id, args: p.diff.tool_call.args } : undefined },
+          evidence: null, proposed_by: Number(p.proposed_by), confirmed_by: null, time: p.time,
+          ledger: "ai_plan",
+        }));
+        setHist([...planCards, ...legacy]);
+      } catch { setHist(legacy); } // Plan 列表失败时至少保留遗留卡
     } catch { /* 提案历史加载失败不打断主流程 */ }
   }, []);
   useFocusEffect(useCallback(() => { loadHist(); }, [loadHist]));
@@ -119,10 +131,10 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
               {a.evidence ? <Text style={styles.cardEvidence}>原文依据：「{a.evidence}」</Text> : null}
               {!decided[a.action_id] && (
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.action_id, false)} disabled={busy}>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.action_id, false, a.ledger)} disabled={busy}>
                     <Text style={{ color: "#374151", fontSize: 13 }}>拒绝</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.action_id, true)} disabled={busy}>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.action_id, true, a.ledger)} disabled={busy}>
                     <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>确认执行</Text>
                   </TouchableOpacity>
                 </View>
@@ -161,10 +173,10 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
                 )}
                 {!done && (
                   <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.id, false)} disabled={busy}>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.id, false, a.ledger)} disabled={busy}>
                       <Text style={{ color: "#374151", fontSize: 13 }}>拒绝</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.id, true)} disabled={busy}>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.id, true, a.ledger)} disabled={busy}>
                       <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>确认执行</Text>
                     </TouchableOpacity>
                   </View>

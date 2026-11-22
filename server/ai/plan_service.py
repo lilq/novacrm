@@ -416,12 +416,14 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
         realname=principal.realname,
     )
     if tool_id is None:
-        # 非工具类 op：路由层按 op 分发确定性执行（stage.advance/record.update/config.write）
-        row.status = "executed"
+        # 非工具类 op（stage.advance/record.update/config.write）的确定性执行器尚未接入——
+        # fail-closed 标 execution_failed，绝不假标 executed（「AI 只提案 + 确定性代码执行」红线）
+        row.status = "execution_failed"
+        row.error = f"op={row.op} 的确定性执行器未接入（占位分支禁止假执行）"
         row.executed_at = datetime.now(UTC)
         row.modifier_id, row.modifier_name = principal.user_id, principal.realname
         await session.flush()
-        return {"plan_id": str(row.id), "status": "executed", "result": {"dispatched": row.op}}
+        return {"plan_id": str(row.id), "status": "execution_failed", "error": row.error}
     args = dict(row.diff.get("args") or row.diff.get("tool_call", {}).get("args") or {})
     try:
         result = await get_registry().call(ctx, tool_id, args)

@@ -1,12 +1,14 @@
-/** I4 Copilot 面板（P01 增强）：自由文本 → M0 意图路由 → 提案卡（人确认→确定性执行）。
- * 口径：M0 不直接写库——所有写动作以 ai_action(proposed) 出现，确认/拒绝走 /ai/actions/{id}/confirm。 */
-import { useState } from "react";
+/** I4/I5 Copilot 面板（P01 增强）：自由文本 → M0 意图路由 → 提案卡（人确认→确定性执行）。
+ * 口径：M0 不直接写库——CONFIRM_WRITE 写意图 I5 起单轨落 ai_plan（ADR-019），确认走
+ * /ai/gov/plans/{id}/accept|reject；AI 录入等遗留 capture 卡仍走 /ai/actions/{id}/confirm。 */
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
   args: Record<string, unknown>; evidence: string | null; status: string; effect: string;
+  ledger?: string; // "ai_plan" = Plan 单轨（I5）；缺省 = 遗留 ai_action 卡
 }
 interface CopilotResp {
   run_id: string; status: string; actions: CopilotAction[];
@@ -33,6 +35,13 @@ export default function CopilotDialog({
   const [err, setErr] = useState<string | null>(null);
   const [decided, setDecided] = useState<Record<string, string>>({});
 
+  // Esc 关闭对话框（与遮罩点击等效；输入框聚焦时同样生效）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const ask = useMutation({
     mutationFn: () => api.post<CopilotResp>("/ai/copilot", { text: text.trim(), context: context ?? null }),
     onSuccess: (r) => { setErr(null); setResp(r.data); },
@@ -40,10 +49,19 @@ export default function CopilotDialog({
   });
 
   const decide = useMutation({
-    mutationFn: ({ actionId, confirm }: { actionId: string; confirm: boolean }) =>
-      api.post<{ status: string; result?: Record<string, unknown> }>(`/ai/actions/${actionId}/confirm`, { confirm }),
+    mutationFn: ({ action, confirm }: { action: CopilotAction; confirm: boolean }) => {
+      // I5 单轨：copilot 写意图 = ai_plan → accept/reject；遗留 capture 卡 → 旧 confirm 端点
+      if (action.ledger === "ai_plan") {
+        return confirm
+          ? api.post<{ status: string; error?: string }>(`/ai/gov/plans/${action.action_id}/accept`, { note: null })
+          : api.post<{ status: string }>(`/ai/gov/plans/${action.action_id}/reject`, { note: null });
+      }
+      return api.post<{ status: string }>(`/ai/actions/${action.action_id}/confirm`, { confirm });
+    },
     onSuccess: (r, vars) => {
-      setDecided((m) => ({ ...m, [vars.actionId]: r.data.status }));
+      const status = r.data.status === "execution_failed" ? "execution_failed" : r.data.status;
+      setDecided((m) => ({ ...m, [vars.action.action_id]: status }));
+      if (status === "execution_failed") setErr(`执行失败：${(r.data as { error?: string }).error ?? "详见 AI 治理台"}`);
       void qc.invalidateQueries({ queryKey: ["tasks"] });
       void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
       void qc.invalidateQueries({ queryKey: ["inbox-messages"] });
@@ -56,7 +74,11 @@ export default function CopilotDialog({
       <div className="bg-white rounded-lg p-6 w-[680px] max-h-[85vh] overflow-auto space-y-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h3 className="font-medium">🤖 AI 助手（建任务 / 写跟进 / 补全要素——全部先提案、你确认才执行）</h3>
-          {context && <span className="text-[10px] text-gray-400">上下文: {JSON.stringify(context)}</span>}
+          <div className="flex items-center gap-2">
+            {context && <span className="text-[10px] text-gray-400">上下文: {JSON.stringify(context)}</span>}
+            <button aria-label="关闭" onClick={onClose}
+              className="w-7 h-7 rounded hover:bg-gray-100 text-gray-500 text-sm">✕</button>
+          </div>
         </div>
 
         <textarea
@@ -92,8 +114,10 @@ export default function CopilotDialog({
               <span className="font-medium text-gray-700">{TOOL_LABEL[a.tool_id] ?? a.tool_id}</span>
               <span className="text-[10px] text-gray-400">{a.tool_id} · {a.effect}</span>
               {decided[a.action_id] && (
-                <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : "text-gray-500"}`}>
-                  {decided[a.action_id] === "executed" ? "已执行 ✓" : decided[a.action_id]}
+                <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : decided[a.action_id] === "execution_failed" ? "text-red-600" : "text-gray-500"}`}>
+                  {decided[a.action_id] === "executed" ? "已执行 ✓"
+                    : decided[a.action_id] === "execution_failed" ? "执行失败"
+                    : decided[a.action_id] === "rejected" ? "已拒绝" : decided[a.action_id]}
                 </span>
               )}
             </div>
@@ -103,10 +127,10 @@ export default function CopilotDialog({
             {!decided[a.action_id] && (
               <div className="flex gap-2 justify-end">
                 <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50"
-                  onClick={() => decide.mutate({ actionId: a.action_id, confirm: false })}>拒绝</button>
+                  onClick={() => decide.mutate({ action: a, confirm: false })}>拒绝</button>
                 <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50"
                   disabled={decide.isPending}
-                  onClick={() => decide.mutate({ actionId: a.action_id, confirm: true })}>✅ 确认执行</button>
+                  onClick={() => decide.mutate({ action: a, confirm: true })}>✅ 确认执行</button>
               </div>
             )}
           </div>
