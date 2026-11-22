@@ -158,21 +158,26 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 
 ## 5.5 实施状态核销（2026-11-22 追记；实施快照，与上文「计划」列并存）
 
-> 2026-11-22 实施批次（I0→I2 已交付，I3 基础版已交付）。细节见 BUILD_DECISIONS ADR-028~032。
+> 2026-11-22 实施批次（I0→I2 已交付，I3 基础版 + **I3 批次 2 收尾**已交付）。细节见 BUILD_DECISIONS ADR-028~033。
 
 | 行 | 能力 | 状态 | 备注 |
 |---|---|---|---|
-| §2 页面 | P01（简报/快捷）/P02 问一问/P03-P21 主线/P37 知识库/P41/P48/P49/P53/P54/P66 | 已实现（基础版） | P05/P09 并入 /pool 双 Tab；P12 看板拖拽+闸门 |
+| §2 页面 | P01（简报/快捷）/P02 问一问/P03-P21 主线/P37 知识库/**P38 待审区/P39 出处与失效/P40 问答反馈**/P41/P48/P49/P53/P54/P66 | 已实现（基础版） | P05/P09 并入 /pool 双 Tab；P12 看板拖拽+闸门；P40 并入 P02 引用卡反馈按钮 + P39 统计区（ITERATIONS 允许「页面入口」粒度合并，矩阵按 §2.2 口径核销） |
+| §2.4 APP 端 | 双端 1:1：Ask（P02）/Knowledge（P37）/Review（P38）+ Settings ff_rag 开关 | **已实现（批次 2 补齐）** | 文件上传保持 Web-only（PRD §6 复杂编辑类 APP 简化）；工作台快捷入口 问一问/知识库 |
 | §3 表 | 身份/线索/客户/商机/拜访/公海/AI 运行/通知 | 已实现 | I0-I2；crm_visit 提前（用户拍板） |
-| §3 表 | kb_space/document/chunk/search_log + sys_file | **已实现（I3 基础版）** | vector(1024) HNSW + jieba tsv + iterative_scan（N98）；待审区/八态随批次 2 |
+| §3 表 | kb_space/document/chunk/search_log + sys_file | **已实现（I3 基础版 + 批次 2）** | vector(1024) HNSW + jieba tsv + iterative_scan（N98）；批次 2：reviewed_by/at+review_note、valid_from/to、obj_principals GIN+回填、kb_feedback、search_log rerank_degraded/cache_hit/dropped_unauth（迁移 a7c51e92f834+a3d71e05cb84） |
 | §3 表 | crm_win_loss_report | 已实现（提前，用户拍板） | TECH §4.4 最小字段版；归档闸生效；AI 起草 I6 |
+| I3 生命周期 | 待审区 maker-checker（审核≠创建）/版本化 supersede（旧版可查不可检+过期标注）/失效软删 | **已实现（批次 2）** | competitor/policy 空间入库即 proposed；八态中 v1 落 active/proposed/rejected/invalidated（superseded 由版本化达成）；quarantined/retired/draft 未启用 |
+| I3 检索契约 | 三路召回/候选 40/融合权重（0.45·rerank+0.25·sim+0.10·新近+0.10·trust+0.10·采纳）/τ 拒答/缓存（token 指纹+TTL300s）/60s 窗 ≤6 次/rerank 显式降级/dropped_unauth 复核 | **已实现（dev 档）** | rerank=bge-reranker@TEI 待生产载体，当前占位降级并记 rerank_degraded；「单 run ≤6」以 user×tenant 窗口等价（ADR-033）；上传原文落 sys_file+本地卷（SeaweedFS 预签名随后续批次） |
 | §4 触发器 | #16 超窗检测 | 已实现 | rules/bid_window_check |
 | 规则引擎 | task_overdue/lead_stale/bid_window/pool_recall | 已实现 | scheduler S06 30min 自动轮次 |
-| 通知 | notification + WS | 已实现（基础版） | 实时推送/断线补发/已读 |
+| 通知 | notification + WS | 已实现（基础版） | 实时推送/断线补发/已读；**批次 2 缺陷修复**：双端 WS 重连前主动续期 access token（旧实现过期 token 5s 高频空转，API 日志实证） |
 | 简报 | /brief 确定性聚合 | 已实现（基础版） | LLM 摘要层随迭代 |
 | 阶段闸门 | 三要素/顺序/报告归档/合同签订 | 已实现（用户定案） | ADR-030/031；I6 升级申请驱动 |
 | embedding | Qwen3-Embedding-0.6B dev 档 | 已登记并验证 | 1024 维 CPU；TEI@bge-m3 生产档随迭代 |
 | GATE-0 | 七条 | 已实现 | 三脚本全绿 |
+| I4 工具层 | ToolSpec v2 注册生效（三工具 CONFIRM_WRITE）/ api 组装层 handler 注入 / rbac 权限源（SysRole.permissions 首次被评估）/ M0 意图路由（LLM+关键词兜底+clarify）/ 结果验收（citations 非空+grounding 100%/20%+打回一次标 failed）/ 运行期契约（超时 30s、429 退避 ≤3、PERM_DENIED 不重试、连 5 败拉黑、>50k 落盘、幂等 24h）/ agent_runs.tool_calls 双记可回放 / ff_tools 门控 | **已实现（I4 基础版，ADR-034）** | M0 无 SKILL.md（提示词在代码，待补）；tool_call_log 表/AUTO_WRITE/observe/撤销随 I5–I8 |
+| 测试资产 | 单测 61（+8 KB、+12 工具契约）/红线 45（+6 KB 越权、+4 工具红线）/E2E 126（kb 33 + copilot 18）/CI 3 脚本 + RetryingClient 退避 | 全绿（2026-11-22 I4 时点） | 入口粗筛 429 契约修复：nginx limit_req 拒改 429+JSON（原 503+HTML 违反错误契约）；valkey 客户端补 socket 超时（未监听端口黑洞 ~5s 卡降级分支） |
 
 ## 6A. 波次错位登记（**排期偏好类**：有意后移，显式登记，不做静默下修）
 

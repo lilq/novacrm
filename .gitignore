@@ -28,6 +28,8 @@ dist/
 data/
 logs/
 *.log
+var/            # 上传原文本地落盘（ADR-033；SeaweedFS 预签名随后续批次）
+.playwright-mcp/
 
 # Editor / OS
 .idea/
