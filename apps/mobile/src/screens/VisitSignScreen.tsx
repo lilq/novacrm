@@ -1,11 +1,11 @@
 /** 拜访（业务流）：①创建拜访计划 → ②到场打卡（GPS 必填 + 记录）→ 签到与跟进合一存储。 */
 
 import React, { useCallback, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from "react-native";
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
 import Geolocation from "@react-native-community/geolocation";
-import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
+import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { apiGet, apiPost } from "../api/client";
 
 const VISIT_TYPES = ["初访", "例行拜访", "技术交流", "商务谈判"];
@@ -31,8 +31,14 @@ export default function VisitSignScreen() {
   const [signForm, setSignForm] = useState({ record_content: "", location_text: "" });
   const [geo, setGeo] = useState<{ lat: number | null; lng: number | null; error: string | null; loading: boolean }>({ lat: null, lng: null, error: null, loading: false });
 
-  // Android 命令式日期选择：date → time 两步（mode=datetime 仅 iOS 支持）
+  const [showIosPicker, setShowIosPicker] = useState(false);
+
+  // Android 命令式两步（date → time）；iOS 组件式 mode=datetime 合并选择（跨平台兼容）
   const openPlanDatePicker = () => {
+    if (Platform.OS === "ios") {
+      setShowIosPicker(true);
+      return;
+    }
     const current = form.plan_time ? new Date(form.plan_time) : new Date();
     DateTimePickerAndroid.open({
       value: current,
@@ -189,6 +195,16 @@ export default function VisitSignScreen() {
                 {form.plan_time ? form.plan_time.replace("T", " ").slice(0, 16) : "选择计划拜访时间"}
               </Text>
             </TouchableOpacity>
+            {Platform.OS === "ios" && showIosPicker && (
+              <DateTimePicker
+                value={form.plan_time ? new Date(form.plan_time) : new Date()}
+                mode="datetime"
+                onChange={(_e, d) => {
+                  setShowIosPicker(false);
+                  if (d) setForm({ ...form, plan_time: d.toISOString() });
+                }}
+              />
+            )}
             <Text style={styles.label}>拜访目的</Text>
             <TextInput style={[styles.input, { height: 60 }]} placeholder="要做什么（如：幕墙项目二期商务洽谈）" value={form.purpose} onChangeText={(v) => setForm({ ...form, purpose: v })} multiline />
             <TouchableOpacity style={styles.signButton} onPress={createPlan}>
