@@ -13,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.snowflake import new_id
 from modules.crm.models import CrmActivity, CrmCustomer, CrmLead, CrmOpportunity, CrmTask
-from modules.crm.service import ACTOR_TYPE_RULE
+from modules.crm.service import ACTOR_TYPE_RULE, POOL_RULE_DEFAULTS, recall_to_pool
 from .engine import RuleResult, registry
 
-# PRD §3.9 / TECH §4：待处理首跟 3 天回收（I2 公海规则全集前，先做超期标红）；有效项目窗口近 3 个月
+# PRD §3.9 / §5.1 / TECH §4：待处理首跟 3 天回收（I2 公海规则全集前，先做超期标红）；有效项目窗口近 3 个月
 LEAD_FIRST_FOLLOW_DAYS = 3
 FOLLOW_STALE_DAYS = 14          # 跟进中线索 14 天无跟进 → 标红（超窗检测基础）
 BID_WINDOW_DAYS = 90            # 有效项目窗口近 3 个月（超窗预警）
@@ -120,3 +120,93 @@ async def rule_bid_window_check(session: AsyncSession, tenant_id: int) -> RuleRe
             affected += 1
     await session.flush()
     return RuleResult(rule_code="bid_window_check", affected=affected)
+
+
+@registry.register("pool_recall", "公海自动回收（线索待处理3天/跟进中15天未更新；客户30天，含〔R13〕豁免）")
+async def rule_pool_recall(session: AsyncSession, tenant_id: int) -> RuleResult:
+    """公海自动回收（PRD §5.1：〔R3〕确定性执行不经 LLM；默认参数，I2 完整版接租户配置）。
+
+    线索：待处理超 pending_days(3) 天未首次跟进 / 跟进中超 follow_days(15) 天未更新 → 退池；
+          培育中不参与回收（〔R19〕）；已立项/无效不回收。
+    客户：超过 follow_days(30) 天无跟进（含其名下任一商机的跟进）→ 退池；
+          〔R13〕豁免：名下存在进行中商机（end_type IS NULL）跳过；protect_until 保护期内跳过。
+    """
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    rule_l = POOL_RULE_DEFAULTS[1]
+    rule_c = POOL_RULE_DEFAULTS[2]
+    affected = 0
+
+    # ---- 线索回收 ----
+    cutoff_pending = now - timedelta(days=rule_l["pending_days"])
+    cutoff_follow = now - timedelta(days=rule_l["follow_days"])
+    leads = (
+        await session.execute(
+            select(CrmLead).where(
+                CrmLead.tenant_id == tenant_id,
+                CrmLead.deleted_at.is_(None),
+                CrmLead.owner_user_id.is_not(None),  # 在池的不重复处理
+                CrmLead.status.in_([0, 1]),  # 培育(2)/已立项(3)/无效(4)不回收〔R19〕
+            )
+        )
+    ).scalars().all()
+    for lead in leads:
+        base = lead.last_time or lead.assigned_at or lead.gmt_create_time
+        if base is None:
+            continue
+        overdue = (base < cutoff_pending) if lead.status == 0 else (base < cutoff_follow)
+        if overdue:
+            await recall_to_pool(session, tenant_id, 1, lead, reason=1, actor=None,
+                                 note=f"自动回收：{'待处理超' if lead.status == 0 else '跟进中超'}{rule_l['pending_days'] if lead.status == 0 else rule_l['follow_days']}天未跟进")
+            affected += 1
+
+    # ---- 客户回收（〔R13〕：名下有进行中商机跳过；跟进含名下商机维度）----
+    cutoff_cust = now - timedelta(days=rule_c["follow_days"])
+    customers = (
+        await session.execute(
+            select(CrmCustomer).where(
+                CrmCustomer.tenant_id == tenant_id,
+                CrmCustomer.deleted_at.is_(None),
+                CrmCustomer.owner_user_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for cust in customers:
+        # 保护期豁免
+        if cust.protect_until and cust.protect_until > now:
+            continue
+        # 〔R13〕名下进行中商机豁免（含已立项回填链路）
+        active_opp = (
+            await session.execute(
+                select(CrmOpportunity.id).where(
+                    CrmOpportunity.tenant_id == tenant_id,
+                    CrmOpportunity.customer_id == cust.id,
+                    CrmOpportunity.deleted_at.is_(None),
+                    CrmOpportunity.end_type.is_(None),
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if active_opp is not None:
+            continue
+        # 跟进时间 = max(客户自身 last_time, 名下商机 last_time)（回收判定含项目跟进，PRD §5.1）
+        latest_opp = (
+            await session.execute(
+                select(CrmOpportunity.last_time).where(
+                    CrmOpportunity.tenant_id == tenant_id,
+                    CrmOpportunity.customer_id == cust.id,
+                    CrmOpportunity.deleted_at.is_(None),
+                ).order_by(CrmOpportunity.last_time.desc().nullslast()).limit(1)
+            )
+        ).scalar_one_or_none()
+        base = max(cust.last_time or datetime(1970, 1, 1, tzinfo=UTC),
+                   latest_opp or datetime(1970, 1, 1, tzinfo=UTC))
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=UTC)
+        if base < cutoff_cust:
+            await recall_to_pool(session, tenant_id, 2, cust, reason=1, actor=None,
+                                 note=f"自动回收：超 {rule_c['follow_days']} 天无跟进（含名下项目）")
+            affected += 1
+
+    await session.flush()
+    return RuleResult(rule_code="pool_recall", affected=affected)

@@ -6,6 +6,7 @@
     "workbench": "工作台",
     "inbox": "Inbox",
     "leads": "线索",
+    "pool": "公海",
     "customers": "客户",
     "opportunities": "商机",
     "tasks": "任务",
@@ -14,7 +15,26 @@
     "audit": "日志与回收站",
     "logout": "退出登录",
     "visits": "拜访",
-    "aiTeam": "AI 团队"
+    "aiTeam": "AI 团队",
+    "board": "商机看板"
+  },
+  "pool": {
+    "leadsTitle": "线索公海",
+    "customersTitle": "客户公海",
+    "tabLeads": "线索公海（P05）",
+    "tabCustomers": "客户公海（P09）",
+    "col.project": "项目名称",
+    "col.customer": "客户名称",
+    "col.contact": "联系人",
+    "col.amount": "意向金额",
+    "col.poolTime": "入池时间",
+    "col.preOwner": "原负责人",
+    "col.action": "操作",
+    "claim": "领取",
+    "cooldown": "冷却中",
+    "emptyHint": "公海暂无在池记录",
+    "disabledHint": "公海功能未开启（ff_pool_rules）：请管理员在开关页开启后刷新",
+    "ruleHint": "规则：待处理 3 天未跟进 / 跟进中 15 天未更新自动入池；客户 30 天无跟进入池（名下进行中项目豁免）；退池后原负责人 7 天冷却期；在手上限 50 条。"
   },
   "common": {
     "loading": "加载中…",
@@ -273,9 +293,10 @@
   "inbox": {
     "title": "Inbox",
     "todos": "待办",
-    "messages": "消息（I2）",
+    "messages": "消息",
     "allDone": "🎉 没有待办",
-    "messagesPlaceholder": "消息中心随 I2 落地（notification 表 + WS 实时事件：card.pending / approval.todo / notification.new）。"
+    "messagesPlaceholder": "暂无消息",
+    "readAll": "全部已读"
   },
   "actorTypes": [
     "人工",
@@ -283,5 +304,11 @@
     "规则引擎",
     "系统代理",
     "集成"
-  ]
+  ],
+  "board": {
+    "title": "商机看板（P12）",
+    "noAmount": "金额未填",
+    "emptyCol": "拖拽商机到此阶段",
+    "noTemplate": "本租户尚无阶段模板（注册时自动生成，若缺失请联系管理员）"
+  }
 }
