@@ -105,9 +105,16 @@ function ReportModal({ opp, endType, endTypeName, onDone, onClose }: {
 
   const save = useMutation({
     mutationFn: async () => {
-      const sections: Record<string, string> = { summary: form.summary ?? "" };
+      const summary = (form.summary ?? "").trim();
+      if (summary.length < 10) {
+        throw new Error(`分析摘要至少 10 个字（当前 ${summary.length} 字）`);
+      }
+      if (!isWon && !form.close_reason_code) {
+        throw new Error("请选择输单原因");
+      }
+      const sections: Record<string, string> = { summary };
       for (const [k] of dims) if (form[k]) sections[k] = form[k];
-      await api.post(`/opportunities/${opp.id}/win-loss-report`, { type: endType, summary: form.summary ?? "", ...sections });
+      await api.post(`/opportunities/${opp.id}/win-loss-report`, { type: endType, summary, ...sections });
       await api.post(`/opportunities/${opp.id}/end`, {
         end_type: endType,
         close_reason_code: isWon ? null : (form.close_reason_code || "other"),
@@ -117,9 +124,13 @@ function ReportModal({ opp, endType, endTypeName, onDone, onClose }: {
     onSuccess: onDone,
     onError: (e) => {
       if (e instanceof ApiError) {
-        const detail = (e.detail as { detail?: { errors?: string[] } } | undefined)?.detail;
-        setErr(detail?.errors?.[0] ?? e.message);
-      } else setErr("保存失败");
+        // 结构化明细（后端 field_validator 中文 msg / 路由 errors）优先
+        const d0 = (e.detail as { detail?: { errors?: unknown } } | undefined)?.detail?.errors;
+        const msg = Array.isArray(d0)
+          ? (typeof d0[0] === "string" ? d0[0] : (d0[0] as { msg?: string })?.msg)
+          : undefined;
+        setErr(msg ?? e.message);
+      } else setErr(e instanceof Error ? e.message : "保存失败");
     },
   });
 
@@ -128,7 +139,11 @@ function ReportModal({ opp, endType, endTypeName, onDone, onClose }: {
       <div className="bg-white rounded-lg p-6 w-[520px] space-y-3 max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium text-sm">置「{endTypeName}」需先归档{isWon ? "中标" : "失标"}分析报告 — {opp.project_name}</h3>
         <div>
-          <label className="text-xs text-gray-500 block mb-1">分析摘要（必填，≥10 字）*</label>
+          <label className="text-xs text-gray-500 block mb-1">
+            分析摘要（必填，≥10 字）* <span className={(form.summary ?? "").trim().length >= 10 ? "text-green-600" : "text-amber-600"}>
+              当前 {(form.summary ?? "").trim().length} 字
+            </span>
+          </label>
           <textarea
             className="w-full border rounded px-3 py-2 text-sm" rows={3}
             placeholder={isWon ? "赢点小结：为什么中标…" : "输点小结：为什么失标…"}

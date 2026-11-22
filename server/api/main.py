@@ -39,9 +39,14 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request, exc: RequestValidationError):
-        # 错误脱敏（BUILD_ARCHITECTURE §9）：剥离 input（可能含 bytes/敏感原文），只留定位与信息
-        errors = [{k: v for k, v in e.items() if k not in ("input", "url")} for e in exc.errors()[:5]]
-        return JSONResponse(status_code=422, content={"code": "COMMON.INVALID", "errors": errors})
+        # 错误脱敏（BUILD_ARCHITECTURE §9）：剥离 input/url/ctx（ctx 含异常对象不可序列化），
+        # 只留定位与信息；field_validator 的中文 msg 前缀「Value error, 」一并去掉
+        errors = []
+        for e in exc.errors()[:5]:
+            msg = str(e.get("msg", "")).removeprefix("Value error, ").removeprefix("Assertion failed, ")
+            errors.append({"loc": e.get("loc"), "msg": msg, "type": e.get("type")})
+        # 与 HTTPException(detail={...}) 同构，前端统一走 detail 路径取 errors
+        return JSONResponse(status_code=422, content={"detail": {"code": "COMMON.INVALID", "errors": errors}})
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request, exc: Exception):

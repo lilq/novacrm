@@ -36,6 +36,8 @@ def _obj_dto(obj, obj_type: int, rel, viewer_id: int) -> dict:
         "claimed": False,  # 列表行恒为在池
         "can_claim": True,
         "cooldown_reason": None,
+        # 客户模型无 pre_owner_user_id 列（TECH §4.2），getattr 兜底（2026-11-22 修复 500）
+        "pre_owner_user_id": getattr(obj, "pre_owner_user_id", None),
     }
     if obj_type == 1:
         base.update({
@@ -45,14 +47,11 @@ def _obj_dto(obj, obj_type: int, rel, viewer_id: int) -> dict:
             "intent_amount": obj.intent_amount,
             "source_type": obj.source_type,
             "status": obj.status,
-            "pre_owner_user_id": obj.pre_owner_user_id,
         })
     else:
         base.update({
             "customer_name": obj.customer_name,
             "customer_code": obj.customer_code,
-            "region": None,
-            "pre_owner_user_id": obj.pre_owner_user_id,
         })
     if rel is not None and rel.last_owner_user_id == viewer_id and rel.cooldown_until:
         from datetime import UTC, datetime

@@ -104,8 +104,9 @@ export default function BoardScreen() {
   /** 终态（中标/失标）：归档分析报告 → 置终态。 */
   const submitReport = async () => {
     if (!reportFor) return;
-    if (!(report.summary ?? "").trim() || (report.summary ?? "").trim().length < 10) {
-      setGateMsg("分析摘要必填（≥10 字）");
+    const summaryLen = (report.summary ?? "").trim().length;
+    if (summaryLen < 10) {
+      setGateMsg(`分析摘要至少 10 个字（当前 ${summaryLen} 字）`);
       return;
     }
     if (reportFor.endType === 2 && !report.close_reason_code) {
