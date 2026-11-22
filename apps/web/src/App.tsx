@@ -4,6 +4,7 @@ import i18n from "@/i18n";
 import { useAuthStore } from "@/stores/auth";
 import { api } from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
+import { useWsEvents } from "@/hooks/useWsEvents";
 
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
@@ -14,6 +15,7 @@ import Customers from "@/pages/Customers";
 import Customer360 from "@/pages/Customer360";
 import Opportunities from "@/pages/Opportunities";
 import OpportunityDetail from "@/pages/OpportunityDetail";
+import OpportunityBoard from "@/pages/OpportunityBoard";
 import Tasks from "@/pages/Tasks";
 import Visits from "@/pages/Visits";
 import Org from "@/pages/Org";
@@ -22,7 +24,7 @@ import AuditLogs from "@/pages/AuditLogs";
 import AiTeam from "@/pages/AiTeam";
 import Inbox from "@/pages/Inbox";
 import Pool from "@/pages/Pool";
-import OpportunityBoard from "@/pages/OpportunityBoard";
+import Settings from "@/pages/Settings";
 
 const NAV = [
   { to: "/", labelKey: "nav.workbench", page: "P01" },
@@ -36,6 +38,7 @@ const NAV = [
   { to: "/visits", labelKey: "nav.visits", page: "P21" },
   { to: "/org", labelKey: "nav.org", page: "P48" },
   { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
+  { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
 ];
@@ -44,6 +47,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { tenants, tenantId, switchTenant, realname, logout } = useAuthStore();
   const navigate = useNavigate();
+  useWsEvents(); // WS 实时事件：notification 到达即刷新 Inbox 未读（断线 5s 重连 + last_event_id 补发）
   return (
     <div className="flex h-screen">
       <aside className="w-52 shrink-0 bg-gray-900 text-gray-100 flex flex-col">
@@ -121,6 +125,7 @@ export default function App() {
       <Route path="/visits" element={<RequireAuth><Visits /></RequireAuth>} />
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />
       <Route path="/fields-flow" element={<RequireAuth><FieldsFlow /></RequireAuth>} />
+      <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />

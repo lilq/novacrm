@@ -16,7 +16,8 @@
     "logout": "退出登录",
     "visits": "拜访",
     "aiTeam": "AI 团队",
-    "board": "商机看板"
+    "board": "商机看板",
+    "settings": "设置"
   },
   "pool": {
     "leadsTitle": "线索公海",
@@ -93,7 +94,12 @@
     "myTodos": "我的待办（P66 Inbox）",
     "recentLeads": "最近线索",
     "noTodos": "暂无待办",
-    "noLeads": "暂无线索"
+    "noLeads": "暂无线索",
+    "briefTitle": "今日简报",
+    "briefNote": "确定性规则聚合（AI 关闭照常出数）",
+    "briefRecord": "记录跟进",
+    "briefEmpty": "今天没有需要立即处理的跟进项",
+    "briefRecordPrompt": "记录对「{title}」的跟进内容："
   },
   "leads": {
     "title": "线索",
@@ -310,5 +316,9 @@
     "noAmount": "金额未填",
     "emptyCol": "拖拽商机到此阶段",
     "noTemplate": "本租户尚无阶段模板（注册时自动生成，若缺失请联系管理员）"
+  },
+  "settings": {
+    "title": "设置（P53：通知与用量基础版）",
+    "hint": "开关为租户级（仅影响本租户）；ff_daily_brief 开启后工作台显示每日简报，ff_pool_rules 开启后侧栏公海可用。用量见「AI 团队」页。"
   }
 }

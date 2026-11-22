@@ -39,7 +39,7 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<{ data: T; total?: number }> {
+async function request<T>(method: string, path: string, body?: unknown, retried = false): Promise<{ data: T; total?: number; unread?: number }> {
   const { token, tenantId } = useAuthStore.getState();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -61,7 +61,7 @@ async function request<T>(method: string, path: string, body?: unknown, retried 
     if (resp.status === 401) useAuthStore.getState().logout();
     throw new ApiError(code, resp.status, json);
   }
-  return { data: json.data as T, total: json.total };
+  return { data: json.data as T, total: json.total, unread: json.unread };
 }
 
 export const api = {
