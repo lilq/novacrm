@@ -10,6 +10,8 @@ interface FlagsResp { [key: string]: { tenant_id: number | null; enabled: boolea
 const FLAG_LABELS: Record<string, { label: string; toggleable: boolean; hint?: string }> = {
   ff_daily_brief: { label: "每日简报", toggleable: true, hint: "工作台显示跟进建议" },
   ff_pool_rules: { label: "线索/客户公海", toggleable: true, hint: "自动回收与领取" },
+  ff_rag: { label: "知识问答（问一问）", toggleable: true, hint: "开启后知识库检索/引用/反馈可用（入库管理不受限）" },
+  ff_tools: { label: "AI 工具助手（Copilot）", toggleable: true, hint: "建任务/写跟进/补全要素——全部先提案、确认才执行" },
   ff_org_roles: { label: "组织与角色", toggleable: false },
   ff_mobile_app: { label: "APP 端能力", toggleable: false },
   ff_kill_switch: { label: "AI 全局止血", toggleable: true, hint: "开启后所有 AI 入口暂停，业务读写不受影响" },

@@ -1,5 +1,6 @@
-/** P37 知识库管理：文档列表（五空间 Tab）+ 上传（md/txt/pdf 文本层）+ 粘贴文本入库。 */
+/** P37 知识库管理：文档列表（五空间 Tab）+ 上传（md/txt/pdf 文本层）+ 粘贴入库 + 批次 2 生命周期操作（更新/失效）。 */
 import { useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
@@ -7,6 +8,8 @@ import { fmtTime } from "@/i18n";
 interface Doc {
   id: string; space_key: string; title: string; doc_type: string;
   doc_version: number; state: string; chunk_count: number; time: string;
+  creator_id: string; creator_name: string;
+  reviewer_id?: string | null; review_note?: string | null;
 }
 
 const SPACES: [string, string][] = [
@@ -17,17 +20,35 @@ const SPACES: [string, string][] = [
   ["manual_upload", "个人上传"],
 ];
 
+const STATE_BADGE: Record<string, string> = {
+  active: "bg-green-100 text-green-700",
+  proposed: "bg-amber-100 text-amber-700",
+  rejected: "bg-red-100 text-red-700",
+  invalidated: "bg-gray-100 text-gray-400",
+};
+const STATE_LABEL: Record<string, string> = {
+  active: "已上架", proposed: "待审核", rejected: "已驳回", invalidated: "已失效",
+};
+
 export default function Knowledge() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [space, setSpace] = useState("corp_manual");
   const [msg, setMsg] = useState<string | null>(null);
   const [showText, setShowText] = useState(false);
   const [textForm, setTextForm] = useState({ title: "", content: "" });
+  const [editDoc, setEditDoc] = useState<Doc | null>(null);
+  const [editContent, setEditContent] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const docs = useQuery({
     queryKey: ["kb-docs", space],
     queryFn: () => api.get<Doc[]>(`/kb/documents?space_key=${space}`),
+    retry: false,
+  });
+  const pendingCount = useQuery({
+    queryKey: ["kb-pending-count"],
+    queryFn: () => api.get<Doc[]>("/kb/documents?state=proposed&page_size=200"),
     retry: false,
   });
 
@@ -47,24 +68,26 @@ export default function Knowledge() {
         const msg = json?.detail?.errors?.[0] ?? json?.detail?.message ?? json?.code ?? `HTTP ${resp.status}`;
         throw new Error(typeof msg === "string" ? msg : "上传失败");
       }
-      return json.data as { chunks: number; duplicate: boolean; title: string };
+      return json.data as { chunks: number; duplicate: boolean; title: string; state?: string };
     },
-    onSuccess: () => {
-      setMsg(null);
+    onSuccess: (d) => {
+      setMsg(d.state === "proposed" ? "已入待审区（竞对类内容需另一成员审核后才可检索）" : null);
       qc.invalidateQueries({ queryKey: ["kb-docs"] });
+      qc.invalidateQueries({ queryKey: ["kb-pending-count"] });
     },
     onError: (e) => setMsg(e instanceof Error ? e.message : "上传失败"),
   });
 
   const createText = useMutation({
-    mutationFn: () => api.post<{ chunks: number; duplicate: boolean }>("/kb/documents/text", {
+    mutationFn: () => api.post<{ chunks: number; duplicate: boolean; state?: string }>("/kb/documents/text", {
       space_key: space, title: textForm.title, content: textForm.content,
     }),
-    onSuccess: () => {
-      setMsg(null);
+    onSuccess: (r) => {
+      setMsg(r.data?.state === "proposed" ? "已入待审区（competitor 空间强制双人审）" : null);
       setTextForm({ title: "", content: "" });
       setShowText(false);
       qc.invalidateQueries({ queryKey: ["kb-docs"] });
+      qc.invalidateQueries({ queryKey: ["kb-pending-count"] });
     },
     onError: (e) => {
       const d = e instanceof ApiError ? (e.detail as { detail?: { errors?: string[] } } | undefined)?.detail : undefined;
@@ -72,13 +95,39 @@ export default function Knowledge() {
     },
   });
 
+  const saveDoc = useMutation({
+    mutationFn: () => api.put<{ version: number }>(`/kb/documents/${editDoc!.id}`, { content: editContent }),
+    onSuccess: (r) => {
+      setMsg(`已更新为 v${r.data?.version}（旧版本仍可回看，但不再参与检索）`);
+      setEditDoc(null);
+      qc.invalidateQueries({ queryKey: ["kb-docs"] });
+    },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "更新失败"),
+  });
+
+  const invalidateDoc = useMutation({
+    mutationFn: (doc: Doc) => api.del<{ state: string }>(`/kb/documents/${doc.id}`),
+    onSuccess: () => {
+      setMsg(null);
+      qc.invalidateQueries({ queryKey: ["kb-docs"] });
+    },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "失效失败"),
+  });
+
   const disabled = docs.error instanceof ApiError && (docs.error as ApiError).code === "KB.DISABLED";
+  const nPending = (pendingCount.data?.data ?? []).length;
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <h2 className="text-lg font-semibold">知识库管理 <span className="text-xs text-gray-400 font-normal">P37</span></h2>
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <button onClick={() => navigate("/kb-review")}
+            className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50 relative">
+            🔍 待审区
+            {nPending > 0 && <span className="absolute -top-1.5 -right-1.5 bg-amber-500 text-white text-[10px] rounded-full px-1.5 py-0.5">{nPending}</span>}
+          </button>
+          <button onClick={() => navigate("/kb-provenance")} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">🧭 出处与失效</button>
           <button onClick={() => setShowText(true)} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">📝 粘贴文本入库</button>
           <button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
             className="bg-blue-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">
@@ -92,11 +141,11 @@ export default function Knowledge() {
       <div className="flex rounded border overflow-hidden text-sm w-fit">
         {SPACES.map(([k, v]) => (
           <button key={k} className={`px-3 py-1.5 ${space === k ? "bg-blue-600 text-white" : "bg-white hover:bg-gray-50"}`}
-            onClick={() => setSpace(k)}>{v}</button>
+            onClick={() => setSpace(k)}>{v}{k === "competitor" && " ·双人审"}</button>
         ))}
       </div>
 
-      {msg && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{msg}</div>}
+      {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
       {disabled && (
         <div className="text-sm text-amber-700 bg-amber-50 rounded px-3 py-2">
           知识库未开启（ff_rag）：请管理员在设置页开启后刷新
@@ -109,20 +158,42 @@ export default function Knowledge() {
             <thead className="bg-gray-50 text-gray-500">
               <tr>
                 <th className="text-left px-4 py-2.5">标题</th>
+                <th className="text-left px-4 py-2.5">状态</th>
                 <th className="text-left px-4 py-2.5">类型</th>
                 <th className="text-left px-4 py-2.5">版本</th>
                 <th className="text-left px-4 py-2.5">分块数</th>
                 <th className="text-left px-4 py-2.5">入库时间</th>
+                <th className="text-left px-4 py-2.5">操作</th>
               </tr>
             </thead>
             <tbody>
               {(docs.data?.data ?? []).map((d) => (
                 <tr key={d.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 font-medium">{d.title}</td>
+                  <td className="px-4 py-2.5 font-medium">
+                    {d.title}
+                    {d.review_note && d.state === "rejected" && (
+                      <div className="text-xs text-red-500 font-normal mt-0.5">驳回：{d.review_note}</div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className={`text-xs rounded px-1.5 py-0.5 ${STATE_BADGE[d.state] ?? "bg-gray-100 text-gray-500"}`}>
+                      {STATE_LABEL[d.state] ?? d.state}
+                    </span>
+                  </td>
                   <td className="px-4 py-2.5 text-gray-500 uppercase">{d.doc_type}</td>
                   <td className="px-4 py-2.5 text-gray-500">v{d.doc_version}</td>
                   <td className="px-4 py-2.5 text-gray-500">{d.chunk_count}</td>
                   <td className="px-4 py-2.5 text-gray-500">{fmtTime(d.time)}</td>
+                  <td className="px-4 py-2.5 space-x-2">
+                    {d.state !== "invalidated" && (
+                      <>
+                        <button className="text-blue-600 hover:underline text-xs"
+                          onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</button>
+                        <button className="text-red-500 hover:underline text-xs" disabled={invalidateDoc.isPending}
+                          onClick={() => { if (confirm(`失效「${d.title}」？失效后不可见、不可检索。`)) invalidateDoc.mutate(d); }}>失效</button>
+                      </>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -148,6 +219,24 @@ export default function Knowledge() {
               <button disabled={!textForm.title || textForm.content.trim().length < 30 || createText.isPending}
                 onClick={() => createText.mutate()}
                 className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">入库</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editDoc && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setEditDoc(null)}>
+          <div className="bg-white rounded-lg p-6 w-[640px] space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-medium text-sm">更新《{editDoc.title}》 → v{editDoc.doc_version + 1}（旧版本可回看、不可检索）</h3>
+            <textarea className="w-full border rounded px-3 py-2 text-sm font-mono" rows={10}
+              placeholder="粘贴新版全文（提交即整体替换并重新切分嵌入）…"
+              value={editContent} onChange={(e) => setEditContent(e.target.value)} />
+            {saveDoc.isPending && <div className="text-sm text-gray-400">切分+嵌入中…</div>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setEditDoc(null)} className="px-4 py-1.5 text-sm border rounded">取消</button>
+              <button disabled={editContent.trim().length < 30 || saveDoc.isPending}
+                onClick={() => saveDoc.mutate()}
+                className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">保存新版本</button>
             </div>
           </div>
         </div>

@@ -50,6 +50,8 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
   }, [load]);
 
   const shortcuts: { label: string; target: string }[] = [
+    { label: "💬 问一问", target: "Ask" },
+    { label: "📚 知识库", target: "Knowledge" },
     { label: "🌊 公海", target: "Pool" },
     { label: "📊 商机看板", target: "Board" },
     { label: "⚙️ 设置", target: "Settings" },
@@ -65,6 +67,9 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
         <View>
           <TouchableOpacity style={styles.aiButton} onPress={() => navigation.navigate("AiCapture")}>
             <Text style={styles.aiButtonText}>🤖 AI 录入（说一遍拜访经过 → 自动生成线索）</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.copilotButton} onPress={() => navigation.navigate("Copilot")}>
+            <Text style={styles.copilotText}>🧩 AI 助手（建任务/跟进/补要素 → 提案确认）</Text>
           </TouchableOpacity>
 
           <View style={styles.shortcutRow}>
@@ -117,8 +122,10 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
 
 const styles = StyleSheet.create({
   container: { padding: 16, backgroundColor: "#f5f6f8" },
-  aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 12 },
+  aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 8 },
   aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
+  copilotButton: { borderWidth: 1, borderColor: "#2563eb", backgroundColor: "#fff", borderRadius: 12, padding: 12, marginBottom: 12 },
+  copilotText: { color: "#2563eb", fontSize: 14, fontWeight: "600", textAlign: "center" },
   shortcutRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
   shortcut: { flex: 1, backgroundColor: "#fff", borderRadius: 10, padding: 10, alignItems: "center" },
   shortcutText: { fontSize: 13, color: "#374151" },

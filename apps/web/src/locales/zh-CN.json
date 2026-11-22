@@ -19,7 +19,9 @@
     "board": "商机看板",
     "settings": "设置",
     "ask": "问一问",
-    "knowledge": "知识库"
+    "knowledge": "知识库",
+    "kbReview": "待审区",
+    "kbProvenance": "出处与失效"
   },
   "pool": {
     "leadsTitle": "线索公海",

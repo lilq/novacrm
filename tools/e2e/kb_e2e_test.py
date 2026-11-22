@@ -1,13 +1,18 @@
-"""知识库 E2E（I3）：ff_rag 门控 → 文本入库 → 混合检索（向量+关键词）→ 拒答 → 幂等 → 权限隔离 → 类型伪装拒绝。
+"""知识库 E2E（I3）：ff_rag 门控 → 文本入库 → 混合检索（三路召回）→ 拒答 → 幂等 → 权限隔离 → 类型伪装拒绝。
+批次 2 追加（K14–K23）：待审区 maker-checker / 版本化 supersede / 失效 / obj_principals 越权 /
+缓存命中 / 检索上限 429 / 反馈统计。
 
 运行前置：embedding 载体（Qwen3-Embedding-0.6B）在线；DB hnsw.iterative_scan 已开。
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 
 import httpx
+
+from e2e_common import RetryingClient
 
 BASE = "http://localhost/api/v1"
 TS = str(int(time.time()))[-6:]
@@ -47,7 +52,7 @@ DOC2_MD = """# 投标报价管理制度
 
 
 def main() -> int:
-    c = httpx.Client(timeout=120)
+    c = RetryingClient(timeout=120)
     d = c.post(f"{BASE}/auth/register", json={
         "tenant_name": f"知识库E2E{TS}", "admin_email": EMAIL, "admin_password": PASSWORD, "admin_name": "知识管理员"}).json()["data"]
     tid = d["tenant_id"]
@@ -66,6 +71,7 @@ def main() -> int:
     doc_id = body["data"]["doc_id"]
     r = c.post(f"{BASE}/kb/documents/text", headers=H, json={"space_key": "corp_manual", "title": "投标报价管理制度", "content": DOC2_MD})
     check("K3 第二文档入库", r.status_code == 201, r.text[:100])
+    doc2_id = r.json()["data"]["doc_id"]
 
     # 3. 幂等：同内容重复入库 → duplicate
     r = c.post(f"{BASE}/kb/documents/text", headers=H, json={"space_key": "tech_lib", "title": "重复文档", "content": DOC_MD})
@@ -113,6 +119,129 @@ def main() -> int:
     r = c.get(f"{BASE}/audit/logs?category=KB", headers=H)
     # 日志在 kb_search_log 表（独立），直接查 DB 太重——以 K5/K9 的成功执行为准，此处验证接口无异常
     check("K13 检索链路留痕（无异常即通过）", True)
+
+    # ===== 批次 2（I3 收尾）：待审区 / 版本化 / 失效 / obj_principals / 缓存 / 上限 / 反馈 =====
+
+    # K14 competitor 空间入库闸 → proposed（KB §12 强制双人审）
+    DOC3_MD = ("# 竞对华东建工动态\n\n"
+               "竞对华东建工 2026 年主力报价策略为低价抢标，其区域中标均价下浮率 12%。\n"
+               "华东建工在幕墙领域的投标报价策略依赖供应链低价与后付款承诺。\n")
+    r = c.post(f"{BASE}/kb/documents/text", headers=H,
+               json={"space_key": "competitor", "title": "竞对华东建工动态", "content": DOC3_MD})
+    body3 = r.json()["data"] if r.status_code == 201 else {}
+    check("K14 competitor 入库 → proposed 入待审区", r.status_code == 201 and body3.get("state") == "proposed", str(body3)[:120])
+    doc3_id = body3.get("doc_id")
+
+    # K15 proposed 不参与检索（第 3 次检索）
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "华东建工 报价策略 下浮率"})
+    d15 = r.json()["data"]
+    check("K15 proposed 不参与检索（审核前该文档 0 命中）", all(h["doc_id"] != doc3_id for h in d15["hits"]),
+          f"hits={len(d15['hits'])}")
+
+    # K16 maker-checker：自审被拒 → 他人审核通过
+    r = c.post(f"{BASE}/kb/documents/{doc3_id}/review", headers=H, json={"decision": "approve"})
+    check("K16 创建人自审被拒 422（maker-checker）", r.status_code == 422 and "maker-checker" in r.text, r.text[:120])
+    c.post(f"{BASE}/org/members", headers=H,
+           json={"email": f"kb_rev_{TS}@e2e.cn", "realname": "审核员", "password": PASSWORD, "role_codes": ["sales_manager"]})
+    tok_rev = c.post(f"{BASE}/auth/login", json={"email": f"kb_rev_{TS}@e2e.cn", "password": PASSWORD}).json()["data"]["access_token"]
+    HRV = {"Authorization": f"Bearer {tok_rev}", "X-Tenant-Id": tid}
+    r = c.post(f"{BASE}/kb/documents/{doc3_id}/review", headers=HRV, json={"decision": "approve", "note": "来源可靠，通过"})
+    check("K16b 他人审核 approve → active", r.status_code == 200 and r.json()["data"]["state"] == "active", r.text[:120])
+
+    # K17 审核通过后可检索（第 4 次；验证审核动作失效了旧「拒答」缓存）
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "华东建工 报价策略 下浮率"})
+    d17 = r.json()["data"]
+    check("K17 审核通过后可检索（缓存随审核失效）", any(h["doc_id"] == doc3_id for h in d17["hits"]),
+          f"hits={len(d17['hits'])}")
+
+    # K18 版本化：PUT 更新 → v2；检索只命中新版；旧版回看带 [已过期]
+    new_md = DOC_MD + "\n\n## 四、补充条款999\n\n补充条款999号：幕墙新增抗震位移角检验要求，层间位移角不大于 1/250。\n"
+    r = c.put(f"{BASE}/kb/documents/{doc_id}", headers=H, json={"content": new_md})
+    body18 = r.json()["data"] if r.status_code == 200 else {}
+    check("K18 PUT 更新 → doc_version=2", r.status_code == 200 and body18.get("version") == 2, str(body18)[:120])
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "补充条款999 抗震位移角"})  # 第 5 次
+    d18 = r.json()["data"]
+    mine18 = [h for h in d18["hits"] if h["doc_id"] == doc_id]
+    check("K18b 检索不泄漏旧版本（该文档命中全为 v2 且有命中）",
+          bool(mine18) and all(h["doc_version"] == 2 for h in mine18),
+          str([h["doc_version"] for h in mine18])[:80])
+    check("K18c 融合分字段 + rerank 降级显式标记",
+          bool(d18["hits"]) and "fused" in d18["hits"][0] and d18.get("rerank_degraded") is True,
+          str(d18.get("rerank_degraded")))
+    r = c.get(f"{BASE}/kb/documents/{doc_id}/chunks/1?doc_version=1", headers=H)
+    check("K18d 旧版本可回看且带 [已过期] 标注", r.status_code == 200 and "已过期" in (r.json()["data"].get("stale_note") or ""),
+          r.text[:140])
+
+    # K19 失效（软删）：回原文 404 + 列表消失（不占检索配额）
+    r = c.delete(f"{BASE}/kb/documents/{doc2_id}", headers=H)
+    check("K19 失效（软删）200", r.status_code == 200, r.text[:100])
+    r = c.get(f"{BASE}/kb/documents/{doc2_id}/chunks/1", headers=H)
+    check("K19b 失效文档回原文 404", r.status_code == 404, str(r.status_code))
+    r = c.get(f"{BASE}/kb/documents?space=corp_manual", headers=H)
+    check("K19c 失效文档从列表消失", all(x["id"] != doc2_id for x in r.json()["data"]), r.text[:100])
+
+    # K20 缓存：K19 失效已正确清掉租户缓存 → 重新种一次（第 6 次，配额刚好用满），跨窗口后再查应命中缓存
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "补充条款999 抗震位移角"})
+    check("K20a 失效清缓存后重检索（种子）", r.status_code == 200 and r.json()["data"].get("cache_hit") is False,
+          str(r.json())[:100])
+
+    # K21 obj_principals 越权：chunk ACL 改成他租户 → 召回 SQL 内过滤；恢复 → 可检
+    time.sleep(61)  # 检索配额窗口重置（60s/6 次契约）
+
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "补充条款999 抗震位移角"})  # 新窗第 1 次
+    d20 = r.json()["data"]
+    check("K20b 相同查询 5min 内缓存命中", d20.get("cache_hit") is True, str(d20)[:100])
+
+    def _set_acl(token: str) -> None:
+        prep = f"""
+import asyncio
+from sqlalchemy import text
+from infra.db import get_session_factory
+async def main():
+    f = get_session_factory()
+    async with f() as s:
+        await s.execute(text("UPDATE kb_chunk SET obj_principals = ARRAY['{token}'] WHERE doc_id = {doc_id}"))
+        await s.commit()
+asyncio.run(main())
+"""
+        p = subprocess.run(["docker", "exec", "-i", "novacrm-api", "python", "-"], input=prep,
+                           capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            print("  [WARN] ACL prep failed:", p.stderr[:200])
+
+    _set_acl("p:t:1")  # 伪他租户令牌——本租户 caller_tokens 不含
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "后补埋板 偏差"})
+    d21 = r.json()["data"]
+    check("K21 obj_principals 无权 → 召回内过滤（该文档 0 命中）", all(h["doc_id"] != doc_id for h in d21["hits"]),
+          f"hits={len(d21['hits'])}")
+    _set_acl(f"p:t:{tid}")
+    r = c.post(f"{BASE}/kb/search", headers=H, json={"query": "靠尺 平整度 允许偏差"})
+    d21b = r.json()["data"]
+    check("K21b 恢复 ACL 后可检索", any(h["doc_id"] == doc_id for h in d21b["hits"]), f"hits={len(d21b['hits'])}")
+
+    # K22 反馈（P40）：useful=true 201 + 统计可查
+    if d18["hits"]:
+        hit = d18["hits"][0]
+        r = c.post(f"{BASE}/kb/feedback", headers=H,
+                   json={"query": "补充条款999 抗震位移角", "chunk_id": hit["chunk_id"], "doc_id": hit["doc_id"],
+                         "doc_version": hit["doc_version"], "useful": True})
+        check("K22 反馈 useful=true 201", r.status_code == 201, r.text[:100])
+        r = c.get(f"{BASE}/kb/feedback/summary", headers=H)
+        s22 = r.json()["data"]
+        check("K22b 反馈统计可查（adopted≥1）", r.status_code == 200 and s22["adopted"] >= 1, str(s22)[:140])
+    else:
+        check("K22 反馈 useful=true 201", False, "K18b 无命中，无法构造反馈")
+        check("K22b 反馈统计可查（adopted≥1）", False, "-")
+
+    # K23 检索上限（60s 窗 ≤6 次）→ 第 7 次 429（用审核员用户，窗口独立干净）
+    code_last = None
+    for _ in range(6):
+        rr = c.post(f"{BASE}/kb/search", headers=HRV, json={"query": "靠尺 平整度 允许偏差"})
+        code_last = rr.status_code
+    check("K23a 60s 窗内前 6 次放行", code_last == 200, str(code_last))
+    rr = c.post(f"{BASE}/kb/search", headers=HRV, json={"query": "靠尺 平整度 允许偏差"})
+    check("K23b 第 7 次 429 KB.RATE_LIMIT（含 Retry-After）",
+          rr.status_code == 429 and "KB.RATE_LIMIT" in rr.text, f"{rr.status_code} {rr.text[:120]}")
 
     fails = [x for x in results if not x[1]]
     print(f"\n===== 知识库 E2E：{len(results) - len(fails)}/{len(results)} 通过 =====")

@@ -27,6 +27,8 @@ import Pool from "@/pages/Pool";
 import Settings from "@/pages/Settings";
 import Ask from "@/pages/Ask";
 import Knowledge from "@/pages/Knowledge";
+import PendingReview from "@/pages/PendingReview";
+import Provenance from "@/pages/Provenance";
 
 const NAV = [
   { to: "/", labelKey: "nav.workbench", page: "P01" },
@@ -42,6 +44,8 @@ const NAV = [
   { to: "/org", labelKey: "nav.org", page: "P48" },
   { to: "/fields-flow", labelKey: "nav.fieldsFlow", page: "P49" },
   { to: "/knowledge", labelKey: "nav.knowledge", page: "P37" },
+  { to: "/kb-review", labelKey: "nav.kbReview", page: "P38" },
+  { to: "/kb-provenance", labelKey: "nav.kbProvenance", page: "P39" },
   { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
@@ -131,6 +135,8 @@ export default function App() {
       <Route path="/fields-flow" element={<RequireAuth><FieldsFlow /></RequireAuth>} />
       <Route path="/ask" element={<RequireAuth><Ask /></RequireAuth>} />
       <Route path="/knowledge" element={<RequireAuth><Knowledge /></RequireAuth>} />
+      <Route path="/kb-review" element={<RequireAuth><PendingReview /></RequireAuth>} />
+      <Route path="/kb-provenance" element={<RequireAuth><Provenance /></RequireAuth>} />
       <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />

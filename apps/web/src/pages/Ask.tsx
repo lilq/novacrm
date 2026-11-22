@@ -1,4 +1,4 @@
-/** P02 问一问（⌘K 会话入口）：知识库混合检索 + 拒答 + chunk 级引用（可展开原文）。 */
+/** P02 问一问（⌘K 会话入口）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40 采纳面）。 */
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -8,10 +8,17 @@ interface Hit {
   title: string; space_key: string; heading_path: string[];
   block_kind: number;
   quote: string; cosine: number | null; score_kw: number; score_vec: number;
+  fused?: number;
 }
 interface AskResp {
   refused: boolean; refuse_reason: string | null; hits: Hit[];
   top_cosine: number | null; vector_enabled: boolean; latency_ms: number;
+  rerank_degraded?: boolean; cache_hit?: boolean;
+}
+interface ChunkFull {
+  doc_id: string; title: string; doc_version: number; current_version: number;
+  seq: number; text: string; heading_path: string[]; block_kind: number;
+  state: string; stale_note: string | null;
 }
 interface Turn { q: string; resp: AskResp | null; error?: string; time: string }
 
@@ -25,6 +32,9 @@ export default function Ask() {
   const [q, setQ] = useState("");
   const [space, setSpace] = useState<string>("");
   const [openHit, setOpenHit] = useState<string | null>(null);
+  const [fullChunk, setFullChunk] = useState<Record<string, ChunkFull | "loading">>({});
+  const [fbDone, setFbDone] = useState<Record<string, boolean>>({});
+  const [kbDisabled, setKbDisabled] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const ask = useMutation({
@@ -33,11 +43,13 @@ export default function Ask() {
       return resp.data;
     },
     onSuccess: (resp, query) => {
+      setKbDisabled(false);
       setTurns((t) => [...t, { q: query, resp, time: new Date().toISOString() }]);
       setQ("");
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 60);
     },
     onError: (e, query) => {
+      if (e instanceof ApiError && e.code === "KB.DISABLED") setKbDisabled(true);
       setTurns((t) => [...t, { q: query, resp: null, error: e instanceof ApiError ? e.message : "检索失败", time: new Date().toISOString() }]);
     },
   });
@@ -45,6 +57,29 @@ export default function Ask() {
   const submit = () => {
     if (q.trim().length < 2 || ask.isPending) return;
     ask.mutate(q.trim());
+  };
+
+  // 引用回原文：展开时按 (doc_id, seq, version) 拉全文（服务端再鉴权；旧版带 [已过期] 标注）
+  const toggleHit = async (h: Hit) => {
+    if (openHit === h.chunk_id) { setOpenHit(null); return; }
+    setOpenHit(h.chunk_id);
+    if (fullChunk[h.chunk_id]) return;
+    setFullChunk((m) => ({ ...m, [h.chunk_id]: "loading" }));
+    try {
+      const r = await api.get<ChunkFull>(`/kb/documents/${h.doc_id}/chunks/${h.seq}?doc_version=${h.doc_version}`);
+      setFullChunk((m) => ({ ...m, [h.chunk_id]: r.data }));
+    } catch {
+      setFullChunk((m) => { const { [h.chunk_id]: _, ...rest } = m; return rest; });
+    }
+  };
+
+  const sendFeedback = async (turnQ: string, h: Hit, useful: boolean) => {
+    try {
+      await api.post("/kb/feedback", {
+        query: turnQ, chunk_id: h.chunk_id, doc_id: h.doc_id, doc_version: h.doc_version, useful,
+      });
+      setFbDone((m) => ({ ...m, [h.chunk_id]: true }));
+    } catch { /* 反馈失败不打断问答 */ }
   };
 
   return (
@@ -56,6 +91,13 @@ export default function Ask() {
           {Object.entries(SPACE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
+
+      {kbDisabled && (
+        <div className="text-sm text-amber-700 bg-amber-50 rounded px-3 py-2 mb-3">
+          知识问答未开启（ff_rag）：请管理员在设置页开启
+        </div>
+      )}
+
       <div className="flex-1 overflow-auto space-y-4 pb-4">
         {!turns.length && (
           <div className="text-sm text-gray-400 text-center pt-20">
@@ -78,7 +120,7 @@ export default function Ask() {
                   <div className="bg-white rounded-lg shadow border divide-y">
                     {turn.resp.hits.map((h) => (
                       <div key={h.chunk_id} className="px-3 py-2 text-sm">
-                        <button className="w-full text-left" onClick={() => setOpenHit(openHit === h.chunk_id ? null : h.chunk_id)}>
+                        <button className="w-full text-left" onClick={() => toggleHit(h)}>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-gray-400">[{SPACE_LABELS[h.space_key] ?? h.space_key}]</span>
                             <span className="font-medium text-gray-700 truncate">{h.title}</span>
@@ -92,8 +134,28 @@ export default function Ask() {
                             <div className="text-gray-400 mb-1">
                               引用：{h.title} · v{h.doc_version} · chunk#{h.seq}
                               {h.block_kind === 2 && " · 表格"}
+                              {h.fused != null && ` · 融合分 ${h.fused}`}
                             </div>
-                            {h.quote}…
+                            {fullChunk[h.chunk_id] === "loading" && "加载原文…"}
+                            {fullChunk[h.chunk_id] && fullChunk[h.chunk_id] !== "loading" && (
+                              <>
+                                {(fullChunk[h.chunk_id] as ChunkFull).stale_note && (
+                                  <div className="text-amber-700 mb-1">{(fullChunk[h.chunk_id] as ChunkFull).stale_note}</div>
+                                )}
+                                {(fullChunk[h.chunk_id] as ChunkFull).text}
+                              </>
+                            )}
+                            {!fullChunk[h.chunk_id] && <>{h.quote}…</>}
+                            <div className="flex gap-2 mt-2">
+                              {fbDone[h.chunk_id] ? (
+                                <span className="text-gray-400">已反馈 ✓</span>
+                              ) : (
+                                <>
+                                  <button className="border rounded px-2 py-0.5 hover:bg-green-50" onClick={() => sendFeedback(turn.q, h, true)}>👍 有用</button>
+                                  <button className="border rounded px-2 py-0.5 hover:bg-red-50" onClick={() => sendFeedback(turn.q, h, false)}>👎 不准确</button>
+                                </>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -102,6 +164,7 @@ export default function Ask() {
                 )}
                 <div className="text-[10px] text-gray-300 text-right">
                   {turn.resp.vector_enabled ? "向量+关键词混合" : "仅关键词（向量载体不可用）"} · {turn.resp.latency_ms}ms · top1 相似 {turn.resp.top_cosine ?? "-"}
+                  {turn.resp.cache_hit ? " · 缓存" : ""}{turn.resp.rerank_degraded ? " · rerank 降级" : ""}
                 </div>
               </div>
             )}
