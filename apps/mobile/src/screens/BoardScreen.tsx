@@ -1,26 +1,37 @@
 /** 商机看板（P12，移动端简化形态）：阶段分组 + 点卡片选阶段推进。
- *  推进受阶段准入闸门约束（STAGE.GATE_NOT_PASSED 返回结构化缺失清单）→ 弹窗内当场补全后重推进。 */
+ *  阶段准入闸门（STAGE.GATE_NOT_PASSED 结构化缺失）→ 弹窗内当场补全后重推进；
+ *  拖到中标/失标（终态）→ 分析报告归档表单（报告归档后方可置终态，legacy PRD §5.10）。 */
 
 import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity, Modal, TextInput } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPatch, apiPost, ApiError } from "../api/client";
 
-interface Stage { id: number; code: string; name: string; is_terminal: boolean }
+interface Stage { id: number; code: string; name: string; is_terminal: boolean; end_type: number | null }
 interface Opp { id: number; project_name: string; stage_code: string | null; estimate_amount: number | null; end_type: number | null }
-interface MissingItem { field: string; label: string; type: string; options?: number[] }
+interface MissingItem { field: string; label: string; type: string; options?: (number | string)[] }
 
-const OPT_LABELS: Record<number, string> = { 1: "公开招标", 2: "邀请招标", 3: "定向议标" };
+const BIDDING_LABELS: Record<string, string> = { "1": "公开招标", "2": "邀请招标", "3": "定向议标" };
+const LOST_REASONS: { code: string; label: string }[] = [
+  { code: "price", label: "价格差距" },
+  { code: "qualification", label: "资质短板" },
+  { code: "technology", label: "技术不足" },
+  { code: "competitor", label: "竞对更强" },
+  { code: "give_up", label: "客户放弃" },
+  { code: "other", label: "其他" },
+];
 
 export default function BoardScreen() {
   const [stages, setStages] = useState<Stage[]>([]);
   const [opps, setOpps] = useState<Opp[]>([]);
   const [loading, setLoading] = useState(false);
   const [pick, setPick] = useState<Opp | null>(null);
-  const [target, setTarget] = useState<string | null>(null); // 补全后的推进目标
   const [missing, setMissing] = useState<MissingItem[]>([]);
   const [gateMsg, setGateMsg] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [target, setTarget] = useState<string | null>(null); // 非终态推进目标（补全后重推进）
+  const [reportFor, setReportFor] = useState<{ opp: Opp; endType: 1 | 2; name: string } | null>(null);
+  const [report, setReport] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -40,9 +51,9 @@ export default function BoardScreen() {
 
   const openCard = (opp: Opp) => {
     setPick(opp);
-    setTarget(null);
     setMissing([]);
     setGateMsg(null);
+    setTarget(null);
     setValues({});
   };
 
@@ -56,11 +67,10 @@ export default function BoardScreen() {
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "STAGE.GATE_NOT_PASSED") {
-        const detail = (e.detail as { detail?: { missing?: MissingItem[] } } | undefined)?.detail;
-        const ms = detail?.missing ?? [];
+        const ms = (e.detail as { detail?: { missing?: MissingItem[] } } | undefined)?.detail?.missing ?? [];
         setTarget(stage);
         setMissing(ms);
-        setGateMsg(ms.map((m) => `缺：${m.label}`).join("；") || "准入闸门未通过");
+        setGateMsg(ms.map((m) => `缺：${m.label}`).join("；"));
       } else {
         setGateMsg(e instanceof Error ? e.message : "推进失败");
       }
@@ -91,19 +101,56 @@ export default function BoardScreen() {
     }
   };
 
-  const cards = opps.filter((o) => o.end_type == null); // 终态不进看板（双端同口径）
-  const cols = stages.filter((s) => !s.is_terminal);
+  /** 终态（中标/失标）：归档分析报告 → 置终态。 */
+  const submitReport = async () => {
+    if (!reportFor) return;
+    if (!(report.summary ?? "").trim() || (report.summary ?? "").trim().length < 10) {
+      setGateMsg("分析摘要必填（≥10 字）");
+      return;
+    }
+    if (reportFor.endType === 2 && !report.close_reason_code) {
+      setGateMsg("输单原因必填");
+      return;
+    }
+    setBusy(true);
+    setGateMsg(null);
+    try {
+      const sections: Record<string, string> = { summary: report.summary };
+      for (const k of ["price_review", "qualification", "technology", "competitor", "reason"]) {
+        if (report[k]) sections[k] = report[k];
+      }
+      await apiPost(`/opportunities/${reportFor.opp.id}/win-loss-report`, { type: reportFor.endType, summary: report.summary, ...sections });
+      await apiPost(`/opportunities/${reportFor.opp.id}/end`, {
+        end_type: reportFor.endType,
+        close_reason_code: reportFor.endType === 2 ? report.close_reason_code : null,
+        end_reason: report.end_reason || null,
+      });
+      setReportFor(null);
+      setReport({});
+      await load();
+    } catch (e) {
+      setGateMsg(e instanceof Error ? e.message : "归档失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cols = stages; // 终态列同样渲染（拖入走报告/关闭流程）
+  const cards = opps;
+  const live = cards.filter((o) => o.end_type == null);
+  const ended = cards.filter((o) => o.end_type != null);
 
   return (
     <View style={{ flex: 1 }}>
       <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {cols.map((s) => {
-          const list = cards.filter((c) => c.stage_code === s.code);
+          const list = live.filter((c) => c.stage_code === s.code);
+          const endedList = ended.filter((c) => c.stage_code === s.code);
           return (
             <View key={s.code} style={styles.col}>
               <View style={styles.colHead}>
                 <Text style={styles.colTitle}>{s.name}</Text>
-                <Text style={styles.colCount}>{list.length}</Text>
+                <Text style={styles.colCount}>{list.length + endedList.length}</Text>
               </View>
               {list.map((c) => (
                 <TouchableOpacity key={c.id} style={styles.card} onPress={() => openCard(c)}>
@@ -111,18 +158,24 @@ export default function BoardScreen() {
                   <Text style={styles.cardMeta}>{c.estimate_amount != null ? `${Number(c.estimate_amount).toLocaleString()} 元` : "金额未填"}</Text>
                 </TouchableOpacity>
               ))}
-              {!list.length && <Text style={styles.colEmpty}>空</Text>}
+              {endedList.map((c) => (
+                <View key={c.id} style={[styles.card, { opacity: 0.55 }]}>
+                  <Text style={[styles.cardTitle, { textDecorationLine: "line-through", color: "#6b7280" }]} numberOfLines={2}>{c.project_name}</Text>
+                </View>
+              ))}
+              {!list.length && !endedList.length && <Text style={styles.colEmpty}>空</Text>}
             </View>
           );
         })}
         {!cols.length && !loading && <Text style={styles.colEmpty}>本租户尚无阶段模板</Text>}
       </ScrollView>
 
+      {/* 阶段推进/闸门补全弹窗 */}
       <Modal visible={pick != null} transparent animationType="slide" onRequestClose={() => setPick(null)}>
         <View style={styles.modalMask}>
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalBody}>
             <Text style={styles.modalTitle}>推进阶段：{pick?.project_name}</Text>
-            {cols.map((s) => (
+            {cols.filter((s) => !s.is_terminal).map((s) => (
               <TouchableOpacity
                 key={s.code}
                 style={[styles.stageOption, pick?.stage_code === s.code && styles.stageOptionOn]}
@@ -134,6 +187,18 @@ export default function BoardScreen() {
                 </Text>
               </TouchableOpacity>
             ))}
+            {/* 终态（中标/失标/关闭）：进入报告/关闭流程 */}
+            <View style={{ borderTopWidth: 1, borderTopColor: "#e5e7eb", marginVertical: 8 }} />
+            <Text style={styles.gateErr}>置终态（须先归档分析报告）：</Text>
+            <TouchableOpacity style={[styles.stageOption, { borderColor: "#16a34a" }]}
+              onPress={() => pick && setReportFor({ opp: pick, endType: 1, name: "中标" })} disabled={busy}>
+              <Text style={[styles.stageOptionText, { color: "#16a34a" }]}>🏆 中标（填中标分析报告）</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.stageOption, { borderColor: "#dc2626" }]}
+              onPress={() => pick && setReportFor({ opp: pick, endType: 2, name: "失标" })} disabled={busy}>
+              <Text style={[styles.stageOptionText, { color: "#dc2626" }]}>失标（填失标分析报告）</Text>
+            </TouchableOpacity>
+
             {(missing.length > 0 || gateMsg) && (
               <View style={styles.gateBox}>
                 <Text style={styles.gateErr}>{gateMsg}</Text>
@@ -141,15 +206,15 @@ export default function BoardScreen() {
                   <View key={m.field}>
                     <Text style={styles.fieldLabel}>{m.label} *</Text>
                     {m.type === "select" ? (
-                      <View style={{ flexDirection: "row", gap: 8 }}>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                         {(m.options ?? []).map((o) => (
                           <TouchableOpacity
-                            key={o}
+                            key={String(o)}
                             style={[styles.optChip, values[m.field] === String(o) && styles.optChipOn]}
                             onPress={() => setValues({ ...values, [m.field]: String(o) })}
                           >
                             <Text style={[styles.optChipText, values[m.field] === String(o) && { color: "#fff", fontWeight: "600" }]}>
-                              {OPT_LABELS[o] ?? o}
+                              {BIDDING_LABELS[String(o)] ?? String(o)}
                             </Text>
                           </TouchableOpacity>
                         ))}
@@ -174,6 +239,55 @@ export default function BoardScreen() {
               </View>
             )}
             <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#e5e7eb" }]} onPress={() => setPick(null)}>
+              <Text style={[styles.stageOptionText, { color: "#374151" }]}>取消</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* 中标/失标分析报告表单 */}
+      <Modal visible={reportFor != null} transparent animationType="slide" onRequestClose={() => setReportFor(null)}>
+        <View style={styles.modalMask}>
+          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalBody}>
+            <Text style={styles.modalTitle}>
+              {reportFor?.endType === 1 ? "🏆 中标分析报告" : "失标分析报告"}：{reportFor?.opp.project_name}
+            </Text>
+            <Text style={styles.fieldLabel}>分析摘要 *（≥10 字）</Text>
+            <TextInput style={[styles.input, { height: 72 }]} multiline
+              placeholder={reportFor?.endType === 1 ? "赢点小结：为什么中标…" : "输点小结：为什么失标…"}
+              value={report.summary ?? ""} onChangeText={(v) => setReport({ ...report, summary: v })} />
+            {(reportFor?.endType === 1
+              ? [["price_review", "报价水平（赢点）"], ["qualification", "资质匹配"], ["technology", "技术方案"], ["competitor", "客户关系"]]
+              : [["price_review", "价格差距（输点）"], ["qualification", "资质短板"], ["technology", "技术不足"], ["competitor", "竞对情况"]]
+            ).map(([k, label]) => (
+              <View key={k}>
+                <Text style={styles.fieldLabel}>{label}</Text>
+                <TextInput style={styles.input} value={report[k] ?? ""} onChangeText={(v) => setReport({ ...report, [k]: v })} />
+              </View>
+            ))}
+            {reportFor?.endType === 2 && (
+              <>
+                <Text style={styles.fieldLabel}>输单原因 *</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {LOST_REASONS.map((r) => (
+                    <TouchableOpacity key={r.code} style={[styles.optChip, report.close_reason_code === r.code && styles.optChipOn]}
+                      onPress={() => setReport({ ...report, close_reason_code: r.code })}>
+                      <Text style={[styles.optChipText, report.close_reason_code === r.code && { color: "#fff", fontWeight: "600" }]}>{r.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.fieldLabel}>输单备注</Text>
+                <TextInput style={styles.input} value={report.end_reason ?? ""} onChangeText={(v) => setReport({ ...report, end_reason: v })} />
+              </>
+            )}
+            {gateMsg ? <Text style={styles.gateErr}>{gateMsg}</Text> : null}
+            <TouchableOpacity style={[styles.stageOption, { backgroundColor: reportFor?.endType === 1 ? "#16a34a" : "#dc2626", borderColor: "transparent" }]}
+              onPress={submitReport} disabled={busy}>
+              <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
+                {busy ? "归档中…" : `归档报告并置「${reportFor?.name ?? ""}」`}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#e5e7eb" }]} onPress={() => setReportFor(null)}>
               <Text style={[styles.stageOptionText, { color: "#374151" }]}>取消</Text>
             </TouchableOpacity>
           </ScrollView>

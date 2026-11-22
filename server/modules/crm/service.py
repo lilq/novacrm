@@ -26,6 +26,7 @@ from .models import (
     CrmOpportunity,
     CrmPool,
     CrmPoolRelation,
+    CrmWinLossReport,
     CrmStageTemplate,
     CrmTask,
     CrmOpportunityStage,
@@ -56,15 +57,14 @@ ACTOR_TYPE_RULE = 3  # rules/ 写入标记（TECH §2〔T20〕：人/AI/规则/�
 DEFAULT_STAGE_TEMPLATE = {
     "code": "core_default",
     "name": "通用项目阶段",
+    # 阶段集对齐业务流程（legacy PRD §5.3 + 用户 2026-11-22 定案），见 seed_default_stage_template 注释
     "stages": [
-        {"code": "init", "name": "初步接触", "rate": 10, "order": 1},
-        {"code": "research", "name": "方案研究", "rate": 25, "order": 2},
-        {"code": "proposal", "name": "方案编制", "rate": 45, "order": 3},
-        {"code": "bid", "name": "投标中", "rate": 70, "order": 4},
-        {"code": "negotiation", "name": "合同谈判", "rate": 85, "order": 5},
-        {"code": "won", "name": "赢单", "rate": 100, "order": 6, "terminal": True, "end_type": 1},
-        {"code": "lost", "name": "输单", "rate": 0, "order": 7, "terminal": True, "end_type": 2},
-        {"code": "closed", "name": "关闭", "rate": 0, "order": 8, "terminal": True, "end_type": 3},
+        {"code": "valid", "name": "有效项目", "rate": 20, "order": 1},
+        {"code": "bidding", "name": "投标中", "rate": 50, "order": 2, "system_driven": True},
+        {"code": "opened", "name": "已开标", "rate": 70, "order": 3},
+        {"code": "won", "name": "中标", "rate": 100, "order": 4, "terminal": True, "end_type": 1},
+        {"code": "lost", "name": "失标", "rate": 0, "order": 5, "terminal": True, "end_type": 2},
+        {"code": "closed", "name": "关闭", "rate": 0, "order": 6, "terminal": True, "end_type": 3},
     ],
 }
 
@@ -309,7 +309,7 @@ async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id
             raise ValidationError(f"非法阶段 {stage_code}（模板可用：{valid}）")
 
     # ---- 阶段准入闸门 ----
-    missing = check_stage_gate(opp, stage_code)
+    missing = check_stage_gate(session, opp, stage_code)
     if missing:
         raise StageGateError(f"进入「{STAGE_GATE_LABELS.get(stage_code, stage_code)}」还缺 {len(missing)} 项业务要素", missing)
 
@@ -341,35 +341,88 @@ class StageGateError(Exception):
         self.missing = missing
 
 
-# 阶段准入配置（用户业务定案 2026-11-22；I6 投标中心上线后 bid 升级为投标申请驱动并加标书/报价归档闸）
-STAGE_GATE_LABELS = {"bid": "投标中", "negotiation": "合同谈判"}
+# 阶段准入配置（legacy PRD §5.3 + TECH §4.4 权威流程：有效项目→投标中→已开标→中标/失标终态；
+# 用户业务定案 2026-11-22：推进必须业务要素齐备，不是裸改状态）
+STAGE_GATE_LABELS = {"valid": "有效项目", "bidding": "投标中", "opened": "已开标",
+                     "won": "中标", "lost": "失标", "closed": "关闭"}
+# 非终态阶段顺序（顺序推进/回退一格，防跳阶段——legacy PRD §5.3 规则 3）
+NON_TERMINAL_ORDER = {"valid": 1, "bidding": 2, "opened": 3}
 STAGE_GATE_FIELDS: dict[str, list[dict]] = {
-    "bid": [
+    "bidding": [
         {"field": "estimate_bid_date", "label": "预计投标时间", "type": "date"},
-        {"field": "bidding_type", "label": "招标方式（1公开/2邀请/3定向议标）", "type": "select", "options": [1, 2, 3]},
+        {"field": "bidding_type", "label": "招标方式", "type": "select", "options": [1, 2, 3]},
         {"field": "tender_opening_time", "label": "开标时间", "type": "datetime"},
     ],
+    "opened": [
+        # 开标日期到达或人工标记（legacy PRD §5.3）：v1 以开标时间字段承载人工标记
+        {"field": "tender_opening_time", "label": "开标时间（人工标记开标）", "type": "datetime"},
+    ],
 }
+# 招标方式中文（PC/APP 补全表单渲染）
+BIDDING_TYPE_LABELS = {1: "公开招标", 2: "邀请招标", 3: "定向议标"}
 
 
-def check_stage_gate(opp: CrmOpportunity, target_stage: str) -> list[dict]:
+def check_stage_gate(session: AsyncSession, opp: CrmOpportunity, target_stage: str) -> list[dict]:
     """返回进入目标阶段缺失的业务要素清单（空 = 通过）。确定性校验，不经 LLM。"""
     missing: list[dict] = []
-    # 字段闸：bid 三要素
+    # 顺序闸：阶段只能顺序推进或回退一格（防跳阶段，legacy PRD §5.3 规则 3；「可配置关闭」留 I5 流程配置）
+    cur_order = NON_TERMINAL_ORDER.get(opp.stage_code or "")
+    tgt_order = NON_TERMINAL_ORDER.get(target_stage)
+    if cur_order is not None and tgt_order is not None and abs(tgt_order - cur_order) > 1:
+        missing.append({"field": "_order", "label": f"阶段只能顺序推进或回退一格（{opp.stage_code} → {target_stage} 跳阶段）",
+                        "type": "prerequisite"})
+        return missing
+    # 字段闸
     for spec in STAGE_GATE_FIELDS.get(target_stage, []):
         val = getattr(opp, spec["field"], None)
         if val is None or val == "":
             missing.append({"field": spec["field"], "label": spec["label"], "type": spec["type"],
                             "options": spec.get("options")})
-    # 前置阶段闸：合同谈判必须已走过投标中（轨迹）
-    if target_stage == "negotiation":
+    # 前置阶段闸：已开标必须走过投标中（轨迹，回退不抹）
+    if target_stage == "opened":
         history_codes = {h.get("code") for h in (opp.ext or {}).get("stage_history", [])}
         if opp.stage_code:
             history_codes.add(opp.stage_code)
-        if "bid" not in history_codes:
-            missing.append({"field": "_prerequisite_bid", "label": "须先经过「投标中」阶段（未投标不谈合同）",
+        if "bidding" not in history_codes:
+            missing.append({"field": "_prerequisite_bidding", "label": "须先经过「投标中」阶段（投标后才开标）",
                             "type": "prerequisite"})
     return missing
+
+
+async def archive_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: int, rtype: int,
+                                  sections: dict, actor: tuple[int, str]) -> CrmWinLossReport:
+    """录入并归档中标/失标分析报告（legacy PRD §5.10：开标后必做环节；归档后允许置终态）。
+
+    报告确认归档属人工动作（TECH：报告确认 FORBIDDEN 给 AI；AI 起草 I6 接入 status 0→1→2 流程）。
+    """
+    if rtype not in (1, 2):
+        raise ValidationError("报告类型非法（1 中标 / 2 失标）")
+    summary = (sections or {}).get("summary", "").strip()
+    if not summary:
+        raise ValidationError("分析报告摘要必填（各维度：报价水平/资质匹配/技术方案/客户关系 或 输点维度）")
+    opp = await get_opportunity(session, tenant_id, opp_id)
+    if opp.end_type is not None:
+        raise ValidationError("商机已处于终态，不可再补录报告")
+    uid, uname = actor
+    rep = CrmWinLossReport(
+        id=new_id(), tenant_id=tenant_id, opp_id=opp_id, type=rtype,
+        sections=sections, status=2,  # 人工填写即归档（AI 起草 0→1→2 流程 I6 接入）
+        creator_id=uid, creator_name=uname,
+    )
+    session.add(rep)
+    # 归档回写（TECH §4.4：归档后回写 report_archived=true 并允许置 end_type；rules/ 消费 I6 自动化，v1 事务内直写）
+    opp.report_archived = True
+    opp.modifier_id, opp.modifier_name = uid, uname
+    await session.flush()
+    await _audit(session, tenant_id, actor, "opportunity.win_loss_report", "crm_win_loss_report", rep.id,
+                 after={"type": rtype, "opp_id": opp_id, "archived": True})
+    label = "中标" if rtype == 1 else "失标"
+    session.add(
+        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp_id,
+                    category="win_loss_report", content=f"{label}分析报告已归档：{summary[:80]}",
+                    creator_id=uid, creator_name=uname)
+    )
+    return rep
 
 
 async def update_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, actor: tuple[int, str],
@@ -514,9 +567,14 @@ async def create_customer(session: AsyncSession, tenant_id: int, actor: tuple[in
 
 
 async def create_opportunity(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> CrmOpportunity:
-    """客户下直接建商机（老客户新项目场景）；customer_id 必填（TECH §4.3 商机必挂客户）。"""
+    """客户下直接建商机（老客户新项目场景）；customer_id 必填（TECH §4.3 商机必挂客户）。
+
+    estimate_bid_date 必填（legacy PRD §5.3：有效项目立项时必填「预计投标时间」，近 3 个月有效窗口）。
+    """
     uid, uname = actor
     await get_customer(session, tenant_id, payload["customer_id"])
+    if not payload.get("estimate_bid_date"):
+        raise ValidationError("预计投标时间必填（有效项目 = 近 3 个月内计划投标）")
     template = (
         await session.execute(
             select(CrmStageTemplate).where(CrmStageTemplate.tenant_id == tenant_id, CrmStageTemplate.is_default.is_(True), CrmStageTemplate.deleted_at.is_(None))
@@ -540,7 +598,7 @@ async def create_opportunity(session: AsyncSession, tenant_id: int, actor: tuple
         owner_user_id=payload.get("owner_user_id") or uid,
         stage_template_id=template.id if template else None, stage_code=stage_code,
         estimate_amount=payload.get("estimate_amount"), estimate_bid_date=payload.get("estimate_bid_date"),
-        bidding_type=payload.get("bidding_type"),
+        bidding_type=payload.get("bidding_type"), tender_opening_time=payload.get("tender_opening_time"),
         creator_id=uid, creator_name=uname,
     )
     session.add(opp)
@@ -575,23 +633,54 @@ async def create_contact(session: AsyncSession, tenant_id: int, actor: tuple[int
 
 async def end_opportunity(session: AsyncSession, tenant_id: int, opp_id: int, actor: tuple[int, str],
                           end_type: int, close_reason_code: str | None = None, end_reason: str | None = None) -> CrmOpportunity:
-    """商机终态置位（TECH §4.3 〔T10〕）：1赢单/2输单/3关闭。赢单/输单后商机不再是进行中。"""
+    """商机终态置位（TECH §4.3 〔T10〕）：1中标/2失标/3关闭。
+
+    终态报告闸（legacy PRD §5.3/§5.10 + 用户 2026-11-22 定案）：
+      - 中标（1）/失标（2）：对应分析报告必须已归档（crm_win_loss_report status=2），
+        归档后 report_archived=true 才允许置位；置位时 stage_code 同步 won/lost
+      - 失标必填输单原因（close_reason_code 枚举 + end_reason 备注，供归因统计）
+      - 关闭（3）：通用退出，不要求报告
+    """
     opp = await get_opportunity(session, tenant_id, opp_id)
     if opp.end_type is not None:
         raise ValidationError(f"商机已处于终态（{opp.end_type}），不可重复置位")
     if end_type not in (1, 2, 3):
         raise ValidationError("非法终态")
+    missing: list[dict] = []
+    if end_type in (1, 2):
+        archived = (
+            await session.execute(
+                select(CrmWinLossReport.id).where(
+                    CrmWinLossReport.tenant_id == tenant_id, CrmWinLossReport.opp_id == opp_id,
+                    CrmWinLossReport.type == end_type, CrmWinLossReport.status == 2,
+                    CrmWinLossReport.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if archived is None:
+            label = "中标" if end_type == 1 else "失标"
+            missing.append({"field": "_win_loss_report", "type": "report",
+                            "label": f"须先录入并归档「{label}分析报告」（报告录入后才能置终态）"})
+        if end_type == 2 and not close_reason_code:
+            missing.append({"field": "close_reason_code", "type": "select",
+                            "label": "输单原因（枚举：price/qualification/technology/competitor/give_up/other）",
+                            "options": ["price", "qualification", "technology", "competitor", "give_up", "other"]})
+        if missing:
+            raise StageGateError(f"置「{STAGE_GATE_LABELS.get('won' if end_type == 1 else 'lost')}」还缺 {len(missing)} 项", missing)
     uid, uname = actor
     opp.end_type = end_type
     opp.close_reason_code = close_reason_code
     opp.end_reason = end_reason
+    opp.stage_code = {1: "won", 2: "lost", 3: "closed"}[end_type]  # 阶段与终态同义（看板统计口径一致）
+    opp.report_archived = True if end_type in (1, 2) else opp.report_archived
     opp.modifier_id, opp.modifier_name = uid, uname
     await session.flush()
     await _audit(session, tenant_id, actor, "opportunity.end", "crm_opportunity", opp.id,
-                 before={"end_type": None}, after={"end_type": end_type, "close_reason_code": close_reason_code})
+                 before={"end_type": None}, after={"end_type": end_type, "close_reason_code": close_reason_code,
+                                                   "stage_code": opp.stage_code})
     session.add(
         CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
-                    category="end", content=f"商机终态：{['', '赢单', '输单', '关闭'][end_type]}",
+                    category="end", content=f"商机终态：{['', '中标', '失标', '关闭'][end_type]}",
                     creator_id=uid, creator_name=uname)
     )
     return opp

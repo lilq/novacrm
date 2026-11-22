@@ -335,3 +335,26 @@ class CrmPoolRelation(Base, TenantMixin, AuditMixin):
     last_owner_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 退池前负责人
     cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # 原负责人冷却截止
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class CrmWinLossReport(Base, TenantMixin, AuditMixin):
+    """中标/失标分析报告（TECH §4.4 权威表；I2 提前落最小字段版，用户拍板：报告归档后才允许置赢单/输单终态）。
+
+    - type：1 中标（赢点：报价水平/资质匹配/技术方案/客户关系）/ 2 失标（输点：价格差距/资质短板/竞对情况/信息时机）
+    - sections jsonb：报告维度（legacy PRD §5.10），v1 以 {"summary": ..., 各维度: ...} 承载
+    - status：0 草稿(AI 起草，I6)/1 已确认/2 已归档；**报告确认归档属于人工动作（FORBIDDEN 给 AI）**，
+      归档后 rules/ 回写 opp.report_archived=true 并允许置 end_type
+    - ai_citations：AI 辅助起草引用（I6 投标中心接入）
+    """
+
+    __tablename__ = "crm_win_loss_report"
+    __table_args__ = (
+        Index("ix_wlr_opp", "tenant_id", "opp_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    opp_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    type: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1中标/2失标
+    sections: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)  # 0草稿/1已确认/2已归档
+    ai_citations: Mapped[dict | None] = mapped_column(JSON, nullable=True)

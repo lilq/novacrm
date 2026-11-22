@@ -241,9 +241,13 @@ async def get_opportunity(opp_id: int, session: AsyncSession = Depends(provide_s
     opp = await crm.get_opportunity(session, principal.tenant_id, opp_id)
     ensure_owner_visible(principal, opp.owner_user_id)  # scope=1 商机详情不可越权读
     acts = (await session.execute(select(crm.CrmActivity).where(crm.CrmActivity.activity_type == 3, crm.CrmActivity.activity_type_id == opp_id, crm.CrmActivity.tenant_id == principal.tenant_id, crm.CrmActivity.deleted_at.is_(None)).order_by(crm.CrmActivity.id.desc()).limit(50))).scalars().all()
+    reports = (await session.execute(select(crm.CrmWinLossReport).where(crm.CrmWinLossReport.tenant_id == principal.tenant_id, crm.CrmWinLossReport.opp_id == opp_id, crm.CrmWinLossReport.deleted_at.is_(None)).order_by(crm.CrmWinLossReport.id.desc()))).scalars().all()
     return {
         "code": "OK",
-        "data": {**_opp_dto(opp), "timeline": [{"id": a.id, "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in acts]},
+        "data": {**_opp_dto(opp),
+                 "reports": [{"id": r.id, "type": r.type, "status": r.status, "sections": r.sections,
+                              "time": r.gmt_create_time} for r in reports],
+                 "timeline": [{"id": a.id, "category": a.category, "content": a.content, "time": a.gmt_create_time} for a in acts]},
     }
 
 
@@ -351,7 +355,8 @@ class OppCreate(BaseModel):
     estimate_amount: float | None = None
     estimate_bid_date: str | None = None
     tender_code: str | None = None
-    bidding_type: int | None = None
+    bidding_type: int | None = Field(default=None, ge=1, le=3)
+    tender_opening_time: str | None = None
 
 
 class ContactCreate(BaseModel):
@@ -386,8 +391,11 @@ async def create_opportunity(body: OppCreate, session: AsyncSession = Depends(pr
         payload["estimate_bid_date"] = (
             datetime.fromisoformat(body.estimate_bid_date).replace(tzinfo=None) if body.estimate_bid_date else None
         )
+        payload["tender_opening_time"] = (
+            datetime.fromisoformat(body.tender_opening_time).replace(tzinfo=None) if body.tender_opening_time else None
+        )
     except ValueError as exc:  # 非法时间串 → 422 可解释错误（此前裸 500）
-        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["estimate_bid_date 格式非法"]}) from exc
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["时间字段格式非法"]}) from exc
     try:
         opp = await crm.create_opportunity(session, principal.tenant_id, actor_of(principal), payload)
     except crm.ValidationError as exc:
@@ -417,7 +425,7 @@ class OppEnd(BaseModel):
 
 @router.post("/opportunities/{opp_id}/end")
 async def end_opportunity(opp_id: int, body: OppEnd, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
-    """商机终态置位（赢单/输单/关闭）——业务闭环终点。I5 起走 Plan 人确认。"""
+    """商机终态置位（中标/失标/关闭）——业务闭环终点。赢单/输单须分析报告归档（闸门）。I5 起走 Plan 人确认。"""
     opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
     ensure_owner_visible(principal, opp_existing.owner_user_id)
     try:
@@ -425,8 +433,36 @@ async def end_opportunity(opp_id: int, body: OppEnd, session: AsyncSession = Dep
                                         body.end_type, body.close_reason_code, body.end_reason)
     except crm.ValidationError as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    except crm.StageGateError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": [str(exc)], "missing": exc.missing}) from exc
     await session.commit()
     return {"code": "OK", "data": _opp_dto(opp)}
+
+
+class WinLossReportBody(BaseModel):
+    """中标/失标分析报告（开标后必做环节，legacy PRD §5.10；归档后允许置终态）。"""
+
+    type: int  # 1中标/2失标
+    summary: str = Field(min_length=10, max_length=2000)  # 分析摘要（必填）
+    price_review: str | None = None       # 报价水平（赢点）／价格差距（输点）
+    qualification: str | None = None      # 资质匹配／资质短板
+    technology: str | None = None         # 技术方案／技术不足
+    competitor: str | None = None         # 客户关系（赢）／竞对情况（输）
+    reason: str | None = None             # 成因小结
+
+
+@router.post("/opportunities/{opp_id}/win-loss-report", status_code=201)
+async def archive_win_loss_report(opp_id: int, body: WinLossReportBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """录入并归档中标/失标分析报告（报告确认属人工动作，FORBIDDEN 给 AI——AI 起草 I6 接入）。"""
+    opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp_existing.owner_user_id)
+    sections = body.model_dump(exclude={"type"})
+    try:
+        rep = await crm.archive_win_loss_report(session, principal.tenant_id, opp_id, body.type, sections, actor_of(principal))
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(rep.id), "type": rep.type, "status": rep.status}}
 
 
 OBJ_TYPE_NAME = {1: "leads", 2: "customers", 3: "tasks", 4: "opportunities"}
