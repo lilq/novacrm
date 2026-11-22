@@ -365,10 +365,30 @@
 
 ---
 
+## ADR-037 I5 Plan/审批/撤销 + 商务基础（2026-11-22 实施记录）
+
+- **背景**：I4 后按 ITERATIONS §8 进入 I5——「高风险动作可治理：人确认、可撤销、可举证」。GATE-2（开 ff_auto_write 的五条前置）与 Plan 账本、审批流、商务四表、overlay 六键同批落地；APP 轨道 I5 = 审批中心 + 卡片撤销，双端 1:1。
+- **决策**：
+  1. **Plan 账本单轨切换（ADR-019 兑现）**：新建 `ai_plan`（TECH §6 `plan` 施工别名；v1 落 8 态，blocked/superseded 随 I8）后，copilot 的 CONFIRM_WRITE 写意图**不再新增 ai_action 卡**，一律产 ai_plan（pending，expires_at=24h）；确认走 `/ai/gov/plans/{id}/accept`（maker-checker：多成员租户确认人≠发起人，单管理员租户 24h 冷却后允许自确认——验收句 4 简化版）；执行前重判步骤 3–9（止血/权限/Effect 重判）+ **字段级 stale**（`base_field_versions` 存 diff 字段值快照，重判逐字段比对，值变即 `PLAN.STALE_FIELDS` 409——对象级版本会让活跃商机闸门形同虚设〔T21/R29〕，值级比对是字段级语义的确定性等价实现）。
+  2. **GATE-2 机检（G2-1/G2-2）**：`ai_observed_action` 影子档（判定链全跑零副作用留痕）；`ff_auto_write` 开启时机检 observe 窗口（≥7 天或 ≥200 次）未达成 → 403 `GATE2.NOT_SATISFIED` + gate2.reject 审计留痕（E2E I5-1）；`ai_agent_overlay` 六键白名单 {disable,max_effect,autonomy,tighten,context_vars,locale}、(tenant,agent,skill) 三键、只降不升、双人确认（〔R46〕非单管理员自确认 422，E2E I5-9b/d）。
+  3. **auto_applied + 撤销（G2-3/G2-4）**：白名单仅低风险（task.create/record.create/comment.create/task.recordOutcome）；ff_auto_write ∧ overlay=L1 ∧ 白名单 → registry 确定性执行 + ai_action(status=auto_applied, undo_payload)；撤销 `/ai/gov/actions/{id}/undo`：窗口 72h（可配 24h–7d，越界夹取）→ `UNDO.EXPIRED` 410 / 目标已变更 `UNDO.CONFLICT` 409 → 软删回滚 → undone + card.undo 审计（E2E I5-7d/e/f）。
+  4. **审批流（TECH §5 v1）**：四表落库（approval_flow/flow_node/instance/task；approval_log 并入 sys_audit_log）；biz_type=contract/receivables；单节点 dept_manager（解析兜底租户管理员；sys_user.status=0 为正常——修复期排查记录）；同单据唯一进行中实例；拒绝必填理由；审批通过回调（contract lifecycle 0→1、回款核销 received_money 累加 + 首笔转执行中）；P18 三视图 + 移动 ApprovalScreen 双端 1:1（APP I5 验收「审批中心 + 卡片撤销」）。
+  5. **商务基础（TECH §4.5）**：crm_contract（〔T9〕双维状态 lifecycle×check_status；建合同前置=赢单阶段/中标终态）+ crm_receivables_plan/crm_receivables/crm_invoice；P15/P16/P17 PC 页；flag=ff_commerce。
+  6. **P06 导入向导**：CSV/XLSX（openpyxl，egress-deny 下走 WSL wheel → docker cp 离线安装，ADR-032 流程）→ 列映射预览 → 查重（招标编号精确 + 项目名前 12 字相似 + **文件内重复行**，实测暴露补齐）→ 确认导入（≤2000 行；来源=7；〔R20〕按来源区分必填）。
+  7. **P44 AI 治理台**：止血/AUTO_WRITE 状态、Plan 确认记录（P43 合并视图：ai_plan + auto_actions + capture 历史卡）、自动执行与撤销（undo_rate + G2-5 阈值 0.15 展示）、overlay 管理（发起/确认/拒绝）、observe 窗口达成表（机检证据源）；P50 配置页（公海规则只读 + AI 开关 + 撤销窗口口径 + 强值保护字段清单〔R41〕；规则编辑走 config.write Plan 随批次开放）。
+  8. **字段的字段级策略四态**（visible/masked/hidden/aggregate_only）：`ai_field_policy` 表与 Gateway 投影随 I7 RLS 批次落地（I5 范围登记：策略引擎接口位 + P50 强值保护清单展示）——显式登记不静默缩范围。
+- **测试暴露并修复**（实施期）：ai_plan/商务表迁移漏 TenantMixin 治理列（field_taint/acl_epoch）→ 迁移修正 + 现库 ALTER；ApprovalFlowNode/ApprovalTask 转裸 Base 后漏显式 tenant_id → 补；sys_user.status=0 为正常语义（登录判定 status==0）→ 审批人解析 SQL 修正；非单管理员租户 overlay 自确认未拒（〔R46〕只在冷却分支体现）→ maker-checker 全局化；copilot `principal` 引用与 utcnow 未调用 → 修正；导入文件内重复行查重 → 补齐。copilot/审批 E2E 全面切换 ai_plan 确认端点（C4a maker-checker / C13b/C14 重判行级闸 409 PLAN.BLOCKED）。
+- **验证**：单测+红线 **119 全绿**（新增 test_plan_units 5：op 16 项权威清单/白名单低风险/六键 fail-closed/只降不升/撤销窗口夹取）；**I5 E2E 32/32**（GATE-2 机检/overlay 五例/合同审批六例/回款核销/发票/Plan 单轨六例/auto_applied 撤销四例/导入三例）；回归 **I0–I4 全部套件绿**（通用 30/闸门 12/公海 14/简报 10/通知 9/copilot 23〔确认端点切换后重录〕/kb 36）；CI 三脚本 PASS；PC 浏览器实测（P44 治理台 Plan 账本/observe 达成/maker-checker 可读拒绝、P18/P15/P06 渲染）+ 移动 ApprovalScreen（tsc + 入口）。
+- **影响**：迁移 `b8f42d1c9a55`（11 新表 + ai_action kind=plan 存量迁入）；requirements +openpyxl；flags +ff_observe_shadow/ff_commerce/ff_auto_write（机检）；TRACEABILITY §5.5 随下版核销。
+- **不做（ITERATIONS §8 口径）**：集团审批、复杂审批流设计器、跨租户；ai_field_policy 表/Gateway 投影随 I7。
+- **参考**：BUILD_ITERATIONS §8 + §1.1 APP 轨道；BUILD_CONTRACTS §2 GATE-2 + §3.1/§3.10 + §4 I5 行；TECH §5/§6/§4.5；AI_DESIGN §3.5（16 op）；PRD §5.4/§5.7.1〔R28/R76〕/§5.11；ADR-012/019/025。
+
+---
+
 ## 变更记录
 
 
-- v0.13（2026-11-22）——实施批次十：新增 ADR-036（I3/I4 双端对照补齐：P43 提案记录双端、P42 回放面、工具透明面、文档详情双端、移动待审看内容；I0–I4 全流程实测修复：realname 全链路、M0 grounding 提炼判定与 keyword 降级、对象定位只认 context、查无对象 PERM_DENIED；单测 114 / E2E 133 / CI 三脚本全绿，PC 浏览器 + APP 模拟器实机闭环）。
+- v0.14（2026-11-22）——实施批次十一：新增 ADR-037（I5 Plan/审批/撤销 + 商务基础：ai_plan 单轨切换〔8 态 + base_field_versions 字段级 stale + 执行前重判〕、GATE-2 机检〔observe 影子档 + ff_auto_write 门禁〕、overlay 六键只降不升〔双人确认/单管理员 24h 冷却〕、auto_applied 白名单与 72h 撤销〔UNDO.EXPIRED/CONFLICT〕、审批流四表与 P18 双端、商务四表与 P15/P16/P17、P06 导入向导〔openpyxl 离线安装〕、P44 治理台/P50 配置页；单测 119 / I5 E2E 32 / 回归全绿，PC 实机闭环）。（2026-11-22）——实施批次十：新增 ADR-036（I3/I4 双端对照补齐：P43 提案记录双端、P42 回放面、工具透明面、文档详情双端、移动待审看内容；I0–I4 全流程实测修复：realname 全链路、M0 grounding 提炼判定与 keyword 降级、对象定位只认 context、查无对象 PERM_DENIED；单测 114 / E2E 133 / CI 三脚本全绿，PC 浏览器 + APP 模拟器实机闭环）。
 - v0.12（2026-11-22）——实施批次九：新增 ADR-035（I3/I4 全量测试与缺陷修复：`_min_effect` 交集语义与 decide SKILL_CAP 权限闸修复〔高危〕、工具 handler 行级数据范围补齐、7 处 awarning 告警静默丢失、chunker 四处切分契约违反、P38 审核看内容〔详情端点+前端〕、缓存命中留痕失真、copilot 缓存降级、web ApiError 可读文案；单测+红线 113 / E2E 133 全绿）。
 - v0.11（2026-11-22）——实施批次八：新增 ADR-034（I4 工具化 Copilot：ToolSpec 注册生效 + api 组装层 handler 注入 + rbac 权限源启用 + M0 提案制 + 运行期契约〔超时/退避/拉黑/落盘/幂等〕 + ff_tools；单测 61/红线 45/copilot E2E 18）。
 - v0.10（2026-11-22）——实施批次七：新增 ADR-033（I3 批次 2 收尾：多头迁移合并裁决 / 待审 maker-checker / 版本化 supersede / 检索契约全项 dev 档实现 / 双端 1:1 补齐 / nginx 429 契约修复 / WS 重连续期修复；单测+红线+E2E 扩至 49/41/108；追踪矩阵 §5.5 更新）。

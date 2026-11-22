@@ -24,3 +24,4 @@ torch>=2.5
 transformers>=4.51
 sentence-transformers>=3.4
 pypdf>=5.1
+openpyxl>=3.1

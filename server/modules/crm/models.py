@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Index, JSON, Numeric, SmallInteger, String, Text, UniqueConstraint, text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Index, Integer, JSON, Numeric, SmallInteger, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin
@@ -358,3 +358,80 @@ class CrmWinLossReport(Base, TenantMixin, AuditMixin):
     sections: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)  # 0草稿/1已确认/2已归档
     ai_citations: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class CrmContract(Base, TenantMixin, AuditMixin):
+    """合同（TECH §4.5，沿基线开源 CRM project 必填；I5 商务基础版）。
+
+    〔T9〕状态拆双维度：lifecycle_status（0草稿/1生效/2执行中/3已完成/4终止/5作废）
+    与 check_status（0未提交/1审批中/2通过/3拒绝/4撤回）分离——替代基线开源 CRM 0–8 混装。
+    建合同前置：行业包 opp.end_type=1（中标）；核心模板 opp 已赢单（路由层判）。
+    """
+
+    __tablename__ = "crm_contract"
+    __table_args__ = (
+        Index("ix_contract_opp", "tenant_id", "opp_id"),
+        Index("ix_contract_check", "tenant_id", "check_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    opp_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # 必填（TECH §4.5）
+    customer_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # 必填
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    contract_num: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 编号规则平移 wk_crm_number_setting（v1 服务端生成）
+    money: Mapped[float | None] = mapped_column(nullable=True)
+    sign_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    start_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payment_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 1一次性/2分期（沿基线开源 CRM语义）
+    received_money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0.0)  # 冗余回款（TECH §4.5）
+    unreceived_money: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    lifecycle_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0草稿/1生效/2执行中/3已完成/4终止/5作废
+    check_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0未提交/1审批中/2通过/3拒绝/4撤回
+    approval_instance_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class CrmReceivablesPlan(Base, TenantMixin, AuditMixin):
+    """回款计划（TECH §4.5）：合同下的分期计划，回款台账（P16）的计划侧。"""
+
+    __tablename__ = "crm_receivables_plan"
+    __table_args__ = (Index("ix_recv_plan_contract", "tenant_id", "contract_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    contract_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    period_no: Mapped[int] = mapped_column(Integer, nullable=False)  # 期次
+    money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
+    return_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remind_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0待回/1已回/2逾期
+
+
+class CrmReceivables(Base, TenantMixin, AuditMixin):
+    """回款记录（TECH §4.5）：台账（P16）的实际回款侧；审批通过后回写合同 received_money。"""
+
+    __tablename__ = "crm_receivables"
+    __table_args__ = (Index("ix_recv_contract", "tenant_id", "contract_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    contract_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    plan_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 对应回款计划期次
+    money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
+    return_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    return_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 沿基线开源 CRM回款方式
+    check_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0未提交/1审批中/2通过/3拒绝/4撤回
+    approval_instance_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class CrmInvoice(Base, TenantMixin, AuditMixin):
+    """发票（TECH §4.5）：发票申请列表（P17）。"""
+
+    __tablename__ = "crm_invoice"
+    __table_args__ = (Index("ix_invoice_contract", "tenant_id", "contract_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    contract_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    invoice_apply_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)  # 发票抬头
+    tax_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0待开/1已开/2作废

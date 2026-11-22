@@ -21,16 +21,26 @@ interface AiAction {
   evidence: Record<string, unknown> | null;
   proposed_by: number; confirmed_by: number | null; time: string;
 }
+interface PlanRow {
+  id: string; agent_id: string; op: string; status: string;
+  diff: { tool_call?: { tool_id: string; args: Record<string, unknown> } };
+  reason: string | null; error: string | null; proposed_name: string | null;
+  confirmed_by: string | null; expires_at: string; executed_at: string | null; time: string;
+}
+interface AutoAction { id: string; tool_id: string | null; status: string; args: Record<string, unknown> | null; undo_payload: Record<string, unknown> | null; time: string }
+interface PlansResp { plans: PlanRow[]; auto_actions: AutoAction[] }
+const PLAN_STATUS: Record<string, [string, string]> = {
+  pending: ["待确认", "bg-amber-100 text-amber-700"], executed: ["已执行", "bg-green-100 text-green-700"],
+  execution_failed: ["执行失败", "bg-red-100 text-red-700"], rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
+  expired: ["已过期", "bg-gray-100 text-gray-400"], stale: ["已失效", "bg-orange-100 text-orange-700"],
+  accepted: ["已接受", "bg-blue-100 text-blue-700"],
+}
+const ACTION_STATUS: Record<string, [string, string]> = {
+  auto_applied: ["自动执行", "bg-blue-100 text-blue-700"], undone: ["已撤销", "bg-gray-100 text-gray-500"],
+}
 interface Usage { day: string; calls: number; tokens_in: number; tokens_out: number }
 
 const STATUS_RUN: Record<number, string> = { 0: "运行中", 1: "成功", 2: "失败" };
-const STATUS_ACTION: Record<string, [string, string]> = {
-  proposed: ["待确认", "bg-amber-100 text-amber-700"],
-  executed: ["已执行", "bg-green-100 text-green-700"],
-  confirmed: ["已确认", "bg-green-100 text-green-700"],
-  rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
-  failed: ["执行失败", "bg-red-100 text-red-700"],
-};
 
 export default function AiTeam() {
   const qc = useQueryClient();
@@ -41,9 +51,21 @@ export default function AiTeam() {
   const agents = useQuery({ queryKey: ["ai-agents"], queryFn: () => api.get<Agent[]>("/ai/agents"), enabled: tab === "agents" });
   const tools = useQuery({ queryKey: ["ai-tools"], queryFn: () => api.get<ToolSpec[]>("/ai/tools"), enabled: tab === "tools" });
   const runs = useQuery({ queryKey: ["ai-runs"], queryFn: () => api.get<Run[]>("/ai/runs"), enabled: tab === "runs" });
-  const proposals = useQuery({ queryKey: ["ai-actions"], queryFn: () => api.get<AiAction[]>("/ai/actions"), enabled: tab === "proposals" });
+  const proposals = useQuery({ queryKey: ["gov-plans"], queryFn: () => api.get<PlansResp>("/ai/gov/plans"), enabled: tab === "proposals" });
+  const legacyCards = useQuery({ queryKey: ["ai-actions"], queryFn: () => api.get<AiAction[]>("/ai/actions"), enabled: tab === "proposals" });
   const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => api.get<Usage[]>("/ai/usage"), enabled: tab === "usage" });
 
+  const decidePlan = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: string }) =>
+      api.post<{ status: string }>(`/ai/gov/plans/${id}/${action}`, { note: null }),
+    onSuccess: () => { setMsg(null); void qc.invalidateQueries({ queryKey: ["gov-plans"] }); void qc.invalidateQueries({ queryKey: ["tasks"] }); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "操作失败"),
+  });
+  const undoAuto = useMutation({
+    mutationFn: (id: string) => api.post(`/ai/gov/actions/${id}/undo`, { confirm: true }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["gov-plans"] }); void qc.invalidateQueries({ queryKey: ["tasks"] }); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "撤销失败"),
+  });
   const decide = useMutation({
     mutationFn: ({ id, confirm }: { id: string; confirm: boolean }) =>
       api.post<{ status: string }>(`/ai/actions/${id}/confirm`, { confirm }),
@@ -184,38 +206,69 @@ export default function AiTeam() {
 
       {tab === "proposals" && (
         <div className="space-y-2">
-          {(proposals.data?.data ?? []).map((a) => {
-            const st = STATUS_ACTION[a.status] ?? [a.status, "bg-gray-100 text-gray-500"];
-            const tc = a.diff?.tool_call;
+          {(proposals.data?.data?.plans ?? []).map((p) => {
+            const st = PLAN_STATUS[p.status] ?? [p.status, "bg-gray-100 text-gray-500"];
+            const tc = p.diff?.tool_call;
             return (
-              <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
+              <div key={p.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-gray-700">{tc ? (tc.tool_id ?? a.kind) : a.kind === "capture" ? "AI 录入（建线索）" : a.kind}</span>
+                  <span className="font-medium text-gray-700">{tc ? (tc.tool_id ?? p.op) : p.op}</span>
+                  <span className="font-mono text-[10px] text-gray-400">{p.op} · {p.agent_id}</span>
                   <span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
-                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)} · 提案人 #{a.proposed_by}{a.confirmed_by ? ` · 确认人 #${a.confirmed_by}` : ""}</span>
+                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(p.time)} · 发起 {p.proposed_name ?? "-"}{p.confirmed_by ? ` · 确认人 #${p.confirmed_by}` : ""}</span>
                 </div>
                 {tc && <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(tc.args, null, 2)}</pre>}
-                {!tc && a.diff?.create_lead && (
-                  <div className="text-xs text-gray-500">
-                    线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}
-                    {typeof (a.diff.create_lead as { contact_name?: string }).contact_name === "string" && ` · 联系人：${(a.diff.create_lead as { contact_name?: string }).contact_name}`}
-                  </div>
-                )}
-                {a.evidence && typeof a.evidence === "object" && "quote" in a.evidence && (
-                  <div className="text-xs text-green-700">依据：「{String(a.evidence.quote)}」</div>
-                )}
-                {a.status === "proposed" && (
+                {p.reason && <div className="text-xs text-green-700">依据：「{p.reason}」</div>}
+                {p.error && <div className="text-xs text-red-600">{p.error}</div>}
+                {p.status === "pending" && (
                   <div className="flex gap-2 justify-end">
-                    <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decide.isPending}
-                      onClick={() => decide.mutate({ id: a.id, confirm: false })}>拒绝</button>
-                    <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decide.isPending}
-                      onClick={() => decide.mutate({ id: a.id, confirm: true })}>✅ 确认执行</button>
+                    <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decidePlan.isPending}
+                      onClick={() => decidePlan.mutate({ id: p.id, action: "reject" })}>拒绝</button>
+                    <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decidePlan.isPending}
+                      onClick={() => decidePlan.mutate({ id: p.id, action: "accept" })}>✅ 确认执行</button>
                   </div>
                 )}
               </div>
             );
           })}
-          {!proposals.isLoading && !proposals.data?.data?.length && (
+          {(proposals.data?.data?.auto_actions ?? []).map((a) => {
+            const st = ACTION_STATUS[a.status] ?? [a.status, "bg-gray-100 text-gray-500"];
+            return (
+              <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-gray-700">{a.tool_id}</span>
+                  <span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
+                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)}</span>
+                  {a.status === "auto_applied" && (
+                    <button className="px-3 py-1.5 text-xs border rounded text-red-600" disabled={undoAuto.isPending}
+                      onClick={() => undoAuto.mutate(a.id)}>撤销（72h 窗口）</button>
+                  )}
+                </div>
+                {a.args && <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>}
+              </div>
+            );
+          })}
+          {(legacyCards.data?.data ?? []).filter((a) => a.kind === "capture").map((a) => (
+            <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5 opacity-80">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-gray-700">AI 录入（建线索）</span>
+                <span className={`text-xs rounded px-1.5 py-0.5 ${a.status === "proposed" ? "bg-amber-100 text-amber-700" : "bg-gray-100 text-gray-500"}`}>{a.status}</span>
+                <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)}</span>
+              </div>
+              {a.diff?.create_lead && (
+                <div className="text-xs text-gray-500">线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}</div>
+              )}
+              {a.status === "proposed" && (
+                <div className="flex gap-2 justify-end">
+                  <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: a.id, confirm: false })}>拒绝</button>
+                  <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: a.id, confirm: true })}>✅ 确认执行</button>
+                </div>
+              )}
+            </div>
+          ))}
+          {!proposals.isLoading && !(proposals.data?.data?.plans ?? []).length && !(proposals.data?.data?.auto_actions ?? []).length && !(legacyCards.data?.data ?? []).filter((a) => a.kind === "capture").length && (
             <div className="p-8 text-sm text-gray-400 text-center bg-white rounded-lg">暂无提案（用工作台「AI 助手」或商机详情发起）</div>
           )}
         </div>

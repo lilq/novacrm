@@ -16,7 +16,7 @@ from infra.cache import get_valkey
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysFeatureFlag
-from ..deps import require_principal
+from ..deps import actor_of, require_principal
 from modules.identity.service import PrincipalContext
 
 router = APIRouter(prefix="/flags", tags=["flags"])
@@ -34,7 +34,31 @@ I0_FLAG_KEYS = [
     "ff_daily_brief",  # I2 每日简报（工作台 P01 增强）
     "ff_rag",  # I3 知识问答（附录 D；默认关闭）
     "ff_tools",  # I4 工具化 Copilot（附录 D；默认关闭——M0 写意图只产提案卡）
+    "ff_observe_shadow",  # I5 GATE-2：observe 影子档记录（默认开——写意图判定链留痕零副作用）
+    "ff_commerce",  # I5 商务基础页（合同/回款/发票；默认关）
+    "ff_auto_write",  # I5 AUTO_WRITE（默认关；开启时机检 GATE-2 observe 窗口——未跑满 403 GATE2.NOT_SATISFIED 留痕）
 ]
+
+
+async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:
+    """ff_auto_write 开启前的 GATE-2 机检（G2-1）：m0_copilot observe 窗口未跑满即拒并留痕。"""
+    from ai.plan_service import Gate2Error, observe_window_satisfied
+    from modules.identity.models import SysAuditLog
+
+    info = await observe_window_satisfied(session, tenant_id, "m0_copilot", None)
+    if not info["satisfied"]:
+        session.add(SysAuditLog(
+            id=new_id(), tenant_id=tenant_id, category="AI", actor_type=1,
+            actor_id=actor[0], actor_name=actor[1], action="gate2.reject",
+            target_type="ai_agent", target_id="m0_copilot",
+            before={"window": info, "flag": "ff_auto_write"},
+            after={"reason": "observe window not satisfied"},
+        ))
+        await session.commit()
+        raise HTTPException(status_code=403, detail={
+            "code": "GATE2.NOT_SATISFIED",
+            "message": f"GATE-2 未达成：observe 窗口未跑满（{info['rule']}，当前 {info['count']} 次 / "
+                       f"{info['span_days']} 天）——先以 observe 档运行至窗口达成（G2-1）"})
 
 
 async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
@@ -97,6 +121,9 @@ async def set_flag(body: FlagUpdate, principal: PrincipalContext = Depends(requi
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
     scope_tenant_id = None if body.scope == "platform" else principal.tenant_id
+    # GATE-2 机检：开启 AUTO_WRITE 前 observe 窗口必须跑满（G2-1；未绿 403 留痕——门禁不是范围删减）
+    if body.flag_key == "ff_auto_write" and body.enabled and scope_tenant_id is not None:
+        await assert_auto_write_gate(session, scope_tenant_id, actor_of(principal))
     row = (await session.execute(select(SysFeatureFlag).where(
         SysFeatureFlag.flag_key == body.flag_key,
         SysFeatureFlag.tenant_id.is_(None) if scope_tenant_id is None else SysFeatureFlag.tenant_id == scope_tenant_id,

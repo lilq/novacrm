@@ -22,6 +22,13 @@ import Org from "@/pages/Org";
 import FieldsFlow from "@/pages/FieldsFlow";
 import AuditLogs from "@/pages/AuditLogs";
 import AiTeam from "@/pages/AiTeam";
+import Approval from "@/pages/Approval";
+import Contracts from "@/pages/Contracts";
+import Receivables from "@/pages/Receivables";
+import Invoices from "@/pages/Invoices";
+import AiGovernance from "@/pages/AiGovernance";
+import AiConfig from "@/pages/AiConfig";
+import LeadImport from "@/pages/LeadImport";
 import Inbox from "@/pages/Inbox";
 import Pool from "@/pages/Pool";
 import Settings from "@/pages/Settings";
@@ -46,6 +53,13 @@ const NAV = [
   { to: "/knowledge", labelKey: "nav.knowledge", page: "P37" },
   { to: "/kb-review", labelKey: "nav.kbReview", page: "P38" },
   { to: "/kb-provenance", labelKey: "nav.kbProvenance", page: "P39" },
+  { to: "/lead-import", labelKey: "nav.leadImport", page: "P06" },
+  { to: "/contracts", labelKey: "nav.contracts", page: "P15" },
+  { to: "/receivables", labelKey: "nav.receivables", page: "P16" },
+  { to: "/invoices", labelKey: "nav.invoices", page: "P17" },
+  { to: "/approvals", labelKey: "nav.approvals", page: "P18" },
+  { to: "/ai-governance", labelKey: "nav.aiGov", page: "P44" },
+  { to: "/ai-config", labelKey: "nav.aiConfig", page: "P50" },
   { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
@@ -140,6 +154,13 @@ export default function App() {
       <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
+      <Route path="/lead-import" element={<RequireAuth><LeadImport /></RequireAuth>} />
+      <Route path="/contracts" element={<RequireAuth><Contracts /></RequireAuth>} />
+      <Route path="/receivables" element={<RequireAuth><Receivables /></RequireAuth>} />
+      <Route path="/invoices" element={<RequireAuth><Invoices /></RequireAuth>} />
+      <Route path="/approvals" element={<RequireAuth><Approval /></RequireAuth>} />
+      <Route path="/ai-governance" element={<RequireAuth><AiGovernance /></RequireAuth>} />
+      <Route path="/ai-config" element={<RequireAuth><AiConfig /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

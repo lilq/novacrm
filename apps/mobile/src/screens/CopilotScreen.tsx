@@ -60,10 +60,13 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
     }
   };
 
-  const decide = async (actionId: string, confirm: boolean) => {
+  const decide = async (actionId: string, confirm: boolean, ledger?: string) => {
     setBusy(true);
     try {
-      const r = await apiPost<{ status: string }>(`/ai/actions/${actionId}/confirm`, { confirm });
+      // I5 ADR-019：copilot 写意图单轨 ai_plan——确认走 /ai/gov/plans/{id}/accept|reject；capture 卡走旧端点
+      const r = ledger === "ai_plan"
+        ? await apiPost<{ status: string }>(`/ai/gov/plans/${actionId}/${confirm ? "accept" : "reject"}`, { note: null })
+        : await apiPost<{ status: string }>(`/ai/actions/${actionId}/confirm`, { confirm });
       setDecided((m) => ({ ...m, [actionId]: r.status }));
       await loadHist();
     } catch (e) {

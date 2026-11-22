@@ -121,3 +121,94 @@ class LlmCall(Base):
     first_token_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     call_data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
+
+
+class AiPlan(Base, TenantMixin, AuditMixin):
+    """AI Plan 账本（I5；TECH §6 `plan` 施工别名，ADR-012/019；kind=plan 单轨迁入不双写）。
+
+    v1 落 8 态：pending/accepted/modified/rejected/expired/stale/executed/execution_failed
+    （blocked/superseded 随 I8 治理台）。expires_at=24h；base_field_versions 承载字段级 stale
+    〔T21〕；confirmed_by ≠ creator_id（maker-checker，单管理员租户走 24h 冷却）。
+    op 权威清单 = AI_DESIGN §3.5 16 项（tools§7 记 14 项，以 16 为准）。
+    """
+
+    __tablename__ = "ai_plan"
+    __table_args__ = (
+        Index("ix_ai_plan_status", "tenant_id", "status"),
+        Index("ix_ai_plan_target", "tenant_id", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    on_behalf: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    op: Mapped[str] = mapped_column(String(64), nullable=False)  # AI_DESIGN §3.5 16 项
+    target_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    diff: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    base_field_versions: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    taint: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    skill_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    content_manifest_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    confirmed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undo_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AiObservedAction(Base):
+    """observe 影子档（GATE-2 G2-1）：判定链全跑、写只落此表零副作用。
+
+    机检证据源：按 (tenant, agent, skill) 聚合 first/last/count 判窗口达成
+    （默认 7 天或 ≥200 次触发）；未跑满窗口的档位在配置 L1 时被拒并留痕。
+    """
+
+    __tablename__ = "ai_observed_action"
+    __table_args__ = (Index("ix_observed_skill", "tenant_id", "agent_id", "skill"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    skill: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    skill_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    op: Mapped[str] = mapped_column(String(64), nullable=False)
+    intended_effect: Mapped[str] = mapped_column(String(32), nullable=False)
+    effect_decided: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    intended_tool: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    args_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    args_sample: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    would_require_plan: Mapped[bool] = mapped_column(nullable=False, default=True)
+    denied_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    overlay_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class AiAgentOverlay(Base):
+    """自治 overlay（GATE-2 G2-2）：(tenant, agent, skill) 三键粒度，六键白名单只降不升。
+
+    六键 = {disable, max_effect, autonomy, tighten, context_vars, locale}；租户只可下调。
+    state=pending_confirm 时需第二位管理员确认（confirmed_by ≠ proposed_by，〔R46〕）；
+    单管理员租户 cooling_until=now+24h（冷静期/公示简化版）。
+    """
+
+    __tablename__ = "ai_agent_overlay"
+    __table_args__ = (Index("ix_overlay_agent_skill", "tenant_id", "agent_id", "skill"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    skill: Mapped[str | None] = mapped_column(String(128), nullable=True)  # NULL=agent 级
+    overlay: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="pending_confirm")
+    proposed_by: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    confirmed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cooling_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -28,6 +28,7 @@ packages:
   transformers: {license: Apache-2.0, source: "I3 embedding 模型加载（Qwen3-Embedding-0.6B dev 档）"}
   sentence-transformers: {license: Apache-2.0, source: "I3 sentence-transformers 格式模型加载"}
   pypdf: {license: BSD-3-Clause, source: "I3 文本层 PDF 解析（扫描版 OCR 链路 I6 doc-parse）"}
+  openpyxl: {license: MIT, source: "I5 P06 线索导入向导（XLSX 解析；egress-deny 下 WSL wheel → docker cp 离线安装，ADR-032 流程）"}
 
 images:
   pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}

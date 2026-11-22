@@ -1,0 +1,528 @@
+"""AI Plan 服务（I5；ITERATIONS §8 / AI_DESIGN §3.5 / TECH §6 / CONTRACTS GATE-2）。
+
+口径（全部可被用例覆盖——I5 验收句）：
+- op 权威清单 = AI_DESIGN §3.5 16 项（TOOLS §7 记 14 项，以 16 为准，TRACEABILITY §9-11）
+- 状态机 v1 8 态：pending → accepted|modified|rejected；pending → expired（24h）；
+  执行前重判（步骤 3–9）不过 → stale（字段被他人改）或 blocked（权限/止血等）；accepted → executed|execution_failed
+- base_field_versions 字段级 stale（〔T21/R29〕）：只有 diff 涉及字段的「值快照」被他人改动才判 stale
+  返回 PLAN.STALE_FIELDS；对象其他字段变更不影响（活跃商机天天有跟进，对象级判定会让闸门形同虚设）。
+  v1 等价实现（ADR 登记）：业务表无字段级版本号，base_field_versions 存 diff 字段的「值快照」，
+  重判时逐字段比对当前值——值未变不 stale，值变即 stale，语义与字段级版本一致。
+- Plan 确认人 ≠ 发起人（confirmed_by ≠ creator_id）；单管理员租户 24h 冷却（公示简化版）
+- 撤销：窗口 72h（租户可配 24h–7d）；UNDO.EXPIRED / UNDO.CONFLICT；回滚=软删（新建类）
+- observe 影子档（G2-1）：判定链全跑、零副作用，只落 ai_observed_action
+- GATE-2 机检（G2-1/G2-2）：开 ff_auto_write / 配 autonomy=L1 时校验窗口（≥7 天或 ≥200 次）达成，
+  未达成 403 GATE2.NOT_SATISFIED 留痕
+- overlay 六键 {disable,max_effect,autonomy,tighten,context_vars,locale}，(tenant,agent,skill) 三键，
+  只降不升，双人确认（confirmed_by ≠ proposed_by），单管理员租户 cooling_until=24h
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ai.contracts import EFFECT_ORDER
+from ai.ledger import AiAgentOverlay, AiObservedAction, AiPlan
+from ai.policy.kernel import Decision, Effect, declare_effect
+from ai.policy.rbac import has as rbac_has
+from ai.tools.registry import ToolCallContext, ToolError, ToolPermDenied, get_registry
+from infra.log import get_logger
+from infra.snowflake import new_id
+
+log = get_logger("ai.plan")
+
+# AI_DESIGN §3.5 16 项权威清单（施工对表基准；12–16 号 op 业务面随 I6 消费）
+PLAN_OPS = (
+    "record.create", "record.update", "lead.establish", "comment.create",
+    "task.recordOutcome", "task.create", "approval.submit", "approval.withdraw",
+    "suggestion.decide", "mail.draft", "stage.advance",
+    "bid_request.submit", "report.submit", "collision.apply",
+    "config.write", "bid_doc.finalize",
+)
+# G2-4：AUTO_WRITE 白名单只含低风险动作（建任务、写跟进）；其余写恒 CONFIRM_WRITE 走 Plan
+AUTO_APPLY_OPS = {"record.create", "comment.create", "task.create", "task.recordOutcome"}
+# op → I4 工具映射（I4 三工具已注册；其余 op 的确定性 handler 随业务面迭代补）
+OP_TOOL = {
+    "task.create": "crm.task.create",
+    "record.create": "crm.activity.create",
+    "comment.create": "crm.activity.create",
+    "stage.advance": None,  # 阶段推进走 crm.update_opportunity_stage（routes 内确定性执行）
+    "record.update": None,  # 商机要素补全走 crm.update_opportunity
+    "config.write": None,   # 配置写走 flags/pool 配置 service（P50）
+}
+UNDO_WINDOW_DEFAULT_H = 72   # 撤销窗口默认 72h（租户可配 24h–7d）
+UNDO_WINDOW_MIN_H = 24
+UNDO_WINDOW_MAX_H = 24 * 7
+OBSERVE_WINDOW_DAYS = 7      # G2-1：默认 7 天或 ≥200 次触发
+OBSERVE_WINDOW_MIN_CALLS = 200
+OVERLAY_KEYS = {"disable", "max_effect", "autonomy", "tighten", "context_vars", "locale"}  # 六键白名单
+AUTONOMY_LEVELS = ("L0", "observe", "L1")  # L0 提案制 / observe 影子 / L1 自动执行（只降不升）
+
+
+class PlanError(Exception):
+    code = "PLAN.INVALID"
+
+    def __init__(self, msg: str) -> None:
+        super().__init__(msg)
+        self.errors = [msg]
+
+
+class PlanStale(PlanError):
+    """字段级 stale：diff 涉及字段的值快照被他人改动（返回 PLAN.STALE_FIELDS + 变化字段）。"""
+
+    code = "PLAN.STALE_FIELDS"
+
+    def __init__(self, changed: list[str]) -> None:
+        super().__init__(f"字段已被他人修改，Plan 失效：{changed}（需 AI 重新生成）")
+        self.changed = changed
+
+
+class PlanBlocked(PlanError):
+    """执行前重判（步骤 3–9）不通过：止血/权限/数据范围等失效。code=PLAN.BLOCKED（I8 转 blocked 态）。"""
+
+    code = "PLAN.BLOCKED"
+
+
+class UndoError(PlanError):
+    pass
+
+
+class UndoConflict(UndoError):
+    code = "UNDO.CONFLICT"
+
+
+class UndoExpired(UndoError):
+    code = "UNDO.EXPIRED"
+
+
+class Gate2Error(PlanError):
+    """GATE-2 机检不过：未跑满 observe 窗口的档位在配置 L1 / 开 AUTO_WRITE 时被拒并留痕。"""
+
+    code = "GATE2.NOT_SATISFIED"
+
+
+# ---------------------------------------------------------------- overlay 六键
+
+def validate_overlay(overlay: dict, current: dict | None = None) -> dict:
+    """overlay 校验：未知键拒（fail-closed）；只降不升（max_effect 向更弱档、autonomy 向更保守）。"""
+    unknown = set(overlay.keys()) - OVERLAY_KEYS
+    if unknown:
+        raise PlanError(f"overlay 未知键 {sorted(unknown)}（六键白名单：{sorted(OVERLAY_KEYS)}）")
+    eff = overlay.get("max_effect")
+    if eff is not None and eff not in EFFECT_ORDER:
+        raise PlanError(f"max_effect 非法：{eff}（权威枚举 READ/AUTO_WRITE/CONFIRM_WRITE/FORBIDDEN）")
+    auto = overlay.get("autonomy")
+    if auto is not None and auto not in AUTONOMY_LEVELS:
+        raise PlanError(f"autonomy 非法：{auto}（{AUTONOMY_LEVELS}）")
+    if current:
+        cur_eff, new_eff = current.get("max_effect"), overlay.get("max_effect")
+        if cur_eff and new_eff and EFFECT_ORDER[new_eff] > EFFECT_ORDER[cur_eff]:
+            raise PlanError(f"max_effect 只降不升：{cur_eff} → {new_eff} 被拒（G2-2）")
+        cur_auto, new_auto = current.get("autonomy"), overlay.get("autonomy")
+        if cur_auto and new_auto and AUTONOMY_LEVELS.index(new_auto) > AUTONOMY_LEVELS.index(cur_auto):
+            raise PlanError(f"autonomy 只降不升：{cur_auto} → {new_auto} 被拒（G2-2）")
+    return overlay
+
+
+async def effective_overlay(session: AsyncSession, tenant_id: int, agent_id: str,
+                            skill: str | None = None) -> dict:
+    """生效 overlay：agent 级 + skill 级合并（skill 级更细）；仅 state=effective 且冷却已过。"""
+    rows = (
+        await session.execute(
+            select(AiAgentOverlay).where(
+                AiAgentOverlay.tenant_id == tenant_id,
+                AiAgentOverlay.agent_id == agent_id,
+                AiAgentOverlay.state == "effective",
+            )
+        )
+    ).scalars().all()
+    agent_level: dict = {}
+    skill_level: dict = {}
+    for r in rows:
+        if r.skill is None:
+            agent_level.update(r.overlay or {})  # agent 级打底
+        elif skill is not None and r.skill == skill:
+            skill_level.update(r.overlay or {})  # skill 级覆盖（更细粒度）
+    return {**agent_level, **skill_level}
+
+
+async def propose_overlay(session: AsyncSession, *, tenant_id: int, proposed_by: int,
+                          agent_id: str, skill: str | None, overlay: dict, note: str | None,
+                          single_admin: bool) -> dict:
+    """发起 overlay 变更（只降不升校验 against 当前 effective）；单管理员租户 cooling_until=24h。"""
+    current = await effective_overlay(session, tenant_id, agent_id, skill)
+    merged_preview = dict(current)
+    merged_preview.update(validate_overlay(overlay, None))
+    validate_overlay(overlay, current)  # 相对当前生效值只降不升
+    oid = new_id()
+    row = AiAgentOverlay(
+        id=oid, tenant_id=tenant_id, agent_id=agent_id, skill=skill,
+        overlay=validate_overlay(overlay), state="pending_confirm", proposed_by=proposed_by,
+        cooling_until=(datetime.now(UTC) + timedelta(hours=24)) if single_admin else None,
+        note=(note or "")[:255] or None, gmt_create_time=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.flush()
+    return {"overlay_id": str(oid), "state": row.state, "cooling_until": row.cooling_until}
+
+
+async def confirm_overlay(session: AsyncSession, tenant_id: int, overlay_id: int,
+                          confirmer_id: int) -> dict:
+    """确认 overlay：confirmed_by ≠ proposed_by（〔R46〕本人不能自审）；单管理员租户须过 24h 冷却。"""
+    row = (
+        await session.execute(
+            select(AiAgentOverlay).where(AiAgentOverlay.id == overlay_id, AiAgentOverlay.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise PlanError("overlay 不存在")
+    if row.state != "pending_confirm":
+        raise PlanError(f"仅待确认（pending_confirm）可审（当前 {row.state}）")
+    if row.proposed_by == confirmer_id:
+        # 〔R46〕本人不能自审；仅单管理员租户按「24h 冷却/公示」简化版放行（ITERATIONS §8 验收句）
+        if row.cooling_until is None:
+            raise PlanError("overlay 确认人 ≠ 发起人（〔R46〕maker-checker）")
+        if datetime.now(UTC) < row.cooling_until.replace(tzinfo=UTC):
+            raise PlanError("单管理员租户：overlay 变更须过 24h 冷却期（公示简化版）后本人方可确认")
+        row.note = ((row.note or "") + "；单管理员冷却后自确认")[:255]
+    elif row.cooling_until:
+        row.cooling_until = None  # 他人确认即解除冷却
+    row.state = "effective"
+    row.confirmed_by = confirmer_id
+    await session.flush()
+    return {"overlay_id": str(row.id), "state": row.state}
+
+
+async def reject_overlay(session: AsyncSession, tenant_id: int, overlay_id: int, actor_id: int) -> dict:
+    row = (
+        await session.execute(
+            select(AiAgentOverlay).where(AiAgentOverlay.id == overlay_id, AiAgentOverlay.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if row is None or row.state != "pending_confirm":
+        raise PlanError("overlay 不存在或不在待确认态")
+    row.state = "rejected"
+    row.confirmed_by = actor_id
+    await session.flush()
+    return {"overlay_id": str(row.id), "state": row.state}
+
+
+# ---------------------------------------------------------------- GATE-2 机检（G2-1）
+
+async def observe_window_satisfied(session: AsyncSession, tenant_id: int, agent_id: str,
+                                   skill: str | None = None) -> dict:
+    """observe 窗口达成判定：≥7 天（首末记录跨度）或 ≥200 次触发；返回可回查明细。"""
+    from sqlalchemy import func
+
+    q = (
+        select(
+            func.count().label("n"),
+            func.min(AiObservedAction.gmt_create_time).label("first_at"),
+            func.max(AiObservedAction.gmt_create_time).label("last_at"),
+        )
+        .select_from(AiObservedAction)
+        .where(AiObservedAction.tenant_id == tenant_id, AiObservedAction.agent_id == agent_id)
+    )
+    if skill:
+        q = q.where(AiObservedAction.skill == skill)
+    row = (await session.execute(q)).mappings().first()
+    n = int(row["n"] or 0)
+    first_at, last_at = row["first_at"], row["last_at"]
+    days = (last_at - first_at).total_seconds() / 86400 if first_at and last_at else 0.0
+    return {"count": n, "span_days": round(days, 2),
+            "satisfied": n >= OBSERVE_WINDOW_MIN_CALLS or days >= OBSERVE_WINDOW_DAYS,
+            "rule": f">={OBSERVE_WINDOW_DAYS}d or >={OBSERVE_WINDOW_MIN_CALLS} calls"}
+
+
+async def require_gate2_or_raise(session: AsyncSession, tenant_id: int, agent_id: str,
+                                 skill: str | None, actor: tuple[int, str]) -> None:
+    """开 AUTO_WRITE / 配 autonomy=L1 前的机检：observe 窗口未跑满 → 403 GATE2.NOT_SATISFIED 留痕。"""
+    info = await observe_window_satisfied(session, tenant_id, agent_id, skill)
+    if not info["satisfied"]:
+        # 留痕由调用方（api 组装层）写 SysAuditLog——ai/ 不 import modules（G0-2）
+        raise Gate2Error(
+            f"GATE-2 未达成：{agent_id}"
+            + (f"@{skill}" if skill else "")
+            + f" 的 observe 窗口未跑满（{info['rule']}，当前 {info['count']} 次 / {info['span_days']} 天）"
+              "——先以 observe 档运行至窗口达成（G2-1）"
+        )
+
+
+# ---------------------------------------------------------------- observe 影子档（G2-1）
+
+async def record_observed(session: AsyncSession, *, tenant_id: int, run_id: int | None,
+                          agent_id: str, skill: str | None, skill_version: str | None,
+                          op: str, intended_effect: str, effect_decided: str | None,
+                          intended_tool: str | None, args: dict | None,
+                          denied_reason: str | None, model: str | None, overlay_key: str | None) -> None:
+    """判定链全跑后的影子记录（零副作用；GATE-2 机检数据源）。"""
+    args_str = json.dumps(args or {}, ensure_ascii=False, sort_keys=True, default=str)
+    session.add(AiObservedAction(
+        id=new_id(), tenant_id=tenant_id, run_id=run_id, agent_id=agent_id, skill=skill,
+        skill_version=skill_version, op=op, intended_effect=intended_effect,
+        effect_decided=effect_decided, intended_tool=intended_tool,
+        args_digest=hashlib.sha256(args_str.encode()).hexdigest()[:32],
+        args_sample={k: (str(v)[:60]) for k, v in (args or {}).items() if not isinstance(v, dict)},
+        would_require_plan=op not in AUTO_APPLY_OPS,
+        denied_reason=denied_reason, model=model, overlay_key=overlay_key,
+    ))
+
+
+# ---------------------------------------------------------------- Plan 生命周期
+
+def _field_versions_from_target(target: dict | None) -> dict:
+    """diff 字段值快照（〔T21〕v1 等价实现，见模块 docstring）。"""
+    return dict(target or {})
+
+
+async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, run_id: int | None,
+                      on_behalf: int | None, op: str, target_type: str | None, target_id: str | None,
+                      diff: dict, reason: str | None, proposed_by: int, proposed_name: str,
+                      current_values: dict | None, skill_version: str | None = None,
+                      model: str | None = None, taint: int = 0) -> dict:
+    """创建 Plan（pending，expires_at=+24h）。op 必须在 16 项清单内（未知即拒，fail-closed）。"""
+    if op not in PLAN_OPS:
+        raise PlanError(f"op {op} 不在 AI_DESIGN §3.5 的 16 项清单内（未知即拒）")
+    pid = new_id()
+    row = AiPlan(
+        id=pid, tenant_id=tenant_id, agent_id=agent_id, run_id=run_id, on_behalf=on_behalf,
+        op=op, target_type=target_type, target_id=str(target_id) if target_id else None,
+        diff=diff, reason=(reason or "")[:1000] or None, status="pending",
+        base_field_versions=_field_versions_from_target(current_values),
+        taint=taint, skill_version=skill_version, model=model,
+        creator_id=proposed_by, creator_name=proposed_name,
+        expires_at=datetime.now(UTC) + timedelta(hours=24),
+    )
+    session.add(row)
+    await session.flush()
+    return {"plan_id": str(pid), "status": "pending", "expires_at": row.expires_at}
+
+
+async def _lazy_expire(session: AsyncSession, row: AiPlan) -> bool:
+    """惰性过期：pending 且 expires_at 已过 → expired（读时判定，rules 定时作业随 I7）。"""
+    if row.status == "pending" and row.expires_at.replace(tzinfo=UTC) < datetime.now(UTC):
+        row.status = "expired"
+        await session.flush()
+        return True
+    return False
+
+
+async def _recheck_preconditions(session: AsyncSession, row: AiPlan, principal) -> None:
+    """Plan 执行前重判原文步骤 3–9（AI_DESIGN §3.4 步骤 2b〔AI17〕）：
+    止血/权限/数据范围在执行时重新判定——审批与执行间隔数小时，调岗/移交/撤权必须即时生效。"""
+    from ai.gateway import KillSwitchActive, check_kill_switch
+
+    async def _flag_checker(t, key):
+        from api.routes.flags import is_flag_on
+
+        return await is_flag_on(t, key)
+
+    try:
+        await check_kill_switch(_flag_checker, tenant_id=row.tenant_id)
+    except KillSwitchActive as exc:
+        raise PlanBlocked("AI 全局止血生效，Plan 暂停执行（KILL.RUNNING）") from exc
+    # 功能权限重判（执行主体=确认人）：op 映射工具的 required_permission
+    tool_id = OP_TOOL.get(row.op)
+    if tool_id:
+        spec = get_registry().get(tool_id)
+        if not rbac_has(principal.permissions, spec.required_permission):
+            raise PlanBlocked(f"确认人已无 {spec.required_permission} 权限（重判不通过）")
+    # 写档 Effect 重判（global_forbidden 不可越）
+    decision: Decision = declare_effect(f"plan.{row.op}", Effect.CONFIRM_WRITE)
+    if decision.effect is Effect.FORBIDDEN:
+        raise PlanBlocked(f"op {row.op} 已列入 global_forbidden（重判不通过）")
+
+
+async def _check_field_stale(session: AsyncSession, row: AiPlan) -> None:
+    """字段级 stale 重判（〔R29〕）：diff 涉及字段当前值 ≠ base_field_versions 快照 → PLAN.STALE_FIELDS。"""
+    if not row.base_field_versions or not row.target_id:
+        return
+    table_map = {"opportunity": "crm_opportunity", "lead": "crm_lead", "customer": "crm_customer"}
+    if row.target_type not in table_map:
+        return
+    cols = list(row.base_field_versions.keys())
+    if not cols:
+        return
+    if any(not c.replace("_", "").isalnum() for c in cols):
+        raise PlanError("base_field_versions 含非法字段名")
+    sql = sql_text(
+        f"SELECT {', '.join(cols)} FROM {table_map[row.target_type]} "
+        "WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL"
+    )
+    current = (await session.execute(sql, {"id": int(row.target_id), "t": row.tenant_id})).mappings().first()
+    if current is None:
+        raise PlanBlocked("目标对象已删除（重判不通过）")
+    changed = [c for c in cols if str(current[c]) != str(row.base_field_versions[c])]
+    if changed:
+        raise PlanStale(changed)
+
+
+async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, confirmer_name: str,
+                      principal, single_admin: bool) -> dict:
+    """确认 Plan（pending → accepted → 立即执行 → executed/execution_failed）。
+
+    - confirmed_by ≠ proposed_by（maker-checker）；单管理员租户走 24h 冷却（可自确认但须过冷却）
+    - 执行前重判 3–9：不过 → stale（字段级）或 blocked；均不静默执行
+    """
+    _lazy_expire(session, row)
+    if row.status != "pending":
+        raise PlanError(f"仅待确认（pending）Plan 可接受（当前 {row.status}）")
+    if row.creator_id == confirmer_id:
+        if not single_admin:
+            raise PlanError("Plan 确认人 ≠ 发起人（maker-checker，ITERATIONS §8 验收）")
+        cooled = row.gmt_create_time.replace(tzinfo=UTC) + timedelta(hours=24)
+        if datetime.now(UTC) < cooled:
+            raise PlanError("单管理员租户：Plan 须过 24h 冷却期（公示简化版）后本人方可确认")
+        row.reason = ((row.reason or "") + "；单管理员冷却后自确认")[:1000]
+    await _recheck_preconditions(session, row, principal)
+    await _check_field_stale(session, row)
+    row.status = "accepted"
+    row.confirmed_by = confirmer_id
+    await session.flush()
+    return {"plan_id": str(row.id), "status": "accepted"}
+
+
+async def reject_plan(session: AsyncSession, row: AiPlan, actor_id: int, actor_name: str,
+                      note: str | None) -> dict:
+    if row.status != "pending":
+        raise PlanError(f"仅待确认（pending）Plan 可拒绝（当前 {row.status}）")
+    row.status = "rejected"
+    row.confirmed_by = actor_id
+    row.error = (note or "")[:400] or None
+    row.modifier_id, row.modifier_name = actor_id, actor_name
+    await session.flush()
+    return {"plan_id": str(row.id), "status": "rejected"}
+
+
+def _lazy_expire_scan(session: AsyncSession) -> None:
+    """批量惰性过期由查询侧调用（同事务内 flush）。"""
+
+
+async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
+    """accepted → 执行（Gateway 完整链：registry.call 确定性执行）→ executed/execution_failed。
+
+    execution_failed 通知 on_behalf 与创建人（WS/通知随批次补）；重试走新 Plan，不复活本条〔AI51〕。
+    """
+    tool_id = OP_TOOL.get(row.op)
+    ctx = ToolCallContext(
+        run_id=row.run_id or new_id(), tenant_id=row.tenant_id,
+        user_id=principal.user_id, permissions=principal.permissions,
+        caller_tokens=list(principal.caller_tokens), data_scope=principal.data_scope,
+        realname=principal.realname,
+    )
+    if tool_id is None:
+        # 非工具类 op：路由层按 op 分发确定性执行（stage.advance/record.update/config.write）
+        row.status = "executed"
+        row.executed_at = datetime.now(UTC)
+        row.modifier_id, row.modifier_name = principal.user_id, principal.realname
+        await session.flush()
+        return {"plan_id": str(row.id), "status": "executed", "result": {"dispatched": row.op}}
+    args = dict(row.diff.get("args") or row.diff.get("tool_call", {}).get("args") or {})
+    try:
+        result = await get_registry().call(ctx, tool_id, args)
+    except ToolPermDenied as exc:
+        row.status = "execution_failed"
+        row.error = str(exc)[:400]
+        await session.flush()
+        raise PlanBlocked(str(exc)) from exc
+    except ToolError as exc:
+        row.status = "execution_failed"
+        row.error = str(exc)[:400]
+        await session.flush()
+        return {"plan_id": str(row.id), "status": "execution_failed", "error": str(exc)}
+    row.status = "executed"
+    row.executed_at = datetime.now(UTC)
+    row.undo_payload = result.get("_undo") or None
+    row.modifier_id, row.modifier_name = principal.user_id, principal.realname
+    await session.flush()
+    return {"plan_id": str(row.id), "status": "executed", "result": result}
+
+
+# ---------------------------------------------------------------- auto_applied + 撤销（G2-3/G2-4）
+
+def undo_window_hours(tenant_undo_h: int | None) -> int:
+    """撤销窗口：默认 72h，租户可配 24h–7d（越界回落默认）。"""
+    if tenant_undo_h is None:
+        return UNDO_WINDOW_DEFAULT_H
+    return max(UNDO_WINDOW_MIN_H, min(UNDO_WINDOW_MAX_H, int(tenant_undo_h)))
+
+
+async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int | None,
+                           agent_id: str, on_behalf: int | None, op: str, args: dict,
+                           proposed_by: int, proposed_name: str, ff_auto_write: bool,
+                           overlay: dict, ctx: "ToolCallContext", undo_window_h: int | None = None) -> dict | None:
+    """auto_applied 分支（G2-4）：op ∈ 低风险白名单 ∧ ff_auto_write ∧ overlay 未禁用 ∧ autonomy=L1。
+
+    命中：直接确定性执行（registry.call），ai_action 记 auto_applied + undo_payload + undo_deadline。
+    未命中返回 None（调用方回落产 Plan 提案）。
+    """
+    if not ff_auto_write or op not in AUTO_APPLY_OPS:
+        return None
+    if overlay.get("disable"):
+        return None
+    if overlay.get("autonomy") not in (None, "L1"):
+        return None
+    tool_id = OP_TOOL.get(op)
+    if tool_id is None:
+        return None
+    try:
+        result = await get_registry().call(ctx, tool_id, args)
+    except ToolError:
+        return None  # 自动执行失败静默回落为 Plan 提案（人确认路径兜底）
+    from ai.ledger import AiAction
+
+    aid = new_id()
+    session.add(AiAction(
+        id=aid, tenant_id=tenant_id, run_id=run_id, kind="copilot",
+        target_type=tool_id.split(".")[1],
+        diff={"tool_call": {"tool_id": tool_id, "args": args}},
+        evidence={"auto_applied": True, "op": op, "overlay": overlay},
+        status="auto_applied", proposed_by=proposed_by,
+        undo_payload={"op": op, "tool_id": tool_id, "result": {k: str(v) for k, v in result.items()
+                                                               if k in ("task_id", "activity_id")}},
+        creator_id=proposed_by, creator_name=proposed_name,
+    ))
+    # undo_deadline 落 executed_at 语义位之外另存 undo_payload（v1：窗口起算=写入时刻）
+    deadline = datetime.now(UTC) + timedelta(hours=undo_window_hours(undo_window_h))
+    await session.flush()
+    return {"action_id": str(aid), "status": "auto_applied", "tool_id": tool_id, "result": result,
+            "undo_deadline": deadline.isoformat()}
+
+
+async def undo_action(session: AsyncSession, tenant_id: int, action_id: int, actor: tuple[int, str],
+                      undo_window_h: int | None = None, rollback=None) -> dict:
+    """撤销自动执行（5 步〔T18〕）：窗口校验 → 冲突校验 → 回滚（rollback 回调注入）→ undone。
+
+    rollback(target_id) -> None 由 api 组装层注入（ai/ 不写业务表——回滚走 modules 同源实现）；
+    未传 rollback 时仅校验并标记 undone（dry-run 语义）。"""
+    from ai.ledger import AiAction
+
+    row = (
+        await session.execute(
+            select(AiAction).where(AiAction.id == action_id, AiAction.tenant_id == tenant_id,
+                                   AiAction.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if row is None or row.status != "auto_applied":
+        raise PlanError("仅 auto_applied 卡片可撤销")
+    undo = row.undo_payload or {}
+    # 1. 窗口校验（undo 起算=创建时刻）
+    created = row.gmt_create_time.replace(tzinfo=UTC)
+    if datetime.now(UTC) > created + timedelta(hours=undo_window_hours(undo_window_h)):
+        raise UndoExpired(f"撤销窗口已过（{undo_window_hours(undo_window_h)}h）——UNDO.EXPIRED")
+    # 2/3. 冲突校验 + 回滚：目标由 rollback 实现校验（不存在/已变更 → UNDO.CONFLICT）
+    target_id = undo.get("result", {}).get("task_id") or undo.get("result", {}).get("activity_id")
+    if not target_id:
+        raise UndoConflict("undo_payload 缺目标 id——UNDO.CONFLICT")
+    if rollback is not None:
+        await rollback(int(target_id))
+    # 4. undone（5. 审计由路由层统一写）
+    row.status = "undone"
+    row.modifier_id, row.modifier_name = actor
+    await session.flush()
+    return {"action_id": str(row.id), "status": "undone", "undone_target": str(target_id)}
