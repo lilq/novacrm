@@ -22,8 +22,9 @@ export default function Invoices() {
   const rows = useQuery({ queryKey: ["invoices"], queryFn: () => api.get<Invoice[]>("/invoices") });
   const contracts = useQuery({ queryKey: ["contracts"], queryFn: () => api.get<Contract[]>("/contracts") });
   const create = useMutation({
+    // 雪花 ID 以字符串传递（Number() 会丢精度导致 404）
     mutationFn: () => api.post("/invoices", {
-      contract_id: Number(form.contract_id), money: Number(form.money),
+      contract_id: form.contract_id, money: Number(form.money),
       title: form.title || null, tax_number: form.tax_number || null,
     }),
     onSuccess: () => { setMsg("发票申请已登记"); setForm({ contract_id: "", money: "", title: "", tax_number: "" }); void qc.invalidateQueries({ queryKey: ["invoices"] }); },

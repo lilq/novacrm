@@ -8,7 +8,7 @@ import { fmtTime } from "@/i18n";
 interface TodoItem {
   task_id: string; instance_id: string; biz_type: string;
   biz: { name?: string; money?: number; check_status?: number };
-  submitter_id: string; due_at: string | null; time: string;
+  submitter_id: string; submitter_name?: string; due_at: string | null; time: string;
 }
 interface MineItem {
   instance_id: string; biz_type: string; status: number;
@@ -78,7 +78,7 @@ export default function Approval() {
                 <div className="font-medium">{BIZ_LABEL[t.biz_type] ?? t.biz_type}
                   {t.biz.name && ` · ${t.biz.name}`}{t.biz.money != null && ` · ${money(t.biz.money)}`}</div>
                 <div className="text-xs text-gray-400 mt-0.5">
-                  发起人 #{t.submitter_id} · 提交 {fmtTime(t.time)}{t.due_at && ` · SLA ${fmtTime(t.due_at)}`}
+                  发起人 {t.submitter_name ?? `#${t.submitter_id}`} · 提交 {fmtTime(t.time)}{t.due_at && ` · SLA ${fmtTime(t.due_at)}`}
                 </div>
               </div>
               <button className="text-green-700 border border-green-300 rounded px-3 py-1.5 text-xs hover:bg-green-50"

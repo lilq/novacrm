@@ -58,11 +58,14 @@ async def approvals_todo(session: AsyncSession = Depends(provide_session),
         )
     ).all()
     detail = await _biz_details(session, principal.tenant_id, {(i.biz_type, i.biz_id) for _, i in rows})
+    submitter_names = await _user_names(session, principal.tenant_id, {i.submitter_id for _, i in rows})
     return {"code": "OK", "data": [
         {"task_id": str(t.id), "instance_id": str(i.id), "biz_type": i.biz_type,
          "biz_id": str(i.biz_id),
          "biz": detail.get((i.biz_type, i.biz_id), {}),
-         "submitter_id": str(i.submitter_id), "due_at": t.due_at,
+         "submitter_id": str(i.submitter_id),
+         "submitter_name": submitter_names.get(i.submitter_id, f"成员{i.submitter_id}"),
+         "due_at": t.due_at,
          "time": t.gmt_create_time}
         for t, i in rows
     ]}
@@ -110,6 +113,20 @@ async def approvals_done(session: AsyncSession = Depends(provide_session),
          "instance_status": i.status, "biz": detail.get((i.biz_type, i.biz_id), {})}
         for t, i in rows
     ]}
+
+
+async def _user_names(session: AsyncSession, tenant_id: int, user_ids: set[int]) -> dict[int, str]:
+    """批量取成员姓名（审批卡片显示姓名而非裸 ID）；sys_user 是全局身份（无 tenant_id，TECH §3）。"""
+    from modules.identity.models import SysUser
+
+    if not user_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(SysUser.id, SysUser.realname).where(SysUser.id.in_(user_ids))
+        )
+    ).all()
+    return {uid: (realname or f"成员{uid}") for uid, realname in rows}
 
 
 async def _biz_details(session: AsyncSession, tenant_id: int, keys: set[tuple[str, int]]) -> dict:
