@@ -24,6 +24,7 @@ log = logging.getLogger("nova.storage")
 PRESIGN_TTL = {"default": 300, "export": 900, "voice": 3600}
 
 _local_client = None  # boto3 S3 客户端惰性单例
+_public_client = None  # 对外预签名专用客户端（签名以对外端点 host 计算）
 s3_down_until = 0.0   # 连接失败后的熔断窗口（60s 内不再尝试，直接本地兜底）
 
 
@@ -112,15 +113,18 @@ def get_object_raw(storage_key: str) -> bytes | None:
 
 
 def presign_get(storage_key: str, tier: str = "default") -> str | None:
-    """预签名 GET（5/15/60min 三档）；本地模式返回 None（调用方改走受限下载路由）。"""
-    ttl = PRESIGN_TTL.get(tier, PRESIGN_TTL["default"])
+    """预签名 GET（5/15/60min 三档）；本地模式或 S3 无对外端点时返回 None（调用方回落受限路由）。"""
+    ttl = PRESIGN_TTL.get(tier, PRESIGN_TTL)
     if storage_key.startswith("local:"):
         return None
-    client = _s3()
-    if client is None:
-        return None
+    public = get_settings().s3_public_endpoint
+    if not public:
+        return None  # S3 仅内网（dev）：预签名直链外部不可达——统一受限下载（经 nginx 鉴权）
     try:
-        return client.generate_presigned_url(
+        # 签名必须用对外端点的 host 计算：S3v4 规范请求含 Host 头，用内网端点签完再改写 host
+        # 会 SignatureDoesNotMatch（对外端点 ≠ 内网端点时预签名直链 100% 失效）。
+        # 该客户端不发起网络请求，只做本地签名——无需探活、不受熔断影响。
+        return _s3_public().generate_presigned_url(
             "get_object", Params={
                 "Bucket": get_settings().s3_bucket, "Key": storage_key,
                 "ResponseContentDisposition": "attachment",
@@ -128,6 +132,20 @@ def presign_get(storage_key: str, tier: str = "default") -> str | None:
             }, ExpiresIn=ttl)
     except Exception:
         return None
+
+
+def _s3_public():
+    """对外预签名客户端（惰性单例；endpoint=对外端点，凭证同内网）。"""
+    global _public_client
+    if _public_client is None:
+        import boto3
+
+        s = get_settings()
+        _public_client = boto3.client(
+            "s3", endpoint_url=s.s3_public_endpoint, aws_access_key_id=s.s3_access_key,
+            aws_secret_access_key=s.s3_secret_key, region_name="us-east-1",
+            config=_boto_config())
+    return _public_client
 
 
 def delete_object(storage_key: str) -> bool:

@@ -1,0 +1,259 @@
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/AndroidManifest.xml b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/AndroidManifest.xml
+new file mode 100644
+index 0000000..ac94c35
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/AndroidManifest.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="com.dooboolab.audiorecorderplayer" >
++
++    <uses-sdk android:minSdkVersion="24" />
++
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
++
++</manifest>
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/output-metadata.json b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/output-metadata.json
+new file mode 100644
+index 0000000..a5829c5
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aapt_friendly_merged_manifests/debug/processDebugManifest/aapt/output-metadata.json
+@@ -0,0 +1,18 @@
++{
++  "version": 3,
++  "artifactType": {
++    "type": "AAPT_FRIENDLY_MERGED_MANIFESTS",
++    "kind": "Directory"
++  },
++  "applicationId": "com.dooboolab.audiorecorderplayer",
++  "variantName": "debug",
++  "elements": [
++    {
++      "type": "SINGLE",
++      "filters": [],
++      "attributes": [],
++      "outputFile": "AndroidManifest.xml"
++    }
++  ],
++  "elementType": "File"
++}
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/aar_metadata/debug/writeDebugAarMetadata/aar-metadata.properties b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aar_metadata/debug/writeDebugAarMetadata/aar-metadata.properties
+new file mode 100644
+index 0000000..b4c821b
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/aar_metadata/debug/writeDebugAarMetadata/aar-metadata.properties
+@@ -0,0 +1,7 @@
++aarFormatVersion=1.0
++aarMetadataVersion=1.0
++minCompileSdk=37
++minCompileMinorSdk=0
++minCompileSdkExtension=0
++minAndroidGradlePluginVersion=1.0.0
++coreLibraryDesugaringEnabled=false
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/android_res_source_set_path_map/debug/mapDebugSourceSetPaths/file-map.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/android_res_source_set_path_map/debug/mapDebugSourceSetPaths/file-map.txt
+new file mode 100644
+index 0000000..c1c8a6e
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/android_res_source_set_path_map/debug/mapDebugSourceSetPaths/file-map.txt
+@@ -0,0 +1,9 @@
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-pngs-0 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/generated/res/pngs/debug
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-updated_navigation_xml-1 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/generated/updated_navigation_xml/debug
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-mergeDebugResources-2 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-mergeDebugResources-3 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-debug-4 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/intermediates/merged_res/debug/mergeDebugResources
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-debug-5 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/build/intermediates/packaged_res/debug/packageDebugResources
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-debug-6 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/debug/res
++com.dooboolab.audiorecorderplayer.react-native-audio-recorder-player-main-7 /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/res
++gradleHome-0 /home/lileiqiang/.gradle
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/annotation_processor_list/debug/javaPreCompileDebug/annotationProcessors.json b/node_modules/react-native-audio-recorder-player/android/build/intermediates/annotation_processor_list/debug/javaPreCompileDebug/annotationProcessors.json
+new file mode 100644
+index 0000000..9e26dfe
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/annotation_processor_list/debug/javaPreCompileDebug/annotationProcessors.json
+@@ -0,0 +1 @@
++{}
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar b/node_modules/react-native-audio-recorder-player/android/build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar
+new file mode 100644
+index 0000000..e920285
+Binary files /dev/null and b/node_modules/react-native-audio-recorder-player/android/build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar differ
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/compile_symbol_list/debug/generateDebugRFile/R.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/compile_symbol_list/debug/generateDebugRFile/R.txt
+new file mode 100644
+index 0000000..e69de29
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/compile-file-map.properties b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/compile-file-map.properties
+new file mode 100644
+index 0000000..8fd9c3f
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/compile-file-map.properties
+@@ -0,0 +1 @@
++#Mon Nov 23 22:54:09 CST 2026
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/merger.xml b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/merger.xml
+new file mode 100644
+index 0000000..ef5c7af
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/debug/packageDebugResources/merger.xml
+@@ -0,0 +1,2 @@
++<?xml version="1.0" encoding="utf-8"?>
++<merger version="3"><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="main$Generated" generated="true" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/res"/></dataSet><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="main" generated-set="main$Generated" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!&lt;dir>navigation"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/res"/></dataSet><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="debug$Generated" generated="true" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/debug/res"/></dataSet><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="debug" generated-set="debug$Generated" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!&lt;dir>navigation"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/debug/res"/></dataSet><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="generated$Generated" generated="true" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"/><dataSet aapt-namespace="http://schemas.android.com/apk/res-auto" config="generated" generated-set="generated$Generated" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!&lt;dir>navigation"/><mergedItems/></merger>
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugAssets/merger.xml b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugAssets/merger.xml
+new file mode 100644
+index 0000000..10d4f7a
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugAssets/merger.xml
+@@ -0,0 +1,2 @@
++<?xml version="1.0" encoding="utf-8"?>
++<merger version="3"><dataSet config="main" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/assets"/></dataSet><dataSet config="debug" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/debug/assets"/></dataSet></merger>
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugJniLibFolders/merger.xml b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugJniLibFolders/merger.xml
+new file mode 100644
+index 0000000..e79c84c
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/incremental/mergeDebugJniLibFolders/merger.xml
+@@ -0,0 +1,2 @@
++<?xml version="1.0" encoding="utf-8"?>
++<merger version="3"><dataSet config="main" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/jniLibs"/></dataSet><dataSet config="debug" ignore_pattern="!.svn:!.git:!.ds_store:!*.scc:.*:&lt;dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"><source path="/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/debug/jniLibs"/></dataSet></merger>
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/local_only_symbol_list/debug/parseDebugLocalResources/R-def.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/local_only_symbol_list/debug/parseDebugLocalResources/R-def.txt
+new file mode 100644
+index 0000000..78ac5b8
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/local_only_symbol_list/debug/parseDebugLocalResources/R-def.txt
+@@ -0,0 +1,2 @@
++R_DEF: Internal format may change without notice
++local
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/manifest_merge_blame_file/debug/processDebugManifest/manifest-merger-blame-debug-report.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/manifest_merge_blame_file/debug/processDebugManifest/manifest-merger-blame-debug-report.txt
+new file mode 100644
+index 0000000..bc9d252
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/manifest_merge_blame_file/debug/processDebugManifest/manifest-merger-blame-debug-report.txt
+@@ -0,0 +1,16 @@
++1<?xml version="1.0" encoding="utf-8"?>
++2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++3    package="com.dooboolab.audiorecorderplayer" >
++4
++5    <uses-sdk android:minSdkVersion="24" />
++5-->INJECTED
++5-->INJECTED
++6
++7    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++7-->/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:4:5-71
++7-->/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:4:22-68
++8    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
++8-->/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:5:5-81
++8-->/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:5:22-78
++9
++10</manifest>
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/merged_manifest/debug/processDebugManifest/AndroidManifest.xml b/node_modules/react-native-audio-recorder-player/android/build/intermediates/merged_manifest/debug/processDebugManifest/AndroidManifest.xml
+new file mode 100644
+index 0000000..ac94c35
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/merged_manifest/debug/processDebugManifest/AndroidManifest.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    package="com.dooboolab.audiorecorderplayer" >
++
++    <uses-sdk android:minSdkVersion="24" />
++
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
++
++</manifest>
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/navigation_json/debug/extractDeepLinksDebug/navigation.json b/node_modules/react-native-audio-recorder-player/android/build/intermediates/navigation_json/debug/extractDeepLinksDebug/navigation.json
+new file mode 100644
+index 0000000..0637a08
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/navigation_json/debug/extractDeepLinksDebug/navigation.json
+@@ -0,0 +1 @@
++[]
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/nested_resources_validation_report/debug/generateDebugResources/nestedResourcesValidationReport.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/nested_resources_validation_report/debug/generateDebugResources/nestedResourcesValidationReport.txt
+new file mode 100644
+index 0000000..08f4ebe
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/nested_resources_validation_report/debug/generateDebugResources/nestedResourcesValidationReport.txt
+@@ -0,0 +1 @@
++0 Warning/Error
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/intermediates/symbol_list_with_package_name/debug/generateDebugRFile/package-aware-r.txt b/node_modules/react-native-audio-recorder-player/android/build/intermediates/symbol_list_with_package_name/debug/generateDebugRFile/package-aware-r.txt
+new file mode 100644
+index 0000000..dfbcb96
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/intermediates/symbol_list_with_package_name/debug/generateDebugRFile/package-aware-r.txt
+@@ -0,0 +1 @@
++com.dooboolab.audiorecorderplayer
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/kotlin/compileDebugKotlin/cacheable/dirty-sources.txt b/node_modules/react-native-audio-recorder-player/android/build/kotlin/compileDebugKotlin/cacheable/dirty-sources.txt
+new file mode 100644
+index 0000000..6899258
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/kotlin/compileDebugKotlin/cacheable/dirty-sources.txt
+@@ -0,0 +1,2 @@
++/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerPackage.kt
++/home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
+\ No newline at end of file
+diff --git a/node_modules/react-native-audio-recorder-player/android/build/outputs/logs/manifest-merger-debug-report.txt b/node_modules/react-native-audio-recorder-player/android/build/outputs/logs/manifest-merger-debug-report.txt
+new file mode 100644
+index 0000000..82228dc
+--- /dev/null
++++ b/node_modules/react-native-audio-recorder-player/android/build/outputs/logs/manifest-merger-debug-report.txt
+@@ -0,0 +1,25 @@
++-- Merging decision tree log ---
++manifest
++ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:2:1-6:12
++INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:2:1-6:12
++	package
++		ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:3:11-54
++		INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml
++	xmlns:android
++		ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:2:11-69
++uses-permission#android.permission.RECORD_AUDIO
++ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:4:5-71
++	android:name
++		ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:4:22-68
++uses-permission#android.permission.WRITE_EXTERNAL_STORAGE
++ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:5:5-81
++	android:name
++		ADDED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml:5:22-78
++uses-sdk
++INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml reason: use-sdk injection requested
++INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml
++INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml
++	android:targetSdkVersion
++		INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml
++	android:minSdkVersion
++		INJECTED from /home/lileiqiang/dev/Projects/business/novacrm/apps/mobile/node_modules/react-native-audio-recorder-player/android/src/main/AndroidManifest.xml
+diff --git a/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt b/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
+index aafe3e2..2226e79 100644
+--- a/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
++++ b/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
+@@ -44,13 +44,13 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+                 if (Build.VERSION.SDK_INT < 29 &&
+                         (ActivityCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                         ActivityCompat.checkSelfPermission(reactContext, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED))  {
+-                    ActivityCompat.requestPermissions((currentActivity)!!, arrayOf(
++                    ActivityCompat.requestPermissions((reactContext.currentActivity)!!, arrayOf(
+                             Manifest.permission.RECORD_AUDIO,
+                             Manifest.permission.WRITE_EXTERNAL_STORAGE), 0)
+                     promise.reject("No permission granted.", "Try again after adding permission.")
+                     return
+                 } else if (ActivityCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+-                    ActivityCompat.requestPermissions((currentActivity)!!, arrayOf(Manifest.permission.RECORD_AUDIO), 0)
++                    ActivityCompat.requestPermissions((reactContext.currentActivity)!!, arrayOf(Manifest.permission.RECORD_AUDIO), 0)
+                     promise.reject("No permission granted.", "Try again after adding permission.")
+                     return
+                 }
+@@ -252,7 +252,7 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+                         val key = iterator.nextKey()
+                         headers.put(key, httpHeaders.getString(key))
+                     }
+-                    mediaPlayer!!.setDataSource(currentActivity!!.applicationContext, Uri.parse(path), headers)
++                    mediaPlayer!!.setDataSource(reactContext.applicationContext, Uri.parse(path), headers)
+                 } else {
+                     mediaPlayer!!.setDataSource(path)
+                 }

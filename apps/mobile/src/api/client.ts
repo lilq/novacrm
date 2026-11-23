@@ -106,6 +106,21 @@ export const api = {
   patch: <T,>(path: string, body?: unknown) => request<T>("PATCH", path, body),
   put: <T,>(path: string, body?: unknown) => request<T>("PUT", path, body),
   del: <T,>(path: string) => request<T>("DELETE", path),
+  /** multipart 上传（I6 统一闸门 POST /files）；RN 的 FormData 文件形态为 {uri, name, type}。 */
+  upload: async <T,>(path: string, form: FormData, retried = false): Promise<T> => {
+    const resp = await fetch(`${BASE_URL}${path}`, { method: "POST", headers: headers(), body: form });
+    if (resp.status === 401 && !retried) {
+      if (await tryRefresh()) return api.upload<T>(path, form, true);
+      onAuthLost?.();
+    }
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const code = json?.detail?.code ?? json?.code ?? `HTTP ${resp.status}`;
+      const msg = json?.detail?.message ?? (Array.isArray(json?.detail?.errors) ? json.detail.errors[0] : undefined);
+      throw new ApiError(msg ? `${msg}（${code}）` : code, code, json);
+    }
+    return json.data as T;
+  },
 };
 
 /** 兼容旧调用方（Workbench/SimpleScreens/LoginScreen/LeadDetail 等） */

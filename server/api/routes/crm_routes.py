@@ -464,7 +464,7 @@ class WinLossReportBody(BaseModel):
 
 @router.post("/opportunities/{opp_id}/win-loss-report", status_code=201)
 async def archive_win_loss_report(opp_id: int, body: WinLossReportBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
-    """录入并归档中标/失标分析报告（报告确认属人工动作，FORBIDDEN 给 AI——AI 起草 I6 接入）。"""
+    """录入并归档中标/失标分析报告（报告确认属人工动作，FORBIDDEN 给 AI——AI 起草走 /draft）。"""
     opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
     ensure_owner_visible(principal, opp_existing.owner_user_id)
     sections = body.model_dump(exclude={"type"})
@@ -474,6 +474,67 @@ async def archive_win_loss_report(opp_id: int, body: WinLossReportBody, session:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     await session.commit()
     return {"code": "OK", "data": {"id": str(rep.id), "type": rep.type, "status": rep.status}}
+
+
+class ReportDraftBody(BaseModel):
+    type: int  # 1中标/2失标
+
+
+@router.post("/opportunities/{opp_id}/win-loss-report/draft", status_code=201)
+async def draft_win_loss_report(opp_id: int, body: ReportDraftBody,
+                                session: AsyncSession = Depends(provide_session),
+                                principal: PrincipalContext = Depends(require_principal)):
+    """AI 起草中标/失标分析报告（P31）：聚合报价/标书/跟进事实 → status=0 草稿 + ai_citations。
+
+    草稿不回写 report_archived——归档必须人工确认（FORBIDDEN 给 AI，TECH §4.4）。
+    """
+    from ai.gateway import KillSwitchActive
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
+    from modules.crm.win_loss_draft import draft_win_loss_report as _draft
+
+    from .flags import is_flag_on
+
+    require_serving = "local" if await is_flag_on(principal.tenant_id, "ff_local_only") else None
+    opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp_existing.owner_user_id)
+    try:
+        rep = await _draft(session, principal.tenant_id, opp_id, body.type, actor_of(principal))
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    except KillSwitchActive as exc:
+        raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
+                                                     "message": "AI 全局止血生效，所有 AI 入口暂停"}) from exc
+    except LocalPoolFull as exc:
+        raise HTTPException(status_code=429, detail={"code": "QUEUE.FULL", "message": str(exc)},
+                            headers={"Retry-After": "30"}) from exc
+    except (LlmUnavailable, ValueError) as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(rep.id), "type": rep.type, "status": rep.status,
+                                   "sections": rep.sections, "ai_citations": rep.ai_citations}}
+
+
+class ReportArchiveBody(BaseModel):
+    sections: dict | None = None  # 人工修订后的维度文字（可选；summary 必须非空）
+
+
+@router.post("/opportunities/{opp_id}/reports/{report_id}/archive")
+async def archive_report_draft(opp_id: int, report_id: int, body: ReportArchiveBody,
+                               session: AsyncSession = Depends(provide_session),
+                               principal: PrincipalContext = Depends(require_principal)):
+    """人工确认归档分析报告草稿（0→2；可带人工修订）。归档后允许置中标/失标终态（闸门链）。"""
+    opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
+    ensure_owner_visible(principal, opp_existing.owner_user_id)
+    try:
+        rep = await crm.archive_report(session, principal.tenant_id, report_id,
+                                       actor_of(principal), body.sections)
+    except crm.NotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code}) from exc
+    except crm.ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(rep.id), "type": rep.type, "status": rep.status,
+                                   "sections": rep.sections}}
 
 
 OBJ_TYPE_NAME = {1: "leads", 2: "customers", 3: "tasks", 4: "opportunities"}
@@ -844,9 +905,19 @@ async def leads_import_preview(session: AsyncSession = Depends(provide_session),
     raw = await file.read()
     if len(raw) > 10 * 1024 * 1024:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["文件过大（≤10MB）"]})
+    # 统一闸门（purpose=import：仅 xlsx/csv；禁伪装/宏文件——I6 §5.1 覆盖全部上传入口）
+    from fastapi.concurrency import run_in_threadpool
+
+    from infra.upload_gate import run_gate
+    gate = await run_in_threadpool(run_gate, file.filename or "file.bin", file.content_type, raw, "import")
+    if gate.decision == "reject":
+        raise HTTPException(status_code=422, detail={"code": "FILE.REJECTED", "errors": gate.reasons})
+    if gate.decision == "quarantine":
+        raise HTTPException(status_code=422, detail={"code": "FILE.QUARANTINED",
+                                                     "errors": ["病毒扫描未完成（隔离待复检）——请稍后重试"]})
     rows: list[dict] = []
     name = file.filename or ""
-    if name.lower().endswith((".xlsx", ".xlsm")):
+    if name.lower().endswith(".xlsx"):  # xlsm（宏文件）已被闸门按 purpose=import 白名单拒绝
         from openpyxl import load_workbook
 
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)

@@ -216,3 +216,38 @@ async def authenticate(session: AsyncSession, email: str, password: str, ip: str
     user.last_login_ip = ip
     await session.flush()
     return user, sid
+
+
+async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
+    """开关查询（Valkey 缓存 5s；平台级租户级两层，任一开启即 on）。
+
+    范围必须限定：平台级(NULL) + **本租户** 行（2026-11-22 修复：此前不过滤租户，
+    任一其他租户的租户级行会触发本租户的判定——跨租户污染）。
+
+    I6 起落在身份域（非 api 路由层）：worker/ 等组装方也要读开关（注入 llm_gateway 做
+    local_only 判定），而 api/ 只做路由与 DTO（BUILD §4）——api/routes/flags 保留同名再导出。
+    """
+    from sqlalchemy import or_
+
+    from infra.db import provide_session
+    from .models import SysFeatureFlag
+
+    v = get_valkey()
+    cache_key = f"flag:{tenant_id}:{flag_key}"
+    cached = await v.get(cache_key)
+    if cached is not None:
+        return cached == "1"
+    session_gen = provide_session()
+    session = await session_gen.__anext__()
+    try:
+        conds = [SysFeatureFlag.flag_key == flag_key]
+        if tenant_id is None:
+            conds.append(SysFeatureFlag.tenant_id.is_(None))  # 平台级查询只看 NULL 行
+        else:
+            conds.append(or_(SysFeatureFlag.tenant_id.is_(None), SysFeatureFlag.tenant_id == tenant_id))
+        rows = (await session.execute(select(SysFeatureFlag).where(*conds))).scalars().all()
+    finally:
+        await session_gen.aclose()
+    on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 本租户级任一开启
+    await v.set(cache_key, "1" if on else "0", ex=5)
+    return on

@@ -29,3 +29,8 @@ openpyxl>=3.1
 # I6 投标/文件闸门/语音（登记表同步 deploy/manifests/registry.yaml）
 boto3>=1.35
 faster-whisper>=1.0
+av>=11,<14          # faster-whisper 音频解码（av14+ 移除 metadata_errors 参数，锁 13.x）
+rapidocr-onnxruntime>=1.2   # PaddleOCR 模型 ONNX 运行时版（doc-parse CPU 小批量，OPS 〔O50〕）
+pypdfium2>=5.0      # 扫描件光栅化（150dpi）
+pillow>=11.0
+python-docx>=1.1    # 标书三分册 DOCX 合成（导出唯一版式路径入参）

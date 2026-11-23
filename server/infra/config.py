@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     s3_access_key: str = "nova"
     s3_secret_key: str = "nova_secret"
     s3_bucket: str = "novacrm"
+    # 对外预签名端点（AI_SECURITY §5.2）：空 = S3 仅内网，预签名回落受限下载路由（/files/{id}/content）
+    s3_public_endpoint: str = ""
 
     jwt_secret: str = "dev-only-change-me"
     jwt_access_ttl_min: int = 15       # SECURITY §3：access 15min

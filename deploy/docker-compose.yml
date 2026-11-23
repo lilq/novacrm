@@ -110,10 +110,11 @@ services:
       HTTP_PROXY: http://172.30.0.10:8080
       HTTPS_PROXY: http://172.30.0.10:8080
       # 内部服务流量不走代理（smokescreen 拒绝私网段）
-      NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,172.30.0.10,172.30.0.1,172.31.0.1,host.docker.internal,192.168.5.253
+      NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,doc-convert,clamav,file-worker,172.30.0.10,172.30.0.1,172.31.0.1,host.docker.internal,192.168.5.253   # I6 补内网服务名（doc-convert/clamav/file-worker——禁走 egress）
       DNS_RESOLVER: 172.30.0.11
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
       NOVA_LLM_LOCAL_KEY: nova-dev-local-key
+      NOVA_DOC_CONVERT_URL: http://doc-convert:8092   # I6〔T101〕DOCX→PDF 唯一路径（仅内网）
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -176,8 +177,28 @@ services:
     restart: unless-stopped
     profiles: ["docs"]
 
+  # doc-convert（I6；TECH §1.2bis〔T101〕：DOCX→PDF 唯一允许路径；无出网、无业务库凭据；
+  # 并发上限 = CPU 核数 ÷ 2；仅 api/worker 可达、不接受外部 URL 输入）
+  doc-convert:
+    build:
+      context: ./doc-convert
+    image: novacrm-doc-convert:i6
+    container_name: novacrm-doc-convert
+    networks:
+      internal:
+        # 固定 IP：动态分配曾抢到 egress-proxy 的静态地址 172.30.0.10（WSL 重启后启动顺序变化），
+        # 致其起不来（Address already in use）——与 172.30.0.10/11 等静态位错开
+        ipv4_address: 172.30.0.14
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8092/healthz', timeout=3)\" || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    profiles: ["docs"]
+
   # file-worker（OPS §1.2〔O48〕：外部文件解析专用容器——egress-deny 内网无出网路由、CPU/时长上限；
-  # 与 worker-interactive 同镜像，队列 file-worker；解析/OCR/转写任务在此执行）
+  # 与 worker-interactive 同镜像，只消费 file-worker 队列；解析/OCR/转写/隔离复检任务在此执行）
   file-worker:
     image: novacrm-api:i0
     container_name: novacrm-file-worker
@@ -185,14 +206,19 @@ services:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
       - uploaddata:/app/var/uploads
-    command: ["taskiq", "worker", "worker.main:broker"]
+    # 监听 file_broker（队列 file-worker）——taskiq 0.13 队列由 broker 实例决定，同一 broker 即同一队列；
+    # 并发 2（解析为 CPU 密集：线程池同限 2），SECURITY §5.1 步骤 6「解析超时与内存上限」
+    command: ["taskiq", "worker", "worker.main:file_broker", "--max-async-tasks", "2", "--max-threadpool-threads", "2"]
     env_file: ../.env
     environment:
       <<: *nova_app_env
       NOVA_ROLE: worker
       NOVA_MACHINE_ID: "3"
-      TASKIQ_QUEUE: file-worker
+      NOVA_ASR_LOCAL_MODEL: /models/models--Systran--faster-whisper-base   # 离线模型发现（/models 只读挂载；禁触网下载）
       NOVA_CLAMAV_ADDR: "clamav:3310"
+    # 内存硬上限 3GB / 2 核：单个恶意/超大文件的解析失败不得拖垮宿主（防解析型 DoS）
+    mem_limit: 3g
+    cpus: 2
     depends_on:
       valkey:
         condition: service_healthy

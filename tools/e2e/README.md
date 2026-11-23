@@ -19,17 +19,22 @@ python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 23 例：ff_tools 门控/�
 python ../tools/e2e/i5_e2e_test.py     # I5 35 例：GATE-2 机检（开 AUTO_WRITE/配 L1 双口径 + 留痕审计）/
                                        # overlay 六键/审批链/Plan 单轨 maker-checker/auto_applied 撤销/导入
 python ../tools/e2e/i6_e2e_test.py     # I6 40 例：上传闸门 0 通过（伪装/zip-bomb/PDF-JS/超限）+ permissive
-                                       # pending 口径/投标全链〔T22〕/报价审定制〔T54〕+〔R15〕/〔R43〕资质过滤/
-                                       # 60-30 预警/local_only 云调用=0/语音挂起不外发/招标抽取五要素+citations
+                                       # pending 口径/投标全链〔T22〕〔R22〕/报价审定制〔T54〕+〔R15〕/
+                                       # 〔R43〕资质过滤/60-30 预警/local_only 云调用=0/语音挂起不外发/
+                                       # 招标抽取五要素+citations（ff_asr 门控 + file_id 字符串契约）
 ```
 
-全套共 126 例。所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）
+全套共 210 例（30+14+9+10+13+36+23+35+40）。所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）
 指数退避 ≤3 次（TOOLS §4 契约）；业务级 429（如 KB.RATE_LIMIT 检索上限）不重试，交给断言。
 
 ## 说明
 
 - 每个脚本自建独立租户（register），结束后可按租户名清理（见仓内 DB 清理口径：名称含 E2E 的测试租户）
-- 会临时开关租户级 feature flag（ff_kill_switch / ff_pool_rules / ff_daily_brief），结束后复位
+- 会临时开关租户级 feature flag（ff_kill_switch / ff_pool_rules / ff_daily_brief / ff_bid / ff_asr / ff_local_only），结束后复位
 - brief 套件会临时将测试租户置 status=4（跳过 scheduler 规则轮次避免竞态），结束恢复
-- gate 套件依赖阶段闸门与 crm_win_loss_report（I2 批次三/四交付）
-- LLM 相关正向链路（AI 录入解析）需本地 llama-server（172.30.0.1:8088）在线；离线时断言降级路径（503 LLM.UNAVAILABLE）
+- gate 套件依赖阶段闸门与 crm_win_loss_report；I6 起「投标中」为 system_driven（ADR-030/039）——
+  gate/notify 套件的进投标中用例已适配为投标申请受理路径（人工拖入返回 422 属预期行为）
+- LLM 相关正向链路（AI 录入解析 / 招标抽取五要素）需本地 llama-server（172.30.0.1:8088）在线；
+  离线时断言降级路径（503 LLM.UNAVAILABLE / human_review 兜底）
+- 招标解析/语音转写/OCR 在 file-worker 容器执行（file_broker 队列）——需 `--profile docs` 拉起
+  file-worker；ClamAV 同步闸需 clamav 容器（dev 未配置 → pending permissive 口径）

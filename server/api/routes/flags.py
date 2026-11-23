@@ -16,8 +16,9 @@ from infra.cache import get_valkey
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysFeatureFlag
-from ..deps import actor_of, require_principal
 from modules.identity.service import PrincipalContext
+from modules.identity.service import is_flag_on as _is_flag_on
+from ..deps import actor_of, require_principal
 
 router = APIRouter(prefix="/flags", tags=["flags"])
 
@@ -65,37 +66,8 @@ async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]
 
 
 async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
-    """开关查询（Valkey 缓存 5s；平台级租户级两层，任一开启即 on）。
-
-    范围必须限定：平台级(NULL) + **本租户** 行（2026-11-22 修复：此前不过滤租户，
-    任一其他租户的租户级行会触发本租户的判定——跨租户污染）。
-    """
-    v = get_valkey()
-    cache_key = f"flag:{tenant_id}:{flag_key}"
-    cached = await v.get(cache_key)
-    if cached is not None:
-        return cached == "1"
-    rows = await _query_flags(flag_key, tenant_id)
-    on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 本租户级任一开启
-    await v.set(cache_key, "1" if on else "0", ex=5)
-    return on
-
-
-async def _query_flags(flag_key: str, tenant_id: int | None):
-    from sqlalchemy import or_
-
-    session_gen = provide_session()
-    session = await session_gen.__anext__()
-    try:
-        conds = [SysFeatureFlag.flag_key == flag_key]
-        if tenant_id is None:
-            conds.append(SysFeatureFlag.tenant_id.is_(None))  # 平台级查询只看 NULL 行
-        else:
-            conds.append(or_(SysFeatureFlag.tenant_id.is_(None), SysFeatureFlag.tenant_id == tenant_id))
-        rows = (await session.execute(select(SysFeatureFlag).where(*conds))).scalars().all()
-        return list(rows)
-    finally:
-        await session_gen.aclose()
+    """开关查询（实现 I6 起下沉到身份域；此处保留同名再导出——全仓 `from .flags import is_flag_on` 不变）。"""
+    return await _is_flag_on(tenant_id, flag_key)
 
 
 @router.get("")

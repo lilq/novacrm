@@ -83,4 +83,27 @@ export const api = {
   patch: <T,>(path: string, body?: unknown) => request<T>("PATCH", path, body),
   put: <T,>(path: string, body?: unknown) => request<T>("PUT", path, body),
   del: <T,>(path: string) => request<T>("DELETE", path),
+  /** multipart 上传（I6 统一闸门入口 POST /files）；401 刷新与错误契约与 JSON 请求一致。 */
+  upload: async <T,>(path: string, form: FormData, retried = false): Promise<T> => {
+    const { token, tenantId } = useAuthStore.getState();
+    const headers: Record<string, string> = {}; // Content-Type 由浏览器按 multipart 边界生成
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (tenantId) headers["X-Tenant-Id"] = String(tenantId);
+    const resp = await fetch(`/api/v1${path}`, { method: "POST", headers, body: form });
+    if (resp.status === 401 && !retried) {
+      if (await tryRefresh()) return api.upload<T>(path, form, true);
+      useAuthStore.getState().logout();
+    }
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const d = json?.detail ?? json;
+      const code = json?.code ?? d?.code ?? "COMMON.INTERNAL";
+      const readable =
+        (Array.isArray(d?.errors) && (typeof d.errors[0] === "string" ? d.errors[0] : d.errors[0]?.msg)) ||
+        (typeof d?.message === "string" && d.message) || undefined;
+      if (resp.status === 401) useAuthStore.getState().logout();
+      throw new ApiError(code, resp.status, json, readable);
+    }
+    return json.data as T;
+  },
 };

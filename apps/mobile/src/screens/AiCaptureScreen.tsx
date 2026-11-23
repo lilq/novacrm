@@ -1,8 +1,13 @@
-/** AI 录入（APP 主场）：粘贴/口述拜访记录 → 大模型结构化抽取（证据回指）→ 人确认写库。 */
+/** AI 录入（APP 主场）：粘贴/拍照/口述拜访记录 → 大模型结构化抽取（证据回指）→ 人确认写库。
+ * I6：拍照 OCR（名片/招标文件，EXIF 剥离 + RapidOCR）与语音纪要（自托管 ASR）双入口，
+ * 识别文本回填输入框进入同一 AI 录入链路（拍照建档，PRD §5.10/§6 APP 主场）。 */
 
-import React, { useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from "react-native";
-import { apiGet, apiPost } from "../api/client";
+import React, { useRef, useState } from "react";
+import { Alert, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { launchCamera, launchImageLibrary } from "react-native-image-picker";
+import AudioRecorderPlayer, { AVEncodingOption } from "react-native-audio-recorder-player";
+import { apiPost } from "../api/client";
+import { ocrPhoto, transcribeAudio } from "../api/media";
 
 interface CaptureResult {
   action_id: string;
@@ -33,6 +38,9 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
   const [result, setResult] = useState<CaptureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<AudioRecorderPlayer | null>(null);
 
   const capture = async () => {
     if (raw.trim().length < 10) {
@@ -71,6 +79,95 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
     }
   };
 
+  /** 拍照前先运行时请求 CAMERA——Manifest 声明了该权限就必须运行时获取（image-picker 8 硬校验）。 */
+  const ensureCamera = async (): Promise<boolean> => {
+    if (Platform.OS !== "android") return true;
+    const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA!,
+      { title: "相机权限", message: "拍照建档（名片/招标文件 OCR）需要使用相机", buttonPositive: "允许", buttonNegative: "拒绝" });
+    if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+      setError("未授予相机权限——拍照建档不可用，可用「相册选图」代替");
+      return false;
+    }
+    return true;
+  };
+
+  const pickPhoto = async (fromCamera: boolean) => {
+    if (fromCamera && !(await ensureCamera())) return;
+    const opts = { mediaType: "photo" as const };
+    const runner = fromCamera ? launchCamera : launchImageLibrary;
+    runner(opts, async (res) => {
+      const a = res.assets?.[0];
+      if (!a?.uri) {
+        if (res.errorMessage) setError(res.errorMessage);
+        return;
+      }
+      setBusy(true);
+      setError(null);
+      try {
+        const { text, lowConfidence } = await ocrPhoto(
+          { uri: a.uri, name: a.fileName ?? `photo_${Date.now()}.jpg`, type: a.type ?? "image/jpeg" },
+          setStage);
+        setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+        if (lowConfidence) setError("OCR 置信较低——请核对文本后再解析");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "OCR 失败");
+      } finally {
+        setBusy(false);
+        setStage(null);
+      }
+    });
+  };
+
+  const startRecording = async () => {
+    try {
+      if (Platform.OS === "android") {
+        const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO!,
+          { title: "录音权限", message: "语音纪要需要录制会议/拜访录音", buttonPositive: "允许", buttonNegative: "拒绝" });
+        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          setError("未授予录音权限——语音纪要不可用");
+          return;
+        }
+      }
+      // 不传 uri → 原生层写应用缓存目录（cacheDir/sound.m4a）；实测传相对路径会写到只读根目录（EROFS）
+      recorder.current = recorder.current ?? new AudioRecorderPlayer();
+      await recorder.current.startRecorder(undefined, {
+        AudioEncoderAndroid: 3, // AAC
+        AudioSourceAndroid: 6,  // VOICE_RECOGNITION（近讲语音优化）
+        AVFormatIDKeyIOS: AVEncodingOption.aac,
+      });
+      setRecording(true);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "录音启动失败");
+    }
+  };
+
+  const stopRecording = async () => {
+    if (!recorder.current) return;
+    try {
+      const path = await recorder.current.stopRecorder();
+      setRecording(false);
+      setBusy(true);
+      try {
+        const { text, pending } = await transcribeAudio(
+          { uri: path, name: `visit_${Date.now()}.m4a`, type: "audio/mp4" }, setStage);
+        if (pending) {
+          setError(`转写挂起：${pending}`);
+        } else if (text) {
+          setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+        }
+      } finally {
+        setBusy(false);
+        setStage(null);
+      }
+    } catch (e) {
+      setRecording(false);
+      setBusy(false);
+      setStage(null);
+      setError(e instanceof Error ? e.message : "转写失败");
+    }
+  };
+
   const extraction = (result?.extraction ?? {}) as Record<string, unknown>;
   const evidence = (extraction.evidence ?? {}) as Record<string, string>;
 
@@ -80,18 +177,33 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
         <>
           <Text style={styles.hint}>
             把刚才的拜访/电话沟通用几句话描述出来，AI 自动生成线索（时间、金额、联系人自动结构化）。
-            输出是提案卡，确认后才写入系统。
+            输出是提案卡，确认后才写入系统。也可拍照建档（名片/招标文件 → OCR）或录语音转纪要。
           </Text>
+          <View style={styles.mediaRow}>
+            <TouchableOpacity style={styles.mediaBtn} onPress={() => pickPhoto(true)} disabled={busy}>
+              <Text style={styles.mediaBtnText}>📷 拍照 OCR</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.mediaBtn} onPress={() => pickPhoto(false)} disabled={busy}>
+              <Text style={styles.mediaBtnText}>🖼 相册选图</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.mediaBtn, recording ? styles.recordingBtn : null]}
+              onPress={() => (recording ? stopRecording() : startRecording())}
+              disabled={busy}>
+              <Text style={styles.mediaBtnText}>{recording ? "⏹ 停止转写" : "🎙 语音纪要"}</Text>
+            </TouchableOpacity>
+          </View>
+          {stage && <Text style={styles.stage}>{stage}</Text>}
           <TextInput
             style={[styles.input, { height: 120 }]}
-            placeholder="例：今天下午拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发方案，电话13911112222"
+            placeholder="例：今天下午拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发方案，电话13911112222（拍照/录音识别的文本自动填到这里）"
             value={raw}
             onChangeText={setRaw}
             multiline
           />
           {error && <Text style={styles.error}>{error}</Text>}
           <TouchableOpacity style={styles.button} onPress={capture} disabled={busy || raw.trim().length < 10}>
-            <Text style={styles.buttonText}>{busy ? "大模型解析中（约 5-15 秒）…" : "🤖 AI 解析"}</Text>
+            <Text style={styles.buttonText}>{capture.isPending ? "大模型解析中（约 5-15 秒）…" : "🤖 AI 解析"}</Text>
           </TouchableOpacity>
         </>
       )}
@@ -144,4 +256,9 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 13, color: "#6b7280", width: 90 },
   fieldValue: { fontSize: 13 },
   evidence: { fontSize: 11, color: "#16a34a", marginTop: 2 },
+  mediaRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
+  mediaBtn: { backgroundColor: "#fff", borderRadius: 10, borderWidth: 1, borderColor: "#e5e7eb", paddingVertical: 10, paddingHorizontal: 12, flex: 1, alignItems: "center" },
+  mediaBtnText: { fontSize: 12, color: "#374151" },
+  recordingBtn: { backgroundColor: "#fee2e2", borderColor: "#fca5a5" },
+  stage: { fontSize: 12, color: "#1d4ed8", backgroundColor: "#eff6ff", borderRadius: 8, padding: 8, marginBottom: 10 },
 });

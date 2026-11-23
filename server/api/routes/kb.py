@@ -93,11 +93,31 @@ async def upload_document(
     session: AsyncSession = Depends(provide_session),
     principal: PrincipalContext = Depends(require_principal),
 ):
-    """上传知识文档：解析 → 切分 → 嵌入 → 入库（sha 幂等；同内容不重建；原文落 sys_file）。"""
+    """上传知识文档：统一闸门（I6 §5.1「覆盖全部入口，不再只挂 KB 链路」）→ 解析 → 切分 → 嵌入
+    → 入库（sha 幂等；同内容不重建；原文落 sys_file 带扫描状态）。
+
+    此前 KB 有自己的类型/大小检查、绕过了七步闸门——「恶意文件的真实入口永远是没被想到的上传口」
+    （N129）。扫描未完成（ClamAV 超时隔离）不入库：检索语料必须是已扫描文件。
+    """
+    from fastapi.concurrency import run_in_threadpool
+
+    from infra.upload_gate import run_gate
+
     raw = await file.read()
     if len(raw) > 20 * 1024 * 1024:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["文件过大（≤20MB，完整闸门 I6）"]})
-    doc_type = _detect_type(file.filename or "unknown", file.content_type, raw[:16])
+    # 统一闸门（purpose=kb：md/txt/pdf/docx；类型伪装/ZIP炸弹/PDF脚本 同 /files 口径）
+    gate = await run_in_threadpool(run_gate, file.filename or "file.bin", file.content_type, raw, "kb")
+    if gate.decision == "reject":
+        raise HTTPException(status_code=422, detail={"code": "FILE.REJECTED", "errors": gate.reasons})
+    if gate.decision == "quarantine":
+        raise HTTPException(status_code=422, detail={
+            "code": "FILE.QUARANTINED",
+            "errors": ["病毒扫描未完成（隔离待复检）——知识文档不入库，请稍后重试"]})
+    doc_type = gate.doc_type
+    if doc_type not in ("md", "txt", "pdf", "docx"):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
+            "errors": [f"不支持的文件类型 {doc_type}（v1：md/txt/pdf/docx）"]})
     from modules.kb.parser import ParseError, parse_content
 
     try:
@@ -111,9 +131,13 @@ async def upload_document(
     path, sha = _store_original(principal.tenant_id, file.filename or "file.bin", raw)
     file_id = new_id()
     uid, uname = actor_of(principal)
-    session.add(SysFile(id=file_id, tenant_id=principal.tenant_id, file_name=(file.filename or "file.bin")[:255],
-                        mime=file.content_type, size=len(raw), content_sha=sha, storage_path=path,
-                        creator_id=uid, creator_name=uname))
+    sf = SysFile(id=file_id, tenant_id=principal.tenant_id, file_name=(file.filename or "file.bin")[:255],
+                 mime=file.content_type, size=len(raw), content_sha=sha, storage_path=path,
+                 creator_id=uid, creator_name=uname)
+    sf.purpose = "kb"
+    sf.scan_status = gate.scan_status
+    sf.scan_detail = gate.detail
+    session.add(sf)
     await session.flush()
 
     try:
@@ -124,7 +148,8 @@ async def upload_document(
     except kb.KbError as exc:
         await session.rollback()
         raise _kb_err(exc) from exc
-    return {"code": "OK", "data": {**result, "title": title, "doc_type": doc_type, "file_id": str(file_id)}}
+    return {"code": "OK", "data": {**result, "title": title, "doc_type": doc_type, "file_id": str(file_id),
+                                   "scan_status": gate.scan_status}}
 
 
 @router.post("/documents/text", status_code=201)

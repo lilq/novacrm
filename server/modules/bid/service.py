@@ -1,9 +1,13 @@
 """投标域服务（I6）：状态机流转 + 报价审定制 + 三库 + 到期预警口径。
 
-- 状态机〔T22〕：待受理(0)→制作中(1)→已提交审定(2)→已同步CRM(3)→已递交(4)；拒绝(20)/撤回(21)。
-- 报价审定制（PRD §3.2/§5.10）：审定通过才对销售可见——sales_visible 谓词 status=2（数据层），
-  同步 CRM 把审定报价回写商机 estimate_amount + 台账。
-- 分册版本：每次保存 version+1 追加行（P29 版本对比读全版本链）。
+- 状态机〔T22〕/PRD〔R22〕：待受理(0)→制作中(1)→已提交审定(2)→已同步CRM(3)→已递交(4)；
+  拒绝(20)/撤回(21)。「已撤回」= 销售在**受理前**撤回（仅 0→21）；打回（2→1）必填理由。
+- 权限矩阵（PRD §3.2）：受理/分配/审定（标书+报价）/同步 CRM = 投标部负责人；分册与报价制作 =
+  被分配投标人员；**递交 = 商机侧（发起人/管理员），投标线只读**；查看 = 负责人全量、
+  投标人员=被分配、销售=本人发起（IDOR：拒绝与不存在不可区分 404）。
+- 报价审定制（PRD §5.10/§3.3〔R15〕）：审定通过（status=2）才对销售可见——数据层谓词强制，
+  同步 CRM 把审定报价回写商机 estimate_amount + 台账；**报价未经审定不得同步 CRM**。
+- 分册版本：每次保存 version+1 追加行（P29 版本对比读全链）；负责人审定置 status=1（已审）。
 - 资质到期：〔R43〕expired_at < now 即检索/引用不可见；60/30 天预警由 rules/ 作业执行。
 """
 from __future__ import annotations
@@ -36,6 +40,11 @@ class BidStateError(BidError):
         super().__init__(msg, code="BID.STATE")
 
 
+class BidPermError(BidError):
+    def __init__(self, msg: str) -> None:
+        super().__init__(msg, code="PERM.DENIED")
+
+
 async def _audit(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                  action: str, target_id: int, before: dict, after: dict) -> None:
     session.add(SysAuditLog(
@@ -48,28 +57,47 @@ async def _audit(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
 # ── 角色判定（PRD §3.2 投标双角色；行业包租户生效） ──────────────────────────
 
 def is_bid_head(principal) -> bool:
+    """投标部负责人面（受理/分配/审定/同步）：bid_head 角色或全租户范围（管理员）。"""
     return "bid_head" in principal.roles or principal.data_scope == 3 or "tenant_admin" in principal.roles
 
 
-def is_bid_member_of(principal, req: BidRequest) -> bool:
-    if req.requester_id == principal.user_id:
-        return True
+def is_assigned_staff(principal, req: BidRequest) -> bool:
+    """被分配投标人员（制作面：分册/报价编辑）——**不含**仅发起人身份。"""
     for a in (req.assignees or []):
         if int(a.get("user_id") or 0) == principal.user_id:
             return True
     return False
 
 
+def is_bid_member_of(principal, req: BidRequest) -> bool:
+    """查看面：被分配 or 本人发起。"""
+    if req.requester_id == principal.user_id:
+        return True
+    return is_assigned_staff(principal, req)
+
+
 def can_view_request(principal, req: BidRequest) -> bool:
-    """查看面：负责人全量；投标人员=被分配项目；销售=本人发起；管理员全量。"""
+    """查看面（P26/P27）：负责人/管理员全量；投标人员=被分配；销售=本人发起。"""
     if is_bid_head(principal):
         return True
     return is_bid_member_of(principal, req)
 
 
+def can_edit_sections(principal, req: BidRequest) -> bool:
+    """制作面（分册/报价编辑，PRD §3.2「标书三分册制作与报价」列）：负责人可写（兜底），
+    投标人员仅**被分配**项目——发起销售的「本人发起」不获得制作权。"""
+    return is_bid_head(principal) or is_assigned_staff(principal, req)
+
+
+def _require(cond: bool, msg: str) -> None:
+    if not cond:
+        raise BidPermError(msg)
+
+
 async def create_request(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                          payload: dict) -> BidRequest:
-    """销售发起投标申请（〔T22〕status=0 待受理；同商机唯一进行中由部分唯一索引兜底）。"""
+    """销售发起投标申请（〔T22〕status=0 待受理；同商机唯一进行中由部分唯一索引兜底）。
+    撞单校验（PRD 5.10）：商机 collision_status=1（待仲裁）→ 拒绝发起。"""
     req = BidRequest(
         id=new_id(), tenant_id=tenant_id,
         opp_id=payload.get("opp_id"), tender_name=(payload.get("tender_name") or "")[:255],
@@ -82,6 +110,15 @@ async def create_request(session: AsyncSession, tenant_id: int, actor: tuple[int
         raise BidError("tender_name 必填")
     if not req.opp_id:
         raise BidError("opp_id 必填（投标申请挂商机）")
+    from modules.crm.models import CrmOpportunity
+    opp = (await session.execute(
+        select(CrmOpportunity).where(CrmOpportunity.id == req.opp_id,
+                                     CrmOpportunity.tenant_id == tenant_id))).scalar_one_or_none()
+    if opp is None:
+        raise BidError("关联商机不存在")
+    if opp.collision_status == 1:
+        raise BidError("该商机存在未裁决的跨租户撞单，须待集团仲裁后方可发起投标申请（PRD §5.10）",
+                       code="BID.COLLISION_PENDING")
     session.add(req)
     await _audit(session, tenant_id, actor, "bid.request.create", req.id, {},
                  {"tender_name": req.tender_name, "opp_id": str(req.opp_id)})
@@ -89,9 +126,40 @@ async def create_request(session: AsyncSession, tenant_id: int, actor: tuple[int
     return req
 
 
+async def _auto_advance_bidding(session: AsyncSession, tenant_id: int, opp_id: int | None,
+                                actor: tuple[int, str]) -> bool:
+    """受理联动：商机进入「投标中」（ADR-030：I6 投标申请驱动，bidding=system_driven，
+    人工不可拖入、由本联动推进）。商机已在此阶段/已终态则跳过；无模板静默跳过。"""
+    if not opp_id:
+        return False
+    from modules.crm.models import CrmActivity, CrmOpportunity
+    opp = (await session.execute(
+        select(CrmOpportunity).where(CrmOpportunity.id == opp_id,
+                                     CrmOpportunity.tenant_id == tenant_id,
+                                     CrmOpportunity.deleted_at.is_(None)))).scalar_one_or_none()
+    if opp is None or opp.end_type is not None or opp.stage_code == "bidding":
+        return False
+    uid, uname = actor
+    opp.stage_code = "bidding"
+    opp.win_rate = 50
+    opp.modifier_id, opp.modifier_name = uid, uname
+    opp.gmt_modify_time = datetime.now(UTC)
+    ext = dict(opp.ext or {})
+    history = list(ext.get("stage_history") or [])
+    history.append({"code": "bidding", "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "system": True, "reason": "投标申请受理自动推进"})
+    ext["stage_history"] = history
+    opp.ext = ext
+    session.add(CrmActivity(
+        id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
+        category="stage_change", content="投标申请已受理，商机自动进入「投标中」（system_driven）",
+        creator_id=uid, creator_name=uname))
+    return True
+
+
 async def accept_request(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                          req: BidRequest, head_id: int) -> BidRequest:
-    """投标部负责人受理（0→1）并登记负责人。"""
+    """投标部负责人受理（0→1）并登记负责人；商机自动进入「投标中」（ADR-030）。"""
     if not req.can(1):
         raise BidStateError(f"非法流转 {req.status} → 1（〔T22〕状态机）")
     req.status, req.tender_dept_head_id = 1, head_id
@@ -99,13 +167,14 @@ async def accept_request(session: AsyncSession, tenant_id: int, actor: tuple[int
     req.gmt_modify_time = datetime.now(UTC)
     await _audit(session, tenant_id, actor, "bid.request.accept", req.id,
                  {"status": 0}, {"status": 1, "head_id": head_id})
+    await _auto_advance_bidding(session, tenant_id, req.opp_id, actor)
     await session.flush()
     return req
 
 
 async def assign_members(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                          req: BidRequest, members: list[dict]) -> list[BidMember]:
-    """负责人分配投标人员（覆盖式；[{user_id, name, lead}]）。仅 0 受理后（1/2）可调整。"""
+    """负责人分配投标人员（覆盖式；[{user_id, name, lead}]）。仅制作中/审定中可调整。"""
     if req.status not in (1, 2):
         raise BidStateError(f"仅制作中/审定中可调整分配（当前 {req.status}）")
     rows = await session.execute(
@@ -130,7 +199,7 @@ async def assign_members(session: AsyncSession, tenant_id: int, actor: tuple[int
 
 async def submit_for_review(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                             req: BidRequest) -> BidRequest:
-    """投标人员提交审定（1→2）。"""
+    """投标人员提交审定（1→2）。制作面权限（被分配人/负责人）在路由层持真实 principal 判定。"""
     if not req.can(2):
         raise BidStateError(f"非法流转 {req.status} → 2（〔T22〕状态机）")
     req.status = 2
@@ -143,25 +212,30 @@ async def submit_for_review(session: AsyncSession, tenant_id: int, actor: tuple[
 
 async def decide_review(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                         req: BidRequest, decision: str, reason: str | None) -> BidRequest:
-    """负责人审定（2→1 打回 / 2→3 同步 CRM）。打回必填理由；同步 CRM 回写商机 + 台账（人工把关）。"""
+    """负责人审定（2→1 打回 / 2→3 同步 CRM）。打回必填理由；同步 CRM 前须有**已审定报价**
+    （PRD §5.10「报价必须审定」——无审定报价的标书不得同步）。"""
     if req.status != 2:
         raise BidStateError(f"仅审定中（2）可审（当前 {req.status}）")
     if decision == "reject":
         if not (reason or "").strip():
             raise BidError("打回必填理由", code="BID.REASON_REQUIRED")
         req.status, req.reject_reason = 1, reason[:400]
-    else:  # approve → 同步 CRM（审定报价回写商机 + 台账行）
-        req.status = 3
+    else:  # approve → 同步 CRM（审定报价回写商机 + 台账行；人工把关）
         quotes = (await session.execute(
             select(Quote).where(Quote.tenant_id == tenant_id, Quote.request_id == req.id,
                                 Quote.status == 2).order_by(Quote.version.desc()))).scalars().all()
-        if quotes:
-            from modules.crm.models import CrmOpportunity
-            opp = (await session.execute(
-                select(CrmOpportunity).where(CrmOpportunity.id == req.opp_id,
-                                             CrmOpportunity.tenant_id == tenant_id))).scalar_one_or_none()
-            if opp is not None and quotes[0].amount:
-                opp.estimate_amount = quotes[0].amount  # 审定报价 → 商机预估金额
+        if not quotes:
+            raise BidError("同步 CRM 前须有审定通过的报价（PRD §5.10 报价必须审定）——先在报价 Tab 完成审定",
+                           code="BID.QUOTE_NOT_APPROVED")
+        req.status = 3
+        for q in quotes:  # 审定报价标记已同步（〔T54〕状态机 2→3）
+            q.status = 3
+        from modules.crm.models import CrmOpportunity
+        opp = (await session.execute(
+            select(CrmOpportunity).where(CrmOpportunity.id == req.opp_id,
+                                         CrmOpportunity.tenant_id == tenant_id))).scalar_one_or_none()
+        if opp is not None and quotes[0].amount:
+            opp.estimate_amount = quotes[0].amount  # 审定报价 → 商机预估金额
         ledger = (await session.execute(
             select(BidLedger).where(BidLedger.tenant_id == tenant_id, BidLedger.opp_id == req.opp_id))).scalar_one_or_none()
         if ledger is None and req.opp_id:
@@ -169,7 +243,7 @@ async def decide_review(session: AsyncSession, tenant_id: int, actor: tuple[int,
                                creator_id=actor[0], creator_name=actor[1],
                                gmt_create_time=datetime.now(UTC))
             session.add(ledger)
-        if ledger is not None and quotes:
+        if ledger is not None:
             ledger.bid_amount = quotes[0].amount
             ledger.gmt_modified_time = datetime.now(UTC)
     req.gmt_modify_time = datetime.now(UTC)
@@ -181,7 +255,8 @@ async def decide_review(session: AsyncSession, tenant_id: int, actor: tuple[int,
 
 async def deliver(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                   req: BidRequest) -> BidRequest:
-    """递交（3→4；投标结果回填由销售侧在商机终态完成）。"""
+    """递交（3→4）。PRD §3.2 权限矩阵：递交是**商机侧**动作（发起人/管理员），投标线只读——
+    权限在路由层判定（requester/admin）。"""
     if not req.can(4):
         raise BidStateError(f"非法流转 {req.status} → 4（须先同步 CRM）")
     req.status = 4
@@ -192,18 +267,24 @@ async def deliver(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
     return req
 
 
-async def withdraw_or_reject(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
-                             req: BidRequest, target: int, reason: str | None) -> BidRequest:
-    """撤回（1/2→21）或受理拒绝（0→20，必填理由）。"""
+async def close_request(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                        req: BidRequest, target: int, reason: str | None) -> BidRequest:
+    """拒绝受理（0→20，负责人，必填理由）/ 撤回（0→21，发起人——PRD〔R22〕「受理前撤回」）。
+
+    此前实现允许制作中(1)/审定中(2)撤回且不允许待受理撤回——与〔R22〕状态机相反：
+    PRD 原文「已撤回（销售在受理前撤回）」，受理后只能走负责人「拒绝受理」旁路。
+    """
     if not req.can(target):
-        raise BidStateError(f"非法流转 {req.status} → {target}")
+        raise BidStateError(f"非法流转 {req.status} → {target}（〔R22〕：撤回仅受理前，拒绝须填理由）")
     if target == 20 and not (reason or "").strip():
         raise BidError("拒绝受理必填理由", code="BID.REASON_REQUIRED")
     req.status = target
-    req.reject_reason = (reason or req.reject_reason or "")[:400] if target == 20 else req.reject_reason
+    if target == 20:
+        req.reject_reason = (reason or "")[:400]
     req.gmt_modify_time = datetime.now(UTC)
-    await _audit(session, tenant_id, actor, f"bid.request.{ 'reject' if target == 20 else 'withdraw' }",
-                 req.id, {"status": req.status}, {"reason": reason})
+    action = "reject" if target == 20 else "withdraw"
+    await _audit(session, tenant_id, actor, f"bid.request.{action}", req.id,
+                 {"status": req.status}, {"status": target, "reason": reason})
     await session.flush()
     return req
 
@@ -216,7 +297,11 @@ SECTION_NAMES = {1: "商务标", 2: "资信标", 3: "技术标"}
 async def save_section(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                        req: BidRequest, section_type: int, content: str,
                        citations: list | None = None, status: int = 0) -> BidDocSection:
-    """分册保存（追加新版本行——P29 版本对比读全链；打回后 0 草稿可改）。"""
+    """分册保存（追加新版本行——P29 版本对比读全链）。
+
+    负责人保存即审定（status=1，PRD §3.2「审定标书三分册」）；投标人员保存为草稿（status=0）。
+    被打回（reject_reason 非空）后重存草稿清空打回标记。
+    """
     if section_type not in SECTION_NAMES:
         raise BidError(f"非法分册类型 {section_type}（1商务/2资信/3技术）")
     last = (await session.execute(
@@ -230,6 +315,12 @@ async def save_section(session: AsyncSession, tenant_id: int, actor: tuple[int, 
         citations=citations, creator_id=actor[0], creator_name=actor[1],
         gmt_create_time=datetime.now(UTC), gmt_modified_time=datetime.now(UTC))
     session.add(row)
+    if status == 1:
+        await _audit(session, tenant_id, actor, "bid.section.approve", req.id, {},
+                     {"section_type": section_type, "version": row.version})
+    if req.reject_reason:
+        req.reject_reason = None
+        req.gmt_modify_time = datetime.now(UTC)
     await session.flush()
     return row
 
@@ -238,7 +329,7 @@ async def save_section(session: AsyncSession, tenant_id: int, actor: tuple[int, 
 
 async def save_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                      req: BidRequest, amount: float, note: str | None = None) -> Quote:
-    """投标人员报价（草稿/改价→新版本行；同版本覆盖由 UNIQUE(tenant,opp,version) 兜底）。"""
+    """投标人员报价（草稿→新版本行；同版本覆盖由 UNIQUE(tenant,opp,version) 兜底）。"""
     if amount is None or amount <= 0:
         raise BidError("报价金额必须大于 0")
     last = (await session.execute(
@@ -264,7 +355,7 @@ def quote_visible_to(principal, q: Quote) -> bool:
 
 async def review_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                        q: Quote, decision: str, note: str | None = None) -> Quote:
-    """负责人审定报价（1待审定 → 2已审定 / 0打回草稿）。报价审定属 global_forbidden——仅人工。"""
+    """负责人审定报价（1待审定 → 2已审定 / 0打回）。报价审定属 global_forbidden——仅人工。"""
     if q.status != 1:
         raise BidStateError(f"仅待审定（1）报价可审（当前 {q.status}）")
     q.status = 2 if decision == "approve" else 0
@@ -282,26 +373,47 @@ async def review_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, 
 
 async def submit_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                        q: Quote) -> Quote:
-    """投标人员提交报价待审（0→1）。"""
+    """投标人员提交报价待审（0→1；创建人本人）。"""
     if q.status != 0:
         raise BidStateError(f"仅草稿（0）报价可提交（当前 {q.status}）")
+    if q.creator_id != actor[0]:
+        raise BidPermError("仅报价创建人可提交审定")
     q.status = 1
     await session.flush()
     return q
 
 
-# ── 资质到期（〔R43〕/ 预警 60/30 天） ────────────────────────────────────
+# ── 招标文件 ──────────────────────────────────────────────────────────────
+
+PARSE_STATUS = {0: "待解析", 1: "解析中", 2: "已解析", 3: "低置信待人工", 4: "解析失败"}
+
+
+async def register_doc(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
+                       req: BidRequest | None, file_row, doc_type: int) -> TenderDoc:
+    """登记招标文件（file 须 purpose=tender 且未隔离）；置解析中并入 file-worker 队列（路由层 kiq）。"""
+    row = TenderDoc(id=new_id(), tenant_id=tenant_id, request_id=req.id if req is not None else None,
+                    file_id=file_row.id, type=doc_type, parse_status=1,
+                    creator_id=actor[0], creator_name=actor[1],
+                    gmt_create_time=datetime.now(UTC))
+    session.add(row)
+    await session.flush()
+    return row
+
+
+# ── 资质到期（〔R43〕/ 60/30 预警） ────────────────────────────────────────
 
 def qualify_visible(q: Qualify, now: datetime | None = None) -> bool:
     """〔R43〕已过期资质对 AI 检索与标书引用不可见（列表页仍可管理查看）。"""
     now = now or datetime.now(UTC)
-    return q.status == 1 and q.expired_at.replace(tzinfo=UTC) >= now
+    expired = q.expired_at if q.expired_at.tzinfo else q.expired_at.replace(tzinfo=UTC)
+    return q.status == 1 and expired >= now
 
 
 def qualify_warn_level(q: Qualify, now: datetime | None = None) -> int | None:
     """预警档位：60 天/30 天（rules/ 每轮调用）；无预警返回 None。"""
     now = now or datetime.now(UTC)
-    days = (q.expired_at.replace(tzinfo=UTC) - now).days
+    expired = q.expired_at if q.expired_at.tzinfo else q.expired_at.replace(tzinfo=UTC)
+    days = (expired - now).days
     if 0 <= days <= 60:
         return 60 if days > 30 else 30
     return None
@@ -334,3 +446,21 @@ async def get_request(session: AsyncSession, tenant_id: int, request_id: int) ->
     if row is None:
         raise BidNotFound()
     return row
+
+
+async def get_tendering_info(session: AsyncSession, tenant_id: int, info_id: int) -> TenderingInfo:
+    row = (await session.execute(
+        select(TenderingInfo).where(TenderingInfo.id == info_id, TenderingInfo.tenant_id == tenant_id,
+                                    TenderingInfo.id.isnot(None)))).scalar_one_or_none()
+    if row is None:
+        raise BidNotFound()
+    return row
+
+
+def tendering_due_days(info: TenderingInfo, now: datetime | None = None) -> int | None:
+    """距投标/开标节点剩余天数（P33 倒计时；节点字段 tender_time）。"""
+    if info.tender_time is None:
+        return None
+    now = now or datetime.now(UTC)
+    t = info.tender_time if info.tender_time.tzinfo else info.tender_time.replace(tzinfo=UTC)
+    return (t - now).days

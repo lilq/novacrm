@@ -1,8 +1,11 @@
 """统一文件入口（I6；AI_SECURITY §5.1 七步闸门：附件/标书/KB 导入/语音/OCR 名片）。
 
-- POST /files：闸门 → 存储（S3 优先/本地兜底）→ sys_file（scan_status 口径）→ 隔离通知
+- POST /files：闸门 → 存储（S3 优先/本地兜底）→ sys_file（scan_status 口径）→ 隔离通知 + 异步复检
+- GET /files/{id}：元数据（扫描状态 / OCR 文本 / 转写纪要——客户端轮询解析结果）
 - GET /files/{id}/url：预签名三档（5/15/60min，purpose 分级；本地模式返回受限下载地址）
 - GET /files/{id}/content：受限下载（attachment + nosniff 头；本地模式或预签名失败兜底）
+- POST /ai/voice/transcribe：语音转写入队（ff_asr 门控；执行体在 file-worker）
+- POST /ai/ocr：图片/扫描件 OCR 入队（执行体在 file-worker）
 - 隔离区：quarantine 不静默丢弃——sys_file 保留 + 租户通知（不含文件内容）+ 审计。
 """
 from __future__ import annotations
@@ -10,11 +13,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra import storage
 from infra.db import provide_session
+from infra.ocr import strip_exif
 from infra.snowflake import new_id
 from infra.upload_gate import GateResult, run_gate
 from modules.identity.service import PrincipalContext
@@ -27,8 +33,11 @@ router = APIRouter(tags=["files"])
 PURPOSE_LIMIT_NOTE = {
     "attach": "附件（≤50MB）", "tender": "标书/招标文件（≤200MB）",
     "kb": "知识文档（≤50MB）", "voice": "语音（≤50MB）", "ocr_card": "名片/拍照 OCR（≤50MB）",
+    "import": "线索导入（xlsx/csv，≤50MB）",
 }
 ALLOWED_PURPOSE = set(PURPOSE_LIMIT_NOTE)
+# 语音纪要可挂接的业务对象（TECH §4.8 activity_type：1线索/2客户/3商机；visit 由拜访关联对象推导）
+VOICE_REF_TYPES = ("opp", "customer", "lead", "visit")
 
 
 def _file_err(code: str, errors: list[str], status: int = 422) -> HTTPException:
@@ -50,8 +59,8 @@ async def _notify_quarantine(session: AsyncSession, tenant_id: int, actor: tuple
 
 async def _audit_file(session: AsyncSession, tenant_id: int, actor: tuple[int, str],
                       action: str, file_id: int, detail: dict) -> None:
-    from modules.identity.models import SysAuditLog
     from infra.snowflake import new_id as _nid
+    from modules.identity.models import SysAuditLog
     session.add(SysAuditLog(
         id=_nid(), tenant_id=tenant_id, category="FILE", actor_type=1,
         actor_id=actor[0], actor_name=actor[1], action=action,
@@ -61,58 +70,85 @@ async def _audit_file(session: AsyncSession, tenant_id: int, actor: tuple[int, s
 @router.post("/files", status_code=201)
 async def upload_file(purpose: str = Form("attach"),
                       file: UploadFile = File(...),
+                      ref_type: str | None = Form(default=None),
+                      ref_id: str | None = Form(default=None),
                       session: AsyncSession = Depends(provide_session),
                       principal: PrincipalContext = Depends(require_principal)):
-    """统一上传入口（七步闸门）。purpose：attach/tender/kb/voice/ocr_card。"""
+    """统一上传入口（七步闸门）。purpose：attach/tender/kb/voice/ocr_card/import。
+
+    ref_type/ref_id（可选）：关联对象（如 opp/customer/lead），仅记入 scan_detail 供追溯，
+    下载鉴权仍以租户为边界。闸门与落盘均为阻塞调用（ClamAV ≤10s、boto3 同步 SDK），
+    必须放线程池——此前直接在事件循环里调，扫描期间整个 API 进程的所有请求都被挂起。
+    """
     if purpose not in ALLOWED_PURPOSE:
         raise _file_err("COMMON.INVALID", [f"非法 purpose={purpose}（{sorted(ALLOWED_PURPOSE)}）"])
     uid, uname = actor_of(principal)
     raw = await file.read()
     if not raw:
         raise _file_err("COMMON.INVALID", ["空文件"])
+    name = file.filename or "file.bin"
+    mime = file.content_type
 
-    # 七步闸门（①大小 ②三重判定 ③ZIP/PDF ④ClamAV 同步）
-    gate: GateResult = run_gate(file.filename or "file.bin", file.content_type, raw, purpose)
+    # 七步闸门（①大小 ②三重判定+用途×类型 ③ZIP/PDF ④ClamAV 同步）
+    gate: GateResult = await run_in_threadpool(run_gate, name, mime, raw, purpose)
     if gate.decision == "reject":
         await _audit_file(session, principal.tenant_id, (uid, uname), "file.reject", 0,
-                          {"name": file.filename, "reasons": gate.reasons, "purpose": purpose})
+                          {"name": name, "reasons": gate.reasons, "purpose": purpose})
         await session.commit()
         raise _file_err("FILE.REJECTED", gate.reasons)
 
     # ⑤ 落盘（S3 私有桶/本地兜底）+ sys_file
+    # 拍照建档入口先剥 EXIF/GPS（TECH §1.2bis 图像元数据处理）：手机照片的定位与设备信息
+    # 不随名片/文件照片进桶（PRD 轨迹最小化同向）。无 EXIF 的图原样放行，不做有损重编码。
+    if purpose == "ocr_card" and gate.doc_type in ("png", "jpg", "jpeg"):
+        stripped = await run_in_threadpool(strip_exif, raw, gate.doc_type)
+        if stripped is not raw:  # 被重编码为 JPEG：内容类型与扩展名同步，避免自造「类型不一致」
+            raw, mime = stripped, "image/jpeg"
+            if name.lower().endswith(".png"):
+                name = name[:-4] + ".jpg"
     file_id = new_id()
-    key, sha = storage.put_object(principal.tenant_id, file_id, raw,
-                                  purpose="tenant-upload", original_name=file.filename or "file.bin")
+    key, sha = await run_in_threadpool(
+        storage.put_object, principal.tenant_id, file_id, raw,
+        purpose="tenant-upload", original_name=name)
     quarantined = bool(gate.quarantined) or gate.decision == "quarantine"
     row = SysFile(
         id=file_id, tenant_id=principal.tenant_id,
-        file_name=(file.filename or "file.bin")[:255], mime=file.content_type,
+        file_name=name[:255], mime=mime,
         size=len(raw), content_sha=sha, storage_path=key.removeprefix("local:"),
         creator_id=uid, creator_name=uname)
     row.storage_key = key
     row.purpose = purpose
     row.scan_status = gate.scan_status
     row.scan_time = datetime.now(UTC)
-    row.scan_detail = gate.detail
+    detail = dict(gate.detail)
+    if ref_type and ref_id:
+        detail["ref"] = {"type": ref_type[:32], "id": str(ref_id)[:64]}
+    row.scan_detail = detail
     row.quarantined = 1 if quarantined else 0
     session.add(row)
     await session.flush()
 
     # ⑦ 隔离路径：不静默丢弃——保留记录 + 租户通知 + 审计
     if quarantined:
-        await _notify_quarantine(session, principal.tenant_id, (uid, uname), file_id,
-                                 file.filename or "file.bin", gate.reasons)
+        await _notify_quarantine(session, principal.tenant_id, (uid, uname), file_id, name, gate.reasons)
         await _audit_file(session, principal.tenant_id, (uid, uname), "file.quarantine", file_id,
                           {"reasons": gate.reasons, "scan_status": gate.scan_status})
     await session.commit()
+
+    # 扫描超时/不可达（非「检出病毒」）→ 异步复检：clean 即解除隔离。
+    # 此前 recheck_quarantined 任务只有定义、没有任何调用点——超时隔离的文件会永久滞留隔离区。
+    # 入队放在 commit 之后：任务执行体要读 sys_file 行，先入队会读到未提交/已回滚的状态。
+    if quarantined and gate.scan_status == "pending":
+        from worker.main import recheck_quarantined
+        await recheck_quarantined.kiq(principal.tenant_id, str(file_id))
     return {"code": "OK", "data": {
-        "file_id": str(file_id), "size": len(raw), "doc_type": gate.doc_type,
+        "file_id": str(file_id), "file_name": name[:255], "size": len(raw), "doc_type": gate.doc_type,
         "scan_status": gate.scan_status, "quarantined": quarantined,
         "reasons": gate.reasons, "storage": key.split("/", 1)[0],
     }}
 
 
-async def _load_own_file(session: AsyncSession, tenant_id: int, file_id: int) -> SysFile:
+async def _load_file(session: AsyncSession, tenant_id: int, file_id: int) -> SysFile:
     row = (await session.execute(
         select(SysFile).where(SysFile.id == file_id, SysFile.tenant_id == tenant_id))).scalar_one_or_none()
     if row is None:
@@ -120,18 +156,40 @@ async def _load_own_file(session: AsyncSession, tenant_id: int, file_id: int) ->
     return row
 
 
+def _file_dto(row: SysFile) -> dict:
+    """文件元数据：扫描状态 + 解析产物（OCR 文本 / 语音纪要）——客户端据此轮询异步结果。"""
+    detail = row.scan_detail or {}
+    return {
+        "id": str(row.id), "file_name": row.file_name, "mime": row.mime, "size": row.size,
+        "purpose": row.purpose, "scan_status": row.scan_status, "quarantined": bool(row.quarantined),
+        "scan_time": row.scan_time, "time": row.gmt_create_time,
+        "ocr": detail.get("ocr"), "asr": detail.get("asr"), "note": detail.get("note"),
+        "parse": detail.get("parse"),
+    }
+
+
+@router.get("/files/{file_id}")
+async def file_meta(file_id: int, session: AsyncSession = Depends(provide_session),
+                    principal: PrincipalContext = Depends(require_principal)):
+    """文件元数据（P21/P26/P33：上传后轮询 OCR / 转写结果）。"""
+    row = await _load_file(session, principal.tenant_id, file_id)
+    return {"code": "OK", "data": _file_dto(row)}
+
+
 @router.get("/files/{file_id}/url")
 async def file_url(file_id: int, tier: str = "default",
                    session: AsyncSession = Depends(provide_session),
                    principal: PrincipalContext = Depends(require_principal)):
     """预签名下载（5/15/60min 三档；语音回放 60min 用 tier=voice）。"""
-    row = await _load_own_file(session, principal.tenant_id, file_id)
+    if tier not in storage.PRESIGN_TTL:
+        raise _file_err("COMMON.INVALID", [f"非法 tier={tier}（{sorted(storage.PRESIGN_TTL)}）"])
+    row = await _load_file(session, principal.tenant_id, file_id)
     if row.quarantined:
         raise _file_err("FILE.QUARANTINED", ["隔离区文件不可下载（安全闸门）"], status=403)
-    url = storage.presign_get(row.storage_key or f"local:{row.storage_path}", tier)
+    url = await run_in_threadpool(storage.presign_get, row.storage_key or f"local:{row.storage_path}", tier)
     if url is None:  # 本地模式 → 受限下载路由（同样过鉴权）
         url = f"/api/v1/files/{file_id}/content?tier={tier}"
-    return {"code": "OK", "data": {"url": url, "expires_in": storage.PRESIGN_TTL.get(tier, 300)}}
+    return {"code": "OK", "data": {"url": url, "expires_in": storage.PRESIGN_TTL[tier]}}
 
 
 @router.get("/files/{file_id}/content")
@@ -140,32 +198,86 @@ async def file_content(file_id: int,
                        principal: PrincipalContext = Depends(require_principal)):
     """受限下载（attachment + nosniff；本地模式兜底）。"""
     from fastapi import Response
-    row = await _load_own_file(session, principal.tenant_id, file_id)
+    from urllib.parse import quote
+
+    row = await _load_file(session, principal.tenant_id, file_id)
     if row.quarantined:
         raise _file_err("FILE.QUARANTINED", ["隔离区文件不可下载（安全闸门）"], status=403)
-    raw = storage.get_object_raw(row.storage_key or f"local:{row.storage_path}")
+    raw = await run_in_threadpool(storage.get_object_raw, row.storage_key or f"local:{row.storage_path}")
     if raw is None:
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
-    safe = (row.file_name or "file.bin").replace('"', "'")
+    # RFC 5987：中文文件名走 filename*（HTTP 头仅 latin-1）；ASCII fallback 兼容旧客户端
+    name = (row.file_name or "file.bin").replace('"', "'").replace("\r", " ").replace("\n", " ")
+    ascii_fb = name.encode("ascii", "ignore").decode() or "download.bin"
     return Response(
         content=raw, media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{safe}"',
+        headers={"Content-Disposition": f"attachment; filename=\"{ascii_fb}\"; filename*=UTF-8''{quote(name)}",
                  "X-Content-Type-Options": "nosniff"})
 
 
-@router.post("/ai/voice/transcribe", status_code=202)
-async def transcribe(body_doc: dict, session: AsyncSession = Depends(provide_session),
-                     principal: PrincipalContext = Depends(require_principal)):
-    """语音转写触发（I6）：purpose=voice 的 file_id 入 file-worker 队列（挂 ref 可选）。"""
-    file_id = int(body_doc.get("file_id") or 0)
-    ref_type, ref_id = body_doc.get("ref_type"), body_doc.get("ref_id")
-    if not file_id:
-        raise _file_err("COMMON.INVALID", ["file_id 必填"])
-    row = await _load_own_file(session, principal.tenant_id, file_id)
-    if row.purpose != "voice":
-        raise _file_err("COMMON.INVALID", [f"file purpose={row.purpose} ≠ voice"])
+class TranscribeBody(BaseModel):
+    """file_id 用字符串承载：雪花 ID 在 JS 侧超 Number.MAX_SAFE_INTEGER，双端 bigint 一律按字符串传。"""
+
+    file_id: str = Field(min_length=1, max_length=32)
+    ref_type: str | None = Field(default=None, pattern=f"^({'|'.join(VOICE_REF_TYPES)})$")
+    ref_id: str | None = Field(default=None, max_length=32)
+
+
+async def _load_actionable_file(session: AsyncSession, principal: PrincipalContext,
+                                file_id: str, purposes: tuple[str, ...], action: str) -> SysFile:
+    """解析/转写类动作的前置：数字 ID、同租户、用途相符、未隔离。非法入参返回 422 而非裸 500。"""
+    if not file_id.isdigit():
+        raise _file_err("COMMON.INVALID", [f"file_id 非法：{file_id!r}（须为数字 ID 字符串）"])
+    row = await _load_file(session, principal.tenant_id, int(file_id))
+    if row.purpose not in purposes:
+        raise _file_err("COMMON.INVALID", [
+            f"文件用途 purpose={row.purpose} 不支持{action}（需上传为 purpose ∈ {sorted(purposes)}）"])
     if row.quarantined:
-        raise _file_err("FILE.QUARANTINED", ["隔离区文件不可转写"], status=403)
+        raise _file_err("FILE.QUARANTINED", [f"隔离区文件不可{action}（安全闸门）"], status=403)
+    return row
+
+
+@router.post("/ai/voice/transcribe", status_code=202)
+async def transcribe(body: TranscribeBody, session: AsyncSession = Depends(provide_session),
+                     principal: PrincipalContext = Depends(require_principal)):
+    """语音转写触发（I6）：purpose=voice 的 file_id 入 file-worker 队列（挂 ref 可选）。
+
+    ff_asr 门控（附录 D：I6 语音转写默认关——DoD「新能力有 feature flag，默认关闭」）。
+    此前入参是裸 dict：file_id 非数字 → int() 抛 ValueError → 500；ref_type 任意字符串直达任务体。
+    """
+    from .flags import is_flag_on
+    if not await is_flag_on(principal.tenant_id, "ff_asr"):
+        raise HTTPException(status_code=403, detail={"code": "ASR.DISABLED",
+                                                     "message": "语音转写未开启（ff_asr），请管理员在设置页开启"})
+    row = await _load_actionable_file(session, principal, body.file_id, ("voice",), "转写")
+    if ((row.scan_detail or {}).get("note_done")):
+        return {"code": "OK", "data": {"queued": False, "file_id": str(row.id), "replayed": True}}  # 幂等重放
     from worker.main import transcribe_voice
-    await transcribe_voice.kiq(principal.tenant_id, str(file_id), ref_type, ref_id)
-    return {"code": "OK", "data": {"queued": True, "file_id": str(file_id)}}
+    await transcribe_voice.kiq(principal.tenant_id, str(row.id), body.ref_type, body.ref_id)
+    return {"code": "OK", "data": {"queued": True, "file_id": str(row.id)}}
+
+
+class OcrBody(BaseModel):
+    file_id: str = Field(min_length=1, max_length=32)
+
+
+# 可 OCR 的用途：名片/招标文件拍照，以及作为附件/标书上传的图片与扫描 PDF
+OCR_PURPOSES = ("ocr_card", "attach", "tender")
+
+
+@router.post("/ai/ocr", status_code=202)
+async def ocr(body: OcrBody, session: AsyncSession = Depends(provide_session),
+              principal: PrincipalContext = Depends(require_principal)):
+    """图片/扫描件 OCR 入队（I6 APP 拍照建档：名片/招标文件照片 → 文本，结果经 GET /files/{id} 轮询）。
+
+    只入队不解析：外部文件的 OCR 在 egress-deny 的 file-worker 内执行（SECURITY §5.1 步骤 6 解析隔离）。
+    """
+    row = await _load_actionable_file(session, principal, body.file_id, OCR_PURPOSES, "OCR")
+    if ((row.scan_detail or {}).get("ocr") or {}).get("status") == "done":
+        return {"code": "OK", "data": {"queued": False, "file_id": str(row.id), "replayed": True}}
+    row.scan_detail = {**(row.scan_detail or {}), "ocr": {"status": "queued"}}
+    session.add(row)
+    await session.commit()
+    from worker.main import ocr_file
+    await ocr_file.kiq(principal.tenant_id, str(row.id))
+    return {"code": "OK", "data": {"queued": True, "file_id": str(row.id)}}

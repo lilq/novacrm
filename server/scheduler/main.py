@@ -42,6 +42,41 @@ async def enqueue_rules_for_all_tenants() -> int:
     return len(tenants)
 
 
+PENDING_JOBS_INTERVAL_MIN = 10
+ASR_MAX_ATTEMPTS = 5
+
+
+async def retry_pending_file_jobs() -> int:
+    """挂起的语音转写定时重试（I6）：ASR 不可用时任务记 pending_asr——「挂起」不能等于「永久丢失」。
+
+    只重试 status=pending 且 attempts < ASR_MAX_ATTEMPTS 的文件；running/failed/终态不碰。
+    独立容器运行的本进程不写业务表，只发现与入队（与规则作业同口径）。
+    """
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from modules.kb.models import SysFile
+    from worker.main import transcribe_voice
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (await session.execute(
+            select(SysFile.id, SysFile.tenant_id, SysFile.scan_detail).where(
+                SysFile.purpose == "voice",
+                cast(SysFile.scan_detail, JSONB)["asr"]["status"].astext == "pending")
+        )).all()
+    n = 0
+    for fid, tid, detail in rows:
+        asr = (detail or {}).get("asr") or {}
+        if int(asr.get("attempts") or 0) >= ASR_MAX_ATTEMPTS:
+            continue  # 多次仍不可用：不再自动重试，等人工处理（巡检可见）
+        await transcribe_voice.kiq(int(tid), str(fid), asr.get("ref_type"), asr.get("ref_id"))
+        n += 1
+    if n:
+        log.info("pending asr jobs re-enqueued", files=n)
+    return n
+
+
 async def main() -> None:
     setup_logging(get_settings().log_level)
     log.info("scheduler starting", env=get_settings().env)
@@ -64,7 +99,16 @@ async def main() -> None:
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
     scheduler.start()
-    log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S)
+    scheduler.add_job(
+        retry_pending_file_jobs,
+        "interval",
+        minutes=PENDING_JOBS_INTERVAL_MIN,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
+    log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S,
+             pending_jobs_interval_min=PENDING_JOBS_INTERVAL_MIN)
 
     await stop_event.wait()
     scheduler.shutdown(wait=False)

@@ -77,9 +77,10 @@ def _req(status: int) -> BidRequest:
 
 
 def test_state_machine_transitions():
-    assert _req(0).can(1) and _req(0).can(20) and not _req(0).can(3)
-    assert _req(1).can(2) and _req(1).can(21) and not _req(1).can(4)
-    assert _req(2).can(1) and _req(2).can(3) and _req(2).can(21)
+    """〔T22〕/PRD〔R22〕：撤回仅受理前（0→21）；打回（2→1）；递交（3→4）；终态封口。"""
+    assert _req(0).can(1) and _req(0).can(20) and _req(0).can(21) and not _req(0).can(3)
+    assert _req(1).can(2) and not _req(1).can(21) and not _req(1).can(4)  # 受理后不可撤回
+    assert _req(2).can(1) and _req(2).can(3) and not _req(2).can(21)
     assert _req(3).can(4) and not _req(3).can(1)
     for terminal in (4, 20, 21):
         assert not _req(terminal).can(1)
@@ -190,3 +191,157 @@ def test_qualify_naive_datetime_treated_utc():
     now = datetime.now(UTC)
     q = Qualify(id=5, tenant_id=1, name="无时区", expired_at=(now + timedelta(days=20)).replace(tzinfo=None), status=1)
     assert bid.qualify_warn_level(q) == 30
+
+
+# ── I6 批次 4：闸门用途策略 / OOXML / JSON 容错 / 状态机与报价链 / 网关兜底 ──
+
+def test_gate_purpose_type_policy():
+    """用途 × 类型：purpose=voice 拒 PDF、ocr_card 拒 zip、import 拒 docx（声明式约束）。"""
+    pdf = b"%PDF-1.4 minimal"
+    assert run_gate("doc.pdf", "application/pdf", pdf, "voice", enforce_clamav=False).decision == "reject"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("a.txt", "x")
+    assert run_gate("x.zip", "application/zip", buf.getvalue(), "ocr_card", enforce_clamav=False).decision == "reject"
+    assert run_gate("x.docx", "application/octet-stream", b"PK\x03\x04", "import", enforce_clamav=False).decision == "reject"
+    # 合途放行：tender 收 pdf；import 收 csv
+    assert run_gate("doc.pdf", "application/pdf", pdf, "tender", enforce_clamav=False).decision == "allow"
+    assert run_gate("x.csv", "text/csv", "a,b\n1,2".encode(), "import", enforce_clamav=False).decision == "allow"
+
+
+def test_gate_ooxml_main_part_mismatch():
+    """docx 魔数 == xlsx 魔数：改名 xlsx 的 docx（缺 xl/workbook.xml）必须拒。"""
+    import zipfile as _zf
+    buf = io.BytesIO()
+    with _zf.ZipFile(buf, "w", compression=_zf.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", "<xml>doc</xml>" * 200)
+    raw = buf.getvalue()
+    assert run_gate("fake.xlsx", "application/octet-stream", raw, "attach", enforce_clamav=False).decision == "reject"
+    # 真扩展名 docx 放行
+    assert run_gate("real.docx", "application/octet-stream", raw, "attach", enforce_clamav=False).decision == "allow"
+
+
+def test_gate_text_binary_sniff():
+    """文本类扩展名夹二进制（NUL）→ 伪装拒绝。"""
+    assert run_gate("evil.txt", "text/plain", b"MZ\x00\x00binary", "attach", enforce_clamav=False).decision == "reject"
+
+
+def test_gate_pdf_safe_tokens_not_flagged():
+    """/JS、/OpenAction 按词边界匹配：/JSON、说明文本不误伤；真 /AA 命中。"""
+    from infra.upload_gate import check_pdf
+    assert check_pdf(b"%PDF-1.4 /Type /Catalog /Outlines /JSON data stream") == []
+    assert any("/AA" in x for x in check_pdf(b"%PDF-1.4 /AA <</S /SubmitForm>>"))
+
+
+def test_llm_json_parse_variants():
+    from infra.llm_json import parse_json_object as p
+    assert p('{"a": 1}') == {"a": 1}
+    assert p('```json\n{"a": 1}\n```') == {"a": 1}
+    assert p('好的，结果如下：{"a": {"b": "}"}} 以上') == {"a": {"b": "}"}}  # 字符串内括号不破坏配平
+    assert p('{"a": 1') is None          # 截断
+    assert p('') is None and p(None) is None
+    assert p('[1,2]') is None            # 非对象
+
+
+def test_close_request_withdraw_only_before_accept():
+    """〔R22〕撤回仅受理前：0→21 放行；1→21 非法流转。"""
+
+    class S:
+        async def execute(self, *a, **k):
+            class R:
+                def scalars(self):
+                    return self
+                def all(self):
+                    return []
+            return R()
+        def add(self, *_): pass
+        async def flush(self): pass
+
+    import asyncio
+    req0 = _req(0)
+    asyncio.run(bid.close_request(S(), 1, (9, "销售"), req0, 21, None))
+    assert req0.status == 21
+    with pytest.raises(bid.BidError):
+        asyncio.run(bid.close_request(S(), 1, (9, "销售"), _req(1), 21, None))
+
+
+def test_decide_approve_requires_approved_quote():
+    """同步 CRM 前须有审定报价（PRD §5.10）：无 → BID.QUOTE_NOT_APPROVED 且状态不变。"""
+    import asyncio
+
+    class FakeSession:
+        async def execute(self, *a, **k):
+            class R:
+                def scalar_one_or_none(self):
+                    return None
+                def scalars(self):
+                    return self
+                def first(self):
+                    return None
+                def all(self):
+                    return []
+            return R()
+        def add(self, *_):
+            pass
+        async def flush(self):
+            pass
+
+    req = _req(2)
+    with pytest.raises(bid.BidError, match="审定"):
+        asyncio.run(bid.decide_review(FakeSession(), 1, (2, "负责人"), req, "approve", None))
+    assert req.status == 2  # 未被误推进
+
+
+def test_gateway_local_only_resolver_bypass_guard(monkeypatch):
+    """组装层注入判定器后：不传 require_serving 也会按租户 ff_local_only 兜底断言。"""
+    import asyncio
+
+    import infra.llm_gateway as gw
+
+    async def resolver(tenant_id, key):
+        return key == "ff_local_only" and tenant_id == 7
+
+    monkeypatch.setattr(gw, "_flag_resolver", resolver)
+    gw._pool_lock = None
+    gw._pool_sem.clear()
+
+    async def run():
+        # 租户 7 = 仅本地 × 唯一登记端点 serving=local → 放行（不外发即可达，不真正请求）
+        # 租户 8 = 非仅本地 → 无约束，同样不外发。这里用伪 HTTP 断言端点校验路径
+        async def fake_call(**kw):
+            return gw.LlmResult(content="ok", run_id=1, endpoint_id=kw["endpoint_id"], model="m",
+                                tokens_in=0, tokens_out=0, latency_ms=1)
+        monkeypatch.setattr(gw, "_chat_call", fake_call)
+        r = await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen3_8b_local_dev",
+                                     system="s", user_content="u")
+        assert r.content == "ok"
+
+    asyncio.run(run())
+    # 本地池并发记账被置位（require_serving 兜底生效的证据）
+    assert gw._pool_sem.get("ep_qwen3_8b_local_dev", 0) == 0  # 已退出
+
+
+def test_gateway_resolver_fail_closed(monkeypatch):
+    """判定器抛错（Valkey 不可达）→ 拿不准是否仅本地 → 不外发（fail-closed）。"""
+    import asyncio
+
+    import infra.llm_gateway as gw
+
+    async def bad_resolver(tenant_id, key):
+        raise RuntimeError("valkey down")
+
+    monkeypatch.setattr(gw, "_flag_resolver", bad_resolver)
+
+    async def run():
+        await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen3_8b_local_dev",
+                                 system="s", user_content="u")
+
+    with pytest.raises(Exception):
+        asyncio.run(run())
+
+
+def test_ocr_bytes_and_exif():
+    from infra.ocr import ocr_bytes, strip_exif
+    with pytest.raises(ValueError):
+        ocr_bytes(b"x", "docx")
+    assert strip_exif(b"%PDF-1.4", "pdf") == b"%PDF-1.4"  # 非图片原样

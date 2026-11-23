@@ -290,6 +290,8 @@ async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id
       - negotiation（合同谈判）：必须已走过「投标中」（ext.stage_history 轨迹）——
         未投标不谈合同
     不满足 → StageGateError（含缺失清单，前端当场补全后重推进）。
+    I6（ADR-030 落地）：bidding 升级为 **system_driven**——由投标申请受理自动推进
+    （bid.service._auto_advance_bidding），人工拖入被拒（跳过字段闸的系统路径不经过本函数）。
     """
     opp = await get_opportunity(session, tenant_id, opp_id)
     uid, uname = actor
@@ -297,16 +299,27 @@ async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id
         return opp
     # 模板校验（2026-11-22 补：此前任意字符串可写入，看板/统计口径会被脏 stage 打穿）
     if opp.stage_template_id:
-        valid = (
+        stages = (
             await session.execute(
-                select(CrmOpportunityStage.code).where(
+                select(CrmOpportunityStage).where(
                     CrmOpportunityStage.template_id == opp.stage_template_id,
                     CrmOpportunityStage.deleted_at.is_(None),
                 )
             )
         ).scalars().all()
+        valid = {s.code for s in stages}
         if valid and stage_code not in valid:
             raise ValidationError(f"非法阶段 {stage_code}（模板可用：{valid}）")
+        # system_driven：只能规则/业务联动进入，人工不可拖入（TECH §4.3；ADR-030 I6 落地）
+        target = next((s for s in stages if s.code == stage_code), None)
+        if target is not None and target.system_driven:
+            raise ValidationError(
+                f"「{STAGE_GATE_LABELS.get(stage_code, stage_code)}」为系统驱动阶段——"
+                f"由投标申请受理自动推进（投标中心受理后生效），人工不可直接拖入")
+        # 人工离开 system_driven 阶段同样受限：投标中 → 回退须先撤回/拒绝投标申请（防绕过受理链）
+        if opp.stage_code == "bidding" and stage_code in ("valid",):
+            raise ValidationError(
+                "商机处于「投标中」（投标申请驱动）——如需回退请先在投标中心撤回/拒绝对应投标申请")
 
     # ---- 阶段准入闸门 ----
     missing = check_stage_gate(session, opp, stage_code)
@@ -419,6 +432,51 @@ async def archive_win_loss_report(session: AsyncSession, tenant_id: int, opp_id:
     label = "中标" if rtype == 1 else "失标"
     session.add(
         CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp_id,
+                    category="win_loss_report", content=f"{label}分析报告已归档：{summary[:80]}",
+                    creator_id=uid, creator_name=uname)
+    )
+    return rep
+
+
+async def archive_report(session: AsyncSession, tenant_id: int, report_id: int,
+                         actor: tuple[int, str], sections_patch: dict | None = None) -> CrmWinLossReport:
+    """人工确认归档分析报告草稿（AI 起草 0 → 人工确认 2；FORBIDDEN 给 AI 的那一步）。
+
+    可顺带 patch 各维度文字（人工修订后归档）；归档回写 opp.report_archived=true + 时间线，
+    允许置终态（与 archive_win_loss_report 同一套回写语义）。
+    """
+    rep = (await session.execute(
+        select(CrmWinLossReport).where(CrmWinLossReport.id == report_id,
+                                       CrmWinLossReport.tenant_id == tenant_id,
+                                       CrmWinLossReport.deleted_at.is_(None)))).scalar_one_or_none()
+    if rep is None:
+        raise NotFound()
+    if rep.status == 2:
+        raise ValidationError("报告已归档，不可重复归档")
+    opp = await get_opportunity(session, tenant_id, rep.opp_id)
+    if opp.end_type is not None:
+        raise ValidationError("商机已处于终态，不可再归档报告")
+    if sections_patch:
+        merged = dict(rep.sections or {})
+        for k, v in sections_patch.items():
+            if isinstance(v, str) and v.strip():
+                merged[k] = v.strip()[:2000]
+        if not (merged.get("summary") or "").strip():
+            raise ValidationError("分析报告摘要必填（人工修订后摘要不可为空）")
+        rep.sections = merged
+    uid, uname = actor
+    rep.status = 2
+    rep.modifier_id, rep.modifier_name = uid, uname
+    opp.report_archived = True
+    opp.modifier_id, opp.modifier_name = uid, uname
+    await session.flush()
+    await _audit(session, tenant_id, actor, "opportunity.win_loss_report_archive",
+                 "crm_win_loss_report", rep.id,
+                 after={"report_id": rep.id, "type": rep.type, "archived": True})
+    label = "中标" if rep.type == 1 else "失标"
+    summary = (rep.sections or {}).get("summary", "")
+    session.add(
+        CrmActivity(id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=rep.opp_id,
                     category="win_loss_report", content=f"{label}分析报告已归档：{summary[:80]}",
                     creator_id=uid, creator_name=uname)
     )

@@ -68,7 +68,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | 推送通知 + Inbox 卡片处理 | 推送仅 APP；W1 站内信、W2 卡片 | I2 | 计划 |
 | 拜访签到（GPS + 拍照） | 签到仅 APP | I2（`crm_visit.sign_*`） | 计划 |
 | 审批中心（待我/我发起） | 双端 1:1 | I5 | 计划 |
-| 拍照 OCR（名片/招标文件）、语音纪要 | 拍照/语音仅 APP | I6 | 计划 |
+| 拍照 OCR（名片/招标文件）、语音纪要 | 拍照/语音仅 APP | I6 | 已实现（ADR-039：`/ai/ocr` + `/ai/voice/transcribe`，file-worker 隔离队列执行；模拟器实测全链） |
 | 外勤轨迹与经理轨迹看板 | 轨迹仅 APP | I7（`crm_location_track`） | 计划 |
 | 移动端加固（证书固定/加密存储/通知脱敏/越狱检测） | SECURITY §6（W2） | I8 | 计划 |
 | **离线写与版本兼容**（仅跟进记录/拜访签到/任务完成三类可离线，409 `SYNC.CONFLICT`；API 兼容 ≥2 个 APP 大版本；热更新仅限 bug 修复与文案） | TECH §7/§8；OPS §8（W1/W2 持续） | **I2 起随签到落地，I8 复验** | 计划（第十八轮补，v0.2 无此行） |
@@ -91,7 +91,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | 拜访/协同 | crm_visit / crm_location_track / crm_task / crm_activity（§4.6/§4.8） | 同名（轨迹 I7，按日分区） | I0/I2/I7 | 计划 |
 | 商务 | crm_contract / crm_receivables_plan / crm_receivables / crm_invoice（§4.5） | 同名 | I5 | 计划 |
 | 绩效 | perf_target / perf_assessment / perf_assessment_item（§4.6） | 同名 | I7 | 计划 |
-| 投标 | crm_bid_request / crm_bid_doc_section / crm_bid_ledger / crm_quote / crm_win_loss_report / crm_tender_doc / crm_qualify / crm_performance / crm_tech_doc / crm_bid_template / crm_bid_member（§4.4） | 同名（三库 = qualify/performance/tech_doc，模板库 = bid_template） | I6 | 计划 |
+| 投标 | crm_bid_request / crm_bid_doc_section / crm_bid_ledger / crm_quote / crm_win_loss_report / crm_tender_doc / crm_qualify / crm_performance / crm_tech_doc / crm_bid_template / crm_bid_member（§4.4） | 同名（三库 = qualify/performance/tech_doc，模板库 = bid_template；tender_doc 批次 4 加解析状态列） | I6 | 已实现（ADR-038/039：〔T22〕状态机 + 报价审定制〔T54〕〔R15〕数据层谓词 + 三库〔R43〕 + 到期预警规则；E2E i6 40 例） |
 | 采集 | collection_source / collection_fetch_log / collection_item / collection_review（§4.9） | 同名 | I8 | 计划 |
 | 自定义字段 | crm_field / crm_field_sort / crm_role_field（§4.7） | 同名（值落各主表 `ext jsonb`） | I7 | 计划 |
 | 文档/检索 | kb_space / kb_document / kb_chunk / kb_search_log / sys_file（§6） | 同名（`sys_file` 随 I3 上传落地，不拖到 I8） | I3 | 计划 |
@@ -134,7 +134,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | #4 审批预审卡片 | A6 | I5 |
 | #8 客户/立项情报建档 | A4 | I3（proposed 入待审）/ I6 完整 |
 | #13 立项 Plan 确认链路 | A2 | I5（crm.lead.establish） |
-| #14 招标文件解析+三分册草稿 | A5 | I6 |
+| #14 招标文件解析+三分册草稿 | A5 | I6（ADR-039 已实现：file-worker 五要素抽取+citations、扫描件/图片 OCR、分册 AI 起草带引用；低置信人工兜底闭环） |
 | #16 超窗处置建议 | A3 | I2 规则（检测）+ I4（建议卡片） |
 
 > P1 触发器随各 Agent「完整」迭代（I6–I8）启用；全量清单以 PRD §5.7.5 为准，I8 收尾时逐项核销。
@@ -186,7 +186,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | # | 能力 | 参考文档口径 | build 口径 | 错位原因与风险 |
 |---|---|---|---|---|
 | 1 | MFA / 三维限流细化 / 防枚举 / 上传统一闸门完整版 + 病毒扫描 / 审计 DB 角色+哈希链 / OpenBao / SG23 开发机基线（**注意：出站管控与响应头+CORS 中，egress 已移出本行 → 见 §6B**） | SECURITY §13：**W1**（§4.1/§4.2/§4.3/§5.1/§7.3/§8.1） | 闸门类 I6；MFA/防枚举/哈希链/OpenBao I8；SG23 开发机约束从 I1 起即遵守；**响应头与 CORS 精确白名单仍 I8，但"基础安全头 + Argon2id + 单维限流 + append-only 审计 + 密钥不入仓"从 I0 起** | 单人开发优先业务闭环（ADR-013/020，用户 2026-11-18 拍板）；风险：W1–I7 窗口期暴露面更大，缓解见 v1 基线 |
-| 2 | 上传统一闸门完整版（zip-bomb/类型伪装用例 0 通过）+ 病毒扫描 | SECURITY §5.1：W1 | I6 | 同上；I3 前仅开放文本类文档上传（类型/大小校验先行） |
+| 2 | 上传统一闸门完整版（zip-bomb/类型伪装用例 0 通过）+ 病毒扫描 | SECURITY §5.1：W1 | I6 | 已实现（ADR-039：七步闸门全入口覆盖——/files /kb /导入三口统一；用途×类型白名单、OOXML 主部件、反魔数、PDF 词边界、ClamAV 总预算 10s、隔离+异步复检闭环；伪装/zip-bomb/PDF-JS 用例 0 通过 E2E i6） |
 | 3 | 三维限流细化 | SECURITY §4.2：W1 | I0 单维（IP/用户）→ I8 三维 | 同上 |
 | 4 | 记忆（agent_memory + builtin） | MEMORY §15：W1 表结构+RLS+lint / W2 抽取+search+面板+Mem0 影子 / W3 批量回滚与灰度结论 | I7 建表+抽取 / I8+ Mem0 写侧可选 | 单人开发节奏；风险：I1–I6 的 AI 能力无跨会话记忆，体验降级不构成安全风险；Mem0 仅写侧抽取候选的定位不变 |
 | 5 | KB 待审区 maker-checker | KB §12 波次：W2 | I3（与 RAG 同期） | 一致方向、迭代号错位（build 的 I3 即对应原文 W2 语义位） |
@@ -308,7 +308,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | C-05 `ai_source_admission` | TOOLS〔D37〕（W1 必建） | I0（YAML）/判定 I1 | I8 | 计划 |
 | C-06 `labeling_waiver` + 标识三要素 | PRD〔R83〕C1；SECURITY〔SG5〕；SKILLS〔S33〕 | I0 | I8 | 计划 |
 | C-07 CAC manifest + `call_data_class` | AI_DESIGN §3.6/〔AI80〕；TOOLS〔D43〕；REVIEW **N50** | I0 | `ai_run_context` I8（v1 = `agent_runs.context` JSONB） | 计划 |
-| C-08 `render()` / `convert()` | TECH〔T101〕/§1.2bis；REVIEW **N174（P0）** | I0 定字段 | 出口函数 I4/I5、`doc-convert` I6 | 计划 |
+| C-08 `render()` / `convert()` | TECH〔T101〕/§1.2bis；REVIEW **N174（P0）** | I0 定字段 | 出口函数 I4/I5、`doc-convert` I6 | convert 已实现（ADR-039：`/bid/requests/{id}/export-pdf` → python-docx 合成 → doc-convert（async 子进程 + fonts_missing 契约 + Noto CJK）→ sys_file export；GUI 实测 2 页中文 PDF）；`render()` 统一出口随 I8 标识链 |
 | C-09 `check_architecture.py` / `check_manifest.py` | TECH〔T98/T105〕；OPS §6.3；PRD §9 出口判据 | — | **I0 接 CI** | 计划 |
 | **GATE-0**（7 条） | TOOLS W1 子集；OPS §6.1；PRD〔R58〕〔R16〕；MEMORY〔MM23〕 | — | **I0** | 计划 |
 | **GATE-1**（6 条） | TOOLS「缺任一不接触写操作」；SKILLS §11 W1；AI_DESIGN §3.4/§3.6 | — | **I1 开写前** | 计划 |

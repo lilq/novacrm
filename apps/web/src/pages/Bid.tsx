@@ -1,20 +1,27 @@
-/** 投标中心（I6；P26 申请双视角 / P27 项目详情 / P28 分册 / P29 版本对比 / P30 报价审定 / P33 招标列表）。
- * 状态机〔T22〕：0待受理→1制作中→2审定中→3已同步→4已递交；20拒绝/21撤回。
- * 报价审定 global_forbidden〔R16〕：仅投标部负责人人工操作，本页无任何 AI 写入路径。 */
+/** 投标中心（I6；P26 申请双视角 / P27 项目详情 / P28 分册 / P29 版本对比 / P30 报价审定 /
+ * P31 分析报告 / P33 招标视图）。状态机〔T22〕/〔R22〕：0待受理→1制作中→2审定中→3已同步→4已递交；
+ * 20拒绝 / 21撤回（仅受理前）。权限矩阵（PRD §3.2）：受理/分配/审定=负责人；制作=被分配投标人员；
+ * 递交=发起人；报价审定属 global_forbidden〔R16〕——本页无任何 AI 写入报价路径。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
 
 interface Assignee { user_id: string; name?: string | null; lead?: boolean }
+interface SectionVer { id: string; version: number; status: number; content: string; citations: { field: string; evidence: string }[] | null; creator_name?: string | null; time: string }
+interface QuoteRow { id: string; amount: number; version: number; status: number; reviewer_name?: string | null; reviewed_at?: string | null; note?: string | null; creator_name?: string | null }
+interface DocRow { id: string; file_id: string; type: number; file_name?: string | null; parse_status: number; parse_detail?: Record<string, unknown> | null; time: string }
 interface Req {
   id: string; opp_id: string | null; tender_name: string; tender_code: string | null;
-  requester_name?: string | null; head_name?: string | null; assignees: Assignee[];
+  requester_id: string; requester_name?: string | null; head_name?: string | null; assignees: Assignee[];
   required_time: string | null; status: number; reject_reason: string | null;
   tender_extract?: Record<string, unknown> | null; parse_low_confidence?: boolean; time: string;
+  sections?: Record<string, SectionVer[]>; quotes?: QuoteRow[]; docs?: DocRow[];
+  assignee_names?: Record<string, string>;
+  can_head?: boolean; can_edit?: boolean; is_requester?: boolean;
 }
-interface SectionVer { id: string; version: number; status: number; content: string; citations: { field: string; evidence: string }[] | null; creator_name?: string | null; time: string }
-interface QuoteRow { id: string; amount: number; version: number; status: number; reviewer_name?: string | null; reviewed_at?: string | null; note?: string | null }
+interface Member { user_id: string | number; realname?: string | null; email?: string | null }
+interface ReportRow { id: string; type: number; status: number; sections: Record<string, string>; time?: string }
 
 const ST: Record<number, [string, string]> = {
   0: ["待受理", "bg-gray-100 text-gray-600"], 1: ["制作中", "bg-blue-100 text-blue-700"],
@@ -23,45 +30,138 @@ const ST: Record<number, [string, string]> = {
   21: ["已撤回", "bg-gray-100 text-gray-400"],
 };
 const SECTION_NAMES: Record<number, string> = { 1: "商务标", 2: "资信标", 3: "技术标" };
+const PARSE_ST: Record<number, [string, string]> = {
+  0: ["待解析", "text-gray-400"], 1: ["解析中…", "text-blue-600"],
+  2: ["已解析", "text-green-700"], 3: ["低置信·待人工", "text-amber-600"], 4: ["解析失败", "text-red-600"],
+};
+
+/** 简单行级 diff（P29）：按行最长公共前缀对齐，标出 旧有/新有 行。 */
+function lineDiff(a: string, b: string): { old: string[]; new: string[]; common: string[] } {
+  const la = a.split("\n").map((x) => x.trim()).filter(Boolean);
+  const lb = b.split("\n").map((x) => x.trim()).filter(Boolean);
+  const setB = new Set(lb);
+  const setA = new Set(la);
+  return {
+    old: la.filter((x) => !setB.has(x)),
+    new: lb.filter((x) => !setA.has(x)),
+    common: la.filter((x) => setB.has(x)),
+  };
+}
 
 export default function Bid() {
   const qc = useQueryClient();
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [view, setView] = useState<"all" | "mine">("all");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [tab, setTab] = useState<"sections" | "quotes" | "parse">("sections");
+  const [tab, setTab] = useState<"sections" | "quotes" | "parse" | "comments" | "report">("sections");
   const [form, setForm] = useState({ opp_id: "", tender_name: "", tender_code: "" });
-  const [secDraft, setSecDraft] = useState({ type: 3, content: "" });
+  const [secType, setSecType] = useState(3);
+  const [secDraft, setSecDraft] = useState("");
   const [quoteDraft, setQuoteDraft] = useState("");
-  const [compare, setCompare] = useState<number[]>([]); // P29 选中的两个版本
+  const [compare, setCompare] = useState<SectionVer[]>([]); // P29 勾选的两个版本
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignSel, setAssignSel] = useState<string[]>([]);
+  const [comment, setComment] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manual, setManual] = useState({ project_name: "", deadline: "", earnest_money: "", quals: "", scores: "", note: "" });
+  const [reportType, setReportType] = useState(1);
 
-  const reqs = useQuery({ queryKey: ["bid-reqs", view], queryFn: () => api.get<Req[]>(`/bid/requests?view=${view}`) });
-  const detail = useQuery({ queryKey: ["bid-req", detailId], enabled: detailId != null, queryFn: () => api.get<Req & { sections: Record<string, SectionVer[]>; quotes: QuoteRow[]; can_head: boolean }>(`/bid/requests/${detailId}`) });
-  const techVers = useQuery({ queryKey: ["bid-sec-vers", detailId], enabled: detailId != null, queryFn: () => api.get<SectionVer[]>(`/bid/requests/${detailId}/sections/3`) });
+  const notify = (kind: "ok" | "err", text: string) => { setMsg({ kind, text }); if (kind === "ok") setTimeout(() => setMsg(null), 4000); };
+  const onErr = (e: unknown, fallback: string) => notify("err", e instanceof ApiError ? e.message : fallback);
+
+  const reqs = useQuery({ queryKey: ["bid-reqs", view], queryFn: () => api.get<Req[]>(`/bid/requests?view=${view}`), refetchInterval: 15000 });
+  const detail = useQuery({
+    queryKey: ["bid-req", detailId], enabled: detailId != null,
+    queryFn: () => api.get<Req>(`/bid/requests/${detailId}`),
+    refetchInterval: (q) => ((q.state.data?.data?.docs ?? []).some((d) => d.parse_status === 1) ? 5000 : false),
+  });
+  const opps = useQuery({ queryKey: ["opps-for-bid"], queryFn: () => api.get<{ id: string; project_name: string }[]>("/opportunities?page_size=100") });
+  const members = useQuery({ queryKey: ["org-members"], enabled: assignOpen, queryFn: () => api.get<Member[]>("/org/members") });
+  const comments = useQuery({
+    queryKey: ["bid-comments", detailId], enabled: detailId != null && tab === "comments",
+    queryFn: () => api.get<{ id: string; content: string; creator_name?: string | null; time: string; section_id?: string | null }[]>(`/bid/requests/${detailId}/comments`),
+  });
+
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["bid-reqs"] });
     void qc.invalidateQueries({ queryKey: ["bid-req"] });
-    void qc.invalidateQueries({ queryKey: ["bid-sec-vers"] });
     void qc.invalidateQueries({ queryKey: ["opps"] });
   };
   const act = useMutation({
-    mutationFn: ({ path, body, method }: { path: string; body?: unknown; method?: "POST" }) =>
-      method === "POST" ? api.post(`/bid/${path}`, body ?? {}) : api.post(`/bid/${path}`, body ?? {}),
-    onSuccess: (_r, v) => { setMsg(null); refresh(); void v; },
-    onError: (e) => setMsg(e instanceof ApiError ? e.message : "操作失败"),
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(`/bid/${path}`, body ?? {}),
+    onSuccess: (_r, v) => { notify("ok", "操作成功"); refresh(); void v; },
+    onError: (e) => onErr(e, "操作失败"),
+  });
+  const rawAct = useMutation({
+    mutationFn: ({ path, body, method }: { path: string; body?: unknown; method: "POST" | "PATCH" | "DELETE" }) =>
+      method === "POST" ? api.post(path, body) : method === "PATCH" ? api.patch(path, body) : api.del(path),
+    onSuccess: () => { refresh(); },
+    onError: (e) => onErr(e, "操作失败"),
   });
 
-  const d = detail.data?.data;  // api.get 返回响应包装 {data: T}
-  const opps = useQuery({ queryKey: ["opps-for-bid"], queryFn: () => api.get<{ id: string; project_name: string }[]>("/opportunities?page_size=100") });
+  const d = detail.data?.data;
+  const reports = useQuery({
+    queryKey: ["bid-reports", d?.opp_id], enabled: detailId != null && !!d?.opp_id && tab === "report",
+    queryFn: () => api.get<{ reports?: ReportRow[] }>(`/opportunities/${d!.opp_id}`),
+    select: (r) => r.data?.reports ?? [],
+  });
+  const versions = (d?.sections?.[String(secType)] ?? []) as SectionVer[];
+
+  const doAssign = () => {
+    if (!d) return;
+    // 雪花 ID 一律按字符串传（pydantic int 可从字符串解析；Number() 超出 2^53 丢精度，实测致 409）
+    act.mutate({ path: `requests/${d.id}/assign`, body: { members: assignSel.map((uid) => {
+      const m = (members.data?.data ?? []).find((x) => String(x.user_id) === uid);
+      return { user_id: uid, name: m?.realname ?? undefined };
+    }) } });
+    setAssignOpen(false);
+  };
+
+  const uploadTender = async (file: File) => {
+    try {
+      const up = await api.upload<{ file_id: string }>("/files", (() => {
+        const fd = new FormData();
+        fd.append("purpose", "tender");
+        fd.append("file", file);
+        return fd;
+      })());
+      await api.post("/bid/docs", { file_id: up.file_id, type: 1, request_id: d!.id });
+      notify("ok", `已上传并开始解析：${file.name}`);
+      refresh();
+    } catch (e) { onErr(e, "上传失败"); }
+  };
+
+  const draftSection = useMutation({
+    mutationFn: () => api.post<{ content: string; warnings?: string[]; citations?: unknown[] }>(`/bid/requests/${d!.id}/sections/draft`, { section_type: secType }),
+    onSuccess: (r) => { setSecDraft(r.data.content); notify("ok", "AI 草稿已生成（带引用）——请审核编辑后保存，才会成为正式版本"); },
+    onError: (e) => onErr(e, "起草失败"),
+  });
+
+  const draftReport = useMutation({
+    mutationFn: () => api.post(`/opportunities/${d!.opp_id}/win-loss-report/draft`, { type: reportType }),
+    onSuccess: () => { notify("ok", "AI 报告草稿已生成（status=0）——人工确认归档后才生效"); void qc.invalidateQueries({ queryKey: ["bid-reports"] }); },
+    onError: (e) => onErr(e, "起草失败"),
+  });
+
+  const confirmManual = () => {
+    const body: Record<string, unknown> = { note: manual.note || undefined };
+    if (manual.project_name) body.project_name = manual.project_name;
+    if (manual.deadline) body.deadline = new Date(manual.deadline).toISOString();
+    if (manual.earnest_money) body.earnest_money = Number(manual.earnest_money);
+    if (manual.quals) body.qualifications = manual.quals.split(/[\n;；]/).map((x) => x.trim()).filter(Boolean);
+    if (manual.scores) body.score_points = manual.scores.split(/[\n;；]/).map((x) => x.trim()).filter(Boolean);
+    act.mutate({ path: `requests/${d!.id}/extract/confirm`, body });
+    setManualOpen(false);
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <h2 className="text-lg font-semibold">投标中心 <span className="text-xs text-gray-400 font-normal">P26 申请 / P27 项目 / P28 分册 / P29 对比 / P30 报价审定 / P33 招标视图</span></h2>
+        <h2 className="text-lg font-semibold">投标中心 <span className="text-xs text-gray-400 font-normal">P26 申请 / P27 项目 / P28 分册 / P29 对比 / P30 报价 / P31 报告 / P33 招标视图</span></h2>
         <button onClick={() => setCreating(!creating)} className="bg-blue-600 text-white rounded px-3 py-1.5 text-sm">+ 发起投标申请</button>
       </div>
-      {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
+      {msg && <div className={`text-sm rounded px-3 py-2 ${msg.kind === "ok" ? "text-green-800 bg-green-50" : "text-red-700 bg-red-50"}`}>{msg.text}</div>}
 
       {creating && (
         <div className="bg-white rounded-lg shadow p-3 flex gap-2 items-end text-sm">
@@ -71,8 +171,8 @@ export default function Bid() {
           </select>
           <input className="border rounded px-2 py-1.5 w-56" placeholder="招标/项目名称 *" value={form.tender_name} onChange={(e) => setForm({ ...form, tender_name: e.target.value })} />
           <input className="border rounded px-2 py-1.5 w-40" placeholder="招标编号" value={form.tender_code} onChange={(e) => setForm({ ...form, tender_code: e.target.value })} />
-          <button disabled={!form.opp_id || form.tender_name.length < 2}
-            onClick={() => act.mutate({ path: "requests", body: { ...form, opp_id: Number(form.opp_id) }, method: "POST" })}
+          <button disabled={!form.opp_id || form.tender_name.length < 2 || act.isPending}
+            onClick={() => act.mutate({ path: "requests", body: form })}
             className="bg-blue-600 text-white rounded px-3 py-1.5 disabled:opacity-50">提交申请</button>
         </div>
       )}
@@ -81,7 +181,7 @@ export default function Bid() {
         {(["all", "mine"] as const).map((v) => (
           <button key={v} onClick={() => setView(v)}
             className={`px-3 py-1.5 rounded ${view === v ? "bg-blue-600 text-white" : "bg-white border hover:bg-gray-50"}`}>
-            {v === "all" ? "投标部视角（全部）" : "我的申请"}
+            {v === "all" ? "全部（负责人视角）" : "我的（发起/被分配）"}
           </button>
         ))}
       </div>
@@ -90,18 +190,20 @@ export default function Bid() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-gray-500">
             <tr><th className="text-left px-4 py-2.5">招标名称</th><th className="text-left px-4 py-2.5">发起人</th>
-              <th className="text-left px-4 py-2.5">负责人</th><th className="text-left px-4 py-2.5">状态</th>
-              <th className="text-left px-4 py-2.5">解析</th><th className="text-left px-4 py-2.5">时间</th></tr>
+              <th className="text-left px-4 py-2.5">负责人</th><th className="text-left px-4 py-2.5">投标人员</th>
+              <th className="text-left px-4 py-2.5">状态</th><th className="text-left px-4 py-2.5">解析</th>
+              <th className="text-left px-4 py-2.5">时间</th></tr>
           </thead>
           <tbody>
             {(reqs.data?.data ?? []).map((r) => {
               const st = ST[r.status] ?? ["?", "bg-gray-100"];
               return (
                 <tr key={r.id} className={`border-t hover:bg-gray-50 cursor-pointer ${detailId === r.id ? "bg-blue-50" : ""}`}
-                  onClick={() => { setDetailId(r.id); setCompare([]); }}>
+                  onClick={() => { setDetailId(r.id); setCompare([]); setTab("sections"); }}>
                   <td className="px-4 py-2.5 font-medium">{r.tender_name}{r.tender_code && <span className="text-xs text-gray-400 ml-1">{r.tender_code}</span>}</td>
                   <td className="px-4 py-2.5 text-gray-500">{r.requester_name ?? "-"}</td>
                   <td className="px-4 py-2.5 text-gray-500">{r.head_name ?? "-"}</td>
+                  <td className="px-4 py-2.5 text-gray-500 text-xs">{(r.assignees ?? []).map((a) => a.name ?? a.user_id).join("、") || "-"}</td>
                   <td className="px-4 py-2.5"><span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
                     {r.reject_reason && <div className="text-xs text-red-500 mt-0.5">{r.reject_reason}</div>}</td>
                   <td className="px-4 py-2.5 text-xs">{r.parse_low_confidence ? <span className="text-amber-600">低置信·待人工</span> : r.tender_extract ? <span className="text-green-700">已抽取</span> : "-"}</td>
@@ -120,23 +222,46 @@ export default function Bid() {
         <div className="bg-white rounded-lg shadow p-4 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-medium text-sm">P27 详情 · {d.tender_name} <span className={`text-xs rounded px-1.5 py-0.5 ${ST[d.status]?.[1]}`}>{ST[d.status]?.[0]}</span></h3>
-            <button className="text-xs border rounded px-2 py-1 hover:bg-gray-50" onClick={() => setDetailId(null)}>收起</button>
+            <div className="flex gap-2">
+              {d.status >= 1 && d.status <= 4 && (
+                <button className="text-xs border rounded px-2 py-1 hover:bg-gray-50"
+                  onClick={() => rawAct.mutate({ path: `/bid/requests/${d.id}/export-pdf`, method: "POST" })}
+                  disabled={rawAct.isPending}>导出标书 PDF（P31/P29）</button>
+              )}
+              <button className="text-xs border rounded px-2 py-1 hover:bg-gray-50" onClick={() => setDetailId(null)}>收起</button>
+            </div>
           </div>
 
-          {/* 状态机操作条（〔T22〕按当前态渲染；受理/审定/递交=负责人，提交=成员） */}
+          {/* 状态机操作条（〔T22〕/〔R22〕+ PRD §3.2 权限矩阵按当前用户渲染） */}
           <div className="flex gap-2 text-xs flex-wrap">
-            {d.status === 0 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/accept`, body: {} })}>受理（→制作中）</button>}
-            {d.status === 0 && <button className="border rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => { const reason = prompt("拒绝受理理由："); if (reason) act.mutate({ path: `requests/${d.id}/close`, body: { target: 20, reason } }); }}>拒绝受理</button>}
-            {d.status === 1 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/submit`, body: {} })}>提交审定（→审定中）</button>}
-            {d.status === 1 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/close`, body: { target: 21 } })}>撤回</button>}
-            {d.status === 2 && <button className="bg-green-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "approve" } })}>审定通过（同步 CRM）</button>}
-            {d.status === 2 && <button className="border rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => { const reason = prompt("打回理由（必填）："); if (reason) act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "reject", reason } }); }}>打回</button>}
-            {d.status === 2 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/close`, body: { target: 21 } })}>撤回</button>}
-            {d.status === 3 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/deliver`, body: {} })}>递交（→已递交）</button>}
+            {d.can_head && d.status === 0 && <button className="bg-blue-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/accept` })}>受理（→制作中，商机自动进投标中）</button>}
+            {d.can_head && d.status === 0 && <button className="border rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => { const reason = prompt("拒绝受理理由（必填）："); if (reason?.trim()) act.mutate({ path: `requests/${d.id}/close`, body: { target: 20, reason } }); }}>拒绝受理</button>}
+            {d.is_requester && d.status === 0 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => act.mutate({ path: `requests/${d.id}/close`, body: { target: 21 } })}>撤回（受理前）</button>}
+            {d.can_head && d.status === 1 && <button className="border rounded px-2 py-1 hover:bg-gray-50" onClick={() => { setAssignOpen(!assignOpen); setAssignSel((d.assignees ?? []).map((a) => String(a.user_id))); }}>分配投标人员</button>}
+            {d.can_edit && d.status === 1 && <button className="bg-blue-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/submit` })}>提交审定（→审定中）</button>}
+            {d.can_head && d.status === 2 && <button className="bg-green-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "approve" } })}>审定通过（同步 CRM）</button>}
+            {d.can_head && d.status === 2 && <button className="border rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => { const reason = prompt("打回理由（必填）："); if (reason?.trim()) act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "reject", reason } }); }}>打回</button>}
+            {(d.is_requester || d.can_head) && d.status === 3 && <button className="bg-emerald-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/deliver` })}>递交（→已递交；营销线动作）</button>}
+            {d.status === 20 && d.reject_reason && <span className="text-xs text-red-500">拒绝理由：{d.reject_reason}</span>}
           </div>
+          {assignOpen && d.can_head && (
+            <div className="border rounded p-3 space-y-2 text-xs bg-gray-50">
+              <div className="text-gray-500">选择投标人员（可多选，第一人为牵头可再指定）：</div>
+              <div className="flex flex-wrap gap-2 max-h-32 overflow-auto">
+                {(members.data?.data ?? []).map((m) => (
+                  <label key={m.user_id} className="flex items-center gap-1 border rounded px-2 py-1 bg-white">
+                    <input type="checkbox" checked={assignSel.includes(String(m.user_id))}
+                      onChange={(e) => setAssignSel(e.target.checked ? [...assignSel, String(m.user_id)] : assignSel.filter((x) => x !== String(m.user_id)))} />
+                    {m.realname || m.email || m.user_id}
+                  </label>
+                ))}
+              </div>
+              <button className="bg-blue-600 text-white rounded px-3 py-1" onClick={doAssign} disabled={!assignSel.length || act.isPending}>保存分配（覆盖式）</button>
+            </div>
+          )}
 
           <div className="flex gap-2 text-sm border-b">
-            {([["sections", "分册（P28/P29）"], ["quotes", "报价（P30）"], ["parse", "招标抽取"]] as const).map(([k, label]) => (
+            {([["sections", "分册（P28/P29）"], ["quotes", "报价（P30）"], ["parse", "招标抽取"], ["comments", "评论"], ["report", "分析报告（P31）"]] as const).map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 ${tab === k ? "border-b-2 border-blue-600 text-blue-600" : "text-gray-500"}`}>{label}</button>
             ))}
           </div>
@@ -145,58 +270,80 @@ export default function Bid() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <div className="flex gap-2 items-center text-xs">
-                  <select className="border rounded px-2 py-1" value={secDraft.type} onChange={(e) => setSecDraft({ ...secDraft, type: Number(e.target.value) })}>
+                  <select className="border rounded px-2 py-1" value={secType} onChange={(e) => { setSecType(Number(e.target.value)); setSecDraft(""); setCompare([]); }}>
                     {Object.entries(SECTION_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
-                  <span className="text-gray-400">编辑保存即新版本（版本链 P29）</span>
+                  {d.can_edit && (
+                    <button className="border rounded px-2 py-1 hover:bg-gray-50 disabled:opacity-50" disabled={draftSection.isPending}
+                      onClick={() => draftSection.mutate()}>AI 起草{draftSection.isPending ? "…" : "（带引用）"}</button>
+                  )}
+                  <span className="text-gray-400">负责人保存即审定；投标人员保存为草稿</span>
                 </div>
-                <textarea className="w-full border rounded p-2 text-xs h-40" placeholder="分册内容…" value={secDraft.content} onChange={(e) => setSecDraft({ ...secDraft, content: e.target.value })} />
-                <button disabled={secDraft.content.length < 2 || act.isPending}
-                  onClick={() => act.mutate({ path: `requests/${d.id}/sections`, body: { section_type: secDraft.type, content: secDraft.content } })}
-                  className="bg-blue-600 text-white rounded px-3 py-1 text-xs disabled:opacity-50">保存新版本</button>
+                <textarea className="w-full border rounded p-2 text-xs h-40" placeholder="分册内容…" value={secDraft} onChange={(e) => setSecDraft(e.target.value)} />
+                {d.can_edit && (
+                  <button disabled={secDraft.trim().length < 2 || act.isPending}
+                    onClick={() => act.mutate({ path: `requests/${d.id}/sections`, body: { section_type: secType, content: secDraft } })}
+                    className="bg-blue-600 text-white rounded px-3 py-1 text-xs disabled:opacity-50">保存新版本</button>
+                )}
+                {draftSection.data?.data?.warnings?.length ? (
+                  <div className="text-xs text-amber-700 bg-amber-50 rounded p-2 space-y-1">
+                    {draftSection.data.data.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
+                  </div>
+                ) : null}
               </div>
               <div className="space-y-2">
-                <div className="text-xs text-gray-400">技术标版本链（勾选两版对比 P29）</div>
-                {(techVers.data?.data ?? []).map((v) => (
-                  <div key={v.id} className={`border rounded p-2 text-xs ${compare.includes(v.version) ? "border-blue-500" : ""}`}>
+                <div className="text-xs text-gray-400">{SECTION_NAMES[secType]}版本链（勾选两版对比 P29）</div>
+                {versions.map((v) => (
+                  <div key={v.id} className={`border rounded p-2 text-xs ${compare.some((x) => x.id === v.id) ? "border-blue-500" : ""}`}>
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={compare.includes(v.version)}
-                        onChange={(e) => setCompare(e.target.checked ? [...compare, v.version].slice(-2) : compare.filter((x) => x !== v.version))} />
+                      <input type="checkbox" checked={compare.some((x) => x.id === v.id)}
+                        onChange={(e) => setCompare(e.target.checked ? [...compare, v].slice(-2) : compare.filter((x) => x.id !== v.id))} />
                       <span className="font-medium">v{v.version}</span>
+                      {v.status === 1 && <span className="text-green-700">已审</span>}
                       <span className="text-gray-400">{v.creator_name} · {fmtTime(v.time)}</span>
                     </label>
-                    <div className={`mt-1 text-gray-600 ${compare.length === 2 && !compare.includes(v.version) ? "opacity-40" : ""}`}>{v.content.slice(0, 120)}</div>
+                    <div className={`mt-1 text-gray-600 ${compare.length === 2 && !compare.some((x) => x.id === v.id) ? "opacity-40" : ""}`}>{v.content.slice(0, 120)}</div>
                   </div>
                 ))}
-                {compare.length === 2 && (
-                  <div className="text-xs text-blue-700 bg-blue-50 rounded px-2 py-1">
-                    P29 对比：v{compare[0]} ↔ v{compare[1]}（差异视图随 I7 富文本；当前并排展示）
-                  </div>
-                )}
+                {compare.length === 2 && (() => {
+                  const [a, b] = [...compare].sort((x, y) => x.version - y.version);
+                  const diff = lineDiff(a.content, b.content);
+                  return (
+                    <div className="text-xs border rounded p-2 space-y-1 bg-gray-50">
+                      <div className="text-blue-700">P29 对比：v{a.version} ↔ v{b.version}（行级差异）</div>
+                      {diff.old.map((l, i) => <div key={`o${i}`} className="text-red-600 bg-red-50 rounded px-1">− {l}</div>)}
+                      {diff.new.map((l, i) => <div key={`n${i}`} className="text-green-700 bg-green-50 rounded px-1">+ {l}</div>)}
+                      {!diff.old.length && !diff.new.length && <div className="text-gray-400">两版无行级差异</div>}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
 
           {tab === "quotes" && (
             <div className="space-y-3">
-              <div className="flex gap-2 items-center text-xs">
-                <input className="border rounded px-2 py-1 w-40" type="number" placeholder="报价金额（元）" value={quoteDraft} onChange={(e) => setQuoteDraft(e.target.value)} />
-                <button disabled={!(Number(quoteDraft) > 0) || act.isPending}
-                  onClick={() => act.mutate({ path: `requests/${d.id}/quotes`, body: { amount: Number(quoteDraft) } })}
-                  className="bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-50">录入报价（新版本）</button>
-                <span className="text-gray-400">审定通过（status=2）才对销售可见〔R15〕</span>
-              </div>
+              {d.can_edit && (
+                <div className="flex gap-2 items-center text-xs">
+                  <input className="border rounded px-2 py-1 w-40" type="number" placeholder="报价金额（元）" value={quoteDraft} onChange={(e) => setQuoteDraft(e.target.value)} />
+                  <button disabled={!(Number(quoteDraft) > 0) || act.isPending}
+                    onClick={() => { act.mutate({ path: `requests/${d.id}/quotes`, body: { amount: Number(quoteDraft) } }); setQuoteDraft(""); }}
+                    className="bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-50">录入报价（新版本）</button>
+                  <span className="text-gray-400">审定通过（status=2）才对销售可见〔R15〕；同步 CRM 前须有审定报价</span>
+                </div>
+              )}
               <table className="w-full text-xs">
-                <thead className="bg-gray-50 text-gray-500"><tr><th className="text-left px-2 py-1">版本</th><th className="text-left px-2 py-1">金额</th><th className="text-left px-2 py-1">状态</th><th className="text-left px-2 py-1">审定人</th><th className="text-left px-2 py-1">操作（P30 人工把关）</th></tr></thead>
+                <thead className="bg-gray-50 text-gray-500"><tr><th className="text-left px-2 py-1">版本</th><th className="text-left px-2 py-1">金额</th><th className="text-left px-2 py-1">状态</th><th className="text-left px-2 py-1">录入人</th><th className="text-left px-2 py-1">审定人</th><th className="text-left px-2 py-1">操作（P30 人工把关）</th></tr></thead>
                 <tbody>
                   {(d.quotes ?? []).map((q) => (
                     <tr key={q.id} className="border-t">
                       <td className="px-2 py-1.5">v{q.version}</td>
                       <td className="px-2 py-1.5">{q.amount.toLocaleString()} 元</td>
-                      <td className="px-2 py-1.5">{q.status === 2 ? <span className="text-green-700">已审定</span> : q.status === 1 ? <span className="text-amber-600">待审定</span> : "草稿"}</td>
+                      <td className="px-2 py-1.5">{q.status === 3 ? <span className="text-emerald-700">已同步</span> : q.status === 2 ? <span className="text-green-700">已审定</span> : q.status === 1 ? <span className="text-amber-600">待审定</span> : "草稿"}</td>
+                      <td className="px-2 py-1.5 text-gray-500">{q.creator_name ?? "-"}</td>
                       <td className="px-2 py-1.5 text-gray-500">{q.reviewer_name ?? "-"}</td>
                       <td className="px-2 py-1.5 space-x-2">
-                        {q.status === 0 && d.can_head && <button className="text-blue-600 hover:underline" onClick={() => act.mutate({ path: `quotes/${q.id}/submit`, body: {} })}>提交审定</button>}
+                        {q.status === 0 && d.can_edit && <button className="text-blue-600 hover:underline" onClick={() => act.mutate({ path: `quotes/${q.id}/submit` })}>提交审定</button>}
                         {q.status === 1 && d.can_head && <button className="text-green-700 hover:underline" onClick={() => act.mutate({ path: `quotes/${q.id}/review`, body: { decision: "approve" } })}>审定通过</button>}
                         {q.status === 1 && d.can_head && <button className="text-red-600 hover:underline" onClick={() => { const r = prompt("打回理由："); if (r != null) act.mutate({ path: `quotes/${q.id}/review`, body: { decision: "reject", reason: r } }); }}>打回</button>}
                       </td>
@@ -204,18 +351,116 @@ export default function Bid() {
                   ))}
                 </tbody>
               </table>
-              <div className="text-[10px] text-gray-400">报价审定属 global_forbidden（〔R16〕人工把关点）——本页无 AI 写入路径</div>
+              <div className="text-[10px] text-gray-400">报价审定属 global_forbidden（〔R16〕人工把关点）——本页无 AI 写入报价路径</div>
             </div>
           )}
 
           {tab === "parse" && (
-            <div className="text-xs space-y-2">
+            <div className="text-xs space-y-3">
+              <div className="flex gap-2 items-center flex-wrap">
+                <label className="border rounded px-2 py-1 cursor-pointer hover:bg-gray-50 bg-white">
+                  ⬆ 上传招标文件（PDF/Word/Excel/扫描件/图片，≤200MB）
+                  <input type="file" className="hidden" accept=".pdf,.docx,.xlsx,.doc,.xls,.txt,.md,.zip,.png,.jpg,.jpeg"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadTender(f); e.target.value = ""; }} />
+                </label>
+                <span className="text-gray-400">上传即登记并自动解析（file-worker 隔离队列；扫描件走 OCR，置信低转人工）</span>
+              </div>
+              {(d.docs ?? []).map((doc) => {
+                const ps = PARSE_ST[doc.parse_status] ?? ["?", ""];
+                return (
+                  <div key={doc.id} className="border rounded p-2 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{doc.file_name}</span>
+                      <span className={ps[1]}>{ps[0]}</span>
+                      {(doc.parse_status === 3 || doc.parse_status === 4) && d.can_edit && (
+                        <>
+                          <button className="text-blue-600 hover:underline" onClick={() => rawAct.mutate({ path: `/bid/docs/${doc.id}/reparse`, method: "POST" })}>重新解析</button>
+                          <button className="text-amber-600 hover:underline" onClick={() => { setManualOpen(true); setManual({ project_name: "", deadline: "", earnest_money: "", quals: "", scores: "", note: "" }); }}>人工补录确认</button>
+                        </>
+                      )}
+                    </div>
+                    {doc.parse_status === 1 && <div className="text-gray-400">解析中（抽取五要素：项目/截止/资质/评分点/保证金）…</div>}
+                  </div>
+                );
+              })}
               {d.tender_extract ? (
-                <pre className="bg-gray-50 rounded p-3 whitespace-pre-wrap overflow-auto max-h-64">{JSON.stringify(d.tender_extract, null, 2)}</pre>
+                <div className="space-y-1">
+                  <div className="text-gray-500">抽取结果{d.parse_low_confidence ? <span className="text-amber-600">（低置信——请人工确认后清除标记）</span> : ""}</div>
+                  <pre className="bg-gray-50 rounded p-3 whitespace-pre-wrap overflow-auto max-h-56">{JSON.stringify(d.tender_extract, null, 2)}</pre>
+                  {d.parse_low_confidence && d.can_edit && (
+                    <button className="text-amber-700 border border-amber-300 rounded px-2 py-1 hover:bg-amber-50" onClick={() => setManualOpen(true)}>人工确认/修正（清除低置信标记）</button>
+                  )}
+                </div>
               ) : (
-                <div className="text-gray-400">尚未解析——在「文件」上传招标文件后于 /bid/docs 登记（purpose=tender）触发抽取</div>
+                <div className="text-gray-400">尚未解析——上传招标文件后自动抽取（项目/截止时间/资质/评分点/保证金，逐字段原文回指）</div>
               )}
-              {d.parse_low_confidence && <div className="text-amber-700 bg-amber-50 rounded px-2 py-1">低置信：字段缺失 ≥2 或需 OCR——转人工兜底队列</div>}
+            </div>
+          )}
+
+          {tab === "comments" && (
+            <div className="space-y-2 text-xs">
+              <div className="flex gap-2">
+                <input className="border rounded px-2 py-1 flex-1" placeholder="对分册/标书写评论…" value={comment} onChange={(e) => setComment(e.target.value)} />
+                <button className="bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-50" disabled={!comment.trim() || act.isPending}
+                  onClick={() => { act.mutate({ path: `requests/${d.id}/comments`, body: { content: comment } }); setComment(""); }}>发布</button>
+              </div>
+              {(comments.data?.data ?? []).map((c) => (
+                <div key={c.id} className="border rounded p-2">
+                  <span className="font-medium">{c.creator_name}</span>
+                  <span className="text-gray-400 ml-2">{fmtTime(c.time)}</span>
+                  <div className="text-gray-600 mt-0.5">{c.content}</div>
+                </div>
+              ))}
+              {!comments.data?.data?.length && <div className="text-gray-400">暂无评论（PRD 5.10 规则 5：版本快照 + 权限内编辑 + 评论）</div>}
+            </div>
+          )}
+
+          {tab === "report" && d.opp_id && (
+            <div className="text-xs space-y-3">
+              <div className="flex gap-2 items-center">
+                <select className="border rounded px-2 py-1" value={reportType} onChange={(e) => setReportType(Number(e.target.value))}>
+                  <option value={1}>中标分析</option>
+                  <option value={2}>失标分析</option>
+                </select>
+                <button className="border rounded px-2 py-1 hover:bg-gray-50 disabled:opacity-50" disabled={draftReport.isPending}
+                  onClick={() => draftReport.mutate()}>AI 起草报告{draftReport.isPending ? "…" : ""}</button>
+                <span className="text-gray-400">草稿（status=0）须人工确认归档——归档后才可置中标/失标终态</span>
+              </div>
+              {(reports.data ?? []).map((r) => (
+                <div key={r.id} className="border rounded p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{r.type === 1 ? "中标分析报告" : "失标分析报告"}</span>
+                    <span className={`rounded px-1.5 py-0.5 ${r.status === 2 ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>
+                      {r.status === 2 ? "已归档" : "草稿（AI 起草）"}</span>
+                    {r.status !== 2 && (
+                      <button className="text-green-700 hover:underline" disabled={rawAct.isPending}
+                        onClick={() => rawAct.mutate({ path: `/opportunities/${d.opp_id}/reports/${r.id}/archive`, method: "POST", body: {} })}>确认归档</button>
+                    )}
+                  </div>
+                  {Object.entries(r.sections ?? {}).map(([k, v]) => (
+                    <div key={k}><span className="text-gray-400">{k}：</span>{String(v ?? "")}</div>
+                  ))}
+                </div>
+              ))}
+              {!reports.data?.length && <div className="text-gray-400">该商机暂无分析报告（开标后回填结果 → AI 起草 → 人工归档 → 置终态）</div>}
+            </div>
+          )}
+
+          {manualOpen && (
+            <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setManualOpen(false)}>
+              <div className="bg-white rounded-lg p-4 w-[560px] space-y-2 text-sm" onClick={(e) => e.stopPropagation()}>
+                <div className="font-medium">人工兜底确认（P26 验收：OCR 置信低 → 人工补录）</div>
+                <input className="border rounded px-2 py-1.5 w-full" placeholder="项目名称" value={manual.project_name} onChange={(e) => setManual({ ...manual, project_name: e.target.value })} />
+                <input className="border rounded px-2 py-1.5 w-full" type="datetime-local" value={manual.deadline} onChange={(e) => setManual({ ...manual, deadline: e.target.value })} />
+                <input className="border rounded px-2 py-1.5 w-full" type="number" placeholder="保证金（元）" value={manual.earnest_money} onChange={(e) => setManual({ ...manual, earnest_money: e.target.value })} />
+                <textarea className="border rounded px-2 py-1.5 w-full h-16" placeholder="资质要求（每行一条）" value={manual.quals} onChange={(e) => setManual({ ...manual, quals: e.target.value })} />
+                <textarea className="border rounded px-2 py-1.5 w-full h-16" placeholder="评分点（每行一条）" value={manual.scores} onChange={(e) => setManual({ ...manual, scores: e.target.value })} />
+                <input className="border rounded px-2 py-1.5 w-full" placeholder="备注" value={manual.note} onChange={(e) => setManual({ ...manual, note: e.target.value })} />
+                <div className="flex justify-end gap-2">
+                  <button className="border rounded px-3 py-1.5" onClick={() => setManualOpen(false)}>取消</button>
+                  <button className="bg-blue-600 text-white rounded px-3 py-1.5 disabled:opacity-50" disabled={act.isPending} onClick={confirmManual}>确认（清除低置信标记，回填商机预计投标时间）</button>
+                </div>
+              </div>
             </div>
           )}
         </div>
