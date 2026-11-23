@@ -41,21 +41,29 @@ def main() -> int:
         "project_name": "闸门幕墙项目", "customer_id": cust["id"], "estimate_bid_date": "2026-12-20T09:00:00"}).json()["data"]
     oid = opp["id"]
 
-    # 2. 推投标中：缺招标方式/开标时间 → 结构化缺失清单
+    # 2. I6（ADR-030）：bidding 升级 system_driven——人工拖入被拒（字段闸保留给系统路径）
     r = c.post(f"{BASE}/opportunities/{oid}/stage", headers=H, json={"stage_code": "bidding"})
-    missing = r.json().get("detail", {}).get("missing", [])
-    check("G1 投标中闸门拦截", r.status_code == 422 and r.json()["detail"]["code"] == "STAGE.GATE_NOT_PASSED", r.text[:120])
-    check("G2 缺失清单含招标方式/开标时间", {m["field"] for m in missing} == {"bidding_type", "tender_opening_time"}, str(missing))
+    check("G1 投标中 system_driven：人工拖入被拒 422",
+          r.status_code == 422 and "系统驱动阶段" in r.text, r.text[:140])
 
-    # 3. 顺序闸：valid → opened（跳阶段，差 2 格）
+    # 3. 顺序闸：valid → opened（跳阶段，差 2 格）——顺序闸仍先于 system_driven 说明生效
     r = c.post(f"{BASE}/opportunities/{oid}/stage", headers=H, json={"stage_code": "opened"})
     m2 = r.json().get("detail", {}).get("missing", [])
     check("G3 跳阶段被顺序闸拦截", r.status_code == 422 and any(x["field"] == "_order" for x in m2), str(m2)[:120])
 
-    # 4. PATCH 补全 → 推投标中成功
+    # 4. 正向路径（I6 投标申请驱动）：建投标申请 → 负责人受理 → 商机自动进投标中
+    c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_bid", "enabled": True})
     c.patch(f"{BASE}/opportunities/{oid}", headers=H, json={"bidding_type": 1, "tender_opening_time": "2026-12-25T09:00:00"})
-    r = c.post(f"{BASE}/opportunities/{oid}/stage", headers=H, json={"stage_code": "bidding"})
-    check("G4 补全后进投标中", r.status_code == 200 and r.json()["data"]["stage_code"] == "bidding", r.text[:100])
+    r = c.post(f"{BASE}/bid/requests", headers=H, json={"opp_id": int(oid), "tender_name": f"闸门幕墙招标{TS}"})
+    ok_bid = r.status_code == 201
+    check("G4a 投标申请发起 201（撞单校验通过）", ok_bid, r.text[:120])
+    if ok_bid:
+        req_id = r.json()["data"]["id"]
+        r = c.post(f"{BASE}/bid/requests/{req_id}/accept", headers=H, json={})
+        check("G4b 投标部受理 200", r.status_code == 200, r.text[:100])
+        r = c.get(f"{BASE}/opportunities/{oid}", headers=H)
+        check("G4 受理后商机自动进投标中（system_driven）",
+              r.status_code == 200 and r.json()["data"]["stage_code"] == "bidding", r.text[:100])
 
     # 5. 已开标（已过投标中 + 开标时间已填）
     r = c.post(f"{BASE}/opportunities/{oid}/stage", headers=H, json={"stage_code": "opened"})
@@ -83,11 +91,12 @@ def main() -> int:
     check("G8 报告归档后置中标成功（stage=won）",
           r.status_code == 200 and r.json()["data"]["stage_code"] == "won" and r.json()["data"]["end_type"] == 1, r.text[:120])
 
-    # 8. 失标流程：第二商机（投标后开标 → 失标报告 → 输单原因必填）
+    # 8. 失标流程：第二商机（投标申请受理进投标中 → 开标 → 失标报告 → 输单原因必填）
     opp2 = c.post(f"{BASE}/opportunities", headers=H, json={
         "project_name": "闸门管网项目", "customer_id": cust["id"],
         "estimate_bid_date": "2026-12-22T09:00:00", "bidding_type": 2, "tender_opening_time": "2026-12-26T09:00:00"}).json()["data"]
-    c.post(f"{BASE}/opportunities/{opp2['id']}/stage", headers=H, json={"stage_code": "bidding"})
+    req2 = c.post(f"{BASE}/bid/requests", headers=H, json={"opp_id": int(opp2["id"]), "tender_name": f"闸门管网招标{TS}"}).json()["data"]
+    c.post(f"{BASE}/bid/requests/{req2['id']}/accept", headers=H, json={})
     c.post(f"{BASE}/opportunities/{opp2['id']}/stage", headers=H, json={"stage_code": "opened"})
     r = c.post(f"{BASE}/opportunities/{opp2['id']}/end", headers=H, json={"end_type": 2})
     m4 = r.json().get("detail", {}).get("missing", [])

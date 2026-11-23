@@ -52,6 +52,7 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
   const shortcuts: { label: string; target: string }[] = [
     { label: "✅ 审批中心", target: "Approval" },
     { label: "📊 投标中心", target: "Bid" },
+    { label: "🗂 三库查看", target: "Library" },
     { label: "💬 问一问", target: "Ask" },
     { label: "📚 知识库", target: "Knowledge" },
     { label: "🌊 公海", target: "Pool" },

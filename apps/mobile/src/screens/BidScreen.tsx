@@ -1,24 +1,35 @@
-/** 投标中心（P26/P27 APP 简版，双端 1:1 核心面）：申请列表 + 详情（状态/报价只读跟踪）。
- * 分册编辑/审定操作主战场在 PC（PRD §6 双端差异：制作审定类 PC 主战场，APP 跟踪）。 */
+/** 投标中心（P26/P27 APP 形态，双端 1:1 核心面）：申请列表 + 详情（状态机操作 / 分册只读预览 /
+ * 报价跟踪 / 投标人员）。PRD §6 双端差异：分册富文本编辑与版本对比主战场在 PC——APP 提供
+ * 只读预览 + 审定决定 + 递交；受理/审定=负责人（can_head），递交=发起人〔R22〕。 */
 import React, { useCallback, useState } from "react";
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl } from "react-native";
+import { Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { apiGet, ApiError } from "../api/client";
+import { apiGet, apiPost, ApiError } from "../api/client";
 
+interface Assignee { user_id: string; name?: string | null; lead?: boolean }
+interface SectionVer { id: string; version: number; status: number; content: string; citations: { field: string; evidence: string }[] | null; creator_name?: string | null; time: string }
+interface QuoteRow { id: string; amount: number; version: number; status: number; reviewer_name?: string | null; creator_name?: string | null }
+interface DocRow { id: string; file_id: string; file_name?: string | null; parse_status: number }
 interface Req {
   id: string; tender_name: string; tender_code: string | null;
-  requester_name?: string | null; head_name?: string | null; status: number;
-  reject_reason?: string | null; time: string;
+  requester_name?: string | null; head_name?: string | null; assignees?: Assignee[];
+  status: number; reject_reason?: string | null;
+  tender_extract?: Record<string, unknown> | null; parse_low_confidence?: boolean; time: string;
+  sections?: Record<string, SectionVer[]>; quotes?: QuoteRow[]; docs?: DocRow[];
+  can_head?: boolean; can_edit?: boolean; is_requester?: boolean;
 }
-interface QuoteRow { id: string; amount: number; version: number; status: number }
 const ST: Record<number, string> = { 0: "待受理", 1: "制作中", 2: "审定中", 3: "已同步", 4: "已递交", 20: "已拒绝", 21: "已撤回" };
 const ST_COLOR: Record<number, string> = { 0: "#6b7280", 1: "#2563eb", 2: "#d97706", 3: "#16a34a", 4: "#059669", 20: "#dc2626", 21: "#9ca3af" };
+const PARSE_ST: Record<number, string> = { 0: "待解析", 1: "解析中", 2: "已解析", 3: "低置信·待人工", 4: "解析失败" };
+const SECTION_NAMES: Record<number, string> = { 1: "商务标", 2: "资信标", 3: "技术标" };
 
 export default function BidScreen() {
   const [rows, setRows] = useState<Req[]>([]);
-  const [detail, setDetail] = useState<(Req & { quotes: QuoteRow[] }) | null>(null);
+  const [detail, setDetail] = useState<Req | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [secTab, setSecTab] = useState(3);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -35,11 +46,73 @@ export default function BidScreen() {
 
   const openDetail = async (id: string) => {
     try {
-      setDetail(await apiGet(`/bid/requests/${id}`));
+      setDetail(await apiGet<Req>(`/bid/requests/${id}`));
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "加载失败");
     }
   };
+
+  const act = async (path: string, body?: object, ask?: string) => {
+    if (ask) {
+      const reason = await new Promise<string | null>((resolve) => {
+        Alert.prompt(ask, "请输入理由（必填）", (t: string | null) => resolve(t), undefined, "");
+      });
+      if (!reason || !reason.trim()) return;
+      body = { ...(body ?? {}), reason };
+    }
+    setBusy(true);
+    try {
+      await apiPost(`/bid/${path}`, body ?? {});
+      await openDetail(detail!.id);
+      await load();
+    } catch (e) {
+      Alert.alert("操作失败", e instanceof ApiError ? e.message : "请稍后重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderActions = (d: Req) => (
+    <View style={styles.actions}>
+      {d.can_head && d.status === 0 && (
+        <>
+          <TouchableOpacity style={[styles.actBtn, styles.primary]} disabled={busy} onPress={() => act(`requests/${d.id}/accept`)}>
+            <Text style={styles.actText}>受理（→制作中）</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.actBtn, styles.danger]} disabled={busy}
+            onPress={() => act(`requests/${d.id}/close`, { target: 20 }, "拒绝受理理由")}>
+            <Text style={[styles.actText, { color: "#dc2626" }]}>拒绝受理</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      {d.is_requester && d.status === 0 && (
+        <TouchableOpacity style={styles.actBtn} disabled={busy} onPress={() => act(`requests/${d.id}/close`, { target: 21 })}>
+          <Text style={styles.actText}>撤回（受理前）</Text>
+        </TouchableOpacity>
+      )}
+      {d.can_edit && d.status === 1 && (
+        <TouchableOpacity style={[styles.actBtn, styles.primary]} disabled={busy} onPress={() => act(`requests/${d.id}/submit`)}>
+          <Text style={styles.actText}>提交审定（→审定中）</Text>
+        </TouchableOpacity>
+      )}
+      {d.can_head && d.status === 2 && (
+        <>
+          <TouchableOpacity style={[styles.actBtn, styles.success]} disabled={busy} onPress={() => act(`requests/${d.id}/decide`, { decision: "approve" })}>
+            <Text style={styles.actText}>审定通过（同步 CRM）</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.actBtn, styles.danger]} disabled={busy}
+            onPress={() => act(`requests/${d.id}/decide`, { decision: "reject" }, "打回理由")}>
+            <Text style={[styles.actText, { color: "#dc2626" }]}>打回</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      {(d.is_requester || d.can_head) && d.status === 3 && (
+        <TouchableOpacity style={[styles.actBtn, styles.success]} disabled={busy} onPress={() => act(`requests/${d.id}/deliver`)}>
+          <Text style={styles.actText}>递交（营销线动作）</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: "#f5f6f8" }}>
@@ -65,17 +138,50 @@ export default function BidScreen() {
         <View style={styles.modalMask}>
           <View style={styles.modalBody}>
             <Text style={styles.modalTitle}>{detail.tender_name}</Text>
-            <Text style={styles.meta}>状态：{ST[detail.status]} · 发起 {detail.requester_name ?? "-"}</Text>
+            <Text style={styles.meta}>状态：{ST[detail.status]} · 发起 {detail.requester_name ?? "-"}{detail.head_name ? ` · 负责 ${detail.head_name}` : ""}</Text>
+            {!!detail.assignees?.length && (
+              <Text style={styles.meta}>投标人员：{detail.assignees.map((a) => a.name ?? a.user_id).join("、")}</Text>
+            )}
             {detail.reject_reason ? <Text style={[styles.meta, { color: "#dc2626" }]}>拒绝/打回：{detail.reject_reason}</Text> : null}
+            {renderActions(detail)}
+
+            {/* 分册只读预览（PC 富文本编辑；APP 预览 + 审定态标识，PRD §6 双端差异） */}
+            {!!detail.sections && (
+              <View style={{ marginTop: 10 }}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {[1, 2, 3].map((st) => (
+                    <TouchableOpacity key={st} onPress={() => setSecTab(st)}>
+                      <Text style={{ fontSize: 12, color: secTab === st ? "#2563eb" : "#9ca3af", fontWeight: "600" }}>{SECTION_NAMES[st]}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {(detail.sections[String(secTab)] ?? []).slice(0, 2).map((v) => (
+                  <View key={v.id} style={styles.sectionCard}>
+                    <Text style={styles.meta}>v{v.version}{v.status === 1 ? " · 已审" : " · 草稿"} · {v.creator_name}</Text>
+                    <Text style={styles.sectionText} numberOfLines={6}>{v.content}</Text>
+                    {!!v.citations?.length && (
+                      <Text style={styles.evidence}>引用：{v.citations.map((c) => c.evidence).join("；").slice(0, 80)}</Text>
+                    )}
+                  </View>
+                ))}
+                {!detail.sections[String(secTab)]?.length && <Text style={styles.meta}>{SECTION_NAMES[secTab]}暂无内容（PC 端制作）</Text>}
+              </View>
+            )}
+
             {detail.quotes?.length ? (
               detail.quotes.map((q) => (
                 <Text key={q.id} style={styles.quote}>
-                  报价 v{q.version}：{q.amount.toLocaleString()} 元 · {q.status === 2 ? "已审定" : q.status === 1 ? "待审定" : "草稿"}
+                  报价 v{q.version}：{q.amount.toLocaleString()} 元 · {q.status === 3 ? "已同步" : q.status === 2 ? "已审定" : q.status === 1 ? "待审定" : "草稿"}
+                  {q.reviewer_name ? `（审定 ${q.reviewer_name}）` : ""}
                 </Text>
               ))
             ) : (
               <Text style={styles.meta}>暂无可见报价（审定通过后对销售可见〔R15〕）</Text>
             )}
+            {!!detail.docs?.length && (
+              <Text style={styles.meta}>招标文件：{detail.docs.map((x) => `${x.file_name ?? x.file_id}（${PARSE_ST[x.parse_status] ?? "?"}）`).join("、")}</Text>
+            )}
+            {detail.parse_low_confidence && <Text style={[styles.meta, { color: "#d97706" }]}>解析低置信——请到 PC 端人工补录确认</Text>}
             <TouchableOpacity style={styles.closeBtn} onPress={() => setDetail(null)}>
               <Text style={{ textAlign: "center", color: "#374151" }}>关闭</Text>
             </TouchableOpacity>
@@ -91,9 +197,18 @@ const styles = StyleSheet.create({
   title: { fontSize: 14, fontWeight: "600", flex: 1, marginRight: 8 },
   meta: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
   hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
-  modalMask: { position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalMask: { position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 20 } as never,
+  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20, maxHeight: "88%" },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 8 },
   quote: { fontSize: 12, color: "#374151", marginTop: 6 },
   closeBtn: { backgroundColor: "#e5e7eb", borderRadius: 8, padding: 10, marginTop: 14 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  actBtn: { backgroundColor: "#f3f4f6", borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, marginRight: 8, marginTop: 6 },
+  primary: { backgroundColor: "#2563eb" },
+  success: { backgroundColor: "#16a34a" },
+  danger: { backgroundColor: "#fee2e2" },
+  actText: { fontSize: 12, color: "#fff", fontWeight: "600" },
+  sectionCard: { backgroundColor: "#f9fafb", borderRadius: 8, padding: 8, marginTop: 6 },
+  sectionText: { fontSize: 12, color: "#4b5563", lineHeight: 17 },
+  evidence: { fontSize: 10, color: "#16a34a", marginTop: 4 },
 });

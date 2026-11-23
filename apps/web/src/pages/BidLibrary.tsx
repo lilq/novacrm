@@ -1,4 +1,4 @@
-/** 三库与模板（I6；P32 资质/业绩/技术 + P34 模板管理）。
+/** 三库与模板（I6；P32 资质/业绩/技术 + P34 模板管理 + P33 招标信息）。
  * 资质：60/30 天到期预警（rules/qualify_expiry_warn 落时间线）；〔R43〕已过期对 AI 检索与标书引用不可见（only_valid）。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,9 +16,14 @@ interface PerfRow {
   complete_date?: string | null; role?: string | null; awards?: string[] | null;
 }
 interface TechRow { id: string; title: string; category_path?: string | null; file_id?: string | null; summary?: string | null }
-interface TplRow { id: string; name: string; section_type: number; file_id?: string | null; latest_version: number }
+interface TplRow { id: string; name: string; section_type: number; file_id?: string | null; latest_version: number; time?: string }
+interface TenderingRow {
+  id: string; opp_id: string; tender_time?: string | null;
+  earnest_money?: number | null; evaluate?: string | null; competitor?: string | null;
+  due_days?: number | null; notice_url?: string | null;
+}
 
-const TABS = [["qualify", "资质库"], ["performance", "业绩库"], ["tech", "技术库"], ["tpl", "模板（P34）"]] as const;
+const TABS = [["qualify", "资质库"], ["performance", "业绩库"], ["tech", "技术库"], ["tpl", "模板（P34）"], ["tendering", "招标信息（P33）"]] as const;
 type TabKey = (typeof TABS)[number][0];
 
 export default function BidLibrary() {
@@ -30,21 +35,42 @@ export default function BidLibrary() {
   const [pForm, setPForm] = useState({ project_name: "", customer_name: "", contract_amount: "", role: "总包" });
   const [tForm, setTForm] = useState({ title: "", category_path: "", summary: "" });
   const [tplForm, setTplForm] = useState({ name: "", section_type: 3 });
+  const [tnForm, setTnForm] = useState({ opp_id: "", tender_time: "", earnest_money: "", competitor: "", notice_url: "" });
 
   const qualify = useQuery({ queryKey: ["bid-qualify", onlyValid], queryFn: () => api.get<QualifyRow[]>(`/bid/qualify?only_valid=${onlyValid}`) });
   const perf = useQuery({ queryKey: ["bid-perf"], queryFn: () => api.get<PerfRow[]>("/bid/performance") });
   const tech = useQuery({ queryKey: ["bid-tech"], queryFn: () => api.get<TechRow[]>("/bid/tech") });
   const tpl = useQuery({ queryKey: ["bid-tpl"], queryFn: () => api.get<TplRow[]>("/bid/templates") });
+  const tendering = useQuery({ queryKey: ["bid-tendering"], enabled: tab === "tendering", queryFn: () => api.get<{ info: TenderingRow[] }>("/bid/tendering") });
+  const opps = useQuery({ queryKey: ["opps-for-lib"], enabled: tab === "tendering", queryFn: () => api.get<{ id: string; project_name: string }[]>("/opportunities?page_size=100") });
+
+  const invalidateAll = () => {
+    void qc.invalidateQueries({ queryKey: ["bid-qualify"] });
+    void qc.invalidateQueries({ queryKey: ["bid-perf"] });
+    void qc.invalidateQueries({ queryKey: ["bid-tech"] });
+    void qc.invalidateQueries({ queryKey: ["bid-tpl"] });
+    void qc.invalidateQueries({ queryKey: ["bid-tendering"] });
+  };
 
   const create = useMutation({
     mutationFn: ({ path, body }: { path: string; body: unknown }) => api.post(`/bid/${path}`, body),
-    onSuccess: () => { setMsg(null); void qc.invalidateQueries({ queryKey: ["bid-qualify"] }); void qc.invalidateQueries({ queryKey: ["bid-perf"] }); void qc.invalidateQueries({ queryKey: ["bid-tech"] }); void qc.invalidateQueries({ queryKey: ["bid-tpl"] }); },
+    onSuccess: () => { setMsg(null); invalidateAll(); },
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "录入失败"),
+  });
+  const patchRow = useMutation({
+    mutationFn: ({ path, body }: { path: string; body: unknown }) => api.patch(path, body),
+    onSuccess: () => { setMsg(null); invalidateAll(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "更新失败"),
+  });
+  const delRow = useMutation({
+    mutationFn: (path: string) => api.del(path),
+    onSuccess: () => { setMsg(null); invalidateAll(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "删除失败"),
   });
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold">三库与模板 <span className="text-xs text-gray-400 font-normal">P32 资质 / 业绩 / 技术 · P34 模板 · 资质到期预警 60/30 天（rules/）</span></h2>
+      <h2 className="text-lg font-semibold">三库与模板 <span className="text-xs text-gray-400 font-normal">P32 资质 / 业绩 / 技术 · P34 模板 · P33 招标信息 · 资质到期预警 60/30 天（rules/）</span></h2>
       {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
 
       <div className="flex gap-2 text-sm">
@@ -87,6 +113,16 @@ export default function BidLibrary() {
                         : r.warn_level ? <span className={`text-xs rounded px-1.5 py-0.5 ${r.warn_level === 30 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{r.warn_level} 天内到期</span>
                         : <span className="text-xs rounded px-1.5 py-0.5 bg-green-100 text-green-700">有效</span>}
                     </td>
+                    <td className="px-4 py-2.5 space-x-2 text-xs">
+                      <button className="text-blue-600 hover:underline" onClick={() => {
+                        const name = prompt("资质名称：", r.name);
+                        if (name == null) return;
+                        const exp = prompt("到期日（YYYY-MM-DD）：", r.expired_at?.slice(0, 10));
+                        if (exp == null) return;
+                        patchRow.mutate({ path: `/bid/qualify/${r.id}`, body: { name, expired_at: `${exp}T00:00:00Z` } });
+                      }}>编辑（复审换证）</button>
+                      <button className="text-red-600 hover:underline" onClick={() => { if (confirm(`删除资质「${r.name}」？`)) delRow.mutate(`/bid/qualify/${r.id}`); }}>删除</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -122,6 +158,14 @@ export default function BidLibrary() {
                     <td className="px-4 py-2.5 text-gray-500">{r.customer_name ?? "-"}</td>
                     <td className="px-4 py-2.5">{r.contract_amount != null ? `${r.contract_amount.toLocaleString()} 元` : "-"}</td>
                     <td className="px-4 py-2.5 text-gray-500">{r.role ?? "-"}</td>
+                    <td className="px-4 py-2.5 space-x-2 text-xs">
+                      <button className="text-blue-600 hover:underline" onClick={() => {
+                        const amt = prompt("合同额（元）：", r.contract_amount != null ? String(r.contract_amount) : "");
+                        if (amt == null) return;
+                        patchRow.mutate({ path: `/bid/performance/${r.id}`, body: { contract_amount: amt ? Number(amt) : null } });
+                      }}>编辑</button>
+                      <button className="text-red-600 hover:underline" onClick={() => { if (confirm(`删除业绩「${r.project_name}」？`)) delRow.mutate(`/bid/performance/${r.id}`); }}>删除</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -150,6 +194,14 @@ export default function BidLibrary() {
                     <td className="px-4 py-2.5 font-medium">{r.title}</td>
                     <td className="px-4 py-2.5 text-gray-500">{r.category_path ?? "-"}</td>
                     <td className="px-4 py-2.5 text-gray-500 text-xs">{(r.summary ?? "-").slice(0, 60)}</td>
+                    <td className="px-4 py-2.5 space-x-2 text-xs">
+                      <button className="text-blue-600 hover:underline" onClick={() => {
+                        const summary = prompt("摘要：", r.summary ?? "");
+                        if (summary == null) return;
+                        patchRow.mutate({ path: `/bid/tech/${r.id}`, body: { summary } });
+                      }}>编辑</button>
+                      <button className="text-red-600 hover:underline" onClick={() => { if (confirm(`删除技术文档「${r.title}」？`)) delRow.mutate(`/bid/tech/${r.id}`); }}>删除</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -178,12 +230,87 @@ export default function BidLibrary() {
                   <tr key={r.id} className="border-t">
                     <td className="px-4 py-2.5 font-medium">{r.name}</td>
                     <td className="px-4 py-2.5 text-gray-500">{r.section_type === 1 ? "商务标" : r.section_type === 2 ? "资信标" : "技术标"}</td>
-                    <td className="px-4 py-2.5 text-gray-400 text-xs">{fmtTime(new Date().toISOString())}</td>
+                    <td className="px-4 py-2.5 text-gray-400 text-xs">{fmtTime(r.time ?? new Date().toISOString())}</td>
+                    <td className="px-4 py-2.5 text-xs">
+                      <button className="text-red-600 hover:underline" onClick={() => { if (confirm(`删除模板「${r.name}」？`)) delRow.mutate(`/bid/templates/${r.id}`); }}>删除</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {!tpl.data?.data?.length && <div className="p-6 text-sm text-gray-400 text-center">暂无模板</div>}
+          </div>
+        </div>
+      )}
+
+      {tab === "tendering" && (
+        <div className="space-y-3">
+          <div className="bg-white rounded-lg shadow p-3 flex gap-2 items-end text-sm flex-wrap">
+            <select className="border rounded px-2 py-1.5" value={tnForm.opp_id} onChange={(e) => setTnForm({ ...tnForm, opp_id: e.target.value })}>
+              <option value="">选择商机 *</option>
+              {(opps.data?.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.project_name}</option>)}
+            </select>
+            <input className="border rounded px-2 py-1.5" type="datetime-local" value={tnForm.tender_time} onChange={(e) => setTnForm({ ...tnForm, tender_time: e.target.value })} />
+            <input className="border rounded px-2 py-1.5 w-36" type="number" placeholder="保证金（元）" value={tnForm.earnest_money} onChange={(e) => setTnForm({ ...tnForm, earnest_money: e.target.value })} />
+            <input className="border rounded px-2 py-1.5 w-40" placeholder="竞对" value={tnForm.competitor} onChange={(e) => setTnForm({ ...tnForm, competitor: e.target.value })} />
+            <input className="border rounded px-2 py-1.5 w-52" placeholder="公告链接" value={tnForm.notice_url} onChange={(e) => setTnForm({ ...tnForm, notice_url: e.target.value })} />
+            <button disabled={!tnForm.opp_id || create.isPending}
+              onClick={() => create.mutate({
+                path: "tendering",
+                // 雪花 ID 按字符串传（pydantic int 可解析；Number() 丢精度——同 Bid 发起申请的实测教训）
+                body: {
+                  opp_id: tnForm.opp_id,
+                  tender_time: tnForm.tender_time ? new Date(tnForm.tender_time).toISOString() : null,
+                  earnest_money: tnForm.earnest_money ? Number(tnForm.earnest_money) : null,
+                  competitor: tnForm.competitor || null,
+                  notice_url: tnForm.notice_url || null,
+                },
+              })}
+              className="bg-blue-600 text-white rounded px-3 py-1.5 disabled:opacity-50">录入招标信息</button>
+            <span className="text-xs text-gray-400">节点前 7/3/1 天 rules/ 自动提醒（时间线 + 站内信）</span>
+          </div>
+          <div className="bg-white rounded-lg shadow overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-500"><tr>
+                <th className="text-left px-4 py-2.5">商机</th><th className="text-left px-4 py-2.5">投标/开标节点</th>
+                <th className="text-left px-4 py-2.5">倒计时</th><th className="text-left px-4 py-2.5">保证金</th>
+                <th className="text-left px-4 py-2.5">竞对</th><th className="text-left px-4 py-2.5">公告</th><th></th>
+              </tr></thead>
+              <tbody>
+                {(tendering.data?.data?.info ?? []).map((r) => (
+                  <tr key={r.id} className="border-t">
+                    <td className="px-4 py-2.5 font-medium">{(opps.data?.data ?? []).find((o) => o.id === r.opp_id)?.project_name ?? r.opp_id}</td>
+                    <td className="px-4 py-2.5">{r.tender_time ? r.tender_time.slice(0, 16).replace("T", " ") : "-"}</td>
+                    <td className="px-4 py-2.5">{r.due_days != null ? (
+                      r.due_days <= 1 ? <span className="text-xs rounded px-1.5 py-0.5 bg-red-100 text-red-700">{r.due_days <= 0 ? "已到节点" : `明天（${r.due_days} 天）`}</span>
+                        : r.due_days <= 7 ? <span className="text-xs rounded px-1.5 py-0.5 bg-amber-100 text-amber-700">{r.due_days} 天</span>
+                        : <span className="text-xs text-gray-500">{r.due_days} 天</span>
+                    ) : "-"}</td>
+                    <td className="px-4 py-2.5">{r.earnest_money != null ? `${r.earnest_money.toLocaleString()} 元` : "-"}</td>
+                    <td className="px-4 py-2.5 text-gray-500">{r.competitor ?? "-"}</td>
+                    <td className="px-4 py-2.5 text-xs">{r.notice_url ? <a className="text-blue-600 hover:underline" href={r.notice_url} target="_blank" rel="noreferrer">公告链接</a> : "-"}</td>
+                    <td className="px-4 py-2.5 text-xs">
+                      <button className="text-blue-600 hover:underline" onClick={() => {
+                        const t = prompt("投标/开标节点（YYYY-MM-DD HH:MM）：", r.tender_time ? r.tender_time.slice(0, 16) : "");
+                        if (t == null) return;
+                        patchRow.mutate({
+                          path: `/bid/tendering/${r.id}`,
+                          body: {
+                            opp_id: r.opp_id,
+                            tender_time: t ? new Date(t.replace(" ", "T")).toISOString() : null,
+                            earnest_money: r.earnest_money ?? null,
+                            evaluate: r.evaluate ?? null,
+                            competitor: r.competitor ?? null,
+                            notice_url: r.notice_url ?? null,
+                          },
+                        });
+                      }}>改节点</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!tendering.data?.data?.info?.length && <div className="p-6 text-sm text-gray-400 text-center">暂无招标信息（手工录入公告链接/开标时间/保证金，PRD 5.10 规则 4）</div>}
           </div>
         </div>
       )}

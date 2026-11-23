@@ -36,14 +36,39 @@ def parse_pdf(raw: bytes, file_name: str) -> str:
         # 全文几乎无文本层 → 扫描件（阈值：平均每页 < 20 字符）
         if not total or len(total) < len(reader.pages) * 20:
             raise ParseError(
-                f"{file_name} 疑似扫描版 PDF（无文本层）——OCR 链路随投标中心（I6）上线，"
-                "当前请上传文本版或 Markdown"
+                f"{file_name} 疑似扫描版 PDF（无文本层）——请通过文件上传（purpose=ocr_card/tender）"
+                "后调用 /ai/ocr 走 OCR 链路（I6），当前知识库入库只收文本版"
             )
         return total
     except ParseError:
         raise
     except Exception as exc:
         raise ParseError(f"PDF 解析失败：{exc}") from exc
+
+
+def parse_docx(raw: bytes) -> str:
+    """docx XML 文本抽取（w:t 节点；不引新依赖，与投标域解析同口径但独立实现——
+    modules 内领域互不依赖，BUILD §4）。"""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    parts: list[str] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                raise ParseError("docx 缺少 word/document.xml 主部件")
+            root = ET.fromstring(zf.read("word/document.xml"))
+            for p in root.iter("{%s}p" % ns["w"]):
+                runs = [t.text or "" for t in p.iter("{%s}t" % ns["w"])]
+                if runs:
+                    parts.append("".join(runs))
+    except ParseError:
+        raise
+    except Exception as exc:
+        raise ParseError(f"docx 解析失败：{exc}") from exc
+    return "\n".join(parts)
 
 
 def parse_content(doc_type: str, raw: bytes | str, file_name: str = "") -> str:
@@ -58,4 +83,8 @@ def parse_content(doc_type: str, raw: bytes | str, file_name: str = "") -> str:
         if isinstance(raw, str):
             raise ParseError("PDF 须以二进制上传")
         return parse_pdf(raw, file_name)
-    raise ParseError(f"暂不支持的类型 {doc_type}（v1：md/txt/pdf 文本层；Word/扫描件随批次扩展）")
+    if doc_type == "docx":
+        if isinstance(raw, str):
+            raise ParseError("docx 须以二进制上传")
+        return parse_docx(raw)
+    raise ParseError(f"暂不支持的类型 {doc_type}（v1：md/txt/pdf/docx；扫描件走 /ai/ocr）")

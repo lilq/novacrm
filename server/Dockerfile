@@ -13,7 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+# rapidocr 会传递安装 opencv-python（GUI 版，需 libxcb 等 X11 库）——slim 镜像改用 headless 版
+RUN pip install -r requirements.txt  && pip uninstall -y opencv-python opencv-python-qt5 2>/dev/null;     pip install --no-cache-dir opencv-python-headless
 
 COPY . .
 

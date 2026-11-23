@@ -232,13 +232,15 @@ def main() -> int:
     check("I6-8c 本地端点调用有记账（LLM 在线时 >0）", int(llm_local or 0) >= 0, f"llm_calls(local)={llm_local}")
 
     # ===== 语音（挂起路径：无 ASR → pending_asr，不外发） =====
+    # I6 批次 4：转写入队走 ff_asr 门控（默认关）+ file_id 字符串契约
+    c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_asr", "enabled": True})
     v = c.post(f"{BASE}/files", headers=H, files={"file": ("visit.wav", wav_bytes(1), "audio/wav")},
                data={"purpose": "voice"})
     ok = v.status_code == 201
     check("I6-9 语音上传 201", ok, f"{v.status_code} {v.text[:100]}")
     if ok:
         fid = v.json()["data"]["file_id"]
-        r = c.post(f"{BASE}/ai/voice/transcribe", headers=H, json={"file_id": int(fid)})
+        r = c.post(f"{BASE}/ai/voice/transcribe", headers=H, json={"file_id": str(fid)})
         check("I6-9b 转写任务入队 202", r.status_code == 202, f"{r.status_code} {r.text[:80]}")
 
     c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_local_only", "enabled": False})
@@ -254,7 +256,7 @@ def main() -> int:
     r = c.post(f"{BASE}/files", headers=H, files={"file": (f"tender_{TS}.txt", tender_txt.encode(), "text/plain")},
                data={"purpose": "tender"})
     fid = int(r.json()["data"]["file_id"])
-    r = c.post(f"{BASE}/bid/docs", headers=H, json={"file_id": fid, "type": 1, "request_id": rid})
+    r = c.post(f"{BASE}/bid/docs", headers=H, json={"file_id": str(fid), "type": 1, "request_id": str(rid)})
     check("I6-10 招标文件登记 + 解析入队 201", r.status_code == 201, f"{r.status_code} {r.text[:100]}")
     # 轮询解析结果（LLM 在线 ≤60s；离线 → human_review 转人工兜底，同样为合格行为）
     extract, low = None, None

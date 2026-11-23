@@ -1,4 +1,6 @@
-/** P01 快捷 AI 录入：粘贴拜访/沟通文本 → 大模型结构化抽取（证据回指）→ 人确认写库。 */
+/** P01 快捷 AI 录入：粘贴/拍照/语音 → 大模型结构化抽取（证据回指）→ 人确认写库。
+ * I6 双端 1:1：图片走 /ai/ocr（EXIF 剥离 + RapidOCR），语音走 /ai/voice/transcribe（ff_asr 门控，
+ * 自托管 ASR 不外发云端）；OCR 文本回填文本框进入同一 AI 录入链路（拍照建档）。 */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -23,12 +25,21 @@ interface CaptureResult {
   latency_ms: number;
   evidence_tier: string;
 }
+interface FileMeta {
+  id: string;
+  scan_status?: string;
+  quarantined?: boolean;
+  ocr?: { status?: string; text?: string; low_confidence?: boolean } | null;
+  asr?: { status?: string; reason?: string } | null;
+  note?: Record<string, unknown> | null;
+}
 
 export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const [raw, setRaw] = useState("");
   const [result, setResult] = useState<CaptureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null); // OCR/转写进行中提示
 
   const capture = useMutation({
     mutationFn: () => api.post<CaptureResult>("/ai/capture", { raw_text: raw }),
@@ -48,6 +59,65 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
     onError: (e) => setError(e instanceof Error ? e.message : "操作失败"),
   });
 
+  /** 轮询文件元数据直到 ocr/asr 终态（结果在 file-worker 落 scan_detail）。 */
+  const pollFile = async (fileId: string, kind: "ocr" | "asr"): Promise<FileMeta> => {
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const meta = await api.get<FileMeta>(`/files/${fileId}`);
+      const node = kind === "ocr" ? meta.data.ocr : meta.data.asr;
+      const status = node?.status;
+      if (status === "done" || status === "failed" || status === "pending") return meta.data;
+      if (kind === "asr" && meta.data.note) return meta.data;
+    }
+    throw new ApiError("COMMON.TIMEOUT", 504, undefined, "处理超时，请稍后在文件记录中查看结果");
+  };
+
+  const onPickImage = async (file: File) => {
+    setError(null);
+    try {
+      setBusy("上传照片（EXIF/GPS 剥离 → 安全闸门）…");
+      const fd = new FormData();
+      fd.append("purpose", "ocr_card");
+      fd.append("file", file);
+      const up = await api.upload<{ file_id: string }>("/files", fd);
+      setBusy("OCR 识别中（名片/文件照片）…");
+      await api.post("/ai/ocr", { file_id: up.file_id });
+      const meta = await pollFile(up.file_id, "ocr");
+      const text = meta.ocr?.text ?? "";
+      if (!text) throw new ApiError("OCR.EMPTY", 422, undefined, "未识别出文字（照片更清晰或光线充足后重试）");
+      setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+      setBusy(null);
+      setError(meta.ocr?.low_confidence ? `OCR 置信较低——请核对下方文本后再解析` : null);
+    } catch (e) {
+      setBusy(null);
+      setError(errMsg(e, "OCR 失败"));
+    }
+  };
+
+  const onPickAudio = async (file: File) => {
+    setError(null);
+    try {
+      setBusy("上传录音（安全闸门）…");
+      const fd = new FormData();
+      fd.append("purpose", "voice");
+      fd.append("file", file);
+      const up = await api.upload<{ file_id: string }>("/files", fd);
+      setBusy("转写任务已入队（自托管 ASR，约 1-3 分钟）…");
+      await api.post("/ai/voice/transcribe", { file_id: up.file_id });
+      setBusy("转写与纪要生成中…");
+      const meta = await pollFile(up.file_id, "asr");
+      const note = meta.note ?? {};
+      const parts = [note.summary, ...(Array.isArray(note.points) ? note.points : [])].filter(Boolean);
+      const text = parts.join("\n") || "（转写为空）";
+      setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+      setBusy(null);
+      setError(meta.asr?.status === "pending" ? `转写挂起：${meta.asr.reason ?? "ASR 不可用"}（不外发云端；将自动重试）` : null);
+    } catch (e) {
+      setBusy(null);
+      setError(errMsg(e, "语音转写失败"));
+    }
+  };
+
   const fields: [string, string][] = [
     ["project_name", "项目名称"],
     ["customer_name", "客户单位"],
@@ -66,20 +136,33 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 overflow-auto" onClick={onClose}>
       <div className="bg-white rounded-lg p-6 w-[640px] my-8 space-y-3" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-medium">🤖 AI 录入（粘贴拜访/沟通记录，大模型自动结构化）</h3>
+        <h3 className="font-medium">🤖 AI 录入（粘贴 / 拍照 / 语音，大模型自动结构化）</h3>
         <div className="text-xs text-gray-400">
           模型：本地 Qwen3.8-27B（开发档）· 输出为提案卡，<b>你确认后才写入系统</b> · 证据逐字回指防幻觉
         </div>
         {!result && (
           <>
+            <div className="flex gap-2 text-xs">
+              <label className="border rounded px-2 py-1 cursor-pointer hover:bg-gray-50">
+                📷 名片/文件照片（拍照建档 → OCR）
+                <input type="file" className="hidden" accept="image/png,image/jpeg,application/pdf"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void onPickImage(f); e.target.value = ""; }} />
+              </label>
+              <label className="border rounded px-2 py-1 cursor-pointer hover:bg-gray-50">
+                🎙 上传录音（拜访/会议 → 纪要）
+                <input type="file" className="hidden" accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/amr,.wav,.mp3,.m4a,.amr"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void onPickAudio(f); e.target.value = ""; }} />
+              </label>
+              {busy && <span className="text-blue-600 self-center">{busy}</span>}
+            </div>
             <textarea
               className="w-full border rounded px-3 py-2 text-sm"
               rows={6}
-              placeholder="例：今天下午去滨江产业园拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发正式方案，电话13911112222"
+              placeholder="例：今天下午去滨江产业园拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发正式方案，电话13911112222&#10;（名片照片 / 会议录音识别的文本会自动填到这里，可继续编辑）"
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
             />
-            {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
+            {error && <div className="text-sm text-amber-700 bg-amber-50 rounded px-3 py-2">{error}</div>}
             <div className="flex justify-end gap-2">
               <button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">
                 取消

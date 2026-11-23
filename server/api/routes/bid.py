@@ -1,11 +1,15 @@
 """投标域路由（I6；P26-P34 接口面）。
 
-- 申请：发起（销售）/ 待受理列表（投标部双视角）/ 受理 / 分配 / 提交审定 / 审定（打回|同步）/ 递交 / 拒绝|撤回
-- 分册：三册保存（版本链）/ 版本列表（P29 对比）
-- 报价：草稿 → 提交审定 → 审定（global_forbidden 人工把关，无 AI 路径）→ 同步 CRM
-- 文档：招标文件上传走 /files（purpose=tender）后在此登记 crm_tender_doc
-- 三库：资质/业绩/技术 CRUD + only_valid 引用视图（〔R43〕过期不可见）；模板 CRUD
-- 解析：POST /bid/requests/{id}/parse → file-worker 队列（LLM 抽取：项目/截止/资质/评分点/保证金）
+- 申请：发起（销售，撞单校验）/ 列表双视角 / 受理（负责人，商机自动进「投标中」）/ 分配 /
+  提交审定（制作面）/ 审定（打回|同步；同步前须有审定报价）/ 递交（发起人——PRD §3.2 商机侧）/
+  拒绝（负责人，必填理由）/ 撤回（发起人，仅受理前〔R22〕）
+- 分册：三册保存（版本链；负责人保存即审定）/ 版本列表（P29 对比）/ 评论（PRD 5.10 规则 5）
+- 报价：草稿 → 提交审定（创建人）→ 审定（负责人；global_forbidden 人工把关）→ 同步 CRM
+- 文档：招标文件登记（purpose=tender 校验）/ 重解析 / 人工兜底确认（低置信闭环）
+- 三库：资质/业绩/技术 CRUD（〔R43〕only_valid 引用视图）+ 模板 CRUD（负责人）
+- 招标信息（P33）：CRUD + 节点倒计时（rules/ 提醒）
+- 起草：分册 AI 起草（带引用，人工编辑后才成正式版本——PRD §5.10 AI 能力表）
+- 解析：POST /bid/docs → file-worker 队列（LLM 抽取：项目/截止/资质/评分点/保证金）
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from modules.bid.models import (BidDocSection, BidLedger, BidMember, BidRequest,
                                 TenderDoc, TenderingInfo)
 from modules.identity.models import SysUser
 from modules.identity.service import PrincipalContext
+from modules.kb.models import SysFile
 
 from ..deps import actor_of, require_principal
 
@@ -31,7 +36,7 @@ router = APIRouter(prefix="/bid", tags=["bid"])
 
 
 async def _ff_bid_on(session: AsyncSession, principal: PrincipalContext) -> None:
-    from .flags import is_flag_on
+    from modules.identity.service import is_flag_on
     if not await is_flag_on(principal.tenant_id, "ff_bid"):
         raise HTTPException(status_code=403, detail={"code": "BID.DISABLED",
                                                      "message": "投标行业包未开启（ff_bid），请管理员在设置页开启"})
@@ -40,7 +45,10 @@ async def _ff_bid_on(session: AsyncSession, principal: PrincipalContext) -> None
 def _bid_err(exc: bid.BidError) -> HTTPException:
     if isinstance(exc, bid.BidNotFound):
         return HTTPException(status_code=404, detail={"code": exc.code})
-    status = 409 if exc.code in ("BID.STATE", "BID.REASON_REQUIRED", "BID.INVALID") else 422
+    if isinstance(exc, bid.BidPermError):
+        return HTTPException(status_code=403, detail={"code": exc.code, "errors": exc.errors})
+    status = 409 if exc.code in ("BID.STATE", "BID.REASON_REQUIRED", "BID.INVALID",
+                                 "BID.QUOTE_NOT_APPROVED", "BID.COLLISION_PENDING") else 422
     return HTTPException(status_code=status, detail={"code": exc.code, "errors": exc.errors})
 
 
@@ -48,6 +56,13 @@ def _require_head(principal: PrincipalContext) -> None:
     if not bid.is_bid_head(principal):
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
                                                      "errors": ["仅投标部负责人/管理员可执行此操作（PRD §3.2）"]})
+
+
+def _require_maker(principal: PrincipalContext, req: BidRequest) -> None:
+    """制作面（分册/报价编辑）：负责人或**被分配**投标人员——发起销售的「本人发起」不含制作权。"""
+    if not bid.can_edit_sections(principal, req):
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
+                                                     "errors": ["仅被分配的投标人员可制作标书/报价（PRD §3.2）"]})
 
 
 def _dto_req(r: BidRequest, principal: PrincipalContext | None = None) -> dict:
@@ -62,10 +77,23 @@ def _dto_req(r: BidRequest, principal: PrincipalContext | None = None) -> dict:
 
 
 async def _resolve_names(session: AsyncSession, tenant_id: int, uids: set[int]) -> dict[int, str]:
+    uids = {u for u in uids if u}
     if not uids:
         return {}
     rows = (await session.execute(select(SysUser.id, SysUser.realname).where(SysUser.id.in_(uids)))).all()
     return {u: (n or f"成员{u}") for u, n in rows}
+
+
+async def _load_request(session: AsyncSession, principal: PrincipalContext, request_id: int,
+                        *, for_view: bool = True) -> BidRequest:
+    """取申请 + 查看面校验（IDOR：拒绝与不存在不可区分 404）。"""
+    try:
+        req = await bid.get_request(session, principal.tenant_id, request_id)
+    except bid.BidError as exc:
+        raise _bid_err(exc) from exc
+    if for_view and not bid.can_view_request(principal, req):
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    return req
 
 
 # ── 申请（P26 双视角） ────────────────────────────────────────────────────
@@ -80,7 +108,7 @@ class RequestBody(BaseModel):
 @router.post("/requests", status_code=201)
 async def create_request(body: RequestBody, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
-    """销售发起投标申请（status=0 待受理）。"""
+    """销售发起投标申请（status=0 待受理；撞单待仲裁商机拒绝发起）。"""
     await _ff_bid_on(session, principal)
     try:
         req = await bid.create_request(session, principal.tenant_id, actor_of(principal), body.model_dump())
@@ -94,17 +122,15 @@ async def create_request(body: RequestBody, session: AsyncSession = Depends(prov
 async def list_requests(view: str = "all", status: int | None = None,
                         session: AsyncSession = Depends(provide_session),
                         principal: PrincipalContext = Depends(require_principal)):
-    """申请列表：view=all 负责人/管理员全量；view=mine 本人发起/被分配（P26 双视角）。"""
+    """申请列表。负责人/管理员 = 全量；其他角色 = 数据范围（本人发起 + 被分配，PRD §3.2）——
+    此前 SQL 只按 requester 过滤，被分配的投标人员在「我的」视图看不到被分配项目。"""
     await _ff_bid_on(session, principal)
-    uid = principal.user_id
     conds = [BidRequest.tenant_id == principal.tenant_id, BidRequest.deleted_at.is_(None)]
-    if view == "mine" and not bid.is_bid_head(principal):
-        conds.append((BidRequest.requester_id == uid))  # 本人发起；被分配过滤在 Python 侧（jsonb）
     if status is not None:
         conds.append(BidRequest.status == status)
     rows = (await session.execute(
-        select(BidRequest).where(*conds).order_by(BidRequest.id.desc()).limit(100))).scalars().all()
-    if view == "mine" and not bid.is_bid_head(principal):
+        select(BidRequest).where(*conds).order_by(BidRequest.id.desc()).limit(200))).scalars().all()
+    if not bid.is_bid_head(principal):
         rows = [r for r in rows if bid.can_view_request(principal, r)]
     names = await _resolve_names(session, principal.tenant_id,
                                  {r.requester_id for r in rows} | {r.tender_dept_head_id for r in rows if r.tender_dept_head_id})
@@ -121,14 +147,9 @@ async def list_requests(view: str = "all", status: int | None = None,
 @router.get("/requests/{request_id}")
 async def get_request(request_id: int, session: AsyncSession = Depends(provide_session),
                       principal: PrincipalContext = Depends(require_principal)):
-    """申请详情（P27；含分册最新版/报价可见过滤/文档列表/台账）。"""
+    """申请详情（P27；分册最新版/报价可见过滤/文档列表/台账/可编辑标记）。"""
     await _ff_bid_on(session, principal)
-    try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
-    except bid.BidError as exc:
-        raise _bid_err(exc) from exc
-    if not bid.can_view_request(principal, req):
-        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})  # IDOR 不可区分
+    req = await _load_request(session, principal, request_id)
     sections = {}
     for st in (1, 2, 3):
         rows = (await session.execute(
@@ -137,25 +158,32 @@ async def get_request(request_id: int, session: AsyncSession = Depends(provide_s
                 BidDocSection.section_type == st).order_by(BidDocSection.version.desc()).limit(5))).scalars().all()
         sections[str(st)] = [{"id": str(s.id), "version": s.version, "status": s.status,
                               "content": s.content, "citations": s.citations,
-                              "time": s.gmt_modified_time} for s in rows]
+                              "creator_name": s.creator_name, "time": s.gmt_modified_time} for s in rows]
     quotes = []
     for q in (await session.execute(
             select(Quote).where(Quote.tenant_id == principal.tenant_id,
                                 Quote.request_id == req.id).order_by(Quote.version.desc()))).scalars().all():
         if bid.quote_visible_to(principal, q):
-            quotes.append({"id": str(q.id), "amount": q.amount, "version": q.version, "status": q.status,
-                           "reviewer_name": q.reviewer_name, "reviewed_at": q.reviewed_at, "note": q.note})
-    docs = (await session.execute(
-        select(TenderDoc).where(TenderDoc.tenant_id == principal.tenant_id,
-                                TenderDoc.request_id == req.id).order_by(TenderDoc.id.desc()))).scalars().all()
+            quotes.append({"id": str(q.id), "amount": float(q.amount), "version": q.version, "status": q.status,
+                           "reviewer_name": q.reviewer_name, "reviewed_at": q.reviewed_at, "note": q.note,
+                           "creator_name": q.creator_name})
+    # 文档列表带文件名 + 解析状态（P26/P33：解析进度轮询）
+    file_rows = (await session.execute(
+        select(TenderDoc, SysFile)
+        .join(SysFile, SysFile.id == TenderDoc.file_id)
+        .where(TenderDoc.tenant_id == principal.tenant_id, TenderDoc.request_id == req.id)
+        .order_by(TenderDoc.id.desc()))).all()
+    docs = [{"id": str(td.id), "file_id": str(td.file_id), "type": td.type,
+             "file_name": sf.file_name, "parse_status": td.parse_status,
+             "parse_detail": td.parse_detail, "time": td.gmt_create_time} for td, sf in file_rows]
     members = await _resolve_names(session, principal.tenant_id,
                                    {int(a.get("user_id") or 0) for a in (req.assignees or [])})
     data = _dto_req(req)
-    data.update({"sections": sections, "quotes": quotes,
-                 "docs": [{"id": str(d.id), "file_id": str(d.file_id), "type": d.type,
-                           "time": d.gmt_create_time} for d in docs],
+    data.update({"sections": sections, "quotes": quotes, "docs": docs,
                  "assignee_names": members,
-                 "can_head": bid.is_bid_head(principal)})
+                 "can_head": bid.is_bid_head(principal),
+                 "can_edit": bid.can_edit_sections(principal, req),
+                 "is_requester": req.requester_id == principal.user_id})
     return {"code": "OK", "data": data}
 
 
@@ -167,11 +195,11 @@ class AcceptBody(BaseModel):
 async def accept_request(request_id: int, body: AcceptBody,
                          session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
-    """受理（0→1，负责人；head_id 缺省=当前用户）。"""
+    """受理（0→1，负责人；商机自动进入「投标中」——ADR-030 投标申请驱动）。"""
     await _ff_bid_on(session, principal)
     _require_head(principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
+        req = await _load_request(session, principal, request_id, for_view=False)
         req = await bid.accept_request(session, principal.tenant_id, actor_of(principal),
                                        req, body.head_id or principal.user_id)
     except bid.BidError as exc:
@@ -192,7 +220,9 @@ async def assign_members(request_id: int, body: AssignBody,
     await _ff_bid_on(session, principal)
     _require_head(principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
+        req = await _load_request(session, principal, request_id, for_view=False)
+        if not body.members:
+            raise bid.BidError("至少分配一名投标人员")
         rows = await bid.assign_members(session, principal.tenant_id, actor_of(principal),
                                         req, body.members)
     except bid.BidError as exc:
@@ -204,12 +234,11 @@ async def assign_members(request_id: int, body: AssignBody,
 @router.post("/requests/{request_id}/submit")
 async def submit_request(request_id: int, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
-    """提交审定（1→2，投标人员）。"""
+    """提交审定（1→2，制作面：被分配投标人员/负责人）。"""
     await _ff_bid_on(session, principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
-        if not bid.can_view_request(principal, req):
-            raise bid.BidNotFound()
+        req = await _load_request(session, principal, request_id)
+        _require_maker(principal, req)
         req = await bid.submit_for_review(session, principal.tenant_id, actor_of(principal), req)
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
@@ -226,11 +255,11 @@ class DecideBody(BaseModel):
 async def decide_request(request_id: int, body: DecideBody,
                          session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
-    """审定（2→1 打回带理由 / 2→3 同步 CRM；global_forbidden 人工把关，无 AI 路径）。"""
+    """审定（2→1 打回带理由 / 2→3 同步 CRM；须有审定报价；global_forbidden 人工把关）。"""
     await _ff_bid_on(session, principal)
     _require_head(principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
+        req = await _load_request(session, principal, request_id, for_view=False)
         req = await bid.decide_review(session, principal.tenant_id, actor_of(principal),
                                       req, body.decision, body.reason)
     except bid.BidError as exc:
@@ -242,11 +271,13 @@ async def decide_request(request_id: int, body: DecideBody,
 @router.post("/requests/{request_id}/deliver")
 async def deliver_request(request_id: int, session: AsyncSession = Depends(provide_session),
                           principal: PrincipalContext = Depends(require_principal)):
-    """递交（3→4）。"""
+    """递交（3→4）。PRD §3.2：递交属**商机侧**动作——发起人/管理员；投标部负责人只读。"""
     await _ff_bid_on(session, principal)
-    _require_head(principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
+        req = await _load_request(session, principal, request_id)
+        if not (req.requester_id == principal.user_id or bid.is_bid_head(principal)):
+            raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
+                                                         "errors": ["仅申请发起人可执行递交（PRD §3.2 递交属营销线）"]})
         req = await bid.deliver(session, principal.tenant_id, actor_of(principal), req)
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
@@ -263,16 +294,16 @@ class RejectBody(BaseModel):
 async def close_request(request_id: int, body: RejectBody,
                         session: AsyncSession = Depends(provide_session),
                         principal: PrincipalContext = Depends(require_principal)):
-    """拒绝受理（0→20 负责人）/ 撤回（1/2→21 发起人）。"""
+    """拒绝受理（0→20 负责人，必填理由）/ 撤回（0→21 发起人，仅受理前〔R22〕）。"""
     await _ff_bid_on(session, principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
+        req = await _load_request(session, principal, request_id)
         if int(body.target) == 20:
             _require_head(principal)
-        elif req.requester_id != principal.user_id and not bid.is_bid_head(principal):
+        elif req.requester_id != principal.user_id:
             raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅发起人可撤回"]})
-        req = await bid.withdraw_or_reject(session, principal.tenant_id, actor_of(principal),
-                                           req, int(body.target), body.reason)
+        req = await bid.close_request(session, principal.tenant_id, actor_of(principal),
+                                      req, int(body.target), body.reason)
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
     await session.commit()
@@ -292,18 +323,19 @@ class SectionBody(BaseModel):
 async def save_section(request_id: int, body: SectionBody,
                        session: AsyncSession = Depends(provide_session),
                        principal: PrincipalContext = Depends(require_principal)):
-    """分册保存（追加版本；投标人员/负责人）。"""
+    """分册保存（追加版本）。负责人保存即审定（status=1）；投标人员保存为草稿。"""
     await _ff_bid_on(session, principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
-        if not bid.can_view_request(principal, req):
-            raise bid.BidNotFound()
+        req = await _load_request(session, principal, request_id)
+        _require_maker(principal, req)
+        eff_status = body.status if bid.is_bid_head(principal) else 0
         row = await bid.save_section(session, principal.tenant_id, actor_of(principal),
-                                     req, body.section_type, body.content, body.citations, body.status)
+                                     req, body.section_type, body.content, body.citations, eff_status)
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
     await session.commit()
-    return {"code": "OK", "data": {"id": str(row.id), "version": row.version, "section_type": row.section_type}}
+    return {"code": "OK", "data": {"id": str(row.id), "version": row.version,
+                                   "section_type": row.section_type, "status": row.status}}
 
 
 @router.get("/requests/{request_id}/sections/{section_type}")
@@ -312,9 +344,9 @@ async def section_versions(request_id: int, section_type: int,
                            principal: PrincipalContext = Depends(require_principal)):
     """分册全版本链（P29 版本对比）。"""
     await _ff_bid_on(session, principal)
-    req = await bid.get_request(session, principal.tenant_id, request_id)
-    if not bid.can_view_request(principal, req):
-        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    req = await _load_request(session, principal, request_id)
+    if section_type not in bid.SECTION_NAMES:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["非法分册类型"]})
     rows = (await session.execute(
         select(BidDocSection).where(
             BidDocSection.tenant_id == principal.tenant_id, BidDocSection.request_id == request_id,
@@ -323,6 +355,80 @@ async def section_versions(request_id: int, section_type: int,
                                     "content": r.content, "citations": r.citations,
                                     "creator_name": r.creator_name, "time": r.gmt_modified_time}
                                    for r in rows]}
+
+
+class DraftSectionBody(BaseModel):
+    section_type: int = Field(ge=1, le=3)
+
+
+@router.post("/requests/{request_id}/sections/draft")
+async def draft_section(request_id: int, body: DraftSectionBody,
+                        session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """分册 AI 起草（PRD §5.10 AI 能力表）：带引用返回**草稿文本**，不落库——
+    人审核编辑后经 POST /sections 保存才成正式版本；〔R43〕资信标自动排除过期/将过期资质。"""
+    await _ff_bid_on(session, principal)
+    req = await _load_request(session, principal, request_id)
+    _require_maker(principal, req)
+    from modules.bid.draft import DraftUnavailable, draft_section as _draft
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
+    try:
+        out = await _draft(session, principal.tenant_id, req, body.section_type)
+    except (LlmUnavailable, DraftUnavailable) as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
+    except LocalPoolFull as exc:
+        raise HTTPException(status_code=429, detail={"code": "QUEUE.FULL", "message": str(exc)},
+                            headers={"Retry-After": "30"}) from exc
+    return {"code": "OK", "data": out}
+
+
+class CommentBody(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+    section_id: str | None = Field(default=None, max_length=32)
+
+
+@router.post("/requests/{request_id}/comments", status_code=201)
+async def add_comment(request_id: int, body: CommentBody,
+                      session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """分册/标书评论（PRD 5.10 规则 5「版本快照 + 权限内编辑 + 评论」）。
+
+    评论落商机时间线（crm_activity category=bid_comment，related_ids 指回申请/分册版本）——
+    TECH §4.4 十一表无评论表，评论属通用流水（TECH §4.3 crm_status_history 同思路）。
+    """
+    await _ff_bid_on(session, principal)
+    from modules.crm.models import CrmActivity
+    req = await _load_request(session, principal, request_id)
+    uid, uname = actor_of(principal)
+    act = CrmActivity(id=new_id(), tenant_id=principal.tenant_id, activity_type=3,
+                      activity_type_id=req.opp_id or 0, category="bid_comment",
+                      content=body.content[:1000],
+                      related_ids={"request_id": str(req.id), "section_id": body.section_id},
+                      creator_id=uid, creator_name=uname, gmt_create_time=datetime.now(UTC))
+    session.add(act)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(act.id)}}
+
+
+@router.get("/requests/{request_id}/comments")
+async def list_comments(request_id: int, session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """标书评论列表（时间倒序）。"""
+    await _ff_bid_on(session, principal)
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from modules.crm.models import CrmActivity
+    req = await _load_request(session, principal, request_id)
+    rows = (await session.execute(
+        select(CrmActivity).where(
+            CrmActivity.tenant_id == principal.tenant_id, CrmActivity.category == "bid_comment",
+            cast(CrmActivity.related_ids, JSONB)["request_id"].astext == str(req.id))
+        .order_by(CrmActivity.id.desc()).limit(100))).scalars().all()
+    return {"code": "OK", "data": [{"id": str(a.id), "content": a.content,
+                                    "creator_name": a.creator_name, "time": a.gmt_create_time,
+                                    "section_id": (a.related_ids or {}).get("section_id")}
+                                   for a in rows]}
 
 
 # ── 报价（P30；审定 global_forbidden 人工把关） ──────────────────────────
@@ -336,24 +442,23 @@ class QuoteBody(BaseModel):
 async def save_quote(request_id: int, body: QuoteBody,
                      session: AsyncSession = Depends(provide_session),
                      principal: PrincipalContext = Depends(require_principal)):
-    """投标人员录入报价（新版本草稿）。"""
+    """投标人员录入报价（新版本草稿；制作面权限）。"""
     await _ff_bid_on(session, principal)
     try:
-        req = await bid.get_request(session, principal.tenant_id, request_id)
-        if not bid.can_view_request(principal, req):
-            raise bid.BidNotFound()
+        req = await _load_request(session, principal, request_id)
+        _require_maker(principal, req)
         q = await bid.save_quote(session, principal.tenant_id, actor_of(principal),
                                  req, body.amount, body.note)
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
     await session.commit()
-    return {"code": "OK", "data": {"id": str(q.id), "amount": q.amount, "version": q.version, "status": q.status}}
+    return {"code": "OK", "data": {"id": str(q.id), "amount": float(q.amount), "version": q.version, "status": q.status}}
 
 
 @router.post("/quotes/{quote_id}/submit")
 async def submit_quote(quote_id: int, session: AsyncSession = Depends(provide_session),
                        principal: PrincipalContext = Depends(require_principal)):
-    """提交报价待审（0→1）。"""
+    """提交报价待审（0→1；报价创建人本人——此前任何同租户成员可提交他人报价）。"""
     await _ff_bid_on(session, principal)
     q = (await session.execute(select(Quote).where(
         Quote.id == quote_id, Quote.tenant_id == principal.tenant_id))).scalar_one_or_none()
@@ -390,32 +495,126 @@ async def review_quote(quote_id: int, body: DecideBody,
 # ── 招标文件登记 + 解析（file-worker 队列） ──────────────────────────────
 
 class DocBody(BaseModel):
-    file_id: int
+    file_id: str = Field(min_length=1, max_length=32)
     type: int = Field(default=1, ge=1, le=3)
-    request_id: int | None = None
+    request_id: str | None = Field(default=None, max_length=32)
 
 
 @router.post("/docs", status_code=201)
 async def register_doc(body: DocBody, session: AsyncSession = Depends(provide_session),
                        principal: PrincipalContext = Depends(require_principal)):
-    """登记已上传文件为招标文档（file_id 来自 POST /files purpose=tender）。"""
+    """登记已上传文件为招标文档（file_id 来自 POST /files purpose=tender）→ 触发解析。
+
+    此前 file_id 直取 int（非数字 → 500）且不校验用途/隔离区——恶意文件经此绕过闸门直达解析链。
+    """
     await _ff_bid_on(session, principal)
     from modules.kb.models import SysFile
+    if not body.file_id.isdigit():
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["file_id 非法（数字 ID 字符串）"]})
     f = (await session.execute(select(SysFile).where(
-        SysFile.id == body.file_id, SysFile.tenant_id == principal.tenant_id))).scalar_one_or_none()
+        SysFile.id == int(body.file_id), SysFile.tenant_id == principal.tenant_id))).scalar_one_or_none()
     if f is None:
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    if f.purpose != "tender":
+        raise HTTPException(status_code=422, detail={
+            "code": "COMMON.INVALID", "errors": [f"文件 purpose={f.purpose} ≠ tender（请在投标文件入口上传）"]})
+    if f.quarantined:
+        raise HTTPException(status_code=403, detail={"code": "FILE.QUARANTINED",
+                                                     "errors": ["隔离区文件不可解析（安全闸门）"]})
+    req = None
+    if body.request_id:
+        if not body.request_id.isdigit():
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["request_id 非法"]})
+        req = await _load_request(session, principal, int(body.request_id))
     uid, uname = actor_of(principal)
-    row = TenderDoc(id=new_id(), tenant_id=principal.tenant_id, request_id=body.request_id,
-                    file_id=body.file_id, type=body.type, creator_id=uid, creator_name=uname,
-                    gmt_create_time=datetime.now(UTC))
-    session.add(row)
-    await session.flush()
-    # 触发解析（file-worker 队列；抽取=项目/截止/资质/评分点/保证金）
+    row = await bid.register_doc(session, principal.tenant_id, (uid, uname), req, f, body.type)
     from worker.main import parse_bid_doc
     await parse_bid_doc.kiq(principal.tenant_id, str(row.id))
     await session.commit()
-    return {"code": "OK", "data": {"id": str(row.id), "file_id": str(body.file_id), "type": body.type}}
+    return {"code": "OK", "data": {"id": str(row.id), "file_id": str(body.file_id), "type": body.type,
+                                   "parse_status": row.parse_status}}
+
+
+@router.get("/docs/{doc_id}")
+async def get_doc(doc_id: int, session: AsyncSession = Depends(provide_session),
+                  principal: PrincipalContext = Depends(require_principal)):
+    """单文档解析状态（P26 解析进度轮询）。"""
+    await _ff_bid_on(session, principal)
+    td = (await session.execute(select(TenderDoc).where(
+        TenderDoc.id == doc_id, TenderDoc.tenant_id == principal.tenant_id))).scalar_one_or_none()
+    if td is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    return {"code": "OK", "data": {"id": str(td.id), "request_id": str(td.request_id) if td.request_id else None,
+                                   "file_id": str(td.file_id), "parse_status": td.parse_status,
+                                   "parse_detail": td.parse_detail}}
+
+
+@router.post("/docs/{doc_id}/reparse")
+async def reparse_doc(doc_id: int, session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """重新解析（解析失败/人工兜底后重新上传了更清晰文件时）。"""
+    await _ff_bid_on(session, principal)
+    td = (await session.execute(select(TenderDoc).where(
+        TenderDoc.id == doc_id, TenderDoc.tenant_id == principal.tenant_id))).scalar_one_or_none()
+    if td is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    td.parse_status = 1
+    td.parse_detail = {**(td.parse_detail or {}), "reparse_at": datetime.now(UTC).isoformat()}
+    session.add(td)
+    from worker.main import parse_bid_doc
+    await parse_bid_doc.kiq(principal.tenant_id, str(td.id))
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(td.id), "parse_status": 1}}
+
+
+class ExtractConfirmBody(BaseModel):
+    """人工兜底确认（P26 验收：扫描件 OCR 置信低 → 人工兜底队列的闭环动作）。"""
+
+    project_name: str | None = Field(default=None, max_length=255)
+    deadline: datetime | None = None
+    qualifications: list[str] | None = None
+    score_points: list[str] | None = None
+    earnest_money: float | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=400)
+
+
+@router.post("/requests/{request_id}/extract/confirm")
+async def confirm_extract(request_id: int, body: ExtractConfirmBody,
+                          session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """人工确认/修正抽取结果：覆写 tender_extract + 清低置信标记（制作面/负责人）。
+
+    节点字段回填商机：预计投标时间（estimate_bid_date）为空时以人工确认的截止时间回填。
+    """
+    await _ff_bid_on(session, principal)
+    req = await _load_request(session, principal, request_id)
+    if not (bid.is_bid_head(principal) or bid.can_edit_sections(principal, req)):
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅投标线成员可确认抽取结果"]})
+    extract = dict(req.tender_extract or {})
+    extract.update({"human_review": True, "reviewer": principal.realname,
+                    "reviewed_at": datetime.now(UTC).isoformat(),
+                    "project_name": body.project_name or extract.get("project_name"),
+                    "deadline": body.deadline.isoformat() if body.deadline else extract.get("deadline"),
+                    "qualifications": body.qualifications if body.qualifications is not None else extract.get("qualifications"),
+                    "score_points": body.score_points if body.score_points is not None else extract.get("score_points"),
+                    "earnest_money": body.earnest_money if body.earnest_money is not None else extract.get("earnest_money")})
+    if body.note:
+        extract["review_note"] = body.note[:400]
+    req.tender_extract = extract
+    req.parse_low_confidence = 0  # 人工确认后清除低置信标记
+    req.gmt_modify_time = datetime.now(UTC)
+    # 回填商机（预计投标时间空缺时）
+    if body.deadline and req.opp_id:
+        from modules.crm.models import CrmOpportunity
+        opp = (await session.execute(select(CrmOpportunity).where(
+            CrmOpportunity.id == req.opp_id, CrmOpportunity.tenant_id == principal.tenant_id))).scalar_one_or_none()
+        if opp is not None and opp.estimate_bid_date is None:
+            opp.estimate_bid_date = body.deadline
+            session.add(opp)
+    await bid._audit(session, principal.tenant_id, actor_of(principal), "bid.extract.confirm",
+                     req.id, {}, {"low_confidence_cleared": True})
+    await session.commit()
+    return {"code": "OK", "data": _dto_req(req)}
 
 
 # ── 三库（P32） ──────────────────────────────────────────────────────────
@@ -432,6 +631,14 @@ class QualifyBody(BaseModel):
     file_id: int | None = None
 
 
+def _audit_lib(session: AsyncSession, principal: PrincipalContext, action: str,
+               target_type: str, row_id, after: dict) -> None:
+    from modules.identity.models import SysAuditLog
+    session.add(SysAuditLog(id=new_id(), tenant_id=principal.tenant_id, category="BID", actor_type=1,
+                            actor_id=principal.user_id, actor_name=principal.realname, action=action,
+                            target_type=target_type, target_id=str(row_id), before=None, after=after))
+
+
 @router.post("/qualify", status_code=201)
 async def create_qualify(body: QualifyBody, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
@@ -442,8 +649,60 @@ async def create_qualify(body: QualifyBody, session: AsyncSession = Depends(prov
                   creator_id=uid, creator_name=uname,
                   gmt_create_time=datetime.now(UTC), gmt_modify_time=datetime.now(UTC))
     session.add(row)
+    _audit_lib(session, principal, "bid.qualify.create", "crm_qualify", row.id, {"name": row.name})
     await session.commit()
     return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+class QualifyPatch(BaseModel):
+    qtype: int | None = Field(default=None, ge=1, le=2)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    position: str | None = Field(default=None, max_length=128)
+    cert_type: str | None = Field(default=None, max_length=128)
+    cert_level: str | None = Field(default=None, max_length=64)
+    issuer: str | None = Field(default=None, max_length=255)
+    cert_no: str | None = Field(default=None, max_length=128)
+    expired_at: datetime | None = None
+    status: int | None = Field(default=None, ge=1, le=2)
+
+
+async def _load_lib_row(session: AsyncSession, model, row_id: int, principal: PrincipalContext):
+    row = (await session.execute(select(model).where(
+        model.id == row_id, model.tenant_id == principal.tenant_id,
+        model.deleted_at.is_(None)))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    return row
+
+
+@router.patch("/qualify/{row_id}")
+async def patch_qualify(row_id: int, body: QualifyPatch,
+                        session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """资质编辑（复审换证更新有效期等）。"""
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, Qualify, row_id, principal)
+    payload = body.model_dump(exclude_unset=True, exclude_none=True)
+    for k, v in payload.items():
+        setattr(row, k, v)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    row.gmt_modify_time = datetime.now(UTC)
+    _audit_lib(session, principal, "bid.qualify.update", "crm_qualify", row.id, payload)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+@router.delete("/qualify/{row_id}")
+async def delete_qualify(row_id: int, session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    """资质删除（软删）。"""
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, Qualify, row_id, principal)
+    row.deleted_at = datetime.now(UTC)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    _audit_lib(session, principal, "bid.qualify.delete", "crm_qualify", row.id, {"name": row.name})
+    await session.commit()
+    return {"code": "OK", "data": {"deleted": True}}
 
 
 @router.get("/qualify")
@@ -488,8 +747,45 @@ async def create_performance(body: PerformanceBody,
                       creator_id=uid, creator_name=uname,
                       gmt_create_time=datetime.now(UTC), gmt_modify_time=datetime.now(UTC))
     session.add(row)
+    _audit_lib(session, principal, "bid.performance.create", "crm_performance", row.id,
+               {"project_name": row.project_name})
     await session.commit()
     return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+class PerformancePatch(BaseModel):
+    project_name: str | None = Field(default=None, min_length=1, max_length=255)
+    customer_name: str | None = Field(default=None, max_length=255)
+    contract_amount: float | None = Field(default=None, ge=0)
+    role: str | None = Field(default=None, max_length=32)
+    sign_date: datetime | None = None
+    complete_date: datetime | None = None
+    awards: list[str] | None = None
+
+
+@router.patch("/performance/{row_id}")
+async def patch_performance(row_id: int, body: PerformancePatch,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, Performance, row_id, principal)
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(row, k, v)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    row.gmt_modify_time = datetime.now(UTC)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+@router.delete("/performance/{row_id}")
+async def delete_performance(row_id: int, session: AsyncSession = Depends(provide_session),
+                             principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, Performance, row_id, principal)
+    row.deleted_at = datetime.now(UTC)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    await session.commit()
+    return {"code": "OK", "data": {"deleted": True}}
 
 
 @router.get("/performance")
@@ -524,8 +820,40 @@ async def create_tech(body: TechBody, session: AsyncSession = Depends(provide_se
                   creator_id=uid, creator_name=uname,
                   gmt_create_time=datetime.now(UTC), gmt_modify_time=datetime.now(UTC))
     session.add(row)
+    _audit_lib(session, principal, "bid.tech.create", "crm_tech_doc", row.id, {"title": row.title})
     await session.commit()
     return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+class TechPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    category_path: str | None = Field(default=None, max_length=255)
+    summary: str | None = Field(default=None, max_length=5000)
+
+
+@router.patch("/tech/{row_id}")
+async def patch_tech(row_id: int, body: TechPatch,
+                     session: AsyncSession = Depends(provide_session),
+                     principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, TechDoc, row_id, principal)
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(row, k, v)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    row.gmt_modify_time = datetime.now(UTC)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+@router.delete("/tech/{row_id}")
+async def delete_tech(row_id: int, session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, TechDoc, row_id, principal)
+    row.deleted_at = datetime.now(UTC)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    await session.commit()
+    return {"code": "OK", "data": {"deleted": True}}
 
 
 @router.get("/tech")
@@ -564,6 +892,39 @@ async def create_template(body: TemplateBody, session: AsyncSession = Depends(pr
     return {"code": "OK", "data": {"id": str(row.id)}}
 
 
+class TemplatePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    section_type: int | None = Field(default=None, ge=1, le=3)
+    latest_version: int | None = Field(default=None, ge=1)
+
+
+@router.patch("/templates/{row_id}")
+async def patch_template(row_id: int, body: TemplatePatch,
+                         session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    _require_head(principal)
+    row = await _load_lib_row(session, BidTemplate, row_id, principal)
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(row, k, v)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    row.gmt_modify_time = datetime.now(UTC)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+@router.delete("/templates/{row_id}")
+async def delete_template(row_id: int, session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    await _ff_bid_on(session, principal)
+    _require_head(principal)
+    row = await _load_lib_row(session, BidTemplate, row_id, principal)
+    row.deleted_at = datetime.now(UTC)
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    await session.commit()
+    return {"code": "OK", "data": {"deleted": True}}
+
+
 @router.get("/templates")
 async def list_templates(session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
@@ -575,15 +936,80 @@ async def list_templates(session: AsyncSession = Depends(provide_session),
         .order_by(BidTemplate.id.desc()).limit(100))).scalars().all()
     return {"code": "OK", "data": [{"id": str(r.id), "name": r.name, "section_type": r.section_type,
                                     "file_id": str(r.file_id) if r.file_id else None,
-                                    "latest_version": r.latest_version} for r in rows]}
+                                    "latest_version": r.latest_version,
+                                    "time": r.gmt_create_time} for r in rows]}
 
 
-# ── 招标信息列表（P33：线索/商机的招标口径视图 + 投标台账） ────────────────
+# ── 招标信息（P33）CRUD + 台账视图 ────────────────────────────────────────
+
+class TenderingBody(BaseModel):
+    """招标信息（PRD 5.10 规则 4：公告链接/报名截止/开标时间/保证金手工录入）。"""
+
+    opp_id: int
+    tender_time: datetime | None = None        # 投标/开标节点（倒计时提醒锚点）
+    earnest_money: float | None = Field(default=None, ge=0)
+    evaluate: str | None = Field(default=None, max_length=8)  # A/B/C
+    competitor: str | None = Field(default=None, max_length=255)
+    notice_url: str | None = Field(default=None, max_length=512)  # 公告链接（ext 承载）
+    note: str | None = Field(default=None, max_length=400)
+
+
+@router.post("/tendering", status_code=201)
+async def create_tendering(body: TenderingBody, session: AsyncSession = Depends(provide_session),
+                           principal: PrincipalContext = Depends(require_principal)):
+    """录入招标信息（1 商机 1 条；重复录入返回既有行）。"""
+    await _ff_bid_on(session, principal)
+    from modules.crm.models import CrmOpportunity
+    opp = (await session.execute(select(CrmOpportunity).where(
+        CrmOpportunity.id == body.opp_id, CrmOpportunity.tenant_id == principal.tenant_id,
+        CrmOpportunity.deleted_at.is_(None)))).scalar_one_or_none()
+    if opp is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    existing = (await session.execute(select(TenderingInfo).where(
+        TenderingInfo.tenant_id == principal.tenant_id, TenderingInfo.opp_id == body.opp_id))).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail={"code": "BID.TENDERING_EXISTS",
+                                                     "errors": ["该商机已有招标信息（id=%s），请编辑而非重录" % existing.id]})
+    uid, uname = actor_of(principal)
+    ext = {"notice_url": body.notice_url} if body.notice_url else None
+    if body.note:
+        ext = {**(ext or {}), "note": body.note[:400]}
+    row = TenderingInfo(id=new_id(), tenant_id=principal.tenant_id, opp_id=body.opp_id,
+                        tender_time=body.tender_time, earnest_money=body.earnest_money,
+                        evaluate=body.evaluate, competitor=body.competitor, ext=ext,
+                        creator_id=uid, creator_name=uname, gmt_create_time=datetime.now(UTC))
+    session.add(row)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id)}}
+
+
+@router.patch("/tendering/{row_id}")
+async def patch_tendering(row_id: int, body: TenderingBody,
+                          session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """编辑招标信息（节点变更后倒计时重算，rules/ 下一轮生效）。"""
+    await _ff_bid_on(session, principal)
+    row = await _load_lib_row(session, TenderingInfo, row_id, principal)
+    row.tender_time = body.tender_time
+    row.earnest_money = body.earnest_money
+    row.evaluate = body.evaluate
+    row.competitor = body.competitor
+    ext = dict(row.ext or {})
+    if body.notice_url is not None:
+        ext["notice_url"] = body.notice_url
+    if body.note is not None:
+        ext["note"] = body.note[:400]
+    row.ext = ext
+    row.modifier_id, row.modifier_name = actor_of(principal)
+    row.gmt_modified_time = datetime.now(UTC)
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(row.id), "due_days": bid.tendering_due_days(row)}}
+
 
 @router.get("/tendering")
 async def list_tendering(session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
-    """招标视图（P33）：投标申请 + 台账 + 商机招标字段合并列表。"""
+    """招标视图（P33）：投标申请 + 台账 + 招标信息合并列表（带倒计时）。"""
     await _ff_bid_on(session, principal)
     reqs = (await session.execute(
         select(BidRequest).where(BidRequest.tenant_id == principal.tenant_id,
@@ -597,9 +1023,95 @@ async def list_tendering(session: AsyncSession = Depends(provide_session),
         .order_by(TenderingInfo.id.desc()).limit(200))).scalars().all()
     return {"code": "OK", "data": {
         "requests": [_dto_req(r) for r in reqs],
-        "ledger": [{"id": str(l.id), "opp_id": str(l.opp_id), "bid_amount": l.bid_amount,
+        "ledger": [{"id": str(l.id), "opp_id": str(l.opp_id), "bid_amount": float(l.bid_amount) if l.bid_amount is not None else None,
                     "bid_date": l.bid_date, "quote_situation": l.quote_situation} for l in ledgers],
         "info": [{"id": str(i.id), "opp_id": str(i.opp_id), "tender_time": i.tender_time,
-                  "earnest_money": i.earnest_money, "evaluate": i.evaluate,
-                  "competitor": i.competitor} for i in infos],
+                  "earnest_money": float(i.earnest_money) if i.earnest_money is not None else None,
+                  "evaluate": i.evaluate, "competitor": i.competitor,
+                  "due_days": bid.tendering_due_days(i),
+                  "notice_url": (i.ext or {}).get("notice_url")} for i in infos],
     }}
+
+
+# ── P31/P29 导出：三分册 DOCX 合成 → doc-convert → PDF（〔T101〕唯一版式路径） ──
+
+@router.post("/requests/{request_id}/export-pdf")
+async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """标书导出：最新分册合成 DOCX（python-docx）→ doc-convert 转 PDF（fonts_required 内置清单）
+    → sys_file（purpose=export，15min 预签名）。字体缺失返回 422 fonts_missing——绝不产出
+    「版式差不多」的 PDF（〔T101〕交付级风险：版式漂移的标书等于废标）。
+
+    export 属内部产物（非外部上传），不经病毒闸——sys_file 巡检口径按用途区分。
+    """
+    from fastapi.concurrency import run_in_threadpool
+
+    from infra.doc_convert import DocConvertError, convert_to_pdf
+
+    await _ff_bid_on(session, principal)
+    req = await _load_request(session, principal, request_id)
+    if req.status not in (1, 2, 3, 4):
+        raise bid.BidError("仅制作中/审定中/已同步/已递交的申请可导出标书", code="BID.STATE")
+
+    # 取各分册最新版合成（无任何已存分册 → 422）
+    parts: list[tuple[str, str]] = []
+    for st in (1, 2, 3):
+        latest = (await session.execute(
+            select(BidDocSection).where(
+                BidDocSection.tenant_id == principal.tenant_id, BidDocSection.request_id == req.id,
+                BidDocSection.section_type == st).order_by(BidDocSection.version.desc()).limit(1)
+        )).scalars().first()
+        if latest is not None and latest.content:
+            parts.append((bid.SECTION_NAMES[st], latest.content))
+    if not parts:
+        raise bid.BidError("无任何分册内容可导出（先在分册 Tab 保存）", code="BID.EMPTY")
+
+    import io
+
+    from docx import Document
+
+    doc = Document()
+    doc.add_heading(req.tender_name, level=0)
+    if req.tender_code:
+        doc.add_paragraph(f"招标编号：{req.tender_code}")
+    for label, content in parts:
+        doc.add_heading(label, level=1)
+        for para in content.split("\n"):
+            if para.strip():
+                doc.add_paragraph(para.strip())
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    # 〔T101〕fonts_required 内置清单（doc-convert 镜像基线字族；缺失即 fonts_missing 422 透传）
+    try:
+        pdf_bytes = await run_in_threadpool(
+            convert_to_pdf, buf.getvalue(), ".docx",
+            fonts_required=["Noto Sans CJK SC", "DejaVu Sans"])
+    except DocConvertError as exc:
+        status = 422 if exc.code not in ("CONVERT.SERVICE_DOWN", "CONVERT.TIMEOUT") else 503
+        raise HTTPException(status_code=status,
+                            detail={"code": exc.code, "errors": [exc.msg]}) from exc
+
+    # 落 export 对象（预签名 15min 档；转 PDF 同步 SDK 一并放线程池执行完毕）
+    uid, uname = actor_of(principal)
+    from infra import storage
+
+    file_id = new_id()
+    key, sha = await run_in_threadpool(
+        storage.put_object, principal.tenant_id, file_id, pdf_bytes,
+        purpose="export", original_name=f"{req.tender_name}.pdf")
+    sf = SysFile(id=file_id, tenant_id=principal.tenant_id,
+                 file_name=f"{req.tender_name[:200]}.pdf", mime="application/pdf",
+                 size=len(pdf_bytes), content_sha=sha, storage_path=key.removeprefix("local:"),
+                 creator_id=uid, creator_name=uname)
+    sf.storage_key = key
+    sf.purpose = "export"
+    sf.scan_status = "clean"  # 内部产物（非外部上传），不经病毒闸——巡检口径按用途区分
+    session.add(sf)
+    await session.flush()
+    url = await run_in_threadpool(storage.presign_get, key, "export") or f"/api/v1/files/{file_id}/content"
+    await bid._audit(session, principal.tenant_id, actor_of(principal), "bid.export",
+                     req.id, {}, {"file_id": str(file_id), "parts": [p[0] for p in parts]})
+    await session.commit()
+    return {"code": "OK", "data": {"file_id": str(file_id), "url": url,
+                                   "size": len(pdf_bytes), "parts": [p[0] for p in parts]}}

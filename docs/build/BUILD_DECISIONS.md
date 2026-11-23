@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| 文档版本 | **v0.3**（v0.1 → v0.2 为第十七轮新增 ADR-016~020；v0.3 为第十八轮新增 ADR-021~026 并修正本文档头部版本号长期未随正文更新的问题。第十八轮同时新建 `BUILD_CONTRACTS.md`，ADR-021/023 的正文表在那份文件里展开） |
+| 文档版本 | **v0.4**（v0.1 → v0.2 为第十七轮新增 ADR-016~020；v0.3 为第十八轮新增 ADR-021~026 并修正本文档头部版本号长期未随正文更新的问题。第十八轮同时新建 `BUILD_CONTRACTS.md`，ADR-021/023 的正文表在那份文件里展开。v0.4 为实施批次十二：新增 ADR-038（I6 批次 1–3）与 ADR-039（I6 全量测试与批次 4 细化）） |
 | 日期 | 2026-11-18 |
 | 定位 | `BUILD_ARCHITECTURE.md` §13 索引中 ADR 的**正文展开**。每条含：背景 / 决策 / 理由 / 影响 / 参考。新决策先入索引后入本文。 |
 
@@ -388,6 +388,7 @@
 ## 变更记录
 
 
+- v0.15（2026-11-23）——实施批次十二：新增 ADR-038（I6 批次 1–3：上传统一闸门 + 投标域全链 + local_only 断言 + 三库/语音 + 双端投标页）与 **ADR-039（I6 全量测试与批次 4 细化）**：P33 招标信息 CRUD+节点提醒规则、P31 分析报告 AI 起草+人工归档、分册 AI 起草（〔R43〕排除将过期资质）、图片 OCR/拍照建档（EXIF 剥离）、分册评论、三库改删、受理自动推进商机〔ADR-030 收尾〕；实机测试修复十类缺陷（local_only 断言漏网〔合规〕、闸门三口绕过、预签名签名缺陷、解析隔离失效〔taskiq 双 broker〕、事件循环阻塞、三处死代码、权限矩阵七处、〔R22〕状态机反转、Float→Numeric 迁移 d5f6a7b8c9d0、APP EROFS/CAMERA 与 PC 雪花 ID 精度/漏迁 export-pdf）；单测 99 / E2E 210 / CI 三脚本 PASS，迁移升降级演练，PC 浏览器 + Android 模拟器实机闭环。
 - v0.14（2026-11-22）——实施批次十一：新增 ADR-037（I5 Plan/审批/撤销 + 商务基础：ai_plan 单轨切换〔8 态 + base_field_versions 字段级 stale + 执行前重判〕、GATE-2 机检〔observe 影子档 + ff_auto_write 门禁〕、overlay 六键只降不升〔双人确认/单管理员 24h 冷却〕、auto_applied 白名单与 72h 撤销〔UNDO.EXPIRED/CONFLICT〕、审批流四表与 P18 双端、商务四表与 P15/P16/P17、P06 导入向导〔openpyxl 离线安装〕、P44 治理台/P50 配置页；单测 119 / I5 E2E 32 / 回归全绿，PC 实机闭环）。（2026-11-22）——实施批次十：新增 ADR-036（I3/I4 双端对照补齐：P43 提案记录双端、P42 回放面、工具透明面、文档详情双端、移动待审看内容；I0–I4 全流程实测修复：realname 全链路、M0 grounding 提炼判定与 keyword 降级、对象定位只认 context、查无对象 PERM_DENIED；单测 114 / E2E 133 / CI 三脚本全绿，PC 浏览器 + APP 模拟器实机闭环）。
 - v0.12（2026-11-22）——实施批次九：新增 ADR-035（I3/I4 全量测试与缺陷修复：`_min_effect` 交集语义与 decide SKILL_CAP 权限闸修复〔高危〕、工具 handler 行级数据范围补齐、7 处 awarning 告警静默丢失、chunker 四处切分契约违反、P38 审核看内容〔详情端点+前端〕、缓存命中留痕失真、copilot 缓存降级、web ApiError 可读文案；单测+红线 113 / E2E 133 全绿）。
 - v0.11（2026-11-22）——实施批次八：新增 ADR-034（I4 工具化 Copilot：ToolSpec 注册生效 + api 组装层 handler 注入 + rbac 权限源启用 + M0 提案制 + 运行期契约〔超时/退避/拉黑/落盘/幂等〕 + ff_tools；单测 61/红线 45/copilot E2E 18）。
@@ -448,3 +449,102 @@
 10. **已知留待**：doc-convert（LibreOffice fonts_missing 契约）与 vllm 独立容器随 GPU 节点部署
    （本批次验证了 serving=local 路由契约与 dev 档 llama.cpp 端点的等价路径）；P29 富文本差异
    视图、P31 分析报告页、APP 拍照 OCR（ADR-016）随 I7/后续批次。
+
+---
+
+## ADR-039 · I6 全量测试与批次 4 细化（2026-11-23 实施记录）
+
+**日期**：2026-11-23 ｜ **状态**：已实施（双端实机测试 + 缺陷全修复 + I6 收尾）
+
+**背景**：用户指令「完成 I6 未完成的功能，并对 I6 的 app 和 pc 的所有功能全面测试，修复发现的问题」。对 ADR-038 批次 1–3 做文档口径对照（PRD §3.2/§5.10、TECH §4.4、SECURITY §5.1、ADR-030），补齐未完成功能；PC 浏览器实机 + Android 模拟器实机全流程测试，逐缺陷修复。
+
+### A. 新增（I6 收尾）
+1. **P33 招标信息 CRUD + 节点提醒**（PRD 5.10 规则 4）：`POST/PATCH /bid/tendering`（公告链接入
+   ext、1 商机 1 条）+ 规则 `tendering_reminder`（投标/开标节点前 7/3/1 天写时间线 + 通知商机
+   负责人，ext.warned 每档一次）——此前 P33 只有只读合并视图。
+2. **P31 分析报告 AI 起草**（PRD §5.10 AI 能力表）：`modules/crm/win_loss_draft.py` 聚合本项目
+   报价/标书分册/跟进时间线/竞对 → LLM 起草各维度 → `crm_win_loss_report` status=0 草稿 +
+   ai_citations；**人工确认归档接口** `POST .../reports/{id}/archive`（可带人工修订）——报告确认
+   FORBIDDEN 给 AI（TECH §4.4），归档回写 report_archived 与人工直录同一套语义。
+3. **分册 AI 起草**（`modules/bid/draft.py`）：资信标从资质库（〔R43〕only_valid）+业绩库组装、
+   将过期资质（≤60 天窗口）不进正文单列废标警示；技术标基于技术库；商务标报价测算建议。
+   带引用返回**草稿不落库**——人审核编辑保存后才成正式版本（PRD「人审核编辑后才算正式版本」）。
+4. **图片 OCR 与拍照建档**（APP 拍照 OCR 收尾，ADR-016）：`infra/ocr.py`（RapidOCR 线程安全
+   单例/150dpi/像素与页数上限）+ `POST /ai/ocr` 入队（file-worker 执行，`modules/kb/ocr.py`）
+   + `GET /files/{id}` 轮询元数据；拍照上传（purpose=ocr_card）服务端剥 EXIF/GPS
+   （TECH §1.2bis）；KB 解析器补 docx。
+5. **分册评论**（PRD 5.10 规则 5「版本快照+编辑+评论」）：落商机时间线
+   （crm_activity category=bid_comment，related_ids 指回申请/版本——TECH §4.4 十一表无评论表，
+   评论属通用流水）。
+6. **三库/模板改删**：PATCH/DELETE（软删）资质/业绩/技术/模板；低置信人工兜底确认
+   `POST /bid/requests/{id}/extract/confirm`（覆写抽取 + 清低置信标记 + 回填商机预计投标时间）。
+7. **受理自动推进商机**（ADR-030 收尾）：受理 0→1 时商机自动进「投标中」（bidding
+   system_driven——人工拖入被拒 422、离开投标中须先撤回/拒绝申请）；规则 `tendering_reminder`。
+
+### B. 修复（实机测试发现，逐条留痕）
+1. **【合规】local_only 断言漏网**：招标抽取与语音纪要两处 chat_completion 未传 require_serving——
+   仅本地租户的招标文件与音频文本会被外发云端（〔D44〕合规级错误）。修复：断言集中到网关自身
+   （`set_flag_resolver` 组装层注入，api/worker 两进程一致），调用方传参与租户 flag 取并集，
+   判定失败（Valkey 不可达）fail-closed；批处理类新增 pool_wait_s「只排队不溢出」。
+2. **【安全】上传闸门三处**：KB 上传与线索导入绕过 run_gate（N129「恶意文件的真实入口永远是
+   没被想到的上传口」）→ 全部接入；用途×类型声明式约束（purpose=voice 可传 PDF、ocr_card 可传
+   压缩包）→ PURPOSE_TYPES 白名单；OOXML 主部件缺失伪装（docx 改名 xlsx）→ 主部件校验；
+   文本类反魔数（PDF 文本伪装 md 仅查 NUL 漏网，K11 实证）；ClamAV 10s 为总预算而非单 socket
+   操作超时；PDF 危险对象按词边界匹配（/JS 裸子串误伤 /JSON）。
+3. **【安全】预签名 URL 签名缺陷**：内网端点签名后改写 host → S3v4 签名含 Host 头，对外端点
+   不同时 SignatureDoesNotMatch（预签名直链必失效）→ 对外端点专用签名客户端。
+4. **【隔离失效】解析队列从未隔离**：taskiq 0.13 无「标签→队列」路由，TASKIQ_QUEUE 环境变量
+   无任何代码消费——交互 worker 与 file-worker 共听同一队列，解析任务会落交互进程（SECURITY
+   §5.1 步骤 6 名存实亡）→ 双 broker 实例（broker/file_broker），file-worker 命令行改监听
+   file_broker + 并发 2 + mem_limit 3g。
+5. **【阻塞】事件循环被同步调用卡死**：闸门（ClamAV ≤10s）/boto3 落盘/受限下载全部裸跑在
+   async 路由里 → run_in_threadpool；doc-convert 服务 soffice 同理 → asyncio 子进程 + 超时杀
+   孤儿进程 + /healthz 探活。
+6. **【功能死代码】**：隔离复检 recheck_quarantined 只有定义无调用点（超时隔离永久滞留）→
+   隔离时入队复检；LLM 超时重试分支在 (ConnectError, HTTPError) 之后（TimeoutException 是其
+   子类）——重试死代码 → 分支调序；scheduler 只入队规则 → 挂起 ASR 定时重试（≤5 次）。
+7. **【权限矩阵】（PRD §3.2 对照）**：递交要求负责人权限（实为营销线动作）→ 发起人/管理员；
+   分册编辑未区分查看/制作面（发起销售可编辑分册）→ can_edit_sections（被分配人+负责人）；
+   报价提交无创建人校验（可提交他人报价）→ 创建人本人；list_requests view=mine 漏被分配项目
+   → 数据范围过滤统一；docs 登记不校验用途/隔离区 → purpose=tender + 未隔离校验；报价转
+   字符串 ID（bigint_safe 双端契约）。
+8. **【状态机】（PRD〔R22〕对照）**：撤回允许 1/2（PRD：受理前）且 0 不可撤回——完全相反 →
+   TRANSITIONS 0:{1,20,21}/1:{2}/2:{1,3}；同步 CRM 未校验审定报价 → BID.QUOTE_NOT_APPROVED
+   （报价必须审定）；报价状态 2→3 同步标记缺失 → 补。
+9. **【数据/可靠性】**：报价/台账/保证金 Float → Numeric(18,2)（迁移 d5f6a7b8c9d0，升降级
+   演练 + 行数对账）；OCR 成功抽取齐全仍标低置信（need_ocr 一票否决误判）→ 仅 missing≥2；
+   OCR 文本回指比对去空白归一化（OCR 吞空格致 citations 误判）；语音 activity 挂 object_id=0
+   （孤儿时间线）→ visit 按关联对象推导；纪要字段类型不兜底（数组/字符串/null 混写）→
+   _norm_note；挂起即永久丢失 → scheduler 重试；whisper 模型路径硬编码开发机绝对路径 →
+   NOVA_MODEL_DIR 离线发现；同音频重复入队产生重复纪要/任务 → note_done 幂等。
+10. **【双端实机】**：APP 录音相对路径写根目录（EROFS）→ 库默认缓存目录；CAMERA Manifest 声明
+    但运行时未请求（image-picker 8 硬校验）→ PermissionsAndroid；react-native-audio-recorder-
+    player 3.6.12 与 RN 0.88 的 Kotlin API 不兼容 → patch-package（postinstall 固化）；PC 雪花
+    ID Number() 精度丢失（>2^53）致投标申请 409「关联商机不存在」→ 大 ID 全部字符串传递
+    （Bid 申请/分配、BidLibrary P33）；PC 分配按钮错位在 status=0 分支（受理后才有分配权）；
+    **export-pdf 端点在批次 4 重写 bid.py 时漏迁**（GUI 实测 404 暴露，openapi 120 条核对）→
+    补回并对齐新契约；WSL2 bind mount 下 uvicorn --reload 事件不可靠（部分文件变更丢失，运行
+    进程混跑新旧代码）→ 改为重启容器后全套重验。
+
+### C. 验证（2026-11-23）
+- 单测 **99**（+10：闸门用途策略/OOXML/反魔数/PDF 词边界/JSON 容错/〔R22〕撤回/同步前报价
+  校验/网关兜底断言×2/OCR 分派）；CI 三脚本 PASS（109 文件）；迁移 upgrade→downgrade→upgrade
+  演练 + 行数对账（quote 9/ledger 7/tinfo 0/tdoc 3 不变）。
+- E2E **210/210**（e2e 30 / pool 14 / notify 9 / brief 10 / gate 13 / kb 36 / copilot 23 / i5 35 /
+  i6 40）——gate/notify 按〔R22〕+ADR-030 适配（人工拖 bidding → 申请受理路径），容器重启后
+  **纯新代码**重验全绿。
+- PC 浏览器实机（Playwright）：发起申请→受理→分配→AI 起草分册（引用技术库、「待补充」不编造）→
+  保存即审定→报价录入→审定→招标文件上传→file-worker 五要素抽取全中→申请审定同步 CRM
+  （报价回写商机）→P31 AI 起草（素材缺失标注）→人工归档→递交→导出 PDF（2 页中文版式完整）。
+- Android 模拟器实机（nova_avd）：登录→投标中心列表/详情→状态机操作（提交审定→审定通过→
+  递交）→分册版本预览→报价跟踪→三库查看（60/30 红黄标）→AI 录入三入口：语音纪要（权限弹窗
+  →录音→上传 201→file-worker 隔离队列→faster-whisper 真实转写→静音「转写为空」正确降级）、
+  拍照 OCR（相机→上传→RapidOCR done 置信 0.563→低置信提示正确触发）。
+- 环境修复：doc-convert 动态分配到 egress-proxy 静态 IP 172.30.0.10（Address already in use）
+  → 固定 172.30.0.14；compose file-worker 并发/资源限制/模型路径对齐。
+
+### D. 已知留待（随 I7+）
+- P29 富文本 diff（当前行级文本比对）、评论富文本；bid draft 商务标报价测算的历史业绩引用
+  （当前仅本申请报价序列）；nl2sql `v_crm_quote_visible` 安全视图（TECH 〔T17〕，I7 RLS 批）；
+  vllm/doc-parse GPU 完整版随节点；APP 资质拍照附件上传（入口已有，资质行挂 file_id 的 UI 随
+  三库完整版）。

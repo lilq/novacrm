@@ -216,6 +216,73 @@ async def rule_pool_recall(session: AsyncSession, tenant_id: int) -> RuleResult:
 
 QUALIFY_WARN_DAYS = (60, 30)  # 资质到期预警 60/30 天（TECH §4.4 crm_qualify；rules/ 执行）
 
+# P33 招标节点倒计时提醒档位（PRD 5.10 规则 4「节点倒计时提醒」）：投标/开标日前 7/3/1 天
+TENDERING_REMIND_DAYS = (7, 3, 1)
+
+
+@registry.register("tendering_reminder", "招标节点倒计时提醒（投标/开标日前 7/3/1 天；每档一次）")
+async def rule_tendering_reminder(session: AsyncSession, tenant_id: int) -> RuleResult:
+    """P33 招标信息节点提醒：tender_time 临期 → 商机时间线 + 通知负责人（确定性产出 actor_type=rule）。
+
+    去重维度 ext.warned["d7"/"d3"/"d1"]（每档只发一次；节点变更后档位重算，已过节点不提醒）。
+    """
+    from datetime import UTC, datetime
+
+    from modules.bid.models import TenderingInfo
+    from modules.crm.models import CrmOpportunity
+    from modules.notification.service import notify
+
+    now = datetime.now(UTC)
+    affected = 0
+    infos = (
+        await session.execute(
+            select(TenderingInfo).where(
+                TenderingInfo.tenant_id == tenant_id,
+                TenderingInfo.tender_time.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for info in infos:
+        t = info.tender_time if info.tender_time.tzinfo else info.tender_time.replace(tzinfo=UTC)
+        days = (t - now).days
+        if days < 0:
+            continue  # 节点已过：不提醒（结果回填属商机终态链路）
+        level = next((d for d in TENDERING_REMIND_DAYS if days <= d), None)
+        if level is None:
+            continue
+        opp = (await session.execute(
+            select(CrmOpportunity).where(CrmOpportunity.id == info.opp_id,
+                                         CrmOpportunity.tenant_id == tenant_id))).scalar_one_or_none()
+        if opp is None:
+            continue
+        ext = dict(info.ext or {})
+        warned: dict = ext.get("warned") or {}
+        if warned.get(f"d{level}"):
+            continue
+        warned[f"d{level}"] = now.strftime("%Y-%m-%d")
+        ext["warned"] = warned
+        info.ext = ext
+        affected += 1
+        label = f"「{opp.project_name}」"
+        content = (f"招标节点提醒（{level} 天档）：{label} 将于 {t:%Y-%m-%d %H:%M} 投标/开标"
+                   f"（剩 {days} 天），请确认标书递交与保证金缴纳安排")
+        session.add(
+            CrmActivity(
+                id=new_id(), tenant_id=tenant_id, activity_type=3, activity_type_id=opp.id,
+                category="tendering_reminder", content=content,
+                actor_type=ACTOR_TYPE_RULE, creator_id=0, creator_name="rules",
+            )
+        )
+        if opp.owner_user_id:
+            try:
+                await notify(session, tenant_id, opp.owner_user_id, "system",
+                             f"招标节点提醒：剩 {days} 天", content=content[:400],
+                             ref={"obj_type": "opportunity", "obj_id": str(opp.id)})
+            except Exception:
+                pass  # 通知失败不阻断（时间线为准）
+    await session.flush()
+    return RuleResult(rule_code="tendering_reminder", affected=affected)
+
 
 @registry.register("qualify_expiry_warn", "资质到期预警（60/30 天两档；〔R43〕过期即检索不可见）")
 async def rule_qualify_expiry_warn(session: AsyncSession, tenant_id: int) -> RuleResult:

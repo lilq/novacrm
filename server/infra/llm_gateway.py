@@ -65,6 +65,32 @@ class LocalPoolFull(RuntimeError):
     """local_only 租户本地池打满（〔D44〕：只排队/拒新任务，禁止溢出云端）。"""
 
 
+# 〔D44〕local_only 租户判定解析器：由组装层注入（api/router.py、worker/main.py 调 set_flag_resolver）。
+# 不在 infra 里 import modules/业务表——infra 只做 db/cache/storage/llm（BUILD §4 分层）。
+# 未注入（单测/离线脚本）时无租户策略，仅显式 require_serving 生效。
+_flag_resolver: Any = None
+
+
+def set_flag_resolver(resolver: Any) -> None:
+    """注入开关查询函数 `async (tenant_id, flag_key) -> bool`（组装层启动时调用一次）。"""
+    global _flag_resolver
+    _flag_resolver = resolver
+
+
+async def _required_serving(tenant_id: int, explicit: str | None) -> str | None:
+    """租户 serving 约束 = 显式参数 ∪ 租户级 ff_local_only（只会更严，不会放宽）。
+
+    断言必须在网关自身兜底，而不是指望每个调用方都记得传 require_serving：I6 批次 1–3 的
+    招标抽取（modules/bid/extract）与语音纪要（crm/voice_notes）就都没传——仅本地租户的
+    文本会被直接外发。判定失败（Valkey 不可达）按 fail-closed 抛错：拿不准是否仅本地，就都不发。
+    """
+    if explicit:
+        return explicit
+    if _flag_resolver is None:
+        return None
+    return "local" if await _flag_resolver(tenant_id, "ff_local_only") else None
+
+
 async def chat_completion(
     *,
     tenant_id: int,
@@ -78,16 +104,20 @@ async def chat_completion(
     skill_version: str = "v1",
     run_id: int | None = None,
     require_serving: str | None = None,
+    pool_wait_s: float = 0.0,
 ) -> LlmResult:
     """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。
 
     run_id 由调用方传入（一次 run 的记账归因口径）；不传则网关自生成（独立调用场景）。
 
-    **GATE-2 G2-4 / 〔D44〕local_only 溢出断言**：`require_serving="local"` 时
-    （仅本地租户，调用方由 ff_local_only 得出），选中端点 serving 不符即 ContractError
-    fail-closed——即使调用方误传云端 endpoint_id 也**不可能外发**；本地池打满（并发计数
-    ≥ max_concurrency，BYOK 端点同口径不豁免——〔D44〕BYOK 不得覆盖 local_only）抛
-    LocalPoolFull（interactive 由调用方转 429 排队/拒新，standard/batch 落队列等待）。
+    **GATE-2 G2-4 / 〔D44〕local_only 溢出断言**：租户为仅本地（ff_local_only，或调用方显式
+    `require_serving`）时，选中端点 serving 不符即 ContractError fail-closed——即使调用方
+    误传云端 endpoint_id 也**不可能外发**；本地池打满（并发计数 ≥ max_concurrency，BYOK 端点
+    同口径不豁免——〔D44〕BYOK 不得覆盖 local_only）抛 LocalPoolFull。
+
+    pool_wait_s：池满时的最长排队秒数。interactive 入口传 0（立即 LocalPoolFull → 429 排队/拒新，
+    保 3s 首字）；standard/batch（招标抽取/语音纪要等 worker 任务）传 >0 → 「排队中」等空位，
+    等不到才抛——两档都绝不溢出云端。
     """
     ep = None
     for e in _load_endpoints():
@@ -98,10 +128,11 @@ async def chat_completion(
         raise ContractError(f"未登记的 endpoint_id: {endpoint_id}（G0-6）")
     if ep.get("status") and ep["status"] != "active":
         raise ContractError(f"端点 {endpoint_id} status={ep.get('status')} 不可引用")
-    if require_serving is not None and ep.get("serving") != require_serving:
+    required = await _required_serving(tenant_id, require_serving)
+    if required is not None and ep.get("serving") != required:
         # 断言执行点：仅本地租户 × 非本地端点 = 合规级错误（AI_DESIGN〔AI83〕），直接拒绝
         raise ContractError(
-            f"local_only 溢出断言：租户 require_serving={require_serving}，"
+            f"local_only 溢出断言：租户 require_serving={required}，"
             f"端点 {endpoint_id} serving={ep.get('serving')}——禁止外发（〔D44〕/G2-4）")
 
     base = _llm_base_url(ep)
@@ -112,9 +143,9 @@ async def chat_completion(
         raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
 
     # 本地池并发闸（〔D44〕容量口径 = max_concurrency × 副本数；v1 单副本，副本数 I8 落库接管）
-    if require_serving is not None:
+    if required is not None:
         limit = int(ep.get("max_concurrency") or 4)
-        async with _pool_slot(endpoint_id, limit):
+        async with _pool_slot(endpoint_id, limit, wait_s=pool_wait_s):
             return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
                                     base=base, model=model, system=system,
                                     user_content=user_content, temperature=temperature,
@@ -122,10 +153,11 @@ async def chat_completion(
                                     agent_id=agent_id, skill_version=skill_version,
                                     run_id=run_id)
     return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
-                            base=base, model=model, system=system, user_content=user_content,
-                            temperature=temperature, max_tokens=max_tokens,
-                            response_json=response_json, agent_id=agent_id,
-                            skill_version=skill_version, run_id=run_id)
+                            base=base, model=model, system=system,
+                            user_content=user_content, temperature=temperature,
+                            max_tokens=max_tokens, response_json=response_json,
+                            agent_id=agent_id, skill_version=skill_version,
+                            run_id=run_id)
 
 
 _pool_sem: dict[str, int] = {}
@@ -140,20 +172,36 @@ def _pool_lock_get():
     return _pool_lock
 
 
-def _pool_slot(endpoint_id: str, limit: int):
-    """进程内并发信号量（v1 单进程口径；多副本时 Valkey 计数 I8 接管）。池满抛 LocalPoolFull。"""
+def pool_inflight(endpoint_id: str) -> int:
+    """本地端点当前在途并发（「排队中，预计 N 分钟」提示与压测 interrupted_rate 的基数）。"""
+    return int(_pool_sem.get(endpoint_id, 0))
+
+
+def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
+    """进程内并发信号量（v1 单进程口径；多副本时 Valkey 计数 I8 接管）。
+
+    wait_s=0：池满立即抛 LocalPoolFull（interactive 按档拒新）；wait_s>0：每 ≤2s 重试到空位或超时
+    （standard/batch「排队中」）——两条路径都不会把请求转到别的端点。
+    """
     import asyncio
+    import time
 
     class _Slot:
         async def __aenter__(self):
-            async with _pool_lock_get():
-                cur = _pool_sem.get(endpoint_id, 0)
-                if cur >= limit:
+            deadline = time.monotonic() + wait_s if wait_s > 0 else None
+            while True:
+                async with _pool_lock_get():
+                    cur = _pool_sem.get(endpoint_id, 0)
+                    if cur < limit:
+                        _pool_sem[endpoint_id] = cur + 1
+                        _pool_sem[f"{endpoint_id}:max"] = max(_pool_sem.get(f"{endpoint_id}:max", 0), cur + 1)
+                        return
+                if deadline is None or time.monotonic() >= deadline:
                     raise LocalPoolFull(
                         f"本地池已满（{endpoint_id} 并发 {cur}/{limit}）——仅本地租户只排队/拒新任务，"
                         f"禁止溢出云端（〔D44〕/G2-4）")
-                _pool_sem[endpoint_id] = cur + 1
-                _pool_sem[f"{endpoint_id}:max"] = max(_pool_sem.get(f"{endpoint_id}:max", 0), cur + 1)
+                # 只睡到截止时刻：否则最后一次重试会落在 deadline 之后，实际等待超过调用方给的上限
+                await asyncio.sleep(max(0.05, min(2.0, deadline - time.monotonic())))
 
         async def __aexit__(self, *exc):
             async with _pool_lock_get():
@@ -192,10 +240,9 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                     headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
                     json=payload,
                 )
-            except (httpx.ConnectError, httpx.HTTPError) as exc:
-                log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
-                raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
             except httpx.TimeoutException as exc:
+                # 必须排在 HTTPError 之前：TimeoutException 是 TransportError → HTTPError 的子类，
+                # 写在后面会被前一分支吞掉，超时重试成为死代码（I6 全量测试发现，契约「读超时退避 ≤3 次」从未生效）
                 if attempt < 3:
                     wait = min(float(2 ** attempt), 15.0)
                     await log.awarning("llm timeout, backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
@@ -204,6 +251,9 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                     continue
                 log.error("llm endpoint unreachable after retries", endpoint=endpoint_id, error=str(exc))
                 raise LlmUnavailable(f"LLM 端点超时（{endpoint_id}，退避 3 次后放弃）") from exc
+            except (httpx.ConnectError, httpx.HTTPError) as exc:
+                log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
+                raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
             if resp.status_code == 429 and attempt < 3:
                 ra = resp.headers.get("retry-after")
                 try:
@@ -250,8 +300,6 @@ def _load_endpoints() -> list[dict]:
 
 async def _record_llm_call(**kw) -> None:
     """llm_calls 记账（TECH §6 计费事实源；失败不阻断主流程但告警日志）。"""
-    from sqlalchemy import insert
-
     from ai.ledger import LlmCall
     from infra.db import get_session_factory
 

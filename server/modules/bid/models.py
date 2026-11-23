@@ -27,11 +27,11 @@ class BidRequest(Base, TenantMixin, AuditMixin):
     parse_low_confidence: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     ext: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-    # 〔T22〕合法迁移表（source → {target: 说明}）；20/21 为终态旁路
+    # 〔T22〕/PRD〔R22〕合法迁移表：撤回仅受理前（0→21）；打回（2→1）必填理由
     TRANSITIONS: dict[int, set[int]] = {
-        0: {1, 20},          # 待受理 → 制作中 / 拒绝
-        1: {2, 21},          # 制作中 → 提交审定 / 撤回
-        2: {1, 3, 21},       # 审定中 → 打回制作 / 同步 CRM / 撤回
+        0: {1, 20, 21},      # 待受理 → 制作中 / 拒绝受理 / 撤回（受理前）
+        1: {2},              # 制作中 → 提交审定
+        2: {1, 3},           # 审定中 → 打回制作 / 同步 CRM
         3: {4},              # 已同步 → 递交
         4: set(), 20: set(), 21: set(),
     }
@@ -105,6 +105,10 @@ class TenderDoc(Base):
     request_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     file_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     type: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 1招标文件/2标书版本/3证明材料
+    # 解析状态（P26/P33：0待解析/1解析中/2已解析/3低置信待人工/4失败；汇总抽取在 BidRequest.tender_extract，
+    # 单文件快照（OCR 置信/citations/报错）在本列——一个申请挂多份招标文件时互不覆盖）
+    parse_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    parse_detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     creator_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     creator_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     gmt_create_time: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)

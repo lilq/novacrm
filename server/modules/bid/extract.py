@@ -1,18 +1,20 @@
 """招标文件解析与抽取（I6；file-worker 执行体）。
 
-- 解析面：PDF 文本层（pypdf）/ docx（XML 文本抽取）/ xlsx（openpyxl）；平均每页 <20 字符
-  判扫描件 → need_ocr 标记（人工兜底队列；OCR 服务接口留 doc-parse 挂载点，OPS §1.2〔O33〕）。
+- 解析面：PDF 文本层（pypdf）/ docx（XML 文本抽取）/ xlsx（openpyxl）/ 图片与扫描件 OCR
+  （infra.ocr：RapidOCR CPU 小批量，150dpi，页数与像素上限防 DoS）；平均每页 <20 字符
+  判扫描件 → OCR 真实链路；OCR 置信 <0.6 或文本不足 → 转人工兜底（不给「降级 OCR」路径）。
 - 抽取面（验收：抽取准确率 ≥80%）：LLM 结构化五要素——项目名称/截止时间/资质要求/评分点/
-  保证金 + 逐字段原文回指 citations；JSON 响应 + 失败重试一次。
-- 置信口径：5 字段缺失 ≥2 → parse_low_confidence=1 + 通知负责人人工兜底（BUILD_ITERATIONS §9）。
-- 边界：本模块经 infra.llm_gateway 调 LLM（modules 不直接调 LLM，BUILD §4）。
+  保证金 + 逐字段原文回指 citations；JSON 解析容错（infra.llm_json）。
+- 置信口径：5 字段缺失 ≥2 → parse_low_confidence=1 + 通知负责人人工兜底（BUILD_ITERATIONS §9）；
+  **OCR 成功且抽取齐全不标低置信**（此前 need_ocr 一票否决，扫描件抽取成功也被标人工——误判）。
+- 状态：单文件解析快照落 TenderDoc.parse_status/parse_detail（多份招标文件互不覆盖）。
+- 边界：本模块经 infra.llm_gateway 调 LLM（modules 不直连 SDK，BUILD §4）；
+  仅本地租户的溢出断言由网关兜底（api/worker 组装层注入判定器）。
 """
 from __future__ import annotations
 
-import io
-import json
+import asyncio
 import logging
-import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -20,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra import storage
 from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.llm_json import parse_json_object, squash
+from infra.ocr import OCR_MIN_CONFIDENCE, ocr_bytes
 from infra.snowflake import new_id
 from modules.bid.models import BidRequest, TenderDoc
 from modules.kb.models import SysFile
@@ -36,12 +40,20 @@ SCHEMA = {
 CITE_KEYS = list(SCHEMA.keys())
 ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # dev 档本地抽取（I8 路由表接管端点选择）
 MAX_TEXT_CHARS = 12000  # 抽取窗口截断（首部 8k + 尾部 4k：截止/保证金多在头尾）
+POOL_WAIT_S = 600       # 本地池打满时排队等待上限（〔D44〕只排队不溢出）
+OCR_TIMEOUT_S = 300
+PARSE_MIN_CHARS = 50
+
+# 解析状态（与 models.TenderDoc.parse_status 对齐）
+PARSE_PENDING, PARSE_RUNNING, PARSE_DONE, PARSE_LOWCONF, PARSE_FAILED = 0, 1, 2, 3, 4
+
+IMAGE_TYPES = ("png", "jpg", "jpeg")
 
 
 def parse_pdf_text(raw: bytes) -> tuple[str, bool]:
     """PDF 文本层抽取；返回 (text, need_ocr)。平均每页 <20 字符判扫描件。"""
     from pypdf import PdfReader
-    reader = PdfReader(io.BytesIO(raw))
+    reader = PdfReader(raw)
     pages = [p.extract_text() or "" for p in reader.pages]
     text = "\n".join(pages)
     avg = len(text.replace("\n", "").replace(" ", "")) / max(len(pages), 1)
@@ -54,7 +66,7 @@ def parse_docx_text(raw: bytes) -> str:
     import xml.etree.ElementTree as ET
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     parts: list[str] = []
-    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+    with zipfile.ZipFile(raw) as zf:
         for name in ("word/document.xml",):
             if name not in zf.namelist():
                 continue
@@ -69,7 +81,7 @@ def parse_docx_text(raw: bytes) -> str:
 def parse_xlsx_text(raw: bytes) -> str:
     """xlsx 首表文本（openpyxl read_only）。"""
     import openpyxl
-    wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    wb = openpyxl.load_workbook(raw, read_only=True, data_only=True)
     lines: list[str] = []
     for sheet in wb.worksheets[:2]:
         for row in sheet.iter_rows(max_row=200, max_col=12, values_only=True):
@@ -80,14 +92,16 @@ def parse_xlsx_text(raw: bytes) -> str:
 
 
 def parse_tender_file(doc_type: str | None, raw: bytes) -> tuple[str, bool, str]:
-    """按类型分派解析；返回 (text, need_ocr, note)。"""
+    """按类型分派解析；返回 (text, need_ocr, note)。图片直接走 OCR 链路。"""
     t = (doc_type or "").lower()
+    if t in IMAGE_TYPES:
+        return "", True, "图片（拍照/名片）——OCR 链路"
     if t == "pdf":
         text, need = parse_pdf_text(raw)
         return text, need, "pypdf 文本层"
-    if t in ("docx",):
+    if t == "docx":
         return parse_docx_text(raw), False, "docx XML"
-    if t in ("xlsx",):
+    if t == "xlsx":
         return parse_xlsx_text(raw), False, "openpyxl"
     try:
         text = raw.decode("utf-8")
@@ -120,17 +134,21 @@ async def llm_extract(text: str, tenant_id: int) -> tuple[dict, dict | None]:
         tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
         system="你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容（forbid_claim_without_grounding）。",
         user_content=_extract_prompt(text), response_json=True, max_tokens=2500, temperature=0.1,
+        pool_wait_s=POOL_WAIT_S,
     )
-    raw = (result.content or "").strip()
-    m = re.search(r"\{.*\}", raw, re.S)
-    extract = json.loads(m.group(0)) if m else {}
+    extract = parse_json_object(result.content)
+    if extract is None:
+        raise ValueError("抽取结果不是合法 JSON")
     return extract, {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
                      "endpoint": result.endpoint_id, "latency_ms": result.latency_ms,
                      "degraded": result.degraded, "model": result.model}
 
 
 def _norm_extract(extract: dict) -> tuple[dict, list[dict], int]:
-    """归一化 + citations；返回 (normalized, citations, missing_count)。"""
+    """归一化 + citations；返回 (normalized, citations, missing_count)。
+
+    OCR 文本常吞空格（「2026-12-20 17:00」→「2026-12-2017:00」），回指比对用去空白归一化。
+    """
     out: dict = {}
     cites: list[dict] = []
     missing = 0
@@ -153,6 +171,23 @@ def _norm_extract(extract: dict) -> tuple[dict, list[dict], int]:
     return out, cites, missing
 
 
+async def _notify_reviewers(session: AsyncSession, tenant_id: int, req: BidRequest | None,
+                            title: str, content: str) -> None:
+    """低置信/失败 → 通知负责人（兜底队列入口；无负责人时通知发起人）。"""
+    from modules.notification.service import CATEGORIES, notify
+    uid = None
+    if req is not None:
+        uid = req.tender_dept_head_id or req.requester_id
+    if not uid:
+        return
+    category = "system" if "system" in CATEGORIES else CATEGORIES[0]
+    try:
+        await notify(session, tenant_id, uid, category, title, content=content[:400],
+                     ref={"obj_type": "bid_request", "obj_id": str(req.id) if req else None})
+    except Exception:
+        pass  # 通知失败不阻断解析（低置信标记即兜底队列事实源）
+
+
 async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: int) -> dict:
     """招标文档解析 + 抽取主流程（worker 任务执行体）。"""
     doc = (await session.execute(
@@ -164,12 +199,15 @@ async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: i
         select(SysFile).where(SysFile.id == doc.file_id, SysFile.tenant_id == tenant_id)
     )).scalar_one_or_none()
     if sf is None:
-        return {"ok": False, "reason": "sys_file 不存在"}
-    raw = storage.get_object_raw(sf.storage_key or f"local:{sf.storage_path}")
+        return await _fail_doc(session, doc, "sys_file 不存在")
+    if sf.quarantined:
+        return await _fail_doc(session, doc, "隔离区文件不可解析（安全闸门）")
+    raw = await asyncio.to_thread(storage.get_object_raw, sf.storage_key or f"local:{sf.storage_path}")
     if raw is None:
-        return {"ok": False, "reason": "原文不可读"}
+        return await _fail_doc(session, doc, "原文不可读")
 
-    text, need_ocr, parse_note = parse_tender_file(_doc_type_of(sf), raw)
+    doc.parse_status = PARSE_RUNNING
+    session.add(doc)
 
     req = None
     if doc.request_id:
@@ -177,13 +215,26 @@ async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: i
             select(BidRequest).where(BidRequest.id == doc.request_id,
                                      BidRequest.tenant_id == tenant_id))).scalar_one_or_none()
 
+    text, need_ocr, parse_note = parse_tender_file(_doc_type_of(sf), raw)
+
     extract_json: dict = {"parse_note": parse_note, "need_ocr": need_ocr, "text_chars": len(text)}
-    if need_ocr or len(text) < 50:
-        # 扫描件/空文本：OCR 服务（doc-parse）挂载点——未部署时人工兜底队列
-        extract_json["human_review"] = True
-        extract_json["reason"] = "扫描件或文本不可抽取（OCR 服务未部署/文本不足）——转人工兜底"
-        _apply(session, req, extract_json, low=True)
-        return {"ok": True, "need_ocr": True, "low_confidence": True}
+    if need_ocr or len(text) < PARSE_MIN_CHARS:
+        # 扫描件/图片：OCR 真实链路（RapidOCR CPU 小批量）；置信低仍转人工兜底（验收口径）
+        try:
+            ocr_text, conf = await asyncio.wait_for(
+                asyncio.to_thread(ocr_bytes, raw, _doc_type_of(sf)), timeout=OCR_TIMEOUT_S)
+        except TimeoutError:
+            return await _fail_doc(session, doc, f"OCR 超时（>{OCR_TIMEOUT_S}s）", req=req)
+        except Exception as exc:  # OCR 引擎缺失/渲染失败 → 人工兜底
+            extract_json["human_review"] = True
+            extract_json["reason"] = f"OCR 不可用（{exc}）——转人工兜底"
+            return await _low_confidence(session, doc, req, extract_json, reason="ocr_unavailable")
+        extract_json["ocr"] = {"avg_confidence": conf, "text_chars": len(ocr_text)}
+        if conf < OCR_MIN_CONFIDENCE or len(ocr_text) < PARSE_MIN_CHARS:
+            extract_json["human_review"] = True
+            extract_json["reason"] = f"OCR 置信低（{conf}）——转人工兜底（验收口径：置信低→人工）"
+            return await _low_confidence(session, doc, req, extract_json, reason="ocr_low_confidence")
+        text = ocr_text  # OCR 置信合格 → 用 OCR 文本继续 LLM 抽取
 
     try:
         extract, usage = await llm_extract(text, tenant_id)
@@ -191,13 +242,20 @@ async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: i
         extract_json.update(normalized)
         extract_json["citations"] = cites
         extract_json["usage"] = usage
-        low = missing >= 2 or need_ocr
-        _apply(session, req, extract_json, low=low)
+        low = missing >= 2  # OCR 成功且抽取齐全 → 不因「曾经是扫描件」误标低置信
+        extract_json["low_confidence"] = low
+        await _apply(session, doc, req, extract_json, low=low)
+        if low:
+            await _notify_reviewers(session, tenant_id, req,
+                                    "招标文件解析低置信", f"「{req.tender_name if req else sf.file_name}」"
+                                    f"抽取缺失 {missing}/5 项，请人工补全（投标中心 → 招标抽取）")
         return {"ok": True, "missing": missing, "low_confidence": low, "extract": normalized}
     except LlmUnavailable as exc:
         extract_json.update({"human_review": True, "reason": f"LLM 不可用：{exc}——转人工兜底"})
-        _apply(session, req, extract_json, low=True)
-        return {"ok": True, "low_confidence": True, "reason": "llm_unavailable"}
+        return await _low_confidence(session, doc, req, extract_json, reason="llm_unavailable")
+    except ValueError as exc:
+        extract_json.update({"human_review": True, "reason": f"抽取输出异常：{exc}——转人工兜底"})
+        return await _low_confidence(session, doc, req, extract_json, reason="llm_bad_json")
 
 
 def _doc_type_of(sf: SysFile) -> str:
@@ -205,11 +263,53 @@ def _doc_type_of(sf: SysFile) -> str:
     return name.rsplit(".", 1)[-1].lower() if "." in name else (sf.mime or "").split("/")[-1]
 
 
-def _apply(session: AsyncSession, req: BidRequest | None, extract_json: dict, *, low: bool) -> None:
-    """抽取结果落 BidRequest.tender_extract + 置信标记（无挂接申请则仅返回）。"""
+async def _fail_doc(session: AsyncSession, doc: TenderDoc, reason: str,
+                    req: BidRequest | None = None) -> dict:
+    doc.parse_status = PARSE_FAILED
+    doc.parse_detail = {**(doc.parse_detail or {}), "failed_at": datetime.now(UTC).isoformat(),
+                        "reason": reason[:300]}
+    session.add(doc)
+    return {"ok": False, "reason": reason}
+
+
+async def _low_confidence(session: AsyncSession, doc: TenderDoc, req: BidRequest | None,
+                          extract_json: dict, reason: str) -> dict:
+    """低置信落盘：doc=3（待人工）+ 申请 parse_low_confidence=1 + 通知。"""
+    doc.parse_status = PARSE_LOWCONF
+    doc.parse_detail = {**(doc.parse_detail or {}), "reason": reason,
+                        "at": datetime.now(UTC).isoformat()}
+    session.add(doc)
+    await _apply(session, doc, req, extract_json, low=True)
+    if req is not None:
+        await _notify_reviewers(session, req.tenant_id, req, "招标文件解析低置信",
+                                f"「{req.tender_name}」需人工兜底：{extract_json.get('reason') or reason}")
+    return {"ok": True, "need_ocr": True, "low_confidence": True, "reason": reason}
+
+
+async def _apply(session: AsyncSession, doc: TenderDoc, req: BidRequest | None,
+                 extract_json: dict, *, low: bool) -> None:
+    """抽取结果落 BidRequest.tender_extract + 置信标记 + 商机字段回填（无挂接申请则仅落 doc）。"""
     if req is None:
         return
     req.tender_extract = extract_json
     req.parse_low_confidence = 1 if low else 0
-    req.gmt_modified_time = datetime.now(UTC)
+    req.gmt_modify_time = datetime.now(UTC)
     session.add(req)
+    if doc.parse_status not in (PARSE_LOWCONF, PARSE_FAILED):
+        doc.parse_status = PARSE_DONE
+    doc.parse_detail = {**(doc.parse_detail or {}), "low_confidence": low,
+                        "at": datetime.now(UTC).isoformat()}
+    session.add(doc)
+    # 回填商机：预计投标时间为空时以抽取的截止时间回填（节点字段联动，PRD §5.1 立项必填预计投标时间）
+    deadline = extract_json.get("deadline")
+    if deadline and req.opp_id:
+        from modules.crm.models import CrmOpportunity
+        opp = (await session.execute(
+            select(CrmOpportunity).where(CrmOpportunity.id == req.opp_id,
+                                         CrmOpportunity.tenant_id == req.tenant_id))).scalar_one_or_none()
+        if opp is not None and opp.estimate_bid_date is None:
+            try:
+                opp.estimate_bid_date = datetime.fromisoformat(str(deadline).replace("Z", "+00:00"))
+                session.add(opp)
+            except ValueError:
+                pass

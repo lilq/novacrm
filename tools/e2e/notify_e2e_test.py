@@ -134,8 +134,12 @@ asyncio.run(main())
         "bidding_type": 1, "tender_opening_time": "2026-12-25T09:00:00"}).json()["data"]
     r = c.post(f"{BASE}/opportunities/{opp['id']}/stage", headers=HA, json={"stage_code": "bogus_stage"})
     check("N7 非法 stage 422", r.status_code == 422, r.text[:120])
-    r = c.post(f"{BASE}/opportunities/{opp['id']}/stage", headers=HA, json={"stage_code": "bidding"})
-    check("N8 合法 stage（投标三要素已备）200", r.status_code == 200, r.text[:120])
+    # I6（ADR-030）：投标中为 system_driven——人工拖入被拒；正向路径走投标申请受理
+    c.post(f"{BASE}/flags/set", headers=HA, json={"flag_key": "ff_bid", "enabled": True})
+    req = c.post(f"{BASE}/bid/requests", headers=HA,
+                 json={"opp_id": int(opp["id"]), "tender_name": f"通知E2E招标{TS}"}).json()["data"]
+    r = c.post(f"{BASE}/bid/requests/{req['id']}/accept", headers=HA, json={})
+    check("N8 投标中 system_driven：受理自动推进", r.status_code == 200, r.text[:120])
     tl = c.get(f"{BASE}/opportunities/{opp['id']}", headers=HA).json()["data"].get("timeline", [])
     check("N9 阶段推进写时间线", any(a.get("category") == "stage_change" for a in tl), str(len(tl)))
 
