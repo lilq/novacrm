@@ -6,12 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.db import provide_session
+from infra.db import bind_tenant, provide_session
 from infra.ratelimit import allow as rate_allow
 from infra.security import issue_access_token, issue_refresh_token
 from modules.identity import service as identity
 from modules.identity.models import SysMembership, SysTenant
 from sqlalchemy import select
+
+from ..deps import require_principal
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -61,6 +63,9 @@ async def login(body: LoginBody, request: Request, response: Response, session: 
     await session.commit()
     access = issue_access_token(user.id, sid)
     refresh = issue_refresh_token(user.id, sid)
+    # I7 RLS：「我所属的租户」是跨租户读——不设 app.tenant_id，靠 sys_membership 的自身可见策略
+    # （user_id = app.user_id）只读出本人的成员关系行
+    await bind_tenant(session, None, **{"app.user_id": user.id})
     tenants = (
         await session.execute(select(SysTenant).join(SysMembership, SysMembership.tenant_id == SysTenant.id).where(SysMembership.user_id == user.id, SysMembership.deleted_at.is_(None)))
     ).scalars().all()
@@ -95,3 +100,16 @@ async def refresh(body: dict, session: AsyncSession = Depends(provide_session)):
     access = issue_access_token(sub, sid)
     new_refresh = issue_refresh_token(sub, sid)
     return {"code": "OK", "data": {"access_token": access, "refresh_token": new_refresh, "expires_in": 900}}
+
+
+
+@router.get("/me")
+async def me(principal: identity.PrincipalContext = Depends(require_principal)):
+    """当前主体（I7）：角色 / 数据范围 / 是否集团账户 / 集团角色与管辖范围。
+
+    供前端决定导航与操作入口的呈现；**授权判定仍只以服务端为准**——隐藏入口不等于拦截。"""
+    return {"code": "OK", "data": {
+        "user_id": principal.user_id, "membership_id": principal.membership_id, "realname": principal.realname,
+        "tenant_id": principal.tenant_id, "roles": sorted(principal.roles), "data_scope": principal.data_scope,
+        "is_group": principal.is_group, "group_roles": sorted(principal.group_roles),
+        "managed_tenant_ids": principal.managed_tenant_ids}}

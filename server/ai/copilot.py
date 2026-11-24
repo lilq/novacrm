@@ -119,6 +119,7 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
         temperature=0.1, max_tokens=1200, response_json=True,
         agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
         require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
+        state_truncated=False,  # 〔MM45〕判定类调用：输入与页面上下文不裁剪（超预算走 G1-5 拒跑）
     )
 
 
@@ -273,6 +274,8 @@ async def run_copilot(
     for spec in reg.list_specs():
         if not spec["handler_bound"]:
             continue
+        if spec["effect"] not in ("CONFIRM_WRITE", "AUTO_WRITE"):
+            continue  # READ 工具（如 I7 的 sql.ro_query）不进 M0 的意图提案目录——它们不是「写意图」
         if not rbac_has(permissions, spec["required_permission"]):
             continue
         catalog.append({"tool_id": spec["id"], "description": spec["description"],
@@ -376,7 +379,7 @@ async def run_copilot(
             continue
         aligned.append(it2)
     intents = aligned
-    from ai.plan_service import AUTO_APPLY_OPS, OP_TOOL, create_plan, maybe_auto_apply, record_observed
+    from ai.plan_service import TOOL_OP, create_plan, maybe_auto_apply, record_observed
 
     ff_auto_write = False
     overlay: dict = {}
@@ -404,7 +407,7 @@ async def run_copilot(
             restricted.append({"tool_id": spec.id, "reason": f"受限说明：{decision.reason}（不重试）"})
             tool_calls_record.append({"tool_id": spec.id, "verdict": "denied", "reason": decision.reason})
             continue
-        op = next((o for o, t in OP_TOOL.items() if t == spec.id), "record.create")
+        op = TOOL_OP.get(spec.id, "record.create")
         # G2-1 observe 影子：判定链已全跑（decide + validate），写意图无论走哪条路都留痕
         await record_observed(
             session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,

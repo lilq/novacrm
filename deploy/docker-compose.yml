@@ -102,6 +102,9 @@ services:
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
+      # 本地兜底存储卷（S3 不可达时 var/uploads）：必须与 file-worker 同卷——否则 api 经源码挂载写到
+      # 宿主 server/var/uploads，file-worker 读命名卷 uploaddata，解析/OCR/转写一律「原文不可读」
+      - uploaddata:/app/var/uploads
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     env_file: ../.env
     environment: &nova_app_env
@@ -144,6 +147,7 @@ services:
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
+      - uploaddata:/app/var/uploads   # 与 api / file-worker 同卷（本地兜底存储跨容器一致）
     command: ["taskiq", "worker", "worker.main:broker"]
     env_file: ../.env
     environment:
@@ -170,6 +174,9 @@ services:
     container_name: novacrm-clamav
     environment:
       CLAMAV_NO_FRESHCLAM: "0"   # freshclam 更新链（库文件 24h 未更新告警，TECH §1.2ter）
+      # 镜像默认 StreamMaxLength 25M，小于闸门允许的 50MB / 标书包 200MB——超限文件会被 clamd 以
+      # 「size limit exceeded」报错，等价于「扫描未完成」而被隔离/拒收。对齐闸门口径（留 10M 余量）。
+      CLAMD_CONF_StreamMaxLength: 210M
     volumes:
       - clamavdata:/var/lib/clamav
     networks:

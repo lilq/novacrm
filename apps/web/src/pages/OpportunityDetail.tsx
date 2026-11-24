@@ -6,6 +6,7 @@ import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { useGeoLocation } from "@/hooks/useGeoLocation";
+import { MemoryPanel } from "./MemoryPanel";
 
 interface Opp {
   id: number; project_name: string; customer_id: number; stage_code: string | null;
@@ -113,6 +114,9 @@ export default function OpportunityDetail() {
           </div>
         </div>
       )}
+
+      {/* I7：「AI 记住的」——锚定到该项目的承诺事项（历史参考，不参与授权判断） */}
+      {id && <MemoryPanel anchorType="project" anchorId={id} />}
 
       <div className="bg-white rounded-lg shadow p-5">
         <button onClick={() => { if (confirm("确定删除该商机？30 天内可在回收站恢复")) del.mutate(); }}

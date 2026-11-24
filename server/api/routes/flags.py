@@ -40,6 +40,9 @@ I0_FLAG_KEYS = [
     "ff_auto_write",  # I5 AUTO_WRITE（默认关；开启时机检 GATE-2 observe 窗口——未跑满 403 GATE2.NOT_SATISFIED 留痕）
     "ff_bid",  # I6 投标行业包（P26-P34；投标双角色随包启用——PRD §3.1；默认关）
     "ff_asr",  # I6 语音转写（拜访/会议纪要；默认关——云 ASR 需租户显式开启，AI_DESIGN §8.1）
+    "ff_group",  # I7 集团账户/集团视图/撞单仲裁（附录 D；默认关）
+    "ff_nl2sql",  # I7 AI 问数（附录 D；默认关）
+    "ff_memory",  # I7 记忆读写（附录 D；默认关；地基 DDL/RLS 不受本 flag 控制）
     "ff_local_only",  # I6 仅本地租户（GATE-2 第 4 条 /〔D44〕：本地池打满只排队/拒新，禁止溢出云端；BYOK 不豁免）
 ]
 
@@ -95,7 +98,11 @@ async def set_flag(body: FlagUpdate, principal: PrincipalContext = Depends(requi
     """
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
-    scope_tenant_id = None if body.scope == "platform" else principal.tenant_id
+    if body.scope == "platform":
+        # I7 RLS：平台级行（tenant_id IS NULL）对租户上下文只读——平台级开关归 P65 平台运营后台（I8）
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
+                                                     "reason": "平台级开关归平台运营后台（I8），租户侧只可设置本租户开关"})
+    scope_tenant_id = principal.tenant_id
     # GATE-2 机检：开启 AUTO_WRITE 前 observe 窗口必须跑满（G2-1；未绿 403 留痕——门禁不是范围删减）
     if body.flag_key == "ff_auto_write" and body.enabled and scope_tenant_id is not None:
         await assert_auto_write_gate(session, scope_tenant_id, actor_of(principal))

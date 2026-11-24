@@ -1,0 +1,132 @@
+/** P36 AI 问数（I7）：自然语言查数据——只读、只出表格与口径说明。
+ *
+ * 每次问答：生成 SQL → 安全校验（只读安全视图/函数白名单/强制 LIMIT）→ 只读事务执行 → 原始与改写 SQL 均进审计。
+ * 无把握时明确回答「数据不足」，不编数。 */
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { api } from "@/api/client";
+import { fmtTime } from "@/i18n";
+import { Badge, BTN, CARD, INPUT, Notice, PageHead, TD, TH, errMsg, money, useMsg, type Tone } from "./i7ui";
+
+interface AskResult {
+  run_id: string;
+  status: "ok" | "insufficient" | "rejected" | "failed";
+  note: string | null;
+  question: string;
+  sql_original: string | null;
+  sql: string | null;
+  source: { views: string[]; filters: string };
+  latency_ms: number;
+  columns?: string[];  // 问数接口返回的是列名数组（与报表页的 [字段, 中文名] 不同）
+  rows?: Record<string, unknown>[];
+  row_count?: number;
+  truncated?: boolean;
+  limit?: number;
+  reason?: string | null;
+  suggest_reports?: boolean;
+  hint?: string;
+}
+interface History { question: string; sql: string | null; status: string; row_count: number | null; time: string }
+
+const STAGE: Record<string, string> = { valid: "有效项目", bidding: "投标中", opened: "已开标", won: "中标", lost: "失标", closed: "合同签订" };
+
+const STATUS: Record<string, [string, Tone]> = {
+  ok: ["已出数", "green"], insufficient: ["数据不足", "amber"], rejected: ["未生成可执行的查询", "red"], failed: ["执行失败", "red"],
+};
+
+export default function AskData() {
+  const qc = useQueryClient();
+  const m = useMsg();
+  const [q, setQ] = useState("");
+  const [showSql, setShowSql] = useState(false);
+
+  const history = useQuery({ queryKey: ["ask-history"], queryFn: () => api.get<History[]>("/ai/ask-data/history"), retry: false });
+  const ask = useMutation({
+    mutationFn: (question: string) => api.post<AskResult>("/ai/ask-data", { question }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["ask-history"] }),
+  });
+  const d = ask.data?.data;
+
+  const cell = (col: string, v: unknown) => {
+    if (v === null || v === undefined) return "-";
+    if (col === "stage_code") return STAGE[String(v)] ?? String(v);  // 阶段码给中文；同一行的其它列保留原值
+    if (typeof v === "number") return /amount|money|planned|actual/i.test(col) ? money(v) : String(v);
+    if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) && !/^\d{4}-\d{2}/.test(v)) return /amount|money|planned|actual/i.test(col) ? money(v) : v;
+    return String(v);
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHead page="P36" title="AI 问数" desc="只读：只查租户内、你数据范围内的只读安全视图，单次最多 1000 行；未审定的报价不在可查范围。提问示例：本月各阶段的商机有多少？"
+        right={<Link to="/reports" className="text-sm text-blue-600 underline">内置报表</Link>} />
+      <div className={`${CARD} p-3 flex gap-2 text-sm`}>
+        <input className={`${INPUT} flex-1`} placeholder="用一句话描述你想看的数据（≥4 个字）" value={q} maxLength={500}
+          onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && q.trim().length >= 4 && !ask.isPending) ask.mutate(q.trim()); }} />
+        <button className={BTN} disabled={q.trim().length < 4 || ask.isPending} onClick={() => ask.mutate(q.trim())}>{ask.isPending ? "查询中…" : "提问"}</button>
+      </div>
+      <Notice msg={m.msg} />
+      {ask.isError && <Notice msg={{ kind: "err", text: errMsg(ask.error, "问数失败") }} />}
+      {d && (
+        <div className={`${CARD} overflow-hidden`}>
+          <div className="flex items-center justify-between px-4 py-3 border-b text-sm">
+            <div className="flex items-center gap-2">
+              <Badge tone={STATUS[d.status]?.[1] ?? "gray"}>{STATUS[d.status]?.[0] ?? d.status}</Badge>
+              <span className="text-gray-500">{d.question}</span>
+              <span className="text-xs text-gray-400">{d.latency_ms} ms</span>
+            </div>
+            <button className={BTN} onClick={() => setShowSql(!showSql)}>{showSql ? "收起 SQL" : "查看 SQL"}</button>
+          </div>
+          {d.status === "ok" && d.columns && (
+            <>
+              <div className="overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-gray-500"><tr>{d.columns.map((c) => <th key={c} className={TH}>{c}</th>)}</tr></thead>
+                  <tbody>
+                    {(d.rows ?? []).map((row, i) => (
+                      <tr key={i} className="border-t">{d.columns!.map((c) => <td key={c} className={TD}>{cell(c, row[c])}</td>)}</tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!d.rows?.length && <div className="p-8 text-sm text-gray-400 text-center">查询结果为空</div>}
+              </div>
+              <div className="px-4 py-2 text-xs text-gray-500 border-t bg-gray-50">
+                共 {d.row_count} 行{d.truncated ? `（已达 ${d.limit} 行上限，结果被截断，请收窄条件）` : ""} · 口径：{d.source.filters} · 数据源：{d.source.views.join("、") || "-"}
+              </div>
+            </>
+          )}
+          {d.status !== "ok" && (
+            <div className="p-4 text-sm space-y-2">
+              <div>{d.note ?? d.reason ?? "未能出数"}</div>
+              {d.suggest_reports && <div className="text-gray-500">{d.hint} <Link to="/reports" className="text-blue-600 underline">前往报表中心</Link></div>}
+            </div>
+          )}
+          {showSql && (
+            <div className="px-4 py-3 text-xs font-mono bg-gray-900 text-gray-100 space-y-2 overflow-auto">
+              {d.sql_original && d.sql_original !== d.sql && (<div><div className="text-gray-400">模型生成（原始）</div><pre className="whitespace-pre-wrap">{d.sql_original}</pre></div>)}
+              <div><div className="text-gray-400">实际执行（安全层改写后：强制 LIMIT {d.limit ?? 1000}）</div><pre className="whitespace-pre-wrap">{d.sql ?? "（未生成）"}</pre></div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className={`${CARD} overflow-hidden`}>
+        <div className="px-4 py-3 text-sm font-medium border-b">我的问答历史（最近 50 条）</div>
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-gray-500"><tr><th className={TH}>时间</th><th className={TH}>问题</th><th className={TH}>结果</th><th className={TH}>行数</th></tr></thead>
+          <tbody>
+            {(history.data?.data ?? []).map((h, i) => (
+              <tr key={i} className="border-t">
+                <td className={`${TD} text-gray-500`}>{fmtTime(h.time)}</td>
+                <td className={`${TD} max-w-md truncate`} title={h.question ?? ""}>{h.question ?? "-"}</td>
+                <td className={TD}><Badge tone={STATUS[h.status]?.[1] ?? "gray"}>{STATUS[h.status]?.[0] ?? h.status}</Badge></td>
+                <td className={`${TD} text-gray-500`}>{h.row_count ?? "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {history.isSuccess && !history.data.data.length && <div className="p-6 text-sm text-gray-400 text-center">还没有提问记录</div>}
+      </div>
+    </div>
+  );
+}

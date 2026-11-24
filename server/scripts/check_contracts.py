@@ -76,6 +76,16 @@ def main() -> int:
     if not build_contracts.exists():
         problems.append("docs/build/BUILD_CONTRACTS.md 缺失（契约变更兼容说明的载体不在）")
 
+    # I7 记忆键注册表（AI_MEMORY_DESIGN §5）：lint 不过即契约问题（注册表错误会让整条写入链路失守）
+    try:
+        if str(SERVER) not in sys.path:  # 本脚本其余断言只读 YAML；注册表 lint 需装载应用模块
+            sys.path.insert(0, str(SERVER))
+        from infra.memory_registry import load_keys
+
+        load_keys()
+    except Exception as exc:
+        problems.append(f"memory keys registry: {exc}")
+
     if problems:
         print(f"check_contracts: FAIL（{len(problems)} 处）")
         for p in problems:

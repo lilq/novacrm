@@ -47,10 +47,23 @@ def test_registry_loaded_and_specs_full_fields():
     specs = {s["id"]: s for s in reg.list_specs()}
     assert set(specs) >= {"crm.task.create", "crm.activity.create", "crm.opportunity.update"}
     for s in specs.values():
-        assert s["effect"] == "CONFIRM_WRITE"          # I4 不开 AUTO_WRITE
-        assert s["timeout_ms"] == 30000                # 工具默认 30s
-        assert s["required_permission"] == "crm.write"
+        # 红线（ADR-005 / ITERATIONS §4「I1 不开 AUTO_WRITE」）：注册表里任何工具都不得是 AUTO_WRITE——
+        # I7 起登记了只读工具（sql.ro_query），故红线按「无 AUTO_WRITE」表达，而不是「全是 CONFIRM_WRITE」
+        assert s["effect"] in ("CONFIRM_WRITE", "READ"), s["id"]
         assert s["idempotency"].get("key") == "run_id+tool+args_hash"
+        if s["effect"] == "CONFIRM_WRITE":
+            assert s["timeout_ms"] == 30000            # 工具默认 30s
+            assert s["required_permission"] == "crm.write"
+        else:  # READ 工具：不得借只读之名拿到写档——上限（契约 C-01 字段）也必须是 READ
+            assert s["effect_source"] == "code", s["id"]
+    # I7 AI 问数：只读查询工具已登记（sql.ro_query，TOOLS §7 的权威命名）
+    assert specs["sql.ro_query"]["effect"] == "READ"
+    from ai.contracts import load_tool_registry
+
+    contract = {e["id"]: e for e in load_tool_registry()}
+    assert contract["sql.ro_query"]["max_effect_cap"] == "READ"
+    for tid, entry in contract.items():  # 任何工具的声明档都不得超过其上限
+        assert entry["max_effect_cap"] is None or entry["effect"] in ("READ", entry["max_effect_cap"]), tid
 
 
 # ---------------- rbac ----------------

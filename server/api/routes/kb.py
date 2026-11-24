@@ -20,7 +20,7 @@ from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.kb import service as kb
 from ..deps import actor_of, require_principal
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, kb_tokens
 
 router = APIRouter(prefix="/kb", tags=["kb"])
 
@@ -148,6 +148,13 @@ async def upload_document(
     except kb.KbError as exc:
         await session.rollback()
         raise _kb_err(exc) from exc
+    if gate.scan_status == "pending":
+        # 待扫文件（dev 未配置 clamd 放行）入库后同样入队复检，与 /files 同口径：file-worker 持 clamd，
+        # 命中即隔离原文。此前知识库上传的 pending 文件没有任何后续扫描。
+        from worker.main import recheck_quarantined
+
+        from .files import _try_enqueue
+        await _try_enqueue(recheck_quarantined.kiq(principal.tenant_id, str(file_id)))  # ingest 内部已 commit
     return {"code": "OK", "data": {**result, "title": title, "doc_type": doc_type, "file_id": str(file_id),
                                    "scan_status": gate.scan_status}}
 
@@ -296,7 +303,7 @@ async def kb_search(body: AskBody, session: AsyncSession = Depends(provide_sessi
     try:
         result = await kb.search(session, principal.tenant_id, principal.user_id,
                                  body.query, space_key=body.space_key,
-                                 caller_tokens=list(principal.caller_tokens))
+                                 caller_tokens=kb_tokens(principal))  # 不展开 p:g（KB〔K22〕）
     except (kb.KbError, kb.KbNotFound, kb.KbRateLimit) as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}

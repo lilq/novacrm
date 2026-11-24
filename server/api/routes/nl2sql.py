@@ -1,0 +1,125 @@
+"""AI 问数路由（I7；P36；PRD §5.8；A7 a7_analyst）。
+
+- POST /ai/ask-data：自然语言 → 只读 SQL → sqlglot 安全层 → 经工具注册表（sql.ro_query，READ）执行
+- GET  /ai/ask-data/history：问答历史（审计账本，本人最近 50 条）
+门控：ff_nl2sql（默认关）+ 全局止血。执行只走 novacrm_nl2sql_ro（只授只读安全视图）、READ ONLY 事务、
+statement_timeout 5s、强制 LIMIT 1000；审计原始与改写后的 SQL。
+本文件是组装层：modules/nl2sql 不 import ai/，工具调用与运行账本（agent_runs）在这里完成。
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ai.gateway import KillSwitchActive, check_kill_switch
+from ai.ledger import AgentRun
+from ai.tools.registry import ToolCallContext, ToolError, get_registry
+from infra.db import provide_session
+from infra.llm_gateway import LlmUnavailable
+from infra.snowflake import new_id
+from modules.identity.models import SysAuditLog
+from modules.identity.service import PrincipalContext, is_flag_on
+from modules.nl2sql import service as nl
+
+from ..deps import actor_of, require_principal
+
+router = APIRouter(prefix="/ai", tags=["nl2sql"])
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=4, max_length=500)
+
+
+async def _flag_checker(tenant_id, key):
+    return await is_flag_on(tenant_id, key)
+
+
+@router.post("/ask-data")
+async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_session),
+                   principal: PrincipalContext = Depends(require_principal)):
+    """AI 问数：表格 + 口径说明；无把握时明确说数据不足，不编数。"""
+    if not await is_flag_on(principal.tenant_id, "ff_nl2sql"):
+        raise HTTPException(status_code=403, detail={"code": "NL2SQL.DISABLED",
+                                                     "message": "AI 问数未开启（ff_nl2sql），请管理员在设置页开启"})
+    try:
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
+    except KillSwitchActive as exc:
+        raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
+                                                     "message": "AI 全局止血生效中，问数暂不可用"}) from exc
+    uid, uname = actor_of(principal)
+    try:
+        plan = await nl.ask(session, principal, body.question)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]}) from exc
+    except LlmUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
+
+    result, status, error = None, "insufficient" if plan["rejected_reason"] == "数据不足" else "rejected", plan["rejected_reason"]
+    if plan["sql"] is not None:
+        # 执行经工具注册表：READ 工具同样走统一判定链（global_forbidden / rbac / 幂等 / 超时 / 记账）
+        ctx = ToolCallContext(run_id=plan["run_id"], tenant_id=principal.tenant_id, user_id=uid,
+                              permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
+                              data_scope=principal.data_scope, realname=principal.realname)
+        try:
+            result = await get_registry().call(ctx, "sql.ro_query", {"sql": plan["sql"]})
+            status, error = "ok", None
+        except ToolError as exc:
+            status, error = "failed", str(getattr(exc, "code", "TOOL.ERROR"))
+    llm = plan["llm"]
+    rows = (result or {}).get("rows") or []
+    shown = rows[:nl.DISPLAY_ROWS]
+    session.add(AgentRun(
+        id=plan["run_id"], tenant_id=principal.tenant_id, agent_id=nl.AGENT_ID, skill=nl.SKILL_TAG,
+        skill_version=nl.SKILL_VERSION, trigger="web_ui", queue_class="interactive",
+        status=1 if status == "ok" else 2, turns=plan["turns"], tokens_in=llm["tokens_in"], tokens_out=llm["tokens_out"],
+        model=llm["model"], endpoint_id=llm["endpoint_id"], latency_ms=plan["latency_ms"],
+        first_token_ms=llm["first_token_ms"], degraded=False, error=(error or "")[:400] or None,
+        tool_calls=([{"tool_id": "sql.ro_query", "verdict": "executed" if status == "ok" else "failed",
+                      "effect_declared": "READ", "effect_decided": "READ", "tables": plan["tables"]}]
+                    if plan["sql"] is not None else []),
+        creator_id=uid, creator_name=uname,
+    ))
+    # 审计原始与改写后的 SQL（CONTRACTS §3.4）；问答历史即由此账本读取
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1, actor_id=uid, actor_name=uname,
+        action="nl2sql.query", target_type="agent_run", target_id=str(plan["run_id"]),
+        before={"question": body.question, "sql_original": plan["sql_original"]},
+        after={"sql_rewritten": plan["sql"], "status": status, "reason": error, "tables": plan["tables"],
+               "row_count": len(rows), "latency_ms": plan["latency_ms"]},
+    ))
+    await session.commit()
+    data = {
+        "run_id": str(plan["run_id"]), "status": status,
+        "note": "数据不足：当前只读视图无法回答这个问题" if status == "insufficient" else plan["note"],
+        "question": body.question, "sql_original": plan["sql_original"], "sql": plan["sql"],
+        "source": {"views": plan["tables"], "filters": "租户内 · 你的数据范围内 · 只读安全视图"},
+        "latency_ms": plan["latency_ms"],
+    }
+    if status == "ok":
+        data.update({"columns": result["columns"], "rows": shown, "row_count": len(rows),
+                     "truncated": result["truncated"], "limit": result["limit"]})
+    else:
+        data["reason"] = error
+        if status != "insufficient" or plan["suggest_reports"]:
+            data["suggest_reports"] = True
+            data["hint"] = "连续未能生成可执行的查询——建议改用内置报表（P35）查看。"
+    return {"code": "OK", "data": data}
+
+
+@router.get("/ask-data/history")
+async def ask_history(session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """问答历史（本人最近 50 条）。"""
+    if not await is_flag_on(principal.tenant_id, "ff_nl2sql"):
+        raise HTTPException(status_code=403, detail={"code": "NL2SQL.DISABLED"})
+    rows = (await session.execute(
+        select(SysAuditLog).where(SysAuditLog.tenant_id == principal.tenant_id,
+                                  SysAuditLog.category == "AI", SysAuditLog.action == "nl2sql.query",
+                                  SysAuditLog.actor_id == principal.user_id)
+        .order_by(SysAuditLog.id.desc()).limit(50))).scalars().all()
+    return {"code": "OK", "data": [
+        {"question": (r.before or {}).get("question"), "sql": (r.after or {}).get("sql_rewritten"),
+         "status": (r.after or {}).get("status"), "row_count": (r.after or {}).get("row_count"),
+         "time": r.gmt_create_time} for r in rows]}

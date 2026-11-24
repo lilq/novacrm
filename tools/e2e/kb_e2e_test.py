@@ -212,10 +212,9 @@ def main() -> int:
         prep = f"""
 import asyncio
 from sqlalchemy import text
-from infra.db import get_session_factory
+from infra.db import tenant_session
 async def main():
-    f = get_session_factory()
-    async with f() as s:
+    async with tenant_session(int({tid})) as s:
         await s.execute(text("UPDATE kb_chunk SET obj_principals = ARRAY['{token}'] WHERE doc_id = {doc_id}"))
         await s.commit()
 asyncio.run(main())

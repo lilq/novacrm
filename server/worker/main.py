@@ -24,6 +24,7 @@ from modules.identity.service import is_flag_on
 FILE_QUEUE = "file-worker"
 PARSE_TIMEOUT_S = 600       # 单个解析类任务时长上限（防解析型 DoS）
 POOL_WAIT_S = 600           # 本地池打满时「排队中」的最长等待（〔D44〕：只排队，不溢出云端）
+EXTRACT_TIMEOUT_S = 180     # 记忆抽取时长上限（一次结构化抽取 + 候选校验；超时即失败，不占隔离队列）
 
 
 def _make_broker(queue_name: str | None = None) -> ListQueueBroker:
@@ -59,23 +60,38 @@ def _ensure_repo_on_path() -> None:
         sys.path.insert(0, root)
 
 
-async def _run_isolated(coro, *, tenant_id: int, what: str) -> dict:
+async def _run_isolated(coro, *, tenant_id: int, what: str, on_fail=None) -> dict:
     """解析类任务的公共外壳：会话 + commit + 时长上限。
 
     worker 任务会话无外层提交方——不 commit 即随 close 回滚（实测发现：抽取结果随 close 丢失）。
-    超时不吞异常：任务以失败态记录（任务体自行落 failed 状态），不拖垮 worker 事件循环。
+    超时/异常不向上抛给 taskiq 了事：on_fail(session, reason) 负责把业务状态落到**终态**。
+    此前超时分支只返回 {'ok': False}，任务体被取消后没人写状态，客户端永远轮询到「进行中」
+    （I6 全量测试发现）。终态写入用**新会话**：被取消的会话连接状态不可信。
     """
-    from infra.db import get_session_factory
+    from infra.db import tenant_session
+    from infra.log import get_logger
 
-    factory = get_session_factory()
-    async with factory() as session:
+    log = get_logger("file-worker")
+    async with tenant_session(tenant_id) as session:  # I7 RLS：作业按租户拆分（TECH 〔T3〕）
         try:
             async with asyncio.timeout(PARSE_TIMEOUT_S):
                 out = await coro(session)
         except TimeoutError:
-            return {"ok": False, "reason": f"{what}超时（>{PARSE_TIMEOUT_S}s，已中止）", "tenant_id": tenant_id}
-        await session.commit()
-        return out
+            reason = f"{what}超时（>{PARSE_TIMEOUT_S}s，已中止）"
+        except Exception as exc:  # noqa: BLE001 — 任务体未预期异常：落终态并留日志，不让行卡在「进行中」
+            reason = f"{what}异常：{type(exc).__name__}: {exc}"[:300]
+            log.error("file task crashed", what=what, tenant_id=tenant_id, error=str(exc), exc_info=True)
+        else:
+            await session.commit()
+            return out
+    if on_fail is not None:
+        try:
+            async with tenant_session(tenant_id) as s2:
+                await on_fail(s2, reason)
+                await s2.commit()
+        except Exception as exc:  # noqa: BLE001
+            log.error("file task terminal-state write failed", what=what, error=str(exc))
+    return {"ok": False, "reason": reason, "tenant_id": tenant_id}
 
 
 @broker.task
@@ -83,11 +99,10 @@ async def run_rules_for_tenant(tenant_id: int) -> list[dict]:
     """规则作业（按租户入队；PRD 原则 12：AI 全关照常运行，actor_type=rule）。"""
     _ensure_repo_on_path()
     import rules  # noqa: F401  # import 副作用：注册首批规则
-    from infra.db import get_session_factory
+    from infra.db import tenant_session
     from rules.engine import run_all_rules
 
-    factory = get_session_factory()
-    async with factory() as session:
+    async with tenant_session(tenant_id) as session:  # I7 RLS：规则作业按租户开事务
         results = await run_all_rules(session, tenant_id)
     return [{"rule": r.rule_code, "affected": r.affected, "ok": r.ok} for r in results]
 
@@ -101,11 +116,12 @@ async def parse_bid_doc(tenant_id: int, tender_doc_id: str) -> dict:
     置信低（字段缺失 ≥2 / OCR 置信低 / LLM 不可用）→ parse_low_confidence=1 + 通知负责人（人工兜底）。
     """
     _ensure_repo_on_path()
-    from modules.bid.extract import extract_tender
+    from modules.bid.extract import extract_tender, mark_parse_failed
 
     return await _run_isolated(
         lambda session: extract_tender(session, tenant_id, int(tender_doc_id)),
-        tenant_id=tenant_id, what="招标文件解析")
+        tenant_id=tenant_id, what="招标文件解析",
+        on_fail=lambda session, reason: mark_parse_failed(session, tenant_id, int(tender_doc_id), reason))
 
 
 @file_broker.task
@@ -128,18 +144,87 @@ async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = 
     """
     _ensure_repo_on_path()
     from modules.crm.voice_notes import transcribe_and_summarize
+    from modules.kb.file_review import mark_stage_failed
 
     return await _run_isolated(
         lambda session: transcribe_and_summarize(session, tenant_id, int(file_id), ref_type, ref_id),
-        tenant_id=tenant_id, what="语音转写")
+        tenant_id=tenant_id, what="语音转写",
+        on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))
+
+
+@file_broker.task
+async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, anchors: list,
+                        source_taint: int = 0) -> dict:
+    """记忆抽取（I7；MEMORY §6）：LLM 候选 → 确定性校验 a–g → 只追加合并 → 激活门。
+
+    在隔离队列执行（batch 档）：不占 interactive 并发闸，可被 kill switch 单独暂停而不影响在线问答；
+    积压只延迟记忆可见性，不阻塞业务链路。单 run 至多抽取一次（幂等键 run_id）。
+
+    运行记录由本任务落终态（1 成功 / 2 失败）：worker 会话无外层提交方，不回写则调用方永远轮询到「运行中」。"""
+    _ensure_repo_on_path()
+    import time
+
+    from sqlalchemy import update
+
+    from ai.gateway import KillSwitchActive, check_kill_switch
+    from ai.ledger import AgentRun
+    from infra.db import tenant_session
+    from infra.log import get_logger
+    from modules.identity.service import is_flag_on, resolve_membership
+    from modules.memory.extract import AUTHOR_AGENT, extract_candidates
+    from modules.memory.service import commit_candidates
+
+    log = get_logger("file-worker")
+    started = time.monotonic()
+
+    async def _flag_checker(t, key):
+        return await is_flag_on(t, key)
+
+    async def _finish(status: int, reason: str | None = None) -> dict:
+        """新会话回写终态：业务会话若因异常/超时处于不可信状态，不能复用它。"""
+        try:
+            async with tenant_session(tenant_id) as s2:
+                await s2.execute(update(AgentRun).where(AgentRun.id == int(run_id)).values(
+                    status=status, error=(reason or "")[:400] or None,
+                    latency_ms=int((time.monotonic() - started) * 1000)))
+                await s2.commit()
+        except Exception as exc:  # noqa: BLE001 — 终态回写失败只留日志：已提交/已回滚的记忆事实不因此改变
+            log.error("memory extract run finalize failed", tenant_id=tenant_id, error=str(exc))
+        return {"ok": status == 1, "reason": reason, "tenant_id": tenant_id}
+
+    if not await is_flag_on(tenant_id, "ff_memory"):
+        return await _finish(2, "MEMORY.DISABLED")
+    try:
+        await check_kill_switch(_flag_checker, tenant_id=tenant_id)
+    except KillSwitchActive:
+        return await _finish(2, "KILL.RUNNING")
+    require_serving = "local" if await is_flag_on(tenant_id, "ff_local_only") else None
+    try:
+        async with asyncio.timeout(EXTRACT_TIMEOUT_S):
+            async with tenant_session(tenant_id) as session:
+                principal = await resolve_membership(session, user_id, tenant_id)
+                if principal is None:
+                    return await _finish(2, "MEMBERSHIP.NOT_FOUND")
+                cands = await extract_candidates(tenant_id=tenant_id, run_id=int(run_id), text=text,
+                                                 anchors=anchors, require_serving=require_serving)
+                stats = await commit_candidates(session, p=principal, run_id=int(run_id), author_agent=AUTHOR_AGENT,
+                                               sources=[{"kind": "member", "text": text}], source_taint=source_taint,
+                                               candidates=cands)
+                await session.commit()
+    except Exception as exc:  # noqa: BLE001 — 模型不可用/输出不可用/超时：会话随 close 回滚，不落任何记忆
+        log.error("memory extract failed", tenant_id=tenant_id, error=str(exc), exc_info=True)
+        return await _finish(2, f"EXTRACT.FAILED: {type(exc).__name__}")
+    return {**await _finish(1), **stats}
 
 
 @file_broker.task
 async def ocr_file(tenant_id: int, file_id: str) -> dict:
     """图片/扫描件 OCR（I6 APP 拍照建档：名片/招标文件照片 → 文本，落 sys_file.scan_detail.ocr）。"""
     _ensure_repo_on_path()
+    from modules.kb.file_review import mark_stage_failed
     from modules.kb.ocr import run_ocr
 
     return await _run_isolated(
         lambda session: run_ocr(session, tenant_id, int(file_id)),
-        tenant_id=tenant_id, what="OCR")
+        tenant_id=tenant_id, what="OCR",
+        on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))

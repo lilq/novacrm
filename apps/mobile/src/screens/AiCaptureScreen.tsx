@@ -203,7 +203,7 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
           />
           {error && <Text style={styles.error}>{error}</Text>}
           <TouchableOpacity style={styles.button} onPress={capture} disabled={busy || raw.trim().length < 10}>
-            <Text style={styles.buttonText}>{capture.isPending ? "大模型解析中（约 5-15 秒）…" : "🤖 AI 解析"}</Text>
+            <Text style={styles.buttonText}>{busy ? "大模型解析中（约 5-15 秒）…" : "🤖 AI 解析"}</Text>
           </TouchableOpacity>
         </>
       )}

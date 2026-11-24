@@ -17,6 +17,8 @@ interface Req {
   tender_extract?: Record<string, unknown> | null; parse_low_confidence?: boolean; time: string;
   sections?: Record<string, SectionVer[]>; quotes?: QuoteRow[]; docs?: DocRow[];
   can_head?: boolean; can_edit?: boolean; is_requester?: boolean;
+  /** 递交属商机侧动作（发起人/销售经理/管理员）；服务端判定，投标线只读（PRD §3.2） */
+  can_deliver?: boolean;
 }
 const ST: Record<number, string> = { 0: "待受理", 1: "制作中", 2: "审定中", 3: "已同步", 4: "已递交", 20: "已拒绝", 21: "已撤回" };
 const ST_COLOR: Record<number, string> = { 0: "#6b7280", 1: "#2563eb", 2: "#d97706", 3: "#16a34a", 4: "#059669", 20: "#dc2626", 21: "#9ca3af" };
@@ -106,7 +108,7 @@ export default function BidScreen() {
           </TouchableOpacity>
         </>
       )}
-      {(d.is_requester || d.can_head) && d.status === 3 && (
+      {d.can_deliver && d.status === 3 && (
         <TouchableOpacity style={[styles.actBtn, styles.success]} disabled={busy} onPress={() => act(`requests/${d.id}/deliver`)}>
           <Text style={styles.actText}>递交（营销线动作）</Text>
         </TouchableOpacity>

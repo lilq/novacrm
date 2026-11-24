@@ -15,9 +15,13 @@ const FLAG_LABELS: Record<string, string> = {
   ff_org_roles: "组织与角色",
   ff_mobile_app: "APP 端能力",
   ff_kill_switch: "AI 全局止血（开启后所有 AI 入口暂停）",
+  // I7
+  ff_group: "集团账户（集团查重 / 跨子公司审批 / 集团视图）",
+  ff_nl2sql: "AI 问数（P36，只读安全视图）",
+  ff_memory: "记忆（AI 记住的：抽取、检索与面板）",
 };
 
-const TOGGLEABLE = ["ff_daily_brief", "ff_pool_rules", "ff_rag", "ff_tools"];
+const TOGGLEABLE = ["ff_daily_brief", "ff_pool_rules", "ff_rag", "ff_tools", "ff_group", "ff_nl2sql", "ff_memory"];
 
 export default function Settings() {
   const { t } = useTranslation();

@@ -128,6 +128,7 @@ async def run_capture(
         temperature=0.1,
         max_tokens=1024,
         response_json=True,
+        state_truncated=False,  # 〔MM45〕判定类调用：原始记录按上限校验、不裁剪
         agent_id="a3_project",
         skill_version=SKILL_VERSION,
         run_id=run_id,

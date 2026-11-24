@@ -7,6 +7,7 @@ import { useGeoLocation } from "@/hooks/useGeoLocation";
 import { api } from "@/api/client";
 import { fmtTime, fmtDate } from "@/i18n";
 import { Modal } from "./Customers";
+import { MemoryPanel } from "./MemoryPanel";
 
 interface Customer360Data {
   customer: { id: number; customer_name: string; customer_code: string; social_credit_code: string | null; owner_user_id: number | null; mobile_mask: string | null; address: string | null; last_time: string | null };
@@ -136,6 +137,9 @@ export default function Customer360() {
           </div>
         </Modal>
       )}
+
+      {/* I7：「AI 记住的」——锚定到该客户的偏好/承诺（历史参考，不参与授权判断） */}
+      {id && <MemoryPanel anchorType="customer" anchorId={id} />}
     </div>
   );
 }

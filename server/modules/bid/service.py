@@ -119,6 +119,14 @@ async def create_request(session: AsyncSession, tenant_id: int, actor: tuple[int
     if opp.collision_status == 1:
         raise BidError("该商机存在未裁决的跨租户撞单，须待集团仲裁后方可发起投标申请（PRD §5.10）",
                        code="BID.COLLISION_PENDING")
+    # 在途唯一预检：同商机同时只允许一张进行中的申请单（〔T22〕）。此前只靠部分唯一索引「兜底」，
+    # 但 IntegrityError 没有被映射——重复发起直接 500（I6 全量测试发现）；索引仍保留防并发
+    active = (await session.execute(
+        select(BidRequest.id).where(
+            BidRequest.tenant_id == tenant_id, BidRequest.opp_id == req.opp_id,
+            BidRequest.status.in_((0, 1, 2, 3)), BidRequest.deleted_at.is_(None)).limit(1))).scalar_one_or_none()
+    if active is not None:
+        raise BidStateError("该商机已有进行中的投标申请（被拒/撤回/递交后方可重新发起，〔T22〕在途唯一）")
     session.add(req)
     await _audit(session, tenant_id, actor, "bid.request.create", req.id, {},
                  {"tender_name": req.tender_name, "opp_id": str(req.opp_id)})
@@ -278,13 +286,15 @@ async def close_request(session: AsyncSession, tenant_id: int, actor: tuple[int,
         raise BidStateError(f"非法流转 {req.status} → {target}（〔R22〕：撤回仅受理前，拒绝须填理由）")
     if target == 20 and not (reason or "").strip():
         raise BidError("拒绝受理必填理由", code="BID.REASON_REQUIRED")
+    prev_status = req.status
     req.status = target
     if target == 20:
         req.reject_reason = (reason or "")[:400]
     req.gmt_modify_time = datetime.now(UTC)
     action = "reject" if target == 20 else "withdraw"
+    # before 须取流转前的状态（此前在赋值之后才取，审计里 before/after 同值）
     await _audit(session, tenant_id, actor, f"bid.request.{action}", req.id,
-                 {"status": req.status}, {"status": target, "reason": reason})
+                 {"status": prev_status}, {"status": target, "reason": reason})
     await session.flush()
     return req
 
@@ -386,6 +396,7 @@ async def submit_quote(session: AsyncSession, tenant_id: int, actor: tuple[int, 
 # ── 招标文件 ──────────────────────────────────────────────────────────────
 
 PARSE_STATUS = {0: "待解析", 1: "解析中", 2: "已解析", 3: "低置信待人工", 4: "解析失败"}
+PARSE_PENDING, PARSE_RUNNING, PARSE_DONE, PARSE_LOWCONF, PARSE_FAILED = 0, 1, 2, 3, 4
 
 
 async def register_doc(session: AsyncSession, tenant_id: int, actor: tuple[int, str],

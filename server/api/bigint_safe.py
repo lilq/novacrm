@@ -13,8 +13,10 @@ import re
 
 from starlette.datastructures import MutableHeaders
 
-# 值位置的 16 位以上纯数字（JSON 里雪花 id 全部 ≥16 位十进制）
-_BIGINT_RE = re.compile(rb'(:\s*)(\d{16,})(\s*[,\}\]])')
+# 值位置**与数组元素位置**的 16 位以上纯数字（JSON 里雪花 id 全部 ≥16 位十进制）。
+# 此前只认「键: 数字」——数组元素前面是 [ 或 ,，匹配不到：集团成员管辖范围（scope: [租户 id…]）
+# 这类整数数组到浏览器会丢精度（编写 P61 页面时发现）。
+_BIGINT_RE = re.compile(rb'([\[:,]\s*)(\d{16,})(?=\s*[,\}\]])')
 
 
 class BigintSafeMiddleware:
@@ -41,7 +43,7 @@ class BigintSafeMiddleware:
                 await send(message)
                 start_message = None
                 return
-            new_body = _BIGINT_RE.sub(rb'\1"\2"\3', b"".join(body_parts))
+            new_body = _BIGINT_RE.sub(rb'\1"\2"', b"".join(body_parts))
             headers = MutableHeaders(raw=start_message["headers"])
             headers["content-length"] = str(len(new_body))
             await send(start_message)

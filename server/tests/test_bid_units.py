@@ -170,7 +170,37 @@ def test_gateway_local_only_pool_full(monkeypatch):
 def test_gateway_byok_not_exempt(monkeypatch):
     """〔D44〕BYOK 不得覆盖 local_only：require_serving 校验不看 byok——任何 serving 不符一律拒。
     （端点层无 byok=true 的本地端点；此处验证校验逻辑对任意端点一致生效。）"""
-    assert True  # 语义由 require_serving 分支统一保证（见 test_gateway_requireserving_blocks_cloud_endpoint）
+    import asyncio
+
+    import infra.llm_gateway as gw
+    from infra.llm_gateway import ContractError
+
+    async def local_only(tenant_id, key):
+        return key == "ff_local_only" and tenant_id == 7
+
+    monkeypatch.setattr(gw, "_flag_resolver", local_only)
+    # 带 byok 标记的云端点：serving 校验不看 byok——仅本地租户一律拒（此前本用例只有 assert True）
+    monkeypatch.setattr(gw, "_load_endpoints", lambda: [
+        {"endpoint_id": "ep_byok_cloud", "kind": "prod", "serving": "cloud", "byok": True,
+         "status": "active", "model": "m", "base_url": "http://127.0.0.1:9/v1"},
+    ])
+    gw._pool_lock = None
+    gw._pool_sem.clear()
+    sent = []
+
+    async def spy(**kw):
+        sent.append(kw)
+        return gw.LlmResult(content="ok", run_id=1, endpoint_id=kw["endpoint_id"], model="m",
+                            tokens_in=0, tokens_out=0, latency_ms=1)
+
+    monkeypatch.setattr(gw, "_chat_call", spy)
+
+    async def run():
+        await gw.chat_completion(tenant_id=7, endpoint_id="ep_byok_cloud", system="s", user_content="u")
+
+    with pytest.raises(ContractError, match="local_only 溢出断言"):
+        asyncio.run(run())
+    assert sent == []
 
 
 # ── 资质到期（〔R43〕/ 60/30 预警档位） ──────────────────────────────────

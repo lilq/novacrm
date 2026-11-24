@@ -11,7 +11,7 @@ from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysDept, SysMembership, SysMembershipRole, SysRole, SysUser
 from modules.identity import service as identity
-from ..deps import require_principal
+from ..deps import invalidate_principal_cache, require_principal
 from modules.identity.service import PrincipalContext
 
 router = APIRouter(prefix="/org", tags=["org"])
@@ -60,7 +60,10 @@ async def create_dept(body: DeptCreate, session: AsyncSession = Depends(provide_
     dept = SysDept(id=new_id(), tenant_id=principal.tenant_id, parent_id=body.parent_id, name=body.name, leader_user_id=body.leader_user_id, path=parent_path, creator_id=principal.user_id, creator_name="admin")
     session.add(dept)
     await session.flush()
-    dept.path = f"{parent_path}{dept.id}"
+    # 物化路径 /1/5/12（TECH §3）：段之间必须有分隔符。此前写成 f"{parent_path}{dept.id}"——
+    # 父 /1 与子部门 id 5 拼成 "/15"，沿路径找上级全部失效：「本部门及以下」的令牌展开、绩效/轨迹的
+    # 子树过滤、部门负责人审批人解析对二级及以下部门都不成立（I7 审批组策略用例实测发现）
+    dept.path = f"{parent_path.rstrip('/')}/{dept.id}"
     await session.commit()
     return {"code": "OK", "data": {"id": dept.id, "path": dept.path}}
 
@@ -156,7 +159,7 @@ async def assign_dept(membership_id: int, body: dict, session: AsyncSession = De
     # 语义验证点：调岗后该成员 caller_tokens 中的 p:d:* 集合变化（deps.principal 缓存随会话失效，I1 落 acl_epoch）
     from infra.cache import get_valkey
 
-    await get_valkey().delete(f"principal:{ms.user_id}:{principal.tenant_id}")
+    await invalidate_principal_cache(ms.user_id, principal.tenant_id)  # 调岗即时生效（key 带版本号）
     return {"code": "OK", "data": {"membership_id": ms.id, "dept_id": ms.dept_id}}
 
 

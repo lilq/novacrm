@@ -23,7 +23,7 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.contracts import EFFECT_ORDER
@@ -50,11 +50,21 @@ AUTO_APPLY_OPS = {"record.create", "comment.create", "task.create", "task.record
 OP_TOOL = {
     "task.create": "crm.task.create",
     "record.create": "crm.activity.create",
+    # crm.opportunity.update 的 op（「补全商机投标要素」）。此前缺这一条：copilot 按工具名反查
+    # op 时落到默认的 record.create，确认后用 crm.activity.create 去执行商机更新——必然
+    # execution_failed，且报错是误导性的「crm.activity.create 参数缺失」（I6 全量测试实证）
+    "record.update": "crm.opportunity.update",
     "comment.create": "crm.activity.create",
     "stage.advance": None,  # 阶段推进走 crm.update_opportunity_stage（routes 内确定性执行）
-    "record.update": None,  # 商机要素补全走 crm.update_opportunity
     "config.write": None,   # 配置写走 flags/pool 配置 service（P50）
 }
+# 工具 → op（一个工具可对应多个 op：crm.activity.create 兼 record.create / comment.create，取先出现的）
+TOOL_OP: dict[str, str] = {}
+for _op, _tool in OP_TOOL.items():
+    if _tool:
+        TOOL_OP.setdefault(_tool, _op)
+# 自动执行落库的目标表（撤销软删用）——跟进落 crm_activity、任务落 crm_task
+TOOL_UNDO_TABLE = {"crm.task.create": "crm_task", "crm.activity.create": "crm_activity"}
 UNDO_WINDOW_DEFAULT_H = 72   # 撤销窗口默认 72h（租户可配 24h–7d）
 UNDO_WINDOW_MIN_H = 24
 UNDO_WINDOW_MAX_H = 24 * 7
@@ -342,8 +352,11 @@ async def _check_field_stale(session: AsyncSession, row: AiPlan) -> None:
     """字段级 stale 重判（〔R29〕）：diff 涉及字段当前值 ≠ base_field_versions 快照 → PLAN.STALE_FIELDS。"""
     if not row.base_field_versions or not row.target_id:
         return
+    # target_type 有两种来源：copilot._target_of 给表名（crm_opportunity），兜底分支给对象名
+    # （opportunity）——此前只认对象名，而 copilot 落库的恒为表名，判定从未被进入（I6 全量测试实证）
+    kind = (row.target_type or "").removeprefix("crm_")
     table_map = {"opportunity": "crm_opportunity", "lead": "crm_lead", "customer": "crm_customer"}
-    if row.target_type not in table_map:
+    if kind not in table_map:
         return
     cols = list(row.base_field_versions.keys())
     if not cols:
@@ -351,7 +364,7 @@ async def _check_field_stale(session: AsyncSession, row: AiPlan) -> None:
     if any(not c.replace("_", "").isalnum() for c in cols):
         raise PlanError("base_field_versions 含非法字段名")
     sql = sql_text(
-        f"SELECT {', '.join(cols)} FROM {table_map[row.target_type]} "
+        f"SELECT {', '.join(cols)} FROM {table_map[kind]} "
         "WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL"
     )
     current = (await session.execute(sql, {"id": int(row.target_id), "t": row.tenant_id})).mappings().first()
@@ -369,7 +382,7 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
     - confirmed_by ≠ proposed_by（maker-checker）；单管理员租户走 24h 冷却（可自确认但须过冷却）
     - 执行前重判 3–9：不过 → stale（字段级）或 blocked；均不静默执行
     """
-    _lazy_expire(session, row)
+    await _lazy_expire(session, row)  # 协程未 await = 从未执行：过期 Plan 仍可被接受
     if row.status != "pending":
         raise PlanError(f"仅待确认（pending）Plan 可接受（当前 {row.status}）")
     if row.creator_id == confirmer_id:
@@ -485,8 +498,11 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
         diff={"tool_call": {"tool_id": tool_id, "args": args}},
         evidence={"auto_applied": True, "op": op, "overlay": overlay},
         status="auto_applied", proposed_by=proposed_by,
-        undo_payload={"op": op, "tool_id": tool_id, "result": {k: str(v) for k, v in result.items()
-                                                               if k in ("task_id", "activity_id")}},
+            undo_payload={"op": op, "tool_id": tool_id,
+                      # 目标表 + 落库时的乐观锁版本：撤销按「仍是他落下时的那一版」条件回滚，
+                      # 后续有人改过即 UNDO.CONFLICT（TECH〔T18〕步骤 2）
+                      "table": TOOL_UNDO_TABLE.get(tool_id),
+                      "result": {k: str(v) for k, v in result.items() if k in ("task_id", "activity_id", "version")}},
         creator_id=proposed_by, creator_name=proposed_name,
     ))
     # undo_deadline 落 executed_at 语义位之外另存 undo_payload（v1：窗口起算=写入时刻）

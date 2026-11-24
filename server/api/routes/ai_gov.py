@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai.contracts import EFFECT_ORDER
 from ai.ledger import AiAction, AiAgentOverlay, AiObservedAction, AiPlan
 from ai.plan_service import (
+    TOOL_UNDO_TABLE,
     Gate2Error,
     PlanError,
+    UndoConflict,
     accept_plan,
     confirm_overlay,
     effective_overlay,
@@ -296,20 +298,38 @@ async def undo_action_route(action_id: int, body: UndoBody,
                             principal: PrincipalContext = Depends(require_principal)):
     """撤销 auto_applied（窗口 72h 可配 24h–7d；UNDO.EXPIRED / UNDO.CONFLICT）。"""
     uid, uname = actor_of(principal)
+    action = (await session.execute(
+        select(AiAction).where(AiAction.id == action_id, AiAction.tenant_id == principal.tenant_id,
+                               AiAction.deleted_at.is_(None))
+    )).scalar_one_or_none()
+    undo = dict((action.undo_payload if action is not None else None) or {})
+    tool_id = undo.get("tool_id") or ((action.diff if action is not None else None) or {}).get("tool_call", {}).get("tool_id")
+    # 目标表随工具走：跟进落 crm_activity、任务落 crm_task。此前恒为 crm_task——撤销「写跟进」时
+    # UPDATE 命中 0 行却不报错，跟进原样留在时间线、卡片却标成已撤销（I6 全量测试发现）
+    table = TOOL_UNDO_TABLE.get(tool_id, "crm_task")
+    version = (undo.get("result") or {}).get("version")
 
     async def rollback(target_id: int) -> None:
         from sqlalchemy import text as sql_text
 
-        table = "crm_task"  # v1 auto_applied 白名单=建任务/写跟进，二者软删同构
-        await session.execute(
-            sql_text(f"UPDATE {table} SET deleted_at = now() WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL"),
-            {"id": target_id, "t": principal.tenant_id},
+        # 条件回滚：仅当目标仍是自动执行落库时的那一版（乐观锁 version）；后续有人改过/已删 → 冲突
+        params: dict = {"id": target_id, "t": principal.tenant_id}
+        cond = ""
+        if version is not None:
+            cond, params["v"] = "AND version = :v", int(version)
+        rs = await session.execute(
+            sql_text(f"UPDATE {table} SET deleted_at = now() "
+                     f"WHERE id = :id AND tenant_id = :t AND deleted_at IS NULL {cond}"),
+            params,
         )
+        if rs.rowcount == 0:
+            raise UndoConflict("目标记录在自动执行后已被修改或删除，无法安全撤销——UNDO.CONFLICT")
 
     try:
         result = await undo_action(session, principal.tenant_id, action_id, (uid, uname),
                                    undo_window_h=None, rollback=rollback)
     except PlanError as exc:
+        await session.rollback()
         raise _plan_err(exc) from exc
     session.add(SysAuditLog(
         id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,

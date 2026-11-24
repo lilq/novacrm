@@ -1,0 +1,108 @@
+/** P35 报表中心（I7，PRD §5.6）：内置报表（按数据权限过滤）+ Excel 导出（≤200 行；导出动作进审计）。 */
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { api } from "@/api/client";
+import { useAuthStore } from "@/stores/auth";
+import { useMe, isTenantAdmin } from "@/hooks/useMe";
+import { BTN_PLAIN, CARD, Notice, PageHead, PeriodPicker, TD, TH, downloadWithAuth, errMsg, money, useMsg } from "./i7ui";
+
+interface Report { key: string; name: string }
+interface ReportData {
+  key: string;
+  columns: [string, string][];
+  rows: Record<string, unknown>[];
+  truncated: boolean;
+  summary: Record<string, unknown> | null;
+  time: string;
+}
+
+const SUMMARY_LABELS: Record<string, string> = {
+  from: "起点", to: "终点", total: "合计", amount: "金额", won: "中标数", won_amount: "中标金额", win_rate_of_closed: "已结束项目赢单率",
+};
+
+export default function Reports() {
+  const me = useMe();
+  const m = useMsg();
+  const { token, tenantId } = useAuthStore();
+  const [key, setKey] = useState("funnel");
+  const [period, setPeriod] = useState(String(new Date().getFullYear()));
+  const index = useQuery({ queryKey: ["reports"], queryFn: () => api.get<Report[]>("/reports") });
+  const report = useQuery({
+    queryKey: ["report", key, period],
+    queryFn: () => api.get<ReportData>(`/reports/${key}?period=${encodeURIComponent(period)}`),
+  });
+  const canExport = !!me.data && (isTenantAdmin(me.data) || me.data.roles.includes("sales_manager"));
+  const d = report.data?.data;
+
+  const exportXlsx = async () => {
+    try {
+      await downloadWithAuth(`/reports/${key}/export?period=${encodeURIComponent(period)}`, `${key}-${period}.xlsx`, token, tenantId);
+      m.ok("已导出 Excel（导出动作已记入审计日志）");
+    } catch (e) {
+      m.err(e, "导出失败");
+    }
+  };
+
+  const cell = (col: string, v: unknown) => {
+    if (v === null || v === undefined) return "-";
+    if (typeof v === "number" || (typeof v === "string" && /^\d+(\.\d+)?$/.test(v) && !/^\d{4}-\d{2}/.test(v))) {
+      return /amount|planned|actual|won_amount|money/i.test(col) ? money(String(v)) : String(v);
+    }
+    return String(v);
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHead page="P35" title="报表中心" desc="内置报表只统计你数据范围内的数据；目标达成见 P24 达成看板。需要自由提问请用 AI 问数。"
+        right={<><PeriodPicker value={period} onChange={setPeriod} /><Link to="/ask-data" className="text-sm text-blue-600 underline">AI 问数</Link></>} />
+      <Notice msg={m.msg} />
+      <div className="flex gap-4 items-start">
+        <div className={`${CARD} p-2 w-48 shrink-0 space-y-1`}>
+          {(index.data?.data ?? []).map((r) => (
+            <button key={r.key} onClick={() => setKey(r.key)}
+              className={`w-full text-left px-3 py-2 rounded text-sm ${r.key === key ? "bg-blue-600 text-white" : "hover:bg-gray-50"}`}>
+              {r.name}
+            </button>
+          ))}
+        </div>
+        <div className="flex-1 space-y-3 min-w-0">
+          {report.isError && <Notice msg={{ kind: "err", text: errMsg(report.error, "报表加载失败") }} />}
+          {d && (
+            <div className={`${CARD} overflow-hidden`}>
+              <div className="flex items-center justify-between px-4 py-3 border-b text-sm">
+                <div>
+                  <span className="font-medium">{(index.data?.data ?? []).find((r) => r.key === key)?.name ?? key}</span>
+                  <span className="text-xs text-gray-400 ml-2">{period} · {d.rows.length} 行 · 生成于 {new Date(d.time).toLocaleString("zh-CN")}</span>
+                  {d.truncated && <span className="text-xs text-amber-600 ml-2">已达导出上限（200 行），请收窄周期</span>}
+                </div>
+                {canExport && <button className={BTN_PLAIN} onClick={exportXlsx}>导出 Excel</button>}
+              </div>
+              <div className="overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-gray-500">
+                    <tr>{d.columns.map(([c, label]) => <th key={c} className={TH}>{label}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {d.rows.map((row, i) => (
+                      <tr key={i} className="border-t">
+                        {d.columns.map(([c]) => <td key={c} className={TD}>{cell(c, row[c])}</td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!d.rows.length && <div className="p-8 text-sm text-gray-400 text-center">{period} 没有数据</div>}
+              </div>
+              {d.summary && Object.keys(d.summary).length > 0 && (
+                <div className="px-4 py-2 text-xs text-gray-500 border-t bg-gray-50">
+                  汇总：{Object.entries(d.summary).filter(([, v]) => v !== null).map(([k, v]) => `${SUMMARY_LABELS[k] ?? k} ${v}`).join(" · ")}
+                </div>
+              )}
+            </div>
+          )}
+          {!canExport && <div className="text-xs text-gray-400">导出 Excel 仅限租户管理员/销售经理。</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

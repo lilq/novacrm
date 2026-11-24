@@ -548,3 +548,43 @@
   （当前仅本申请报价序列）；nl2sql `v_crm_quote_visible` 安全视图（TECH 〔T17〕，I7 RLS 批）；
   vllm/doc-parse GPU 完整版随节点；APP 资质拍照附件上传（入口已有，资质行挂 file_id 的 UI 随
   三库完整版）。
+
+---
+
+## ADR-040 · I6 全量测试第二轮：闸门绕过 / ClamAV 协议 / 投标权限矩阵（2026-11-24 实施记录）
+
+**日期**：2026-11-24 ｜ **状态**：已实施（缺陷全修复 + E2E 210→233）
+
+**背景**：用户指令「仔细阅读文档与已完成代码，对已完成的 I6 功能进行测试和 Bug 修复」。本轮对 ADR-038/039 的代码做逐文件自查 + 线上栈实测（对真实 clamd、file-worker、PostgreSQL）。**每条缺陷在修复前都有失败用例**（单测 `tests/test_i6_hardening.py`、`test_plan_units.py`；E2E `i6`/`copilot` 套件）。
+
+### A. 实证并修复的缺陷
+
+1. **【安全】上传统一闸门可被绕过（6 处，修复前全部放行）**——`infra/upload_gate.py`
+   - ZIP 闸只信压缩包头声明的尺寸：伪造 header（声明 1000 字节、实为数 MB）可同时骗过「解压 ≤500MB / 压缩比 >100 / 条目 ≤1000」→ 改为绕开声明值、把原始 deflate 流喂解压器数**真实输出**（按块限量读取防内存膨胀），头声明与实际不符即拒；
+   - ZIP 条目名 `../`、绝对路径、符号链接、加密条目均未检查 → 补齐；
+   - PDF 危险对象检测是对原始字节做正则：PDF 1.5+ 把 Catalog/Action 放进 Flate 压缩的**对象流**即无任何明文 → 改为 pypdf 结构化遍历对象图（权威）+ 字面正则兜底；名字对象 `#xx` 十六进制转义（`/Open#41ction`）同样躲过正则 → 补转义名识别；需口令的加密 PDF 无法安检 → 拒收。
+2. **【合规】local_only 溢出断言可被显式参数放宽**——`infra/llm_gateway.py:_required_serving` 见显式 `require_serving` 即返回、不再查租户级 `ff_local_only`：仅本地租户 × 调用方误传 `cloud` × 云端点 → 外发（〔D44〕合规级错误）。改为租户级开关压过一切。
+3. **【可用性·P0】ClamAV 同步闸线协议从未工作**——`clamav_scan` 有三处独立错误：命令发 `zinSTREAM\n`（clamd 要求 `zINSTREAM\0`，回 `UNKNOWN COMMAND`）；应答按 `startswith("OK")` 判断（实际是 `stream: OK`）；接收循环等 `\n`（应答是 NUL 结尾，必然等到 10s 超时）。**只要给进程配上 clamd，enforce 模式下所有上传都会被拒**。此前未暴露：dev 的 api 没配 clamd、用例只断言「未配置 → pending 放行」。另：镜像默认 `StreamMaxLength 25M` 小于闸门允许的 50MB/200MB → compose 置 210M。
+4. **【运维】病毒库 24h 未更新告警是死代码，且库已 5 天未更新**——`clamav_ping_stale` 读 `/var/lib/clamav` 文件 mtime，而该卷只挂在 clamav 容器，api/file-worker 里路径不存在 → 恒为 False。实测 clamd `VERSION` = `ClamAV 1.4.7/28188/Thu Nov 19`（当日 11-24）。改为取 VERSION 第三段（不依赖共享卷）。
+5. **【安全】待扫描文件永不复检**——只有「超时隔离」才入队复检；dev 未配置 clamd 而放行的文件标了 pending 却没有任何后续扫描（带毒附件可下载可解析）；复检失败写「下轮再试」而没有下一轮；复检命中不通知不审计 → 待扫一律入队 + scheduler 低频重试 + 命中通知/审计。
+6. **【权限】投标权限矩阵与 PRD §3.2/§5.10 不符（7 处）**——三库增改删无任何校验（规则 6：编辑权限 = 管理员 + 被授权者）；对他人商机发起申请不校验归属（受理后还会把他人商机推进「投标中」）；投标部负责人可代销售递交而销售经理不能（矩阵相反）；`/bid/tendering` 不做行级过滤而 `/bid/requests` 做；`get_doc`/`reparse_doc` 不校验可见性（可按 ID 读他人抽取结果并反复触发重解析）；确认抽取结果时无商机写权限者也回填商机字段。
+7. **【可靠性】解析任务入队先于提交**——`register_doc`/`reparse_doc` 在 `commit()` 前 `kiq`（文件模块已修同类问题，投标漏改）→ 文档可能永久停在「解析中」；任务超时/异常无终态（客户端永远轮询到「进行中」）→ worker 外壳加 `on_fail` 钩子；OCR/转写入队失败回滚状态并返回 503。
+8. **【错误契约】**导出标书时业务拒绝未映射（`BidError` 直抛 → 500）；同商机在途唯一只靠唯一索引、`IntegrityError` → 500；分配成员 `user_id` 不校验（非数字 → 500，他租户成员可被登记）；报价金额无上限（DB 溢出 → 500）。
+9. **【部署】本地兜底存储跨容器不一致**——`uploaddata` 卷只挂在 file-worker，api 经源码挂载写到宿主 `server/var/uploads`，S3 不可达时解析/OCR 一律「原文不可读」→ api/worker 同卷。
+10. **【I4/I5 遗留】Plan 账本**——`crm.opportunity.update` 缺 op 映射，确认后用 `crm.activity.create` 执行 → 必然 `execution_failed`；字段级 stale 三重失效（快照恒空 / `target_type` 命名对不上 / `sql_text` 未导入）；`_lazy_expire` 协程未 await（过期 Plan 可被接受）；撤销「写跟进」软删的是 `crm_task`（跟进留在时间线而卡片标已撤销），且无冲突检测 → 目标表随工具 + 乐观锁版本条件回滚（`UNDO.CONFLICT` 生效）。
+
+### B. 测试资产自身的缺陷
+- 永真断言：I6-8b 用 `endpoint_id LIKE '%cloud%'` 计数（登记表里没有云端点，恒为 0）、I6-8c 断言 `>= 0`、单测 `test_gateway_byok_not_exempt` 只有 `assert True` → 全部改为真实行为断言；
+- copilot C8b 仍打 I4 的旧端点 `/ai/actions/{id}/confirm`（I5 已单轨切换到 `ai_plan`）→ 改为 Plan 确认端点，并新增 op 映射、自确认 422、越权确认 409、正常执行四例；C13 对 LLM 反问敏感 → 明确指令 + 至多重试一次。
+
+### C. 验证（2026-11-24）
+- 单测 **163**（原 144；新增闸门绕过 10 + 病毒库时效 2 + clamd 线协议 2 + Plan 账本 5）；CI 三脚本 PASS。
+- E2E **233/233**（e2e 30 / pool 14 / notify 9 / brief 10 / gate 13 / kb 36 / copilot 24 / i5 35 / **i6 62**）；copilot 连跑三遍稳定。
+- 线上闭环：EICAR 样本上传 → 异步复检命中 → 隔离 + 禁止下载 403；待扫文件转 clean；四种绕过样本 422；容器重建后纯新代码重验。
+
+### D. 已知留待与需用户决策
+- **freshclam 更新链不通**：clamav 容器在 internal 网络，出站被 egress-proxy 默认拒绝，`database.clamav.net` 不在白名单——库会持续过期。修法 = 出站白名单加域名 + 给 clamav 配代理；**出站 ACL 变更按仓内规则须走 PR + 双人 + G1，未擅自修改，待用户决定**。
+- 文件下载鉴权以**租户**为边界（未按数据范围裁剪）：同租户内知道 file_id 即可下载他人附件。改为按对象鉴权涉及投标文档的可见性口径，需产品决定。
+- dev 拓扑下 api 不配 clamd（同步闸 = pending，由 file-worker 异步复检兜底）；**生产须给 api 配 `NOVA_CLAMAV_ADDR` + enforce**（协议已修复）。
+- 线索导入（P06）的 xlsx 解析仍在 api 进程内（非 file-worker 隔离），受 10MB/2000 行上限约束。
+- Android 模拟器实机：本轮以接口级 E2E 为主，见 ADR-041 的最终说明。

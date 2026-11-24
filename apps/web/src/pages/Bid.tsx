@@ -19,6 +19,8 @@ interface Req {
   sections?: Record<string, SectionVer[]>; quotes?: QuoteRow[]; docs?: DocRow[];
   assignee_names?: Record<string, string>;
   can_head?: boolean; can_edit?: boolean; is_requester?: boolean;
+  /** 递交属商机侧动作（发起人/销售经理/管理员）；由服务端判定，投标线只读（PRD §3.2） */
+  can_deliver?: boolean;
 }
 interface Member { user_id: string | number; realname?: string | null; email?: string | null }
 interface ReportRow { id: string; type: number; status: number; sections: Record<string, string>; time?: string }
@@ -241,7 +243,7 @@ export default function Bid() {
             {d.can_edit && d.status === 1 && <button className="bg-blue-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/submit` })}>提交审定（→审定中）</button>}
             {d.can_head && d.status === 2 && <button className="bg-green-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "approve" } })}>审定通过（同步 CRM）</button>}
             {d.can_head && d.status === 2 && <button className="border rounded px-2 py-1 text-red-600 hover:bg-red-50" onClick={() => { const reason = prompt("打回理由（必填）："); if (reason?.trim()) act.mutate({ path: `requests/${d.id}/decide`, body: { decision: "reject", reason } }); }}>打回</button>}
-            {(d.is_requester || d.can_head) && d.status === 3 && <button className="bg-emerald-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/deliver` })}>递交（→已递交；营销线动作）</button>}
+            {d.can_deliver && d.status === 3 && <button className="bg-emerald-600 text-white rounded px-2 py-1" onClick={() => act.mutate({ path: `requests/${d.id}/deliver` })}>递交（→已递交；营销线动作）</button>}
             {d.status === 20 && d.reject_reason && <span className="text-xs text-red-500">拒绝理由：{d.reject_reason}</span>}
           </div>
           {assignOpen && d.can_head && (

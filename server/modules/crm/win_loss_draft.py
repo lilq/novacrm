@@ -35,9 +35,14 @@ DIMENSIONS = {
 }
 
 
-async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity, rtype: int) -> tuple[str, list[dict]]:
-    """聚合本项目事实素材；返回 (素材文本, citations)。只喂事实，标注「无数据」让模型留空。"""
+async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity,
+                 rtype: int) -> tuple[str, list[dict], bool]:
+    """聚合本项目事实素材；返回 (素材文本, citations, 素材是否被裁)。只喂事实，标注「无数据」让模型留空。
+
+    素材按条数/字数硬裁（报价 5 条、标书各 300 字、跟进 10 条各 80 字）；是否真的裁掉了内容须如实
+    上报（〔MM45〕）——复盘是在这些事实上起草的，静默裁剪必须可观测。"""
     cites: list[dict] = []
+    cut = False
     lines = [f"商机：{opp.project_name}（估算金额 {opp.estimate_amount or '未填'}）",
              f"阶段：{opp.stage_code or '-'} / 招标编号 {opp.tender_code or '-'}"]
 
@@ -46,6 +51,7 @@ async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity, rt
         .order_by(Quote.version.desc()))).scalars().all()
     if quotes:
         lines.append("报价记录：")
+        cut = cut or len(quotes) > 5
         for q in quotes[:5]:
             st = {0: "草稿", 1: "待审定", 2: "已审定", 3: "已同步"}.get(q.status, q.status)
             lines.append(f"- v{q.version}：{q.amount:,.0f} 元（{st}）")
@@ -68,6 +74,7 @@ async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity, rt
         names = {1: "商务标", 2: "资信标", 3: "技术标"}
         for st, content in latest.items():
             if content:
+                cut = cut or len(content) > 300
                 lines.append(f"{names[st]}要点：{content[:300]}")
                 cites.append({"field": "technology", "evidence": f"{names[st]}：{content[:60]}"})
         if req_row.tender_extract:
@@ -83,7 +90,9 @@ async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity, rt
         .order_by(CrmActivity.id.desc()).limit(15))).scalars().all()
     if acts:
         lines.append("近期跟进：")
+        cut = cut or len(acts) > 10
         for a in acts[:10]:
+            cut = cut or len(a.content or "") > 80
             lines.append(f"- {a.gmt_create_time:%m-%d} {a.category or '跟进'}：{(a.content or '')[:80]}")
             cites.append({"field": "reason", "evidence": (a.content or "")[:60]})
 
@@ -96,7 +105,7 @@ async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity, rt
             cites.append({"field": "competitor", "evidence": info.competitor})
         if info.evaluate:
             lines.append("业主评价：" + info.evaluate)
-    return "\n".join(lines), cites
+    return "\n".join(lines), cites, cut
 
 
 def _bid_request_cls():
@@ -117,7 +126,7 @@ async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: i
     opp = await get_opportunity(session, tenant_id, opp_id)
     if opp.end_type is not None:
         raise ValidationError("商机已处于终态，不可再起草报告")
-    material, cites = await _gather(session, tenant_id, opp, rtype)
+    material, cites, state_cut = await _gather(session, tenant_id, opp, rtype)
     dims = "\n".join(f"- {k}: {label}" for k, label in DIMENSIONS[rtype])
     label = "中标" if rtype == 1 else "失标"
     result = await chat_completion(
@@ -128,7 +137,8 @@ async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: i
                       f"按维度起草{label}分析报告：\n{dims}\n\n"
                       '输出 JSON：{"summary": "一句话纪要（≥30字）", "price_review": "...", '
                       '"qualification": "...", "technology": "...", "competitor": "...", "reason": "..."}'),
-        response_json=True, max_tokens=2500, temperature=0.3, pool_wait_s=POOL_WAIT_S)
+        response_json=True, max_tokens=2500, temperature=0.3, pool_wait_s=POOL_WAIT_S,
+        state_truncated=state_cut)  # 〔MM45〕素材被裁须记账：模型基于残缺事实起草复盘
     parsed = parse_json_object(result.content)
     if not parsed or not (parsed.get("summary") or "").strip():
         raise ValueError("模型未返回有效报告草稿，请重试或人工填写")
