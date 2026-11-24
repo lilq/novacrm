@@ -29,6 +29,28 @@ class LlmUnavailable(RuntimeError):
     """LLM 端点不可达/超时/上游非 200（路由层转 503 LLM.UNAVAILABLE，TECH §7 错误码命名空间）。"""
 
 
+# 〔MM45〕状态装配截断：近 N 日「抽取/判定」类调用中 state 被静默裁剪的占比阈值（PRD 5.7.4〔R102〕/ MEMORY〔MM45〕）。
+# 超阈值 → 关闭该租户自动写入并退回「规则 + 建议卡」，记忆只进 proposed。守卫与记忆激活门共用同一口径。
+MM45_WINDOW_DAYS = 7
+MM45_RATIO = 0.10
+
+
+async def truncated_state_ratio(session, tenant_id: int) -> tuple[float, int]:
+    """〔MM45〕近 MM45_WINDOW_DAYS 日「抽取/判定」类模型调用中，状态被静默截断的占比。
+
+    数据源是 llm_calls（网关是唯一咽喉；标书抽取等路径不产生 agent_runs 行，按 run 表统计会漏掉真实截断）。
+    state_truncated 为 NULL 的调用（生成类起草等不裁决事实的调用）不参与计数。
+    返回 (占比, 参与计数的调用数)；无样本时占比为 0。调用方会话须已绑定租户（RLS）。"""
+    from sqlalchemy import text
+
+    row = (await session.execute(text(
+        "SELECT count(*) FILTER (WHERE state_truncated), count(*) FILTER (WHERE state_truncated IS NOT NULL) "
+        "FROM llm_calls WHERE tenant_id = :t AND gmt_create_time > now() - make_interval(days => :d)"),
+        {"t": tenant_id, "d": MM45_WINDOW_DAYS})).one()
+    total = int(row[1] or 0)
+    return (int(row[0] or 0) / total if total else 0.0), total
+
+
 @dataclass
 class LlmResult:
     content: str
@@ -78,17 +100,18 @@ def set_flag_resolver(resolver: Any) -> None:
 
 
 async def _required_serving(tenant_id: int, explicit: str | None) -> str | None:
-    """租户 serving 约束 = 显式参数 ∪ 租户级 ff_local_only（只会更严，不会放宽）。
+    """租户 serving 约束：租户级 ff_local_only **压过一切**；显式参数只对非仅本地租户生效（只会更严）。
 
     断言必须在网关自身兜底，而不是指望每个调用方都记得传 require_serving：I6 批次 1–3 的
     招标抽取（modules/bid/extract）与语音纪要（crm/voice_notes）就都没传——仅本地租户的
     文本会被直接外发。判定失败（Valkey 不可达）按 fail-closed 抛错：拿不准是否仅本地，就都不发。
-    """
-    if explicit:
-        return explicit
-    if _flag_resolver is None:
-        return None
-    return "local" if await _flag_resolver(tenant_id, "ff_local_only") else None
+
+    此前实现见显式参数即返回、不再查租户开关——仅本地租户 × 调用方误传 require_serving=cloud ×
+    云端点，断言即被放宽（〔D44〕合规级错误；I6 全量测试用例实证）。仅本地是租户的对客承诺，
+    任何调用方参数都不能把它放宽。"""
+    if _flag_resolver is not None and await _flag_resolver(tenant_id, "ff_local_only"):
+        return "local"
+    return explicit
 
 
 async def chat_completion(
@@ -105,10 +128,15 @@ async def chat_completion(
     run_id: int | None = None,
     require_serving: str | None = None,
     pool_wait_s: float = 0.0,
+    state_truncated: bool | None = None,
 ) -> LlmResult:
     """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。
 
     run_id 由调用方传入（一次 run 的记账归因口径）；不传则网关自生成（独立调用场景）。
+
+    state_truncated（〔MM45〕）：抽取/判定类调用须如实申报「喂给模型的状态是否被静默裁过」——
+    True=裁过、False=完整、不传=该调用不裁决事实（生成类起草）。截断必须可观测而不是实现细节：
+    占比超阈值时由 scheduler 关闭该租户自动写入、记忆退回 proposed。
 
     **GATE-2 G2-4 / 〔D44〕local_only 溢出断言**：租户为仅本地（ff_local_only，或调用方显式
     `require_serving`）时，选中端点 serving 不符即 ContractError fail-closed——即使调用方
@@ -151,13 +179,13 @@ async def chat_completion(
                                     user_content=user_content, temperature=temperature,
                                     max_tokens=max_tokens, response_json=response_json,
                                     agent_id=agent_id, skill_version=skill_version,
-                                    run_id=run_id)
+                                    run_id=run_id, state_truncated=state_truncated)
     return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
                             base=base, model=model, system=system,
                             user_content=user_content, temperature=temperature,
                             max_tokens=max_tokens, response_json=response_json,
                             agent_id=agent_id, skill_version=skill_version,
-                            run_id=run_id)
+                            run_id=run_id, state_truncated=state_truncated)
 
 
 _pool_sem: dict[str, int] = {}
@@ -213,7 +241,7 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
 async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
                      system: str, user_content: str, temperature: float, max_tokens: int,
                      response_json: bool, agent_id: str, skill_version: str,
-                     run_id: int | None) -> LlmResult:
+                     run_id: int | None, state_truncated: bool | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
     t0 = time.perf_counter()
@@ -282,7 +310,7 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     await _record_llm_call(
         tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
-        latency_ms=latency_ms, first_token_ms=first_token_ms,
+        latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
     )
     return LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
@@ -301,11 +329,11 @@ def _load_endpoints() -> list[dict]:
 async def _record_llm_call(**kw) -> None:
     """llm_calls 记账（TECH §6 计费事实源；失败不阻断主流程但告警日志）。"""
     from ai.ledger import LlmCall
-    from infra.db import get_session_factory
+    from infra.db import tenant_session
 
     try:
-        factory = get_session_factory()
-        async with factory() as session:
+        # I7 RLS：记账会话显式绑定租户（tenant_id 是 kwargs 之一——WITH CHECK 才会放行）
+        async with tenant_session(kw.get("tenant_id")) as session:
             session.add(LlmCall(
                 id=new_id(), **{k: v for k, v in kw.items() if k in LlmCall.__table__.columns.keys()}
             ))

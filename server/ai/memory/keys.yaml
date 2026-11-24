@@ -1,0 +1,53 @@
+# 记忆键注册表（AI_MEMORY_DESIGN §5；数据口径见 TOOLS §6.1）
+# - 注册表之外的键一律拒绝（自由键会让记忆变成没有 schema 的影子数据库，也是敏感信息混入的主要入口）
+# - data_class 省略时按 2（L2）；data_class ≥ L3 的键必须 review != auto；任何键不得容纳 L4 字段（MM8）
+# - min_trust_to_activate 必须显式声明（省缺若被读成 0/1，AI 推断即可自动激活用户偏好类记忆，MM22/MM18）
+# - 租户可在 AI 配置中关闭某个键或缩短 TTL，不能新增键、不能延长 TTL 上限
+# - 新增或修改键属于代码变更，须过 Eval 门禁（MEMORY §13）
+contract_version: 1
+keys:
+  customer.preference:            # 业主偏好：技术路线、品牌倾向、合作方式
+    scope: customer
+    cardinality: multi(max=10)
+    writers: [a3_project, a8_coach, member]
+    data_class: 2
+    ttl_days: 365
+    min_trust_to_activate: 2
+    review: auto
+    field_equivalents: []
+  customer.decision_note:         # 决策链叙述（结构化的决策角色在 crm_contact.decision_role）
+    scope: customer
+    cardinality: single
+    writers: [a3_project, member]
+    data_class: 2
+    ttl_days: 365
+    min_trust_to_activate: 2
+    review: auto
+    field_equivalents: [crm_contact.decision_role]
+  project.commitment:            # 双方承诺事项（含到期日）
+    scope: project
+    cardinality: multi(max=20)
+    writers: [a3_project, member]
+    data_class: 2
+    ttl_days: 365                # 实现：max(ttl_days, valid_to + 180 天)——承诺有效期长于一年时按 valid_to+180d
+    min_trust_to_activate: 2
+    review: auto
+    field_equivalents: []
+  contact.comm_pref:             # 联系人的沟通偏好（渠道、时段）——第三方个人信息
+    scope: contact
+    cardinality: multi(max=5)
+    writers: [a8_coach, member]
+    data_class: 3                # 个保法口径：正文必须去标识化，禁止出现手机号/证件号原文（MM8）
+    ttl_days: 180
+    min_trust_to_activate: 3     # MM18：低信任候选不得自动激活
+    review: owner_card
+    field_equivalents: []
+  user.reply_style:              # 本人回复风格偏好（仅本人可见；membership 级）
+    scope: user
+    cardinality: single
+    writers: [a8_coach, member]
+    data_class: 2
+    ttl_days: 365
+    min_trust_to_activate: 2
+    review: auto                 # 本人可在「我的 AI 偏好」随时查看/删除
+    field_equivalents: []

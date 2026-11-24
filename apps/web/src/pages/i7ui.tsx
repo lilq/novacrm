@@ -1,0 +1,153 @@
+/** I7 页面共用小件：统一的表头/单元格类名、提示条、徽标、宽弹窗与错误回执。
+ *
+ * 项目没有组件库（Tailwind + 手写类名），这里只收敛重复的类名与回执逻辑，不引入新依赖。 */
+import { useState, type ReactNode } from "react";
+import { ApiError } from "@/api/client";
+
+export const TH = "text-left px-4 py-2.5 font-normal";
+export const TD = "px-4 py-2.5";
+export const BTN = "bg-blue-600 text-white rounded px-3 py-1.5 text-sm hover:bg-blue-700 disabled:opacity-50";
+export const BTN_PLAIN = "border rounded px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50";
+export const BTN_DANGER = "border border-red-300 text-red-600 rounded px-3 py-1.5 text-sm hover:bg-red-50 disabled:opacity-50";
+export const INPUT = "border rounded px-2 py-1.5 text-sm";
+export const CARD = "bg-white rounded-lg shadow";
+
+export const errMsg = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
+
+/** 操作回执：成功蓝条 / 失败红条；文案优先取服务端可读 message（TOOLS §4 可读回执）。 */
+export function useMsg() {
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  return {
+    msg,
+    ok: (text: string) => setMsg({ kind: "ok", text }),
+    err: (e: unknown, fallback: string) => setMsg({ kind: "err", text: errMsg(e, fallback) }),
+    clear: () => setMsg(null),
+  };
+}
+export type Msg = ReturnType<typeof useMsg>["msg"];
+
+export function Notice({ msg }: { msg: Msg }) {
+  if (!msg) return null;
+  return (
+    <div className={`text-sm rounded px-3 py-2 ${msg.kind === "ok" ? "text-blue-700 bg-blue-50" : "text-red-700 bg-red-50"}`}>
+      {msg.text}
+    </div>
+  );
+}
+
+export type Tone = "gray" | "green" | "amber" | "red" | "blue";
+const TONES: Record<Tone, string> = {
+  gray: "bg-gray-100 text-gray-500",
+  green: "bg-green-100 text-green-700",
+  amber: "bg-amber-100 text-amber-700",
+  red: "bg-red-100 text-red-700",
+  blue: "bg-blue-50 text-blue-700",
+};
+
+export function Badge({ tone = "gray", children }: { tone?: Tone; children: ReactNode }) {
+  return <span className={`text-xs rounded px-1.5 py-0.5 ${TONES[tone]}`}>{children}</span>;
+}
+
+export function PageHead({ page, title, desc, right }: { page: string; title: string; desc?: string; right?: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <h2 className="text-lg font-semibold">
+          {title} <span className="text-xs text-gray-400 font-normal">{page}</span>
+        </h2>
+        {desc && <div className="text-xs text-gray-500 mt-1 max-w-3xl">{desc}</div>}
+      </div>
+      {right && <div className="flex gap-2 items-center shrink-0">{right}</div>}
+    </div>
+  );
+}
+
+export function WideModal({ title, children, onClose, width = "max-w-2xl" }: {
+  title: string; children: ReactNode; onClose: () => void; width?: string;
+}) {
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+      <div className={`bg-white rounded-lg p-6 w-full ${width} mx-4 max-h-[90vh] overflow-auto space-y-3`} onClick={(e) => e.stopPropagation()}>
+        <h3 className="font-medium">{title}</h3>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Panel({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={CARD}>
+      <div className="flex items-center justify-between px-4 py-3 border-b">
+        <div className="text-sm font-medium">{title}</div>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function Empty({ text = "暂无数据" }: { text?: string }) {
+  return <div className="p-8 text-sm text-gray-400 text-center">{text}</div>;
+}
+
+/** 金额：服务端的 Decimal 以字符串传输，这里只做展示格式化（不做浮点运算）。 */
+export const money = (v: string | number | null | undefined): string =>
+  v === null || v === undefined || v === "" ? "-" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+
+/** 目标周期：年 / 季度 / 月（服务端 _PERIOD：YYYY | YYYY-Qn | YYYY-MM）。 */
+export function PeriodPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const y = value.slice(0, 4);
+  const kind = value.length === 4 ? "y" : value.includes("Q") ? "q" : "m";
+  const now = new Date();
+  const year = y || String(now.getFullYear());
+  return (
+    <div className="flex gap-1 text-sm">
+      <select className={INPUT} value={kind} onChange={(e) => {
+        if (e.target.value === "y") onChange(year);
+        else if (e.target.value === "q") onChange(`${year}-Q${Math.floor(now.getMonth() / 3) + 1}`);
+        else onChange(`${year}-${String(now.getMonth() + 1).padStart(2, "0")}`);
+      }}>
+        <option value="y">年度</option>
+        <option value="q">季度</option>
+        <option value="m">月度</option>
+      </select>
+      <input className={`${INPUT} w-20`} value={year} onChange={(e) => {
+        const yy = e.target.value.replace(/\D/g, "").slice(0, 4);
+        if (kind === "y") onChange(yy);
+        else if (kind === "q") onChange(`${yy}${value.slice(4)}`);
+        else onChange(`${yy}${value.slice(4)}`);
+      }} placeholder="YYYY" />
+      {kind === "q" && (
+        <select className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
+          {["Q1", "Q2", "Q3", "Q4"].map((q) => <option key={q} value={q}>{q}</option>)}
+        </select>
+      )}
+      {kind === "m" && (
+        <select className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
+          {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => <option key={m} value={m}>{m}月</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
+/** 带鉴权头的文件下载（api.get 只解 JSON；导出类接口返回二进制）。错误时读 JSON 回执，不落一个损坏的文件。 */
+export async function downloadWithAuth(path: string, filename: string, token: string | null, tenantId: string | null): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers["X-Tenant-Id"] = String(tenantId);
+  const resp = await fetch(`/api/v1${path}`, { headers });
+  if (!resp.ok) {
+    const j = await resp.json().catch(() => ({}));
+    const d = j?.detail ?? j;
+    throw new ApiError(d?.code ?? "COMMON.INTERNAL", resp.status, j, (Array.isArray(d?.errors) && d.errors[0]) || d?.message);
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

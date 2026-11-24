@@ -36,6 +36,7 @@ packages:
   pypdfium2: {license: Apache-2.0/BSD-3, source: "I6 扫描件 PDF 光栅化（150dpi）"}
   pillow: {license: MIT-CMU, source: "I6 OCR 位图处理"}
   python-docx: {license: MIT, source: "I6 标书三分册 DOCX 合成（doc-convert 入参，〔T101〕唯一版式路径）"}
+  sqlglot: {license: MIT, source: "I7 AI 问数 NL2SQL 安全层（单条 SELECT / 禁 DDL-DML / 函数黑名单的 AST 校验，CONTRACTS §3.4；AI_DESIGN §7.4）"}
 
 images:
   pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}

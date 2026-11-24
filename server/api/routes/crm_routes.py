@@ -930,7 +930,8 @@ async def leads_import_preview(session: AsyncSession = Depends(provide_session),
         for r in it:
             if r is None or all(v is None for v in r):
                 continue
-            rows.append({cols[i]: ("" if v is None else str(v).strip()) for i in range(min(len(cols), len(r)))})
+            # 逐列取当前行的值（此前误写 v：推导式里只绑定了 i，读到第一个非空行即 NameError → 500，XLSX 导入不可用）
+        rows.append({cols[i]: ("" if r[i] is None else str(r[i]).strip()) for i in range(min(len(cols), len(r)))})
         if len(rows) > 2000:
             raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["单次导入 ≤2000 行"]})
     else:

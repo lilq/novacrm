@@ -318,8 +318,11 @@ async def update_opportunity_stage(session: AsyncSession, tenant_id: int, opp_id
                 f"由投标申请受理自动推进（投标中心受理后生效），人工不可直接拖入")
         # 人工离开 system_driven 阶段同样受限：投标中 → 回退须先撤回/拒绝投标申请（防绕过受理链）
         if opp.stage_code == "bidding" and stage_code in ("valid",):
+            # 文案须与状态机一致：撤回/拒绝只存在于受理前，受理后的申请没有回退路径——
+            # 原文案引导用户去「撤回/拒绝申请」是做不到的操作
             raise ValidationError(
-                "商机处于「投标中」（投标申请驱动）——如需回退请先在投标中心撤回/拒绝对应投标申请")
+                "商机处于「投标中」（系统驱动：投标申请受理后自动进入），人工不可拖回；"
+                "如项目取消/放弃/流标，请走商机终态流程（关闭）")
 
     # ---- 阶段准入闸门 ----
     missing = check_stage_gate(session, opp, stage_code)

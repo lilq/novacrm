@@ -16,6 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.cache import get_valkey
+from infra.db import bind_tenant
 from infra.security import hash_password, new_session_id, verify_password
 from infra.snowflake import new_id
 from .models import SysDept, SysMembership, SysMembershipRole, SysRole, SysTenant, SysUser
@@ -48,6 +49,11 @@ class PrincipalContext:
     permissions: dict[str, list[str]] = field(default_factory=dict)
     # 审计/creator_name 用真实姓名（修复前 actor_of 落「成员{ID}」——审计留痕失真）
     realname: str = ""
+    # I7 集团域：仅当 X-Tenant-Id 指向集团账户（sys_tenant.type=2）时有值。
+    # 管辖范围默认空 = 无管辖（〔R10〕）；集团账户管理员不因该身份获得数据权限（〔R8〕）
+    is_group: bool = False
+    group_roles: list[str] = field(default_factory=list)
+    managed_tenant_ids: list[int] = field(default_factory=list)
 
 
 class LoginError(Exception):
@@ -69,8 +75,11 @@ async def register_tenant_with_admin(
     exists = (await session.execute(select(SysUser).where(SysUser.email == admin_email))).scalar_one_or_none()
     if exists:
         raise LoginError("邮箱已被注册")
+    tenant_id = new_id()
+    # I7 RLS：后续插入的成员/角色/部门/阶段模板行都属于新租户——先把会话绑定到它（WITH CHECK 才会放行）
+    await bind_tenant(session, tenant_id)
     tenant = SysTenant(
-        id=new_id(), name=tenant_name, type=1, status=0,
+        id=tenant_id, name=tenant_name, type=1, status=0,
         trial_end_at=None,  # 试用期 30 天由 rules/ 作业按 OPS §3.1 初始化（I0 手工 seed 口径）
         creator_id=0, creator_name="system",
     )
@@ -180,12 +189,38 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
             tokens.append(f"p:d:{seg}")
     tokens += [f"p:o:{ms.id}", f"p:c:{ms.id}"]
 
+    # 集团账户上下文：集团角色（sys_group_role）与管辖范围（sys_group_member_scope ∩ 现有集团关系）
+    is_group, group_roles, managed = False, [], []
+    tenant_type = (await session.execute(select(SysTenant.type).where(SysTenant.id == tenant_id))).scalar_one_or_none()
+    if tenant_type == 2:
+        from modules.group.models import SysGroupMemberScope, SysGroupRole, SysTenantRelation
+
+        is_group = True
+        group_roles = sorted(r for (r,) in (await session.execute(
+            select(SysGroupRole.role_code).where(SysGroupRole.group_tenant_id == tenant_id,
+                                                 SysGroupRole.membership_id == ms.id))).all())
+        managed = sorted(x for (x,) in (await session.execute(
+            select(SysGroupMemberScope.biz_tenant_id)
+            .join(SysTenantRelation, (SysTenantRelation.biz_tenant_id == SysGroupMemberScope.biz_tenant_id)
+                  & (SysTenantRelation.group_tenant_id == SysGroupMemberScope.group_tenant_id))
+            .where(SysGroupMemberScope.group_tenant_id == tenant_id,
+                   SysGroupMemberScope.membership_id == ms.id))).all())
+        if group_roles:
+            tokens.append(f"p:g:{tenant_id}")  # 仅集团成员持有（KB 检索不展开该令牌，KB〔K22〕）
+
     return PrincipalContext(
         user_id=user_id, sid="", tenant_id=tenant_id, membership_id=ms.id,
         roles=roles, data_scope=data_scope, dept_path=dept_path, caller_tokens=tokens,
         permissions={d: sorted(s) for d, s in perms.items()},
         realname=user_row or "",
+        is_group=is_group, group_roles=group_roles, managed_tenant_ids=managed,
     )
+
+
+def kb_tokens(principal: PrincipalContext) -> list[str]:
+    """知识库检索用的主体令牌：剔除 p:g（集团令牌）。集团身份不自动解锁子公司的记忆与知识库内容
+    （PRD §3.4〔R47〕；obj_principals 展开不含 p:g——KB〔K22〕）。"""
+    return [t for t in principal.caller_tokens if not t.startswith("p:g:")]
 
 
 async def authenticate(session: AsyncSession, email: str, password: str, ip: str | None) -> tuple[SysUser, str]:
@@ -229,7 +264,7 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     """
     from sqlalchemy import or_
 
-    from infra.db import provide_session
+    from infra.db import bind_tenant, provide_session
     from .models import SysFeatureFlag
 
     v = get_valkey()
@@ -240,6 +275,8 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     session_gen = provide_session()
     session = await session_gen.__anext__()
     try:
+        # I7 RLS：显式绑定租户——sys_feature_flag 策略为「平台级行(tenant_id IS NULL) ∪ 本租户行」
+        await bind_tenant(session, tenant_id)
         conds = [SysFeatureFlag.flag_key == flag_key]
         if tenant_id is None:
             conds.append(SysFeatureFlag.tenant_id.is_(None))  # 平台级查询只看 NULL 行

@@ -20,8 +20,14 @@ log = get_logger("api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from infra.db import assert_rls_ready
+
     setup_logging(get_settings().log_level)
     log.info("api starting", env=get_settings().env, role=get_settings().role)
+    # I7 启动断言（ITERATIONS §10）：应用角色不得 BYPASSRLS/超管，租户表必须全部 FORCE RLS——
+    # 生产不满足即拒绝启动；开发只告警。断言失败不能降级成「查得到全部」。
+    rls = await assert_rls_ready()
+    log.info("rls status", **rls)
     yield
     from infra.db import dispose_engine
     from infra.cache import close_valkey
@@ -47,6 +53,14 @@ def create_app() -> FastAPI:
             errors.append({"loc": e.get("loc"), "msg": msg, "type": e.get("type")})
         # 与 HTTPException(detail={...}) 同构，前端统一走 detail 路径取 errors
         return JSONResponse(status_code=422, content={"detail": {"code": "COMMON.INVALID", "errors": errors}})
+
+    from modules.crm.service import NotFound as CrmNotFound
+
+    @app.exception_handler(CrmNotFound)
+    async def crm_not_found_handler(request, exc: Exception):
+        # 详情类 GET（线索/客户/商机）对不存在或他租户的 id 抛 NotFound，此前没有映射 → 500。
+        # 越权与不存在必须同样表现为 404（GATE-1 G1-1 口径；I7 RLS 后跨租户 id 也走到这里）
+        return JSONResponse(status_code=404, content={"detail": {"code": "COMMON.NOT_FOUND"}})
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request, exc: Exception):

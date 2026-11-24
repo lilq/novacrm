@@ -228,7 +228,8 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
             tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a3_project", skill_version="v1",
             system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",
             user_content=_summarize_prompt(text), response_json=True, max_tokens=1200, temperature=0.2,
-            pool_wait_s=POOL_WAIT_S)
+            pool_wait_s=POOL_WAIT_S,
+            state_truncated=len(text) > MAX_NOTE_CHARS)  # 〔MM45〕转写稿超长被截断：纪要基于残缺转写稿
         parsed = parse_json_object(result.content)
         if parsed is None:
             raise ValueError("纪要不是合法 JSON")

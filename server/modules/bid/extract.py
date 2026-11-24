@@ -26,6 +26,8 @@ from infra.llm_json import parse_json_object, squash
 from infra.ocr import OCR_MIN_CONFIDENCE, ocr_bytes
 from infra.snowflake import new_id
 from modules.bid.models import BidRequest, TenderDoc
+from modules.bid.service import (PARSE_DONE, PARSE_FAILED, PARSE_LOWCONF, PARSE_PENDING,
+                                 PARSE_RUNNING)
 from modules.kb.models import SysFile
 
 log = logging.getLogger("nova.bid.extract")
@@ -44,8 +46,6 @@ POOL_WAIT_S = 600       # 本地池打满时排队等待上限（〔D44〕只排
 OCR_TIMEOUT_S = 300
 PARSE_MIN_CHARS = 50
 
-# 解析状态（与 models.TenderDoc.parse_status 对齐）
-PARSE_PENDING, PARSE_RUNNING, PARSE_DONE, PARSE_LOWCONF, PARSE_FAILED = 0, 1, 2, 3, 4
 
 IMAGE_TYPES = ("png", "jpg", "jpeg")
 
@@ -135,6 +135,7 @@ async def llm_extract(text: str, tenant_id: int) -> tuple[dict, dict | None]:
         system="你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容（forbid_claim_without_grounding）。",
         user_content=_extract_prompt(text), response_json=True, max_tokens=2500, temperature=0.1,
         pool_wait_s=POOL_WAIT_S,
+        state_truncated=len(text) > MAX_TEXT_CHARS,  # 〔MM45〕超长标书被中部截断：模型是在残缺文本上抽取
     )
     extract = parse_json_object(result.content)
     if extract is None:
@@ -270,6 +271,16 @@ async def _fail_doc(session: AsyncSession, doc: TenderDoc, reason: str,
                         "reason": reason[:300]}
     session.add(doc)
     return {"ok": False, "reason": reason}
+
+
+async def mark_parse_failed(session: AsyncSession, tenant_id: int, tender_doc_id: int, reason: str) -> None:
+    """任务级终态（worker 外壳在超时/未预期异常时调用）：仍在「解析中」的文档置 4 解析失败。"""
+    doc = (await session.execute(
+        select(TenderDoc).where(TenderDoc.id == tender_doc_id, TenderDoc.tenant_id == tenant_id)
+    )).scalar_one_or_none()
+    if doc is None or doc.parse_status != PARSE_RUNNING:
+        return
+    await _fail_doc(session, doc, reason)
 
 
 async def _low_confidence(session: AsyncSession, doc: TenderDoc, req: BidRequest | None,

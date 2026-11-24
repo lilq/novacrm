@@ -135,10 +135,12 @@ async def upload_file(purpose: str = Form("attach"),
                           {"reasons": gate.reasons, "scan_status": gate.scan_status})
     await session.commit()
 
-    # 扫描超时/不可达（非「检出病毒」）→ 异步复检：clean 即解除隔离。
+    # 扫描未完成（超时隔离 / dev 未配置 clamd 的 pending）→ 异步复检：clean 即解除隔离。
     # 此前 recheck_quarantined 任务只有定义、没有任何调用点——超时隔离的文件会永久滞留隔离区。
     # 入队放在 commit 之后：任务执行体要读 sys_file 行，先入队会读到未提交/已回滚的状态。
-    if quarantined and gate.scan_status == "pending":
+    # 待扫（pending）一律入队，不限于已隔离的：未配置 clamd 而放行的文件此前标了「待复检」却
+    # 没有任何后续扫描——带毒附件可下载可解析（I6 全量测试发现）。复检在配了 clamd 的 file-worker 执行。
+    if gate.scan_status == "pending":
         from worker.main import recheck_quarantined
         await recheck_quarantined.kiq(principal.tenant_id, str(file_id))
     return {"code": "OK", "data": {
@@ -253,8 +255,25 @@ async def transcribe(body: TranscribeBody, session: AsyncSession = Depends(provi
     if ((row.scan_detail or {}).get("note_done")):
         return {"code": "OK", "data": {"queued": False, "file_id": str(row.id), "replayed": True}}  # 幂等重放
     from worker.main import transcribe_voice
-    await transcribe_voice.kiq(principal.tenant_id, str(row.id), body.ref_type, body.ref_id)
+    if not await _try_enqueue(transcribe_voice.kiq(principal.tenant_id, str(row.id), body.ref_type, body.ref_id)):
+        raise _queue_down()
     return {"code": "OK", "data": {"queued": True, "file_id": str(row.id)}}
+
+
+async def _try_enqueue(coro) -> bool:
+    """任务入队（Valkey 不可达 → False，由调用方给可重试的 503，而不是 500）。"""
+    try:
+        await coro
+        return True
+    except Exception as exc:  # noqa: BLE001 — 队列故障是可恢复的依赖故障，不是业务异常
+        from infra.log import get_logger
+        get_logger("files").error("task enqueue failed", error=str(exc))
+        return False
+
+
+def _queue_down() -> HTTPException:
+    return HTTPException(status_code=503, detail={"code": "QUEUE.UNAVAILABLE",
+                                                  "message": "任务队列暂不可用，请稍后重试"})
 
 
 class OcrBody(BaseModel):
@@ -279,5 +298,10 @@ async def ocr(body: OcrBody, session: AsyncSession = Depends(provide_session),
     session.add(row)
     await session.commit()
     from worker.main import ocr_file
-    await ocr_file.kiq(principal.tenant_id, str(row.id))
+    if not await _try_enqueue(ocr_file.kiq(principal.tenant_id, str(row.id))):
+        # 入队失败：把刚写的 queued 回滚为 failed——否则没有消费者，客户端会永远轮询到「排队中」
+        row.scan_detail = {**(row.scan_detail or {}), "ocr": {"status": "failed", "reason": "任务入队失败（队列不可用），请重试"}}
+        session.add(row)
+        await session.commit()
+        raise _queue_down()
     return {"code": "OK", "data": {"queued": True, "file_id": str(row.id)}}

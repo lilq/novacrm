@@ -4,17 +4,18 @@ const BASE_URL = "http://127.0.0.1:18080/api/v1"; // 经 adb reverse tcp:18080�
 
 let token: string | null = null;
 let refreshToken: string | null = null;
-let tenantId: number | null = null;
+// 租户 id 是 18 位雪花 ID：按字符串保存（JS 数值一过 2^53 即丢精度，PC 端曾因 Number() 导致全部请求 403）
+let tenantId: string | null = null;
 let onAuthLost: (() => void) | null = null;
 
 export const session = {
-  set(t: string, tid: number | null, rt?: string | null) {
+  set(t: string, tid: string | null, rt?: string | null) {
     token = t;
     tenantId = tid;
     refreshToken = rt ?? null;
   },
   /** WS 连接等需要直接读凭证的场景（TECH §7〔T13〕） */
-  auth(): { token: string | null; tenantId: number | null } {
+  auth(): { token: string | null; tenantId: string | null } {
     return { token, tenantId };
   },
   wsUrl(): string {

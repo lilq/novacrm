@@ -111,6 +111,94 @@ def main() -> int:
     ok = r.status_code == 201
     check("I6-2e 正常文本 201（scan_status=pending permissive）", ok and r.json()["data"]["scan_status"] == "pending",
           f"{r.status_code} {r.text[:100]}")
+    fid_note = r.json()["data"]["file_id"]
+
+    # 闸门绕过样本（修复前均 201 放行；构造方式见 server/tests/test_i6_hardening.py）
+    import struct
+    import zlib
+
+    def _forged_zip(real_size: int, declared: int) -> bytes:
+        data = b"0" * real_size
+        c = zlib.compressobj(9, zlib.DEFLATED, -15)
+        cdata = c.compress(data) + c.flush()
+        name, crc = b"bomb.txt", zlib.crc32(data) & 0xFFFFFFFF
+        lfh = struct.pack("<4s5H3I2H", b"PK\x03\x04", 20, 0, 8, 0, 0x21, crc, declared, declared, len(name), 0) + name
+        cdh = struct.pack("<4s6H3I5H2I", b"PK\x01\x02", 20, 20, 0, 8, 0, 0x21, crc, declared, declared,
+                          len(name), 0, 0, 0, 0, 0, 0) + name
+        return lfh + cdata + cdh + struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, 1, 1, len(cdh),
+                                                len(lfh) + len(cdata), 0)
+
+    def _pdf_objstm() -> bytes:
+        objs = [(1, b"<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>"),
+                (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                (4, b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>")]
+        hdr = b""
+        body = b""
+        for num, d in objs:
+            hdr += f"{num} {len(body)} ".encode()
+            body += d + b"\n"
+        stm, out, off = zlib.compress(hdr + body), io.BytesIO(), {}
+        out.write(b"%PDF-1.5\n")
+        off[3] = out.tell()
+        out.write(b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n")
+        off[5] = out.tell()
+        out.write(f"5 0 obj\n<< /Type /ObjStm /N 3 /First {len(hdr)} /Length {len(stm)} /Filter /FlateDecode >>\nstream\n".encode())
+        out.write(stm)
+        out.write(b"\nendstream\nendobj\n")
+        xref_off = out.tell()  # 交叉引用流自身的偏移在写入前确定
+        rows = b""
+        for num in range(7):
+            if num in (1, 2, 4):
+                rows += struct.pack(">BIH", 2, 5, (1, 2, 4).index(num))
+            elif num == 0:
+                rows += struct.pack(">BIH", 0, 0, 65535)
+            else:
+                rows += struct.pack(">BIH", 1, {3: off[3], 5: off[5], 6: xref_off}[num], 0)
+        xdata = zlib.compress(rows)
+        out.write(f"6 0 obj\n<< /Type /XRef /Size 7 /W [1 4 2] /Root 1 0 R /Length {len(xdata)} /Filter /FlateDecode >>\nstream\n".encode())
+        out.write(xdata)
+        out.write(b"\nendstream\nendobj\n")
+        out.write(f"startxref\n{xref_off}\n%%EOF\n".encode())
+        return out.getvalue()
+
+    buf3 = io.BytesIO()
+    with zipfile.ZipFile(buf3, "w") as zf:
+        zf.writestr("../../etc/passwd", "x")
+    samples = [
+        ("I6-2f 伪造 ZIP 头的解压炸弹（声明 1000B / 实 2MB）0 通过", "forged.zip", _forged_zip(2 * 1024 * 1024, 1000), "application/zip"),
+        ("I6-2g PDF 对象流隐藏 JavaScript（原始字节无明文）0 通过", "hidden.pdf", _pdf_objstm(), "application/pdf"),
+        ("I6-2h PDF 名字对象 #xx 转义隐藏 OpenAction 0 通过", "escape.pdf",
+         b"%PDF-1.4\n1 0 obj\n<</Type/Catalog/Open#41ction<</S/J#61vaScript/J#53(a)>>>>\nendobj\n%%EOF", "application/pdf"),
+        ("I6-2i ZIP 条目路径穿越（../../etc/passwd）0 通过", "travel.zip", buf3.getvalue(), "application/zip"),
+    ]
+    for name, fname, blob, mime in samples:
+        r = c.post(f"{BASE}/files", headers=H, files={"file": (fname, blob, mime)}, data={"purpose": "attach"})
+        check(name, r.status_code == 422 and "FILE.REJECTED" in r.text, f"{r.status_code} {r.text[:110]}")
+
+    # EICAR 标准反病毒测试串（无害，仅用于验证本机扫描链路）
+    EICAR = rb"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    r = c.post(f"{BASE}/files", headers=H, files={"file": ("eicar.txt", EICAR, "text/plain")}, data={"purpose": "attach"})
+    fid_eicar = r.json()["data"]["file_id"] if r.status_code == 201 else None
+    check("I6-2j EICAR 测试样本上传 201（同步闸未配置 clamd → pending）", r.status_code == 201, f"{r.status_code} {r.text[:100]}")
+
+    def _scan(fid):
+        for _ in range(20):
+            time.sleep(2)
+            meta = c.get(f"{BASE}/files/{fid}", headers=H).json()["data"]
+            if meta["scan_status"] != "pending":
+                return meta
+        return meta
+
+    meta = _scan(fid_note)
+    check("I6-2k 待扫文件异步复检转 clean（pending 不再永久滞留）", meta["scan_status"] == "clean",
+          f"scan_status={meta['scan_status']} quarantined={meta['quarantined']}")
+    if fid_eicar:
+        meta = _scan(fid_eicar)
+        check("I6-2l EICAR 复检命中 → infected + 隔离", meta["scan_status"] == "infected" and meta["quarantined"] is True,
+              f"scan_status={meta['scan_status']} quarantined={meta['quarantined']}")
+        r = c.get(f"{BASE}/files/{fid_eicar}/content", headers=H)
+        check("I6-2m 隔离文件禁止下载 403 FILE.QUARANTINED", r.status_code == 403 and "FILE.QUARANTINED" in r.text,
+              f"{r.status_code} {r.text[:80]}")
 
     # ===== 投标全链 =====
     # 前置：中标商机（走 I0 立项 + 闸门置终态成本高——直接建线索→立项→报告归档置中标，复用既有链路）
@@ -168,6 +256,13 @@ def main() -> int:
     r_sales = c.get(f"{BASE}/bid/requests/{rid}", headers=HS)
     check("I6-5c 无关销售代表查申请详情 404（行级权限 IDOR 不可区分）", r_sales.status_code == 404,
           f"{r_sales.status_code} {r_sales.text[:80]}")
+    # 发起投标申请 = 销售线且本人商机（PRD §3.2）。此前不校验归属：任何成员可对他人商机挂申请
+    r = c.post(f"{BASE}/bid/requests", headers=HS, json={"opp_id": opp_id, "tender_name": f"他人商机不可挂申请{TS}"})
+    check("I6-5f 销售代表对他人商机发起投标申请 404（商机归属行级校验）", r.status_code == 404,
+          f"{r.status_code} {r.text[:80]}")
+    r = c.post(f"{BASE}/bid/requests", headers=HH, json={"opp_id": opp_id, "tender_name": f"投标线不发起申请{TS}"})
+    check("I6-5g 投标部负责人发起投标申请 403（投标线不发起，需 crm.write）",
+          r.status_code == 403 and "PERM.DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
     r = c.post(f"{BASE}/bid/quotes/{qid}/review", headers=HH, json={"decision": "approve"})
     check("I6-5d 负责人审定通过（1→2）", r.status_code == 200 and r.json()["data"]["status"] == 2, f"{r.status_code} {r.text[:80]}")
     det = c.get(f"{BASE}/bid/requests/{rid}", headers=H).json()["data"]
@@ -184,8 +279,16 @@ def main() -> int:
     opp_now = c.get(f"{BASE}/opportunities", headers=H).json()["data"]
     opp_amt = next((o.get("estimate_amount") for o in opp_now if int(o["id"]) == opp_id), None)
     check("I6-6c 审定报价回写商机金额", opp_amt == 5200000, f"estimate_amount={opp_amt}")
+    # 递交属商机侧动作（PRD §3.2）：投标部负责人（非发起人）只读——此前 is_bid_head 也能递交
+    det_head = c.get(f"{BASE}/bid/requests/{rid}", headers=HH).json()["data"]
+    det_owner = c.get(f"{BASE}/bid/requests/{rid}", headers=H).json()["data"]
+    check("I6-6d0a can_deliver 由服务端判定（负责人 false / 发起人 true）",
+          det_head.get("can_deliver") is False and det_owner.get("can_deliver") is True,
+          f"head={det_head.get('can_deliver')} owner={det_owner.get('can_deliver')}")
     r = c.post(f"{BASE}/bid/requests/{rid}/deliver", headers=HH)
-    check("I6-6d 递交（3→4）", r.status_code == 200 and r.json()["data"]["status"] == 4, f"{r.status_code} {r.text[:80]}")
+    check("I6-6d0 投标部负责人（非发起人）递交被拒 403（投标线只读）", r.status_code == 403 and "PERM.DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
+    r = c.post(f"{BASE}/bid/requests/{rid}/deliver", headers=H)
+    check("I6-6d 发起人递交（3→4）", r.status_code == 200 and r.json()["data"]["status"] == 4, f"{r.status_code} {r.text[:80]}")
     r = c.post(f"{BASE}/bid/requests/{rid}/decide", headers=HH, json={"decision": "approve"})
     check("I6-6e 终态后流转被拒（BID.STATE 409）", r.status_code == 409, f"{r.status_code} {r.text[:80]}")
 
@@ -212,6 +315,14 @@ def main() -> int:
     c.post(f"{BASE}/bid/templates", headers=HH, json={"name": "技术标模板v1", "section_type": 3})
     r = c.get(f"{BASE}/bid/templates", headers=HH).json()["data"]
     check("I6-7d 三库/模板 CRUD", len(r) == 1 and r[0]["section_type"] == 3, f"n={len(r)}")
+    # 三库编辑 = 管理员 + 被授权者（PRD §5.10 规则 6）。此前增改删无任何校验
+    qid = q1.json()["data"]["id"]
+    r = c.patch(f"{BASE}/bid/qualify/{qid}", headers=HS, json={"issuer": "越权修改"})
+    check("I6-7f 三库编辑：销售代表 403", r.status_code == 403 and "PERM.DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
+    r = c.delete(f"{BASE}/bid/qualify/{qid}", headers=HS)
+    check("I6-7f2 三库删除：销售代表 403", r.status_code == 403, f"{r.status_code} {r.text[:80]}")
+    r = c.patch(f"{BASE}/bid/qualify/{qid}", headers=HH, json={"issuer": "省住建厅"})
+    check("I6-7g 三库编辑：投标部负责人（被授权者）200", r.status_code == 200, f"{r.status_code} {r.text[:80]}")
 
     run_rules(tid)
     r = c.get(f"{BASE}/audit/logs?category=TIME&page_size=50", headers=H).json()
@@ -222,14 +333,23 @@ def main() -> int:
     # ===== local_only 溢出断言（G2-4） =====
     c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_local_only", "enabled": True})
     c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_tools", "enabled": True})
-    before = sql_q(f"SELECT count(*) FROM llm_calls WHERE tenant_id={tid} AND endpoint_id LIKE '%cloud%'")
+    # 断言口径：本租户全部 llm_calls 都必须落在本地端点（非本地端点行数 = 0）。此前用
+    # endpoint_id LIKE '%cloud%' 计数——端点登记表里没有云端点，该断言恒为 0；8c 则断言 >= 0，恒真
+    NON_LOCAL = f"SELECT count(*) FROM llm_calls WHERE tenant_id={tid} AND endpoint_id <> 'ep_qwen3_8b_local_dev'"
+    before = sql_q(NON_LOCAL)
     r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "给客户建个任务：提交投标澄清问题清单，截止2026-12-01"})
     ok_code = r.status_code in (201, 503)  # LLM 在线 → 201（local 端点）；离线 → 503 LLM.UNAVAILABLE（也不落云）
     check("I6-8 local_only copilot 链路（201/503 均不落云）", ok_code, f"{r.status_code} {r.text[:100]}")
-    after = sql_q(f"SELECT count(*) FROM llm_calls WHERE tenant_id={tid} AND endpoint_id LIKE '%cloud%'")
-    check("I6-8b 云端调用数 = 0（〔D44〕方向断言）", int(after or 0) == int(before or 0), f"before={before} after={after}")
+    after = sql_q(NON_LOCAL)
+    check("I6-8b 非本地端点调用数 = 0（〔D44〕方向断言：全部调用落本地端点）",
+          int(after or 0) == 0 and int(before or 0) == 0, f"before={before} after={after}")
     llm_local = sql_q(f"SELECT count(*) FROM llm_calls WHERE tenant_id={tid} AND endpoint_id='ep_qwen3_8b_local_dev'")
-    check("I6-8c 本地端点调用有记账（LLM 在线时 >0）", int(llm_local or 0) >= 0, f"llm_calls(local)={llm_local}")
+    body8 = (r.json().get("data") or {}) if r.status_code == 201 else {}
+    if body8.get("classify_mode") == "llm":
+        check("I6-8c LLM 实际被调用 → 本地端点记账 > 0", int(llm_local or 0) > 0, f"llm_calls(local)={llm_local}")
+    else:
+        check("I6-8c 未产生 LLM 调用（离线/关键词兜底）→ 本地记账 0 且无外发", int(llm_local or 0) == 0,
+              f"classify={body8.get('classify_mode')} llm_calls(local)={llm_local}")
 
     # ===== 语音（挂起路径：无 ASR → pending_asr，不外发） =====
     # I6 批次 4：转写入队走 ff_asr 门控（默认关）+ file_id 字符串契约
@@ -258,6 +378,30 @@ def main() -> int:
     fid = int(r.json()["data"]["file_id"])
     r = c.post(f"{BASE}/bid/docs", headers=H, json={"file_id": str(fid), "type": 1, "request_id": str(rid)})
     check("I6-10 招标文件登记 + 解析入队 201", r.status_code == 201, f"{r.status_code} {r.text[:100]}")
+    doc_id = r.json()["data"]["id"]
+    # 行级可见性：无关成员按 ID 读抽取结果 / 触发重解析（消耗 LLM）均不可
+    r = c.get(f"{BASE}/bid/docs/{doc_id}", headers=HS)
+    check("I6-10g 无关成员按 ID 读招标文档解析结果 404", r.status_code == 404, f"{r.status_code} {r.text[:80]}")
+    r = c.post(f"{BASE}/bid/docs/{doc_id}/reparse", headers=HS)
+    check("I6-10h 无关成员触发重解析 404", r.status_code == 404, f"{r.status_code} {r.text[:80]}")
+    r = c.post(f"{BASE}/bid/docs/{doc_id}/reparse", headers=H)
+    check("I6-10h2 解析进行中重复触发重解析 409 BID.STATE", r.status_code == 409 and "BID.STATE" in r.text,
+          f"{r.status_code} {r.text[:80]}")
+    t_sales = c.get(f"{BASE}/bid/tendering", headers=HS).json()["data"]
+    t_head = c.get(f"{BASE}/bid/tendering", headers=HH).json()["data"]
+    check("I6-10i /bid/tendering 行级过滤（无关销售看不到他人申请）",
+          all(x["id"] != str(rid) for x in t_sales["requests"]) and any(x["id"] == str(rid) for x in t_head["requests"]),
+          f"sales={len(t_sales['requests'])} head={len(t_head['requests'])}")
+    # 导出：业务拒绝必须是可读的错误码（修复前直接抛 BidError → 500）
+    # 在途唯一：req2（I6-6f 拒绝未填理由 → 仍为待受理 0）尚在进行中，同商机再发起须是可读的 409
+    r = c.post(f"{BASE}/bid/requests", headers=H, json={"opp_id": opp_id, "tender_name": f"I6在途唯一{TS}"})
+    check("I6-11a 同商机在途唯一：重复发起 409 BID.STATE（修复前 IntegrityError → 500）",
+          r.status_code == 409 and "BID.STATE" in r.text, f"{r.status_code} {r.text[:90]}")
+    r = c.post(f"{BASE}/bid/requests/{req2['id']}/export-pdf", headers=H)
+    check("I6-11 待受理申请导出 → 409 BID.STATE（修复前 500）", r.status_code == 409 and "BID.STATE" in r.text,
+          f"{r.status_code} {r.text[:80]}")
+    r = c.post(f"{BASE}/bid/requests/{rid}/export-pdf", headers=H)
+    check("I6-11b 已递交申请导出标书 PDF 200", r.status_code == 200 and "file_id" in r.text, f"{r.status_code} {r.text[:100]}")
     # 轮询解析结果（LLM 在线 ≤60s；离线 → human_review 转人工兜底，同样为合格行为）
     extract, low = None, None
     for _ in range(24):
@@ -299,11 +443,10 @@ def run_rules(tid: int) -> None:
     import subprocess
     code = f"""
 import asyncio, rules
-from infra.db import get_session_factory
+from infra.db import tenant_session  # I7 RLS：规则作业须带租户上下文
 from rules.engine import run_all_rules
 async def main():
-    factory = get_session_factory()
-    async with factory() as session:
+    async with tenant_session({tid}) as session:
         rs = await run_all_rules(session, {tid})
         print([(r.rule_code, r.affected) for r in rs])
 asyncio.run(main())

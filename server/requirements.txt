@@ -34,3 +34,4 @@ rapidocr-onnxruntime>=1.2   # PaddleOCR 模型 ONNX 运行时版（doc-parse CPU
 pypdfium2>=5.0      # 扫描件光栅化（150dpi）
 pillow>=11.0
 python-docx>=1.1    # 标书三分册 DOCX 合成（导出唯一版式路径入参）
+sqlglot>=26.33,<27  # I7 NL2SQL 安全层：SQL AST 校验（AI_DESIGN §7.4；纯 Python 无额外依赖）

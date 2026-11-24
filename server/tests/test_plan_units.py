@@ -65,3 +65,103 @@ def test_undo_window_clamp():
     assert undo_window_hours(24 * 7) == 24 * 7
     assert undo_window_hours(1) == 24  # 低于下限夹取
     assert undo_window_hours(24 * 30) == 24 * 7  # 高于上限夹取
+
+
+# ── I6 全量测试顺带确认的 Plan 账本缺陷（2026-11-24，先红后绿） ─────────────
+
+def test_tool_op_mapping_covers_opportunity_update():
+    """crm.opportunity.update 必须映射到 record.update。此前 OP_TOOL 缺这条：copilot 反查落到默认的
+    record.create，确认后用 crm.activity.create 执行商机更新 → 必然 execution_failed。"""
+    from ai.plan_service import OP_TOOL, TOOL_OP
+
+    assert TOOL_OP["crm.opportunity.update"] == "record.update"
+    assert OP_TOOL["record.update"] == "crm.opportunity.update"
+    assert TOOL_OP["crm.task.create"] == "task.create"
+    assert TOOL_OP["crm.activity.create"] == "record.create"  # 兼 comment.create，取前者
+
+
+class _Row:
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.row
+
+
+class _FakeSession:
+    def __init__(self, row=None):
+        self.row = row
+        self.sql = ""
+        self.flushed = 0
+
+    async def execute(self, sql, params=None):
+        self.sql = str(sql)
+        out = _Row()
+        out.row = self.row
+        return out
+
+    async def flush(self):
+        self.flushed += 1
+
+
+def _plan_row(target_type, versions):
+    from datetime import UTC, datetime, timedelta
+
+    from types import SimpleNamespace
+
+    return SimpleNamespace(status="pending", base_field_versions=versions, target_id="123",
+                           target_type=target_type, tenant_id=1, expires_at=datetime.now(UTC) + timedelta(hours=1))
+
+
+def test_field_stale_judges_on_table_name_target_type():
+    """copilot 落库的 target_type 恒为表名（crm_opportunity）——此前 table_map 只认对象名，
+    判定入口直接 return，字段级 stale 从未生效（快照非空也一样放行）。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from ai import plan_service as ps
+
+    versions = {"estimate_bid_date": "2026-12-01 09:00:00+00:00"}
+    same = _FakeSession({"estimate_bid_date": "2026-12-01 09:00:00+00:00"})
+    asyncio.run(ps._check_field_stale(same, _plan_row("crm_opportunity", versions)))  # 未变 → 放行
+    assert "FROM crm_opportunity" in same.sql  # 确实查了库（修复前不会走到这里）
+
+    changed = _FakeSession({"estimate_bid_date": "2026-12-05 09:00:00+00:00"})
+    with pytest.raises(ps.PlanStale) as exc:
+        asyncio.run(ps._check_field_stale(changed, _plan_row("crm_opportunity", versions)))
+    assert exc.value.changed == ["estimate_bid_date"]
+    with pytest.raises(ps.PlanStale):  # 对象名形态同样可判定
+        asyncio.run(ps._check_field_stale(changed, _plan_row("opportunity", versions)))
+
+
+def test_field_stale_rejects_non_identifier_columns():
+    """列名拼进 SQL 前必须过白名单——base_field_versions 含非标识符即拒（防 SQL 片段注入）。"""
+    import asyncio
+
+    from ai import plan_service as ps
+
+    with pytest.raises(ps.PlanError):
+        asyncio.run(ps._check_field_stale(_FakeSession({}), _plan_row("opportunity", {"id; DROP TABLE x": "1"})))
+
+
+def test_accept_rejects_expired_plan():
+    """过期 Plan 不可接受：_lazy_expire 是协程，此前未 await = 从未执行，过期 Plan 照常可确认。"""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from ai import plan_service as ps
+
+    row = SimpleNamespace(status="pending", expires_at=datetime.now(UTC) - timedelta(hours=2),
+                          creator_id=1, reason=None, gmt_create_time=datetime.now(UTC))
+    with pytest.raises(ps.PlanError, match="仅待确认"):
+        asyncio.run(ps.accept_plan(_FakeSession(), row, 2, "确认人", SimpleNamespace(), single_admin=False))
+    assert row.status == "expired"
+
+
+def test_undo_table_follows_tool():
+    """撤销软删的目标表随工具：跟进 → crm_activity、任务 → crm_task（此前恒为 crm_task）。"""
+    from ai.plan_service import TOOL_UNDO_TABLE
+
+    assert TOOL_UNDO_TABLE["crm.activity.create"] == "crm_activity"
+    assert TOOL_UNDO_TABLE["crm.task.create"] == "crm_task"

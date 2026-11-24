@@ -13,7 +13,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, JSON, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, JSON, SmallInteger, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -120,6 +120,8 @@ class LlmCall(Base):
     latency_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     first_token_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     call_data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
+    # 〔MM45〕抽取/判定类调用的状态是否被静默裁过：True 裁过 / False 完整 / NULL 不裁决事实（生成类起草）
+    state_truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
 
 

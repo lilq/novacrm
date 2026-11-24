@@ -1,0 +1,45 @@
+"""记忆 ORM（AI_MEMORY_DESIGN §4；DDL 见迁移 d5f9b3c7a1e2）。只映射业务读写用到的列（embedding 向量列经 SQL 读写）。"""
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import ARRAY, JSON, BigInteger, Boolean, DateTime, Integer, Numeric, SmallInteger, String, Text, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from infra.db import Base
+
+
+class AgentMemory(Base):
+    __tablename__ = "agent_memory"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    scope_type: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1 customer/2 project/3 contact/4 user/5 tenant
+    anchor_refs: Mapped[list] = mapped_column(JSON, nullable=False, default=list)  # [{type, id}]（id 为字符串——bigint 契约）
+    evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)    # [{run_id, source, quote, trust}]
+    extractor: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # 向量列 embedding 不入 ORM 映射（同 kb_chunk，ADR-032），经 SQL 读写
+    owner_mid: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    mem_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    value_text: Mapped[str] = mapped_column(Text, nullable=False)
+    value_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    trust_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 0 不可信/1 AI 推断/2 成员陈述/3 业务记录或已审派生/4 人工确认
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3), nullable=True)
+    author_agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    on_behalf: Mapped[str] = mapped_column(String(64), nullable=False)  # membership_id 或 system_proxy
+    data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0 proposed/1 active/2 superseded/3 invalidated/4 erased/5 expired
+    pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    superseded_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acl_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    source_taint: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    obj_principals: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

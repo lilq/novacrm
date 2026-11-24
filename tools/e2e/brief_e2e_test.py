@@ -48,12 +48,11 @@ import asyncio
 from datetime import datetime, timedelta, timezone as tz
 from sqlalchemy import update
 from sqlalchemy.orm import attributes
-from infra.db import get_session_factory
+from infra.db import tenant_session
 from modules.crm.models import CrmLead, CrmCustomer, CrmActivity
 async def main():
     old = datetime.now(tz.utc) - timedelta(days=10)
-    f = get_session_factory()
-    async with f() as s:
+    async with tenant_session(int({tid})) as s:
         await s.execute(update(CrmLead).where(CrmLead.id == int({lead['id']})).values(assigned_at=old, last_time=old))
         await s.execute(update(CrmCustomer).where(CrmCustomer.id == int({cust['id']})).values(last_time=old - timedelta(days=25)))
         import time as _t

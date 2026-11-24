@@ -12,13 +12,32 @@ from fastapi import Depends, Header, HTTPException, WebSocket
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.cache import get_valkey
-from infra.db import provide_session
+from infra.db import bind_tenant, provide_session
 from infra.security import decode_access_token
 from modules.identity.service import PrincipalContext, resolve_membership
 
 
 def _http_error(code: str, status: int = 401) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code})
+
+
+# 主体缓存 key 版本：形状变更必须升版（v3 加 realname；v4 加集团角色/管辖范围，I7）。
+# 缓存 key 只能经 principal_cache_key 构造——此前调岗处手写 `principal:{u}:{t}`（无版本号）去删除，
+# 与实际 key 不匹配，调岗后权限最长 15 分钟才生效（GATE-1 G1-1「即时生效」名存实亡，I7 全量测试发现）
+PRINCIPAL_CACHE_VER = "v4"
+
+
+def principal_cache_key(user_id: int, tenant_id: int) -> str:
+    return f"principal:{PRINCIPAL_CACHE_VER}:{user_id}:{tenant_id}"
+
+
+async def invalidate_principal_cache(user_id: int, tenant_id: int) -> None:
+    """权限变更即时生效：成员的部门/角色/集团角色/管辖范围变更后清掉其主体缓存（缓存不可用时静默——
+    最坏情况是按 TTL 过期，不因缓存故障让变更接口 500）。"""
+    try:
+        await get_valkey().delete(principal_cache_key(user_id, tenant_id))
+    except Exception:
+        pass
 
 
 def _ws_raise(code: str, status: int = 401):
@@ -56,22 +75,28 @@ async def require_principal(
         raise HTTPException(status_code=400, detail={"code": "TENANT.REQUIRED"})
     user_id = int(payload["sub"])
     tenant_id = int(x_tenant_id)
+    # I7 RLS：会话的租户上下文已由 provide_session 按头绑定；这里补主体 GUC（事务级）——
+    # sys_membership 自身可见策略（app.user_id）与跨租户 SECURITY DEFINER 函数的执行人校验（app.membership_id）依赖它
+    await bind_tenant(session, tenant_id, **{"app.user_id": user_id})
 
     # 角色解析缓存：key 带 sid（角色变更 → acl_epoch+1 失效，I1 GATE-1 落纪元；I0 按会话缓存）
     v = get_valkey()
     # v3：PrincipalContext 新增 realname（审计/creator_name 记真实姓名）——旧缓存形状缺键，换 key 强制换代
-    cache_key = f"principal:v3:{user_id}:{tenant_id}"
+    cache_key = principal_cache_key(user_id, tenant_id)
     import json as _json
 
     cached = await v.get(cache_key)
     if cached:
-        return PrincipalContext(**_json.loads(cached))
+        cached_principal = PrincipalContext(**_json.loads(cached))
+        await bind_tenant(session, tenant_id, **{"app.membership_id": cached_principal.membership_id})
+        return cached_principal
 
     principal = await resolve_membership(session, user_id, tenant_id)
     if principal is None:
         raise HTTPException(status_code=403, detail={"code": "TENANT.NOT_MEMBER"})
     principal.sid = payload.get("sid", "")
-    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens", "permissions", "realname")}
+    await bind_tenant(session, tenant_id, **{"app.membership_id": principal.membership_id})
+    data = {k: getattr(principal, k) for k in ("user_id", "sid", "tenant_id", "membership_id", "roles", "data_scope", "dept_path", "caller_tokens", "permissions", "realname", "is_group", "group_roles", "managed_tenant_ids")}
     await v.set(cache_key, _json.dumps(data), ex=900)
     return principal
 

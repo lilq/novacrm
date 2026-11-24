@@ -114,7 +114,7 @@ def get_object_raw(storage_key: str) -> bytes | None:
 
 def presign_get(storage_key: str, tier: str = "default") -> str | None:
     """预签名 GET（5/15/60min 三档）；本地模式或 S3 无对外端点时返回 None（调用方回落受限路由）。"""
-    ttl = PRESIGN_TTL.get(tier, PRESIGN_TTL)
+    ttl = PRESIGN_TTL.get(tier, PRESIGN_TTL["default"])
     if storage_key.startswith("local:"):
         return None
     public = get_settings().s3_public_endpoint

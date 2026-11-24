@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.approval.models import ApprovalInstance, ApprovalTask
-from modules.approval.service import ApprovalError, decide_approval, submit_approval, withdraw_approval
+from modules.approval.service import (ApprovalError, apply_biz_result, configure_flow, decide_approval,
+                                     list_flows, submit_approval, withdraw_approval)
 from modules.crm import service as crm
 from modules.identity.models import SysAuditLog, SysUser
 from modules.identity.service import PrincipalContext
@@ -170,10 +171,7 @@ async def decide_route(instance_id: int, body: DecideBody,
     uid, uname = actor_of(principal)
 
     async def on_done(status: int, inst: ApprovalInstance) -> None:
-        if inst.biz_type == "contract":
-            await crm.contract_approval_done(session, principal.tenant_id, inst.biz_id, status)
-        elif inst.biz_type == "receivables":
-            await crm.receivables_approval_done(session, principal.tenant_id, inst.biz_id, status)
+        await apply_biz_result(session, principal.tenant_id, inst, status)  # 合同/回款/目标，与集团审批共用
 
     try:
         result = await decide_approval(session, principal.tenant_id, instance_id, (uid, uname),
@@ -409,3 +407,44 @@ async def list_invoices(session: AsyncSession = Depends(provide_session),
          "status": i.status, "time": i.gmt_create_time}
         for i in rows
     ]}
+
+
+# ── I7：审批流配置（P62 审批组策略） ──────────────────────────────────────
+
+class FlowNodeBody(BaseModel):
+    node_type: str = Field(pattern="^(dept_manager|users_or|group_approval)$")
+    resolver: dict = Field(default_factory=dict)
+    sla_hours: int | None = Field(default=None, ge=1, le=720)
+
+
+class FlowBody(BaseModel):
+    nodes: list[FlowNodeBody] = Field(min_length=1, max_length=5)
+
+
+def _require_tenant_admin(principal) -> None:
+    if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可配置审批流"})
+
+
+@router.get("/approvals/flows")
+async def list_flows_route(session: AsyncSession = Depends(provide_session),
+                           principal: PrincipalContext = Depends(require_principal)):
+    """本租户已配置的审批流（P62 审批组策略）。"""
+    _require_tenant_admin(principal)
+    return {"code": "OK", "data": await list_flows(session, principal.tenant_id)}
+
+
+@router.put("/approvals/flows/{biz_type}")
+async def configure_flow_route(biz_type: str, body: FlowBody, session: AsyncSession = Depends(provide_session),
+                               principal: PrincipalContext = Depends(require_principal)):
+    """配置单据类型的审批流（可含集团审批节点：按管辖范围匹配 / 集团角色全员 / 指定人员）。
+
+    在途实例已解析的节点不变更，未解析的后续节点按新配置解析（PRD §5.4）。"""
+    _require_tenant_admin(principal)
+    try:
+        data = await configure_flow(session, principal.tenant_id, actor_of(principal), biz_type,
+                                    [n.model_dump() for n in body.nodes])
+        await session.commit()
+    except ApprovalError as exc:
+        raise _appr_err(exc) from exc
+    return {"code": "OK", "data": data}

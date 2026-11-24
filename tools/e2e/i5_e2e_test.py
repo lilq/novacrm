@@ -31,7 +31,9 @@ def hdr(tok, tid):
 
 
 def sql(session_sql: str) -> None:
-    p = subprocess.run(["docker", "exec", "novacrm-postgres", "psql", "-U", "novacrm_app", "-d", "novacrm",
+    # 数据准备用 owner 角色：应用角色（novacrm_app）没有租户上下文时被 RLS 过滤成 0 行——
+    # I7 开启 RLS 后该口径即「上下文缺失 → 查不到任何行」的实证（即便 SQL 里显式写了 tenant_id）
+    p = subprocess.run(["docker", "exec", "novacrm-postgres", "psql", "-U", "novacrm_owner", "-d", "novacrm",
                         "-tAc", session_sql], capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
         print("  [WARN] SQL failed:", p.stderr[:160])

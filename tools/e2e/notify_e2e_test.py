@@ -29,12 +29,11 @@ def run_rules(tenant_id: str) -> list:
     trig = f"""
 import asyncio, json
 import rules
-from infra.db import get_session_factory
+from infra.db import tenant_session  # I7 RLS：规则作业须带租户上下文
 from rules.engine import run_all_rules
 
 async def main():
-    f = get_session_factory()
-    async with f() as s:
+    async with tenant_session(int({tenant_id})) as s:
         rs = await run_all_rules(s, int({tenant_id}))
         print(json.dumps([{{'r': x.rule_code, 'ok': x.ok, 'n': x.affected}} for x in rs]))
 asyncio.run(main())
@@ -110,11 +109,10 @@ def main() -> int:
 import asyncio
 from datetime import datetime, timedelta, timezone as tz
 from sqlalchemy import update
-from infra.db import get_session_factory
+from infra.db import tenant_session  # I7 RLS：规则作业须带租户上下文
 from modules.crm.models import CrmLead
 async def main():
-    f = get_session_factory()
-    async with f() as s:
+    async with tenant_session(int({tenant_id})) as s:
         await s.execute(update(CrmLead).where(CrmLead.id == int({lead['id']})).values(assigned_at=datetime.now(tz.utc) - timedelta(days=10)))
         await s.commit()
 asyncio.run(main())
