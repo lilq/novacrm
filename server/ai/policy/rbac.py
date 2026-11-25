@@ -19,5 +19,6 @@ def has(permissions: dict[str, list[str]], required_permission: str) -> bool:
     acts = permissions.get(domain, [])
     if "*" in acts:
         return True
-    # action 前缀匹配：required 'crm.write' ← acts ['write']；required 'crm.task.create' ← acts ['task.create']
-    return any(a == "*" or action == a or action.startswith(a) for a in acts)
+    # 精确匹配（B-W01 修正：原 action.startswith(a) 允许 acts=['wri'] 通过 required='crm.write'
+    # 的检查——前缀放宽属权限升级缺陷；词表语义 = 精确 action 名或 '*' 通配）
+    return any(a == "*" or action == a for a in acts)

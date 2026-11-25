@@ -78,3 +78,76 @@ def test_prod_config_has_no_dev_endpoint():
     data = yaml.safe_load((CONFIG_DIR / "model_endpoints.yaml").read_text(encoding="utf-8")) or {}
     for ep in data.get("endpoints", []) or []:
         assert ep.get("kind") != "dev", f"{ep.get('endpoint_id')} kind=dev 禁入生产配置"
+
+
+# ── B-W01 四源交集 + 两闸（GATE-1 完整版验收）─────────────────────────
+
+def test_b01_four_sources_each_enforce_independently():
+    """四源独立生效（单源断言）：关断其余三源后，任一源单独可拒同一越权请求。"""
+    from ai.policy.kernel import declare_effect
+
+    # 请求档 = CONFIRM_WRITE（写提案）；cap 源 = READ（只读 skill / 关闭态 overlay）
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=False,
+                          skill_max=None, overlay_max=None).reason == "PERM_DENIED:rbac"
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=True,
+                          skill_max=Effect.READ, overlay_max=None).reason == "SKILL_CAP"
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=True,
+                          skill_max=None, overlay_max=Effect.READ).reason == "OVERLAY_CAP"
+    # 全源放行 → 原档通过（恒等元语义，不压档）
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=True,
+                          skill_max=Effect.CONFIRM_WRITE,
+                          overlay_max=Effect.CONFIRM_WRITE).effect is Effect.CONFIRM_WRITE
+
+
+def test_b01_sources_none_means_not_engaged():
+    """cap=None = 该源未启用（不参与压档）——兼容旧调用点（I0 语义不回归）。"""
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE).effect is Effect.CONFIRM_WRITE
+    assert declare_effect("crm.x", Effect.CONFIRM_WRITE, skill_max=None,
+                          overlay_max=None).effect is Effect.CONFIRM_WRITE
+
+
+def test_b01_taint_gate_blocks_auto_write():
+    """污点闸：taint≥3 的内容永不自动生效——AUTO_WRITE 压为 CONFIRM_WRITE（〔D24〕口径）。"""
+    d = declare_effect("record.create", Effect.AUTO_WRITE, taint=3)
+    assert d.effect is Effect.CONFIRM_WRITE and d.reason == "TAINT_CAP:taint>=3→CONFIRM_WRITE"
+    # taint=2 不触发；FORBIDDEN 保持 FORBIDDEN（污点不放大也不缩小红线）
+    assert declare_effect("record.create", Effect.AUTO_WRITE, taint=2).effect is Effect.AUTO_WRITE
+    assert declare_effect("bid_doc.approve", Effect.CONFIRM_WRITE, taint=9).effect is Effect.FORBIDDEN
+
+
+def test_b01_data_class_gate():
+    """密级闸：调用携带数据密级超载体上限 → FORBIDDEN（L4 永禁入；data_class_max=3 时拒 L4）。"""
+    d = declare_effect("kb.search", Effect.READ, call_data_class=4, data_class_max=3)
+    assert d.effect is Effect.FORBIDDEN and d.reason and "DATA_CLASS" in d.reason
+    assert declare_effect("kb.search", Effect.READ, call_data_class=3, data_class_max=3).effect is Effect.READ
+
+
+def test_b01_rbac_exact_match_no_prefix_bypass():
+    """RBAC 精确匹配（B-W01 修正）：『crm:["wri"]』不再通过 crm.write 的检查。"""
+    from ai.policy.rbac import has
+
+    perms = {"crm": ["wri"]}
+    assert has(perms, "crm.write") is False, "前缀放宽缺陷回归"
+    assert has(perms, "crm.read") is False
+    # 正常词表不受影响：精确 action、'*' 通配（action 与 domain 两级）
+    assert has({"crm": ["write"]}, "crm.write") is True
+    assert has({"crm": ["*"]}, "crm.task.create") is True
+    assert has({"*": ["*"]}, "anything.at.all") is True
+    assert has({"report": ["read"]}, "crm.write") is False
+
+
+def test_b01_registry_decide_four_sources():
+    """registry.decide 四源签名：overlay_max/taint 参数进判定（既有三源行为不回归）。"""
+    from ai.policy.kernel import Effect
+    from ai.tools.registry import ToolCallContext, get_registry
+
+    reg = get_registry()
+    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1,
+                          permissions={"crm": ["write"]}, caller_tokens=[], data_scope=1)
+    spec = reg.get("crm.task.create")  # CONFIRM_WRITE 工具
+    assert reg.decide(ctx, spec).effect is Effect.CONFIRM_WRITE
+    # overlay 收紧到 READ → SKILL/OVERLAY cap 拒
+    assert reg.decide(ctx, spec, overlay_max=Effect.READ).reason == "OVERLAY_CAP"
+    # 污点 3 → AUTO_WRITE 压 CONFIRM_WRITE；本工具恒 CW 不受影响，但 READ 工具带污点不升级
+    read_spec = reg.get("sql.ro_query")
+    assert reg.decide(ctx, read_spec, taint=3).effect is Effect.READ

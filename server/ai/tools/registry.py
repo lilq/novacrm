@@ -163,27 +163,22 @@ class ToolRegistry:
 
     # ------------------------------------------------------------- 判定 + 执行
 
-    def decide(self, ctx: ToolCallContext, spec: ToolSpec) -> Decision:
-        """调用前判定（不落 DB 开销）：Effect 定级（global_forbidden 取最小）+ skill 上限 + rbac。
+    def decide(self, ctx: ToolCallContext, spec: ToolSpec, *, overlay_max: Effect | str | None = None,
+               call_data_class: int | None = None, data_class_max: int | None = None,
+               taint: int = 0) -> Decision:
+        """调用前判定（B-W01 四源完整版）：kernel.declare_effect 四源交集 + 两闸。
 
-        Decision.allowed 是 kernel 派生属性（effect==FORBIDDEN → False），
-        rbac 拒绝以 FORBIDDEN 档表达，reason 区分 GLOBAL_FORBIDDEN / PERM_DENIED。"""
+        四源：global_forbidden（kernel 内）/ rbac（本处注入 rbac_has 结果）/ skill 上限
+        （ctx.skill_max_effect——生产侧由 skill_loader 注入，构造点见 copilot/capture/plan）/
+        overlay 上限（调用点查 effective_overlay 后传 overlay_max）。
+        两闸：密级（call_data_class vs data_class_max）与污点（taint≥3 压 AUTO_WRITE）。
+        Decision.reason 区分 GLOBAL_FORBIDDEN / PERM_DENIED / SKILL_CAP / OVERLAY_CAP / DATA_CLASS。"""
         requested = spec.effect
-        decision = declare_effect(spec.id, requested)
-        if ctx.skill_max_effect is not None:
-            # cap 语义 = 允许的效果上限（只降不升，〔S32〕/〔D39〕）：工具声明档超过 cap 即拒。
-            # 不把 CONFIRM_WRITE 压成 AUTO_WRITE 放行——「需人确认的写」降为「自动写」是风险升级
-            # 不是降级，fail-closed 拒绝才符合「上限」语义。
-            cap = ctx.skill_max_effect
-            if cap is Effect.FORBIDDEN or (
-                requested is not Effect.FORBIDDEN and EFFECT_ORDER[requested.value] > EFFECT_ORDER[cap.value]
-            ):
-                return Decision(Effect.FORBIDDEN, "SKILL_CAP")
-        if decision.effect is Effect.FORBIDDEN:
-            return decision
-        if not rbac_has(ctx.permissions, spec.required_permission):
-            return Decision(Effect.FORBIDDEN, "PERM_DENIED:rbac")
-        return decision
+        rbac_ok = rbac_has(ctx.permissions, spec.required_permission)
+        return declare_effect(spec.id, requested, rbac_ok=rbac_ok,
+                              skill_max=ctx.skill_max_effect, overlay_max=overlay_max,
+                              call_data_class=call_data_class, data_class_max=data_class_max,
+                              taint=taint)
 
     async def call(self, ctx: ToolCallContext, tool_id: str, args: dict) -> dict:
         """执行入口（确认后的确定性执行 / 读工具直查都走这里）。异常契约见模块 docstring。"""
