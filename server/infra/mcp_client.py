@@ -1,0 +1,82 @@
+"""MCP 客户端底座（B-G01，TOOLS §12 / 设计 v2.2 §6.11；一期仅客户端〔R61〕）。
+
+两段式启用闸（缺任一 = 拒，**未授权调用 = 0** 的 GATE 验收）：
+  ①平台预审：ai_mcp_server 行 status=approved（transport 仅 streamable_http〔D33〕禁 stdio）
+  ②租户授权：ai_mcp_tenant_grant 有效行（revoked_at IS NULL）
+指纹钉扎与漂移隔离（〔D24〕）：
+  - 基线：预审时登记 fingerprint_sha256 = sha256(canonical(tools 面 name/description/inputSchema))
+  - 每次调用前重取 tools 面 → 指纹不一致 → server 自动 status=quarantined（复审期 effect
+    强制 CONFIRM_WRITE）并拒本次调用
+- 仅 Streamable HTTP（官方 SDK v2 streamable_http_client）；禁 stdio；禁 token passthrough
+  （Authorization 只放平台侧 server 凭据，不透传用户 token）
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .log import get_logger
+
+log = get_logger("mcp")
+
+
+class McpError(RuntimeError):
+    pass
+
+
+def fingerprint(tools: list[dict]) -> str:
+    """工具面指纹 = sha256(canonical(name, description, inputSchema) 排序拼接）。"""
+    norm = sorted(
+        (t.get("name", ""), t.get("description", ""), json.dumps(t.get("inputSchema", {}),
+                                                                  sort_keys=True, ensure_ascii=False))
+        for t in tools
+    )
+    return hashlib.sha256(json.dumps(norm, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int) -> dict:
+    """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。"""
+    row = (await session.execute(text(
+        "SELECT s.id, s.name, s.endpoint_url, s.transport, s.fingerprint_sha256, s.scope, s.status, "
+        "s.quarantine_reason "
+        "FROM ai_mcp_server s JOIN ai_mcp_tenant_grant g ON g.server_id = s.id "
+        "WHERE s.id = :sid AND g.tenant_id = :t AND g.revoked_at IS NULL "
+        "AND s.status = 'approved' LIMIT 1"),
+        {"sid": server_id, "t": tenant_id})).mappings().first()
+    if row is None:
+        # 越权与不存在不可区分口径之外：这里是授权闸——明确报未授权（管理员视角需要可诊断）
+        raise McpError(f"MCP server {server_id} 未授权或未过平台预审（两段式闸：预审 approved + 租户授权）")
+    return dict(row)
+
+
+async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
+                    tool_name: str, arguments: dict, timeout_s: float = 30.0) -> dict:
+    """受治理的 MCP 工具调用：两段闸 → 指纹复核（漂移即隔离并拒） → Streamable HTTP 调用。"""
+    srv = await _granted_server(session, tenant_id, server_id)
+    if srv["transport"] != "streamable_http":
+        raise McpError(f"仅 streamable_http 合法（〔D33〕禁 stdio；发现 {srv['transport']}）")
+
+    from mcp.client.streamable_http import streamable_http_client
+    from mcp import ClientSession
+
+    # 出站走 Smokescreen（compose egress 白名单内网段——容器网络层面强制，代码不旁路）
+    async with streamable_http_client(srv["endpoint_url"], timeout=timeout_s) as (read, write, _):
+        async with ClientSession(read, write) as cs:
+            await cs.initialize()
+            tools = (await cs.list_tools()).tools
+            current_fp = fingerprint([{"name": t.name, "description": t.description or "",
+                                       "inputSchema": getattr(t, "inputSchema", {}) or {}} for t in tools])
+            if current_fp != srv["fingerprint_sha256"]:
+                await session.execute(text(
+                    "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
+                    "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
+                await log.awarning("mcp fingerprint drift → quarantined", server=server_id)
+                raise McpError("MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）")
+            if tool_name not in {t.name for t in tools}:
+                raise McpError(f"工具 {tool_name} 不在该 server 的 tools 面（预审范围外调用拒）")
+            result = await cs.call_tool(tool_name, arguments)
+    return {"content": [getattr(c, "text", None) or getattr(c, "data", None) for c in result.content],
+            "is_error": bool(result.isError)}
