@@ -740,6 +740,7 @@ async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provid
 
 class AiConfirmBody(BaseModel):
     confirm: bool = True
+    establish: bool = False  # C-R01：确认时同步立项（lead → 客户+联系人+商机 三对象）
 
 
 @router.post("/ai/actions/{action_id}/confirm")
@@ -841,7 +842,21 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
     row.target_id = str(lead.id)
     row.modifier_id, row.modifier_name = uid, uname
     await session.commit()
-    return {"code": "OK", "data": {"action_id": str(action_id), "status": "confirmed", "lead_id": lead.id, "lead_code": lead.lead_unique_code}}
+    out = {"action_id": str(action_id), "status": "confirmed", "lead_id": lead.id,
+           "lead_code": lead.lead_unique_code}
+    # C-R01 多对象智能建档：确认时同步立项 → 客户+联系人+商机 三对象（仍为本事务；立项人=确认人）
+    if body.establish:
+        try:
+            customer, contact, opp = await crm.establish_lead(
+                session, principal.tenant_id, lead.id, (uid, uname),
+                customer_name=payload.get("customer_name"))
+            await session.commit()
+            out.update({"customer_id": customer.id, "contact_id": contact.id,
+                        "opportunity_id": opp.id, "stage_code": opp.stage_code})
+        except crm.ValidationError as exc:
+            await session.rollback()
+            out["establish_error"] = str(exc.errors)[:200]  # 立项校验失败不吞线索成果
+    return {"code": "OK", "data": out}
 
 
 @router.get("/ai/actions")
