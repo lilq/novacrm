@@ -28,7 +28,7 @@ from infra.snowflake import new_id
 from modules.kb.models import SysFile
 
 log = logging.getLogger("nova.voice")
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"
+ROUTE_KEY = "doc.long"  # A-04：纪要整理（生产代码只引用路由键）
 MAX_NOTE_CHARS = 6000
 POOL_WAIT_S = 600         # 本地池打满时「排队中」的最长等待（〔D44〕只排队不溢出）
 MAX_AUDIO_SECONDS = 1800  # 单条转写时长上限（30 分钟；超出只转前 30 分钟并标注）
@@ -225,7 +225,7 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
     note: dict = {"transcript_chars": len(text), "hint": hint}
     try:
         result = await chat_completion(
-            tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a3_project", skill_version="v1",
+            tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a3_project", skill_version="v1",
             system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",
             user_content=_summarize_prompt(text), response_json=True, max_tokens=1200, temperature=0.2,
             pool_wait_s=POOL_WAIT_S,

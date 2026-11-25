@@ -5,7 +5,7 @@
 （未审定报价的基表 crm_quote 不在其中——只能经 v_crm_quote_visible，〔R15〕）。
 """
 
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # dev 档本地抽取（I8 路由表 qa.nl2sql 接管端点选择）
+ROUTE_KEY = "qa.nl2sql"  # A-04：问数 SQL 生成（生产代码只引用路由键）
 AGENT_ID = "a7_analyst"
 SKILL_TAG = "qa.nl2sql"
 SKILL_VERSION = "v1"

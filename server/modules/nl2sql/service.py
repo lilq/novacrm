@@ -26,7 +26,7 @@ from infra.log import get_logger
 from infra.snowflake import new_id
 from modules.identity.service import PrincipalContext
 
-from .catalog import ALLOWED_VIEWS, AGENT_ID, DISPLAY_ROWS, ENDPOINT_ID, ROW_LIMIT, SKILL_TAG, SKILL_VERSION, STATEMENT_TIMEOUT, schema_text
+from .catalog import ALLOWED_VIEWS, AGENT_ID, DISPLAY_ROWS, ROUTE_KEY, ROW_LIMIT, SKILL_TAG, SKILL_VERSION, STATEMENT_TIMEOUT, schema_text
 from .guard import NlSqlRejected, validate_and_rewrite
 
 log = get_logger("nl2sql")
@@ -56,7 +56,7 @@ async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note
     user = f"今天是 {today}。业务问题：{question}"
     if retry_note:
         user += f"\n\n上一版 SQL 未通过安全校验：{retry_note}\n请只改用允许的视图与函数后重新输出（仍只输出 JSON）。"
-    result = await chat_completion(tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, system=system_prompt(),
+    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
                                    user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                    agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
                                    state_truncated=False)  # 〔MM45〕判定类调用：问题与语义层完整给出

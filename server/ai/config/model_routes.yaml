@@ -1,0 +1,73 @@
+# C-05 model_routes 路由表（A-04，实施路线 v1.2 §3.1；AI_DESIGN §8.1 的 13 键族落码）
+#
+# 口径：
+#   - **生产代码只引用路由键**（grep ENDPOINT_ID server/ = 0 的落点）；端点选择只能经本表，
+#     运行期禁止临场发明路由键或端点（〔AI54〕注① / 〔AI78〕约束 1）
+#   - requires 是该路由对端点的能力需求；解析时断言 requires ⊆ capabilities（CI 与运行期双检）
+#   - candidates 按序尝试：首个「已登记 ∧ status=active ∧ serving 匹配 ∧ 能力满足」的端点生效；
+#     kind=dev 端点在 NOVA_ENV=prod 时解析即拒（ADR-011：开发档证据 ≠ 生产证据）
+#   - 当前生产端点为空（model_endpoints.yaml endpoints: []），所有路由在 dev 环境解析到开发档
+#     ep_qwen3_8b_local_dev（evidence_tier=smoke，ADR-011）；prod 环境首个 prod 端点登记后按
+#     AI_DESIGN §8.1 的主/fallback 链调整本表
+contract_version: 1
+
+routes:
+  - route_key: router.classify       # M0 意图分类/验收（低延迟小输出）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: "*.evaluate"          # A1/A3/A6 快决策与结构化抽取（capture/记忆抽取）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: "*.prepare"           # A2 立项准备、A9 ops.*（结构化输出快档）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: chat.assistant        # M0 答疑 / A8 长会话（压缩后上下文）
+    requires: [chat, streaming]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: qa.nl2sql             # A7 问数（结构化；SQL 必经安全层）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: doc.long              # A5 标书/报告/检查单、A4 深度调研（长输出）
+    requires: [chat, long_ctx]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: extract.batch         # 采集管道批量抽取（代码算置信度 <0.8 升级）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]
+
+  - route_key: embed                 # 向量化（TEI/本地 sentence-transformers；KB 用）
+    requires: [embed]
+    candidates: []                   # embedding 走 infra/embedding.py 本地档，不经网关 chat 通路；路由键登记以保键族闭集
+
+  - route_key: decision.admit        # 判定器三档（AI75：路由档保留、暂不启用，fallback 链为生效路径）
+    requires: [decision]
+    candidates: []
+
+  - route_key: decision.classify
+    requires: [decision]
+    candidates: []
+
+  - route_key: decision.judge
+    requires: [decision]
+    candidates: []
+
+  - route_key: rerank                # KB 检索第④步（A-06 起 tei 载体；300ms 超时降级启发式）
+    requires: [rerank]
+    candidates: []
+
+  - route_key: asr                   # 语音（FunASR 定案 / faster-whisper 现行；TECH §1.5）
+    requires: [asr]
+    candidates: []
+
+  - route_key: vision                # 名片/文件 OCR（Qwen3-VL-8B 定案随 C-R04；PaddleOCR 兜底）
+    requires: [vision]
+    candidates: []
+
+  - route_key: local.only            # local_only 租户强制档（〔D44〕：只排队/拒新，禁上云）
+    requires: [chat, structured_json]
+    candidates: [ep_qwen3_8b_local_dev]

@@ -4,6 +4,10 @@
 #   - 仅 NOVA_ENV != prod 时由 ai.contracts.load_endpoints() 合并加载
 #   - kind=dev → evidence_tier=smoke，不进生产路由与 fallback 候选池
 #   - 本文件不进生产发布配置（check_manifest / check_contracts 只扫生产文件）
+#
+# A-04 能力字段补齐（〔AI78〕约束面）：capabilities 用标准词表
+#   chat / streaming / structured_json / tool_calling / long_ctx / embed / rerank / vision / asr / decision
+#   ——路由表 requires 逐条断言 requires ⊆ capabilities；「json」旧名废除（即 structured_json）
 contract_version: 2
 endpoints:
   # I1 开发档（llama.cpp @ RTX 5090 24GB；权重 Qwen3.8-27B GGUF UD-Q4_K_XL，
@@ -11,10 +15,18 @@ endpoints:
   - endpoint_id: ep_qwen3_8b_local_dev
     kind: dev
     provider: local_llama_cpp
-    ctx_window: 32768       # NOT NULL：CAC 装配预算基数
+    ctx_window: 32768       # NOT NULL：CAC 装配预算基数（A-04 起路由解析结果参与预算，硬编码废除）
     out_max: 2048
-    capabilities: [chat, streaming, json]
+    capabilities: [chat, streaming, structured_json, long_ctx]
     serving: local
     data_policy_fit: local_only
     status: active
+    max_concurrency: 4      # llama-server -np 4 并行槽位
+    first_token_p95_ms: 3000   # 开发档声明值（〔AI78〕：A-05 流式真值上报后由实测校准）
+    data_class_max: 3       # 本地档可承载到 L3（L4 仍禁入任何 prompt）
+    streaming: true
+    structured_json: true   # llama-server --jinja + response_format json_object
+    tool_calling: false     # 工具调用经 ai/tools 组装层，端点原生 tool_call 未启用
+    tier: local             # local | cloud-masked | cloud
+    byok: false
     model: /home/lileiqiang/models/Qwen/Qwen3.8-27B-GGUF-unsloth/Qwen3.8-27B-UD-Q4_K_XL.gguf

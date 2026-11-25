@@ -33,7 +33,7 @@ log = get_logger("copilot")
 AGENT_ID = "m0_copilot"
 SKILL_TAG = "router.classify"
 SKILL_VERSION = "v1"
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"
+ROUTE_KEY = "router.classify"  # A-04：M0 意图分类（生产代码只引用路由键）
 
 
 def system_prompt(catalog: list[dict]) -> str:
@@ -114,7 +114,7 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
     if retry_note:
         user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
     return await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID,
+        tenant_id=tenant_id, route_key=ROUTE_KEY,
         system=system_prompt(catalog), user_content=user,
         temperature=0.1, max_tokens=1200, response_json=True,
         agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
@@ -286,7 +286,9 @@ async def run_copilot(
                 "clarify": "当前没有你可用（权限内）的 AI 工具。", "classify_mode": "none"}
 
     # G1-5 装配预算（指令 ≤30%）
-    budget = int(32768 * 0.6)
+    from ai.routes_registry import ctx_window_for
+
+    budget = int(ctx_window_for(ROUTE_KEY) * 0.6)  # 〔AI78〕约束 3：预算基数 = 路由端点 ctx_window
     est_system = int(len(system_prompt(catalog)) * 0.6)
     if est_system > budget * 0.3:
         raise RuntimeError(f"SYSTEM 段超预算（{est_system} > {int(budget * 0.3)}）——按 G1-5 拒跑")
@@ -352,7 +354,7 @@ async def run_copilot(
                         trigger=source_channel, queue_class="interactive",
                         status=2, turns=2,
                         tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
-                        model=(llm_result.model if llm_result else "none"), endpoint_id=(llm_result.endpoint_id if llm_result else ENDPOINT_ID),
+                        model=(llm_result.model if llm_result else "none"), endpoint_id=(llm_result.endpoint_id if llm_result else None),
                         latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
                         degraded=degraded, error=f"M0 验收失败（打回一次仍不合格，关键词兜底无意图）：{'; '.join(problems)[:400]}",
                         creator_id=user_id, creator_name=realname or f"成员{user_id}",

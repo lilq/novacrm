@@ -40,7 +40,7 @@ SCHEMA = {
     "earnest_money": "投标保证金金额（数字，单位元；原文无则 null）",
 }
 CITE_KEYS = list(SCHEMA.keys())
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # dev 档本地抽取（I8 路由表接管端点选择）
+ROUTE_KEY = "doc.long"  # A-04：招标长文档抽取（生产代码只引用路由键）
 MAX_TEXT_CHARS = 12000  # 抽取窗口截断（首部 8k + 尾部 4k：截止/保证金多在头尾）
 POOL_WAIT_S = 600       # 本地池打满时排队等待上限（〔D44〕只排队不溢出）
 OCR_TIMEOUT_S = 300
@@ -131,7 +131,7 @@ def _extract_prompt(text: str) -> str:
 async def llm_extract(text: str, tenant_id: int) -> tuple[dict, dict | None]:
     """LLM 抽取；返回 (extract, usage)。LLM 不可用抛 LlmUnavailable（调用方标人工兜底）。"""
     result = await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
         system="你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容（forbid_claim_without_grounding）。",
         user_content=_extract_prompt(text), response_json=True, max_tokens=2500, temperature=0.1,
         pool_wait_s=POOL_WAIT_S,

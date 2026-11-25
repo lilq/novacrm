@@ -114,6 +114,7 @@ class LlmCall(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="business")  # business/eval/ingest/judge
     cost_pool: Mapped[str] = mapped_column(String(16), nullable=False, default="tenant")  # tenant/platform
     endpoint_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    route_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)  # A-04 路由键（子任务成本归因维度）
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     tokens_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tokens_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

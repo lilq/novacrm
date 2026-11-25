@@ -26,7 +26,7 @@ from modules.bid.models import BidRequest, Quote
 
 log = logging.getLogger("nova.bid.draft")
 
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"
+ROUTE_KEY = "doc.long"  # A-04：三分册起草（生产代码只引用路由键）
 POOL_WAIT_S = 600
 WARN_WINDOW_DAYS = 60  # 〔R43〕将在投标窗口内过期的资质不进正文（废标风险）
 
@@ -67,7 +67,7 @@ async def _draft_credit(session: AsyncSession, tenant_id: int, req: BidRequest) 
                      f"未复审换证前不写入正文——引用过期资质属废标项")
 
     result = await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
         system="你是严格的标书起草器：只输出 JSON，不编造素材没有的内容（forbid_claim_without_grounding）。",
         user_content=(f"投标项目：「{req.tender_name}」\n\n" + "\n".join(lines) +
                       "\n\n你是资信标编写专员。根据上面的企业资质与业绩清单，起草资信标文字初稿："
@@ -96,7 +96,7 @@ async def _draft_tech(session: AsyncSession, tenant_id: int, req: BidRequest) ->
         lines.append(f"- {d.title}（{d.category_path or '未分类'}）：{(d.summary or '')[:120]}")
         refs.append({"kind": "tech", "id": str(d.id), "name": d.title})
     result = await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
         system="你是严格的标书起草器：只输出 JSON，不编造素材没有的内容（forbid_claim_without_grounding）。",
         user_content=(f"投标项目：「{req.tender_name}」\n\n" + "\n".join(lines) +
                       "\n\n你是技术标编写专员。根据项目名称与素材起草方案初稿：总体思路、关键工序与工期安排、"
@@ -128,7 +128,7 @@ async def _draft_commercial(session: AsyncSession, tenant_id: int, req: BidReque
         lines.append(f"- v{q.version}：{q.amount:,.0f} 元（{'已审定' if q.status in (2, 3) else '未审定'}）")
         refs.append({"kind": "quote", "id": str(q.id), "name": f"报价 v{q.version}"})
     result = await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
         system="你是商务标报价测算助手：只输出 JSON，只基于给定信息给建议区间与理由，不编造成本数据。",
         user_content="\n".join(lines) +
         '\n\n输出 JSON：{"content": "报价测算建议（建议区间、上下浮理由、保证金与支付条款提示；300字内）", '

@@ -80,6 +80,10 @@ def load_endpoints() -> list[dict]:
         "endpoint_id", "kind", "provider", "ctx_window", "out_max", "capabilities",
         "serving", "data_policy_fit", "status", "weight_revision", "sha256", "max_concurrency",
         "model", "base_url",  # 开发档：GGUF 权重路径 / OpenAI 兼容 base_url（I8 落 ai_model_endpoint 表）
+        # A-04〔AI78〕能力面：streaming/structured_json/tool_calling/first_token_p95_ms/
+        # data_class_max/tier/byok——capabilities 消费者（路由解析）落地后不再是死字段
+        "streaming", "structured_json", "tool_calling", "first_token_p95_ms",
+        "data_class_max", "tier", "byok",
     }
     out = []
     for ep in data.get("endpoints", []):
