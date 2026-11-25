@@ -54,6 +54,11 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # A-06 rerank 载体说明（Qwen3-Reranker-0.6B，§2-8 定案）：TEI cpu-1.7 在 AMD/WSL 实证 MKL
+  # 崩溃、Infinity latest 的 transformers 不识 qwen3——载体定为 llama.cpp rerank 端点
+  # （宿主机 GPU 进程，与主 llama-server 同形态：~/.cache/nova-i7/start_rerank.sh，:8090）。
+  # 生产化（vLLM+TEI 双载体）随 TECH §1.2 生产档接入时重排。
+
   valkey:
     image: valkey/valkey:8
     container_name: novacrm-valkey
