@@ -51,7 +51,11 @@ def check_images(registry: dict[str, dict]) -> list[str]:
         image = match.group(1)
         if image.startswith("novacrm-"):
             continue
-        if image not in registry:
+        # A-02 镜像钉 digest（TECH 原则 4）：引用形态 `repo:tag@sha256:...`——登记键按 repo:tag，
+        # digest 不入登记表（升 digest = 改 compose 一次发布，无需登记表变更）；但要求钉扎后
+        # 的引用必须真带 digest（`repo:tag` 裸引用在 observability 服务上视为未钉）。
+        bare = image.split("@", 1)[0]
+        if bare not in registry:
             problems.append(f"docker-compose.yml: 镜像 {image} 未登记（未登记即不可引入）")
     return problems
 

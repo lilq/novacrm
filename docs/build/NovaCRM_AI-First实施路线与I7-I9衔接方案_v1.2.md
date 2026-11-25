@@ -94,15 +94,15 @@ flowchart LR
 | A-09 | 依赖与选型对齐 | taskiq 钉 0.13.x 并全量回归；ASR 按 TECH §1.5 定案换 FunASR（SenseVoice-Small + 内置说话人分离），faster-whisper 退为回退路径；OPS / TECH / AI_DESIGN 删除 LiteLLM；`requirements.txt` 与 `deploy/manifests/registry.yaml` 同步 | 无 | `check_manifest.py` 差集 = 0；全量测试绿；文档与代码登记一致 |
 | A-10 | I7 残余（并行，不阻塞阶段 B） | APP 轨迹：后台定位技术验证 + 真机验证；备份：异地同步、KMS 包裹、主备切换演练、`archive_timeout`；未接入告警的数据源（随对应能力任务落地后迁入 `rules/`） | — | 每项完成或显式登记，不静默 |
 
-### 3.2 出口标准
+### 3.2 出口标准（2026-11-25 阶段 A 收口核验，状态见 §3.1 与 BUILD_TRACEABILITY「阶段 A 核销」节）
 
-- [ ] CI 红灯真能阻断合并（A-01）。
-- [ ] `grep ENDPOINT_ID server/` = 0；名册与代码一致（A-03 / A-04）。
-- [ ] rerank 非降级；三项检索修各有断言（A-06）。
-- [ ] 已接入的 16 条告警的触发证据随版本回归，并在 staging 触发一次；compose 无 EOL 组件、镜像钉 digest（A-02）。
-- [ ] RLS 双租户用例在 CI 中常驻并通过（A-07）。
-- [ ] I7 残余逐项有结论：轨迹后台定位验证、备份异地 / KMS / 主备切换，完成或显式登记（A-10）。
-- [ ] 文档与代码的技术登记一致（A-09）。
+- [x] CI 红灯真能阻断合并（A-01）——`make gate/gate-full` 三级门禁全绿；Woodpecker 配置就绪待 CI 主机接入（**过渡态显式登记**：接入前红线阻断由提交前人工 `make gate` 承担，ADR-042 D.1）。
+- [x] `grep ENDPOINT_ID server/` = 0；名册与代码一致（A-03 / A-04）——8 处常量全删、业务代码端点字面量=0 且进 CI；名册 100% 由 agents.yaml 生成 + 双向差集机检。
+- [x] rerank 非降级；三项检索修各有断言（A-06）——实测 rerank_degraded=false、检索 470ms；hnsw 显式入迁移链、embed_profile 谓词、索引 WITH 各有载体。
+- [x] 已接入的 16 条告警的触发证据随版本回归（历史记录在案）；compose 无 EOL 组件（Promtail→Alloy）、观测栈镜像钉 digest（A-02，ADR-050）——**staging 触发一次显式登记**（无 staging 环境，环境就绪后执行）。
+- [x] RLS 双租户用例在 CI 中常驻并通过（A-07）——tests/test_rls_units.py 5 例，make gate-full 常驻。
+- [x] I7 残余逐项有结论（A-10）——archive_timeout 已配、主备演练安全部分完成、异地同步脚本就绪、KMS/轨迹/promote 全切换显式登记（BACKUP_DRILL_RECORD 追记）。
+- [x] 文档与代码的技术登记一致（A-09）——LiteLLM 移除（ADR-048）、taskiq 钉 0.13、ASR 定案核对一致、check_manifest 差集 = 0。
 
 ---
 
