@@ -86,6 +86,44 @@ def main() -> int:
     except Exception as exc:
         problems.append(f"memory keys registry: {exc}")
 
+    # A-03 Agent 注册表：结构 + 「注册表 = 代码调用」双向差集（ADR-034 同款机检思路）。
+    #   正向：代码里出现的每个 agent_id 字面量都必须登记（未登记 agent = 发版失败，SKILLS §7.2 口径）；
+    #   反向：status=active 的 agent 必须在代码有真实调用点——名册宣称在线而代码不可达即红。
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.agents_registry import active_agent_ids, agent_ids, load_agents
+
+        registry_ids = agent_ids()
+        actives = active_agent_ids()
+        import re
+
+        code_agent_uses: set[str] = set()
+        for py in SERVER.rglob("*.py"):
+            rel = py.relative_to(SERVER).as_posix()
+            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")):
+                continue
+            hit = re.findall(r'agent_id\s*=\s*"([a-z0-9_]+)"', py.read_text(encoding="utf-8", errors="replace"))
+            code_agent_uses |= set(hit)
+        # AGENT_ID / AUTHOR_AGENT 常量形式（copilot.py、memory/extract.py、nl2sql/catalog.py）
+        for py in SERVER.rglob("*.py"):
+            rel = py.relative_to(SERVER).as_posix()
+            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")):
+                continue
+            hit = re.findall(r'^(?:AGENT_ID|AUTHOR_AGENT)\s*=\s*"([a-z0-9_]+)"',
+                             py.read_text(encoding="utf-8", errors="replace"), flags=re.M)
+            code_agent_uses |= set(hit)
+        unknown = code_agent_uses - registry_ids
+        if unknown:
+            problems.append(f"agents registry: 代码调用未登记的 agent {sorted(unknown)}（先登记 agents.yaml 再施工）")
+        ghost = actives - code_agent_uses
+        if ghost:
+            problems.append(f"agents registry: status=active 但代码无调用点 {sorted(ghost)}（名册不得宣称在线）")
+        # 结构再校验（load_agents 抛 AgentRegistryError 即问题）
+        load_agents()
+    except Exception as exc:
+        problems.append(f"agents registry: {exc}")
+
     if problems:
         print(f"check_contracts: FAIL（{len(problems)} 处）")
         for p in problems:
