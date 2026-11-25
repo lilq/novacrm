@@ -353,6 +353,16 @@ async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, r
     """创建 Plan（pending，expires_at=+24h）。op 必须在 16 项清单内（未知即拒，fail-closed）。"""
     if op not in PLAN_OPS:
         raise PlanError(f"op {op} 不在 AI_DESIGN §3.5 的 16 项清单内（未知即拒）")
+    # B-W03 superseded：同对象同 op 的旧 pending Plan 被新提案替代（八态的 superseded 赋值路径；
+    # 触发场景 = 触发器重评估/用户再次提问——旧提案过期不静默堆积）
+    if target_type and target_id:
+        olds = (await session.execute(
+            select(AiPlan).where(AiPlan.tenant_id == tenant_id, AiPlan.op == op,
+                                 AiPlan.target_type == target_type, AiPlan.target_id == str(target_id),
+                                 AiPlan.status == "pending", AiPlan.deleted_at.is_(None)))).scalars().all()
+        for old_row in olds:
+            old_row.status = "superseded"
+            old_row.modifier_id, old_row.modifier_name = proposed_by, proposed_name
     pid = new_id()
     row = AiPlan(
         id=pid, tenant_id=tenant_id, agent_id=agent_id, run_id=run_id, on_behalf=on_behalf,
@@ -431,15 +441,26 @@ async def _check_field_stale(session: AsyncSession, row: AiPlan) -> None:
 
 
 async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, confirmer_name: str,
-                      principal, single_admin: bool) -> dict:
-    """确认 Plan（pending → accepted → 立即执行 → executed/execution_failed）。
+                      principal, single_admin: bool, *, modified_diff: dict | None = None) -> dict:
+    """确认 Plan（pending → accepted|modified → 立即执行 → executed/execution_failed）。
 
     - confirmed_by ≠ proposed_by（maker-checker）；单管理员租户走 24h 冷却（可自确认但须过冷却）
     - 执行前重判 3–9：不过 → stale（字段级）或 blocked；均不静默执行
+    - B-W03 modified：确认人修改 args（modified_diff ≠ 原始 args）→ status=modified，
+      diff 记「AI 提案 vs 人改后」两版（八态 modified 赋值路径；执行以人改后为准）
     """
     await _lazy_expire(session, row)  # 协程未 await = 从未执行：过期 Plan 仍可被接受
     if row.status != "pending":
         raise PlanError(f"仅待确认（pending）Plan 可接受（当前 {row.status}）")
+    if modified_diff is not None:
+        original = (row.diff or {}).get("args") or {}
+        if modified_diff != original:
+            row.diff = {"args": modified_diff, "original_args": original,
+                        "modified_by": confirmer_id}
+            row.status = "modified"
+            row.confirmed_by = confirmer_id
+            await session.flush()
+            return {"plan_id": str(row.id), "status": "modified"}
     if row.creator_id == confirmer_id:
         if not single_admin:
             raise PlanError("Plan 确认人 ≠ 发起人（maker-checker，ITERATIONS §8 验收）")

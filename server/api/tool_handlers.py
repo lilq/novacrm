@@ -10,6 +10,7 @@ handler 只负责确定性执行（提案确认后的写）；effect/rbac/幂等
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -349,6 +350,42 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
             "notice": "检索结果仅供参考；与业务数据冲突时以业务数据为准"}
 
 
+async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
+    """mail.draft：起草邮件/消息 → **草稿卡**（发送一律人工〔R50〕；AI 不出站）。
+    草稿落 ai_derived（kind=mail.draft），收件人 Inbox 可见可编辑。"""
+    from sqlalchemy import text as _t
+
+    draft = {"subject": str(args.get("subject") or ""), "to": str(args.get("to") or ""),
+             "body": str(args.get("body") or "")}
+    async with tenant_session(ctx.tenant_id) as s:
+        await s.execute(_t(
+            "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, "
+            "confidence, skill_id, agent_id, actor_type, creator_id, creator_name) "
+            "VALUES (:id, :t, 'mail_draft', 0, 'mail.draft', CAST(:v AS jsonb), NULL, 0.8, "
+            "'mail.draft', 'm0_copilot', 2, :u, :n)"),
+            {"id": new_id(), "t": ctx.tenant_id, "v": json.dumps(draft, ensure_ascii=False),
+             "u": ctx.user_id, "n": ctx.realname})
+        await s.commit()
+    return {"draft_id": "saved", "status": "draft_only（发送由人工执行〔R50〕）"}
+
+
+async def _report_submit(ctx: ToolCallContext, args: dict) -> dict:
+    """report.submit：创建分析报告草稿（status=0；归档闸 ADR-031 仍要求人工确认归档 status 0→2）。"""
+    from modules.crm.models import CrmWinLossReport
+
+    if int(args.get("rtype") or 0) not in (1, 2):
+        raise ValueError("报告类型非法（1 中标 / 2 失标）")
+    async with tenant_session(ctx.tenant_id) as s:
+        rep = CrmWinLossReport(id=new_id(), tenant_id=ctx.tenant_id,
+                               opp_id=int(args["opp_id"]), type=int(args["rtype"]),
+                               sections={"summary": str(args.get("summary") or "")},
+                               status=0, creator_id=ctx.user_id,
+                               creator_name=ctx.realname or f"成员{ctx.user_id}")
+        s.add(rep)
+        await s.commit()
+    return {"report_id": str(rep.id), "status": 0}
+
+
 async def _config_read(ctx: ToolCallContext, args: dict) -> dict:
     """config.read：租户 AI 开关状态只读投影（不含平台级密钥/凭据类键）。"""
     from sqlalchemy import text as _t
@@ -401,4 +438,6 @@ HANDLERS.update({
     "collision.apply": _collision_apply,
     "task.recordOutcome": _task_record_outcome,
     "config.write": _config_write,
+    "mail.draft": _mail_draft,
+    "report.submit": _report_submit,
 })
