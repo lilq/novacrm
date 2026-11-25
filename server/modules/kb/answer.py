@@ -106,12 +106,9 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
                     "refuse_reason": None, "degraded": True,
                     "degraded_reason": f"模型暂不可用，返回检索列表（{type(exc).__name__}）",
                     "model": None}
-        from ai.capture import _parse_json
+        from infra.llm_json import parse_json_object
 
-        try:
-            data = _parse_json(result.content)
-        except Exception:
-            data = {}
+        data = parse_json_object(result.content) or {}
         if data.get("insufficient"):
             return {"answer": None, "citations": [], "refused": True,
                     "refuse_reason": "知识库中的资料不足以回答该问题（模型自评）",
