@@ -41,6 +41,7 @@ class AgentRun(Base, TenantMixin, AuditMixin):
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0运行/1成功/2失败/3打回/4挂起/5已隔离中止
     turns: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     tool_calls: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # B-G03 三处同值
     tokens_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tokens_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     cost: Mapped[float | None] = mapped_column(nullable=True)
@@ -115,6 +116,7 @@ class LlmCall(Base):
     cost_pool: Mapped[str] = mapped_column(String(16), nullable=False, default="tenant")  # tenant/platform
     endpoint_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     route_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)  # A-04 路由键（子任务成本归因维度）
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # B-G03 三处同值
     # B-W04〔O29〕折算快照：tokens×当期系数 与 rate_version 逐调用落列——系数调整不影响历史对账
     cost_num: Mapped[float | None] = mapped_column(nullable=True)
     rate_version: Mapped[str | None] = mapped_column(String(16), nullable=True)

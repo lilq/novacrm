@@ -38,3 +38,6 @@ sqlglot>=26.33,<27  # I7 NL2SQL 安全层：SQL AST 校验（AI_DESIGN §7.4；�
 
 # B-G01 MCP 客户端底座（官方 SDK v2.x；2026-07-28 协议；仅客户端——服务端 P2 不做）
 mcp>=2.3,<3
+# B-G03 观测（OTel GenAI 快照钉扎：gen_ai.* 仍 Development 且规范仓未打 tag——代码内记录对照快照标识）
+opentelemetry-sdk>=1.28
+opentelemetry-api>=1.28
