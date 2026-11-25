@@ -2,7 +2,7 @@
 
 > 版本：v1.2（2026-11-25）｜与设计文档 **v2.2** 逐条对齐；v1.1 原件保留
 > 关联文档：`docs/design/NovaCRM_AI-First改造方案_v2.2.md`
-> 适用代码基线：本地仓库 `novacrm`；正文按 HEAD `911dda1` + 2026-11-25 工作树核对，该工作树的改动已随 `0e78651`（I7 收尾）提交（v1.1 所称 `novacrm1124` 实测停在 I6 提交 `b232749`）
+> 适用代码基线：本地仓库 `novacrm` HEAD `0e78651`（I7 主体 `911dda1` + I7 收尾 `0e78651`，工作区干净）；v1.1 所称 `novacrm1124` 实测停在 I6 提交 `b232749`
 > 文档定位：把设计 v2.2 落成任务分解、依赖关系、验收标准与旧迭代迁移映射。
 > **v1.2 相对 v1.1 的变化**：①取消 W0–W3 编号，改为**三轨四阶段**（任务一律挂 I 序列）；②R 轨（只读 / 派生层 AI）不再等写路径加固，与 W 轨并行；③逐条修复设计文档附录 J 列出的 22 处不一致；④补上 v1.1 漏掉的 8 个设计任务（授权内核、Plan 状态机、工具化、worker 三档、`valid_from`、撤销窗口、observe 开关、触发器引擎）；⑤指标全部回到已定案值，删除百分比参与度与成本降幅目标。
 
@@ -14,7 +14,7 @@
 
 | 决定 | 内容 | 理由 |
 |---|---|---|
-| I7 只做「收口」 | 只补新方案阻塞项：CI、观测、注册表、路由、检索、RLS 夹具、技术基线对齐 | I7 自身范围含 observability；不收口则后续无兜底 |
+| I7 只承接「残余」 | I7 主体与收尾已提交（`911dda1`、`0e78651`）；本阶段只做 I7 残余（轨迹后台定位与真机、备份异地 / KMS / 主备切换、未接入告警的数据源）+ 本方案的前置项 | 按 `BUILD_TRACEABILITY.md`「I7 核销」，I7 自身范围大多已交付；真正的缺口是 CI、注册表、路由、检索与技术基线 |
 | I8 拆成 I8a / I8b | I8a = 第一批 AI 化 + 写路径加固 + 平台底座；I8b = 代做与多模态 | I8 既有范围已超载 |
 | I9 逐能力 GATE | 不做「全部 flag 一次性打开」 | 一次性全开与 GATE / 灰度冲突 |
 | **R 轨不等 W 轨** | 只读与派生层 AI（评估 / 摘要 / 建议 / 问答 / 预审 / 解读）只依赖阶段 A，阶段 B 一开始就开工 | 这些能力不写业务数据，排在四源 + 两闸之后没有安全收益，只是推迟交付 |
@@ -51,10 +51,11 @@
 | 工具面 | 注册 5 个；业务路由基本未工具化 |
 | AI 写 | 全部 CONFIRM_WRITE；`AUTO_APPLY_OPS` 4 个 op 写死在代码、`auto_write.yaml` 不存在；GATE-2 从未满足 |
 | 触发器 | PRD §5.7.5 的 8 行 P0 触发器无一落地；无「事件 → Agent×Skill」分发组件 |
-| 观测 | 11-25 工作树新增 Prometheus / Alertmanager / Grafana / Loki / **Promtail（已 EOL）**，16 条告警生效；无 OTel SDK / collector / Langfuse / ClickHouse |
-| CI | 无 |
+| 观测 | `0e78651` 已提交 Prometheus / Alertmanager / Grafana / Loki / **Promtail（已 EOL）**；告警 16 条已接入（10 条真实栈触发、8 条 promtool 单测），未接入的列在 `rules-pending/README.yml`；无 OTel 埋点 / collector / Langfuse / ClickHouse；镜像未钉 digest |
+| CI | 无；五个机检脚本（`0e78651` 新增 `check_undefined_names.py`）无 CI 调用方；单测 193 / E2E 436 全绿靠人工触发（ADR-041） |
 | 评测资产 | golden 1 个 skill（20 例） |
 | 授权内核 | `decisions` 单源；`skill_max_effect` 仅测试赋值；RBAC `startswith` |
+| I7 范围 | 按「I7 核销」：RLS 地基（82/82 表）、集团域与 P55–P64、客户合并 / 撞单 / 目标 / 考核 / 报表 / 问数页、记忆读写**已实现**；APP 轨迹（仅前台采集、未真机验证）、观测、告警、备份（演练通过；异地 / KMS / 主备切换未做）**部分实现** |
 
 ---
 
@@ -62,44 +63,45 @@
 
 ```mermaid
 flowchart LR
-  A[阶段 A · I7 收口<br/>CI / 观测 / 注册表 / 路由 / 检索 / RLS] --> B[阶段 B · I8a<br/>R 轨 9 项 ∥ W 轨 6 项 ∥ 平台 5 项]
+  A[阶段 A · 地基与 I7 残余<br/>CI / 观测 / 注册表 / 路由 / 检索] --> B[阶段 B · I8a<br/>R 轨 9 项 ∥ W 轨 6 项 ∥ 平台 5 项]
   B --> C[阶段 C · I8b<br/>代做与多模态 · 首批 L1 开闸]
   C --> D[阶段 D · I9<br/>自主与全量验收]
 ```
 
 | 阶段 | 目标 | 出口标准 |
 |---|---|---|
-| A · I7 收口 | 现有 AI 能力可信、可测、技术基线不过时 | 第 3.2 节 |
+| A · 地基与 I7 残余 | 现有 AI 能力可信、可测、技术基线不过时；I7 残余完成或显式登记 | 第 3.2 节 |
 | B · I8a | 第一批 AI 化到位；写路径判定链闭合 | 第 4.3 节 |
 | C · I8b | AI 开始「代做」；L1 在试点租户开启 | 第 5.2 节 |
 | D · I9 | 自主与全量 | 第 6.2 节 |
 
 ---
 
-## 3. 阶段 A：I7 收口
+## 3. 阶段 A：地基与 I7 残余
 
 ### 3.1 任务分解
 
 | ID | 任务 | 关键动作 | 依赖 | 验收 |
 |---|---|---|---|---|
 | A-01 | CI 载体 | 本地 `make gate` + Woodpecker 流水线：串 `check_architecture` / `check_contracts` / `check_manifest` / `governance_baseline` + pytest + golden + `tools/e2e/gate_e2e_test.py`；新增 `pytest.ini` | 无 | PR 红灯阻断合并；nightly 出 golden 报告；四个脚本有调用方 |
-| A-02 | 观测补全与技术基线对齐 | Promtail → **Grafana Alloy**（官方转换器）；Prometheus / Alertmanager / Loki / Grafana 升到当前稳定线并钉 digest；接入 OTel SDK + otel-collector（GenAI 快照钉扎）；`rules-pending/` 的规则按「数据源落地一条、迁一条、staging 触发一次」补齐 | 无 | compose 无 EOL 组件；镜像带 digest；每条告警有触发证据；`trace_id` 三处同值 |
+| A-02 | 观测补全与技术基线对齐 | Promtail → **Grafana Alloy**（官方转换器）；Prometheus / Alertmanager / Loki / Grafana 升到当前稳定线并钉 digest；应用侧接 OTel SDK 埋点后再部署 otel-collector（GenAI 快照钉扎）；`rules-pending/` 的规则按「数据源落地一条、迁一条、触发一次」补齐 | 无 | compose 无 EOL 组件；镜像带 digest；已接入的 16 条触发证据随版本回归（**已有**）并在 staging 触发一次；新增告警逐条有触发证据；`trace_id` 三处同值 |
 | A-03 | `agents.yaml` 与名册 | 注册表（`id / name / skills / tools / route_keys / queue_class / status / max_effect / first_avail_iteration`）；名册由它生成；M0 入册 | 无 | 名册 100% 由注册表生成；CI 校验名册 = 代码调用 |
 | A-04 | 路由表与端点登记 | 13 条路由键；`model_endpoints.yaml` 生产文件补齐能力字段；8 处 `ENDPOINT_ID` 改引用路由键；`capabilities` 与 `context_budget_tokens` 真正参与装配 | A-03 | `grep ENDPOINT_ID server/` = 0；`requires ⊆ capabilities` 进 CI；dev 端点不进生产路由 |
 | A-05 | WS 流式与首字真值 | `chat_completion` 增 `stream=True`；WS 按 `run_id` 推 token 帧（事件类型向 AG-UI 对齐，不换传输）；`first_token_ms` 改真值；治理判定先于首字 | A-04 | 首字 P95 ≤3s 可测且出数 |
 | A-06 | 检索三修与 rerank | `SHOW hnsw.iterative_scan` 验证后显式开启（`relaxed_order` + `max_scan_tuples`，含会话级兜底）；检索加 `embed_profile` 谓词 + `dropped_cross_profile`；`ix_kb_chunk_vec` 重建带 `WITH`；起 `tei`，Qwen3-Reranker-0.6B 与 bge-reranker-v2-m3 用 200 问集 A/B | 无 | 带过滤时召回条数 = top-k；检索 P95 ≤800ms；`rerank_degraded` 在无 tei 时为 true 且不伪造；A/B 报告入档 |
-| A-07 | RLS 双租户夹具 | 跨租户读写、缺上下文、`BYPASSRLS` 不存在、仅 `SET LOCAL` | 无 | 跨租户读写 = 0；缺上下文返回空 |
+| A-07 | RLS 双租户用例纳入 CI 常驻 | 双租户夹具已由 ADR-041 交付（82/82 表 FORCE RLS、跨租户读写 = 0、启动断言）；本任务只把「缺上下文 fail-closed」「仅事务内 `SET LOCAL`」用例挂到 A-01 的流水线 | A-01 | CI 每次都跑；跨租户读写 = 0；缺上下文返回空 |
 | A-08 | 开关、试点租户与 observe | 建 `ai/config/auto_write.yaml`（唯一白名单载体）；`ff_observe_shadow` 接消费者；试点租户白名单；GATE 全绿才可应用预设 | A-01 | 关文件即回全人工确认；observe 可按租户关；非试点租户 L1 开启 = 0 |
 | A-09 | 依赖与选型对齐 | taskiq 钉 0.13.x 并全量回归；ASR 按 TECH §1.5 定案换 FunASR（SenseVoice-Small + 内置说话人分离），faster-whisper 退为回退路径；OPS / TECH / AI_DESIGN 删除 LiteLLM；`requirements.txt` 与 `deploy/manifests/registry.yaml` 同步 | 无 | `check_manifest.py` 差集 = 0；全量测试绿；文档与代码登记一致 |
-| A-10 | I7 余项（并行，不阻塞阶段 B） | 集团 P55 / P60 / P64 最小面、记忆消费链路、备份 / PITR 演练、审计 append-only、NL2SQL 安全层回归 | — | 未完成项显式登记，不静默 |
+| A-10 | I7 残余（并行，不阻塞阶段 B） | APP 轨迹：后台定位技术验证 + 真机验证；备份：异地同步、KMS 包裹、主备切换演练、`archive_timeout`；未接入告警的数据源（随对应能力任务落地后迁入 `rules/`） | — | 每项完成或显式登记，不静默 |
 
 ### 3.2 出口标准
 
 - [ ] CI 红灯真能阻断合并（A-01）。
 - [ ] `grep ENDPOINT_ID server/` = 0；名册与代码一致（A-03 / A-04）。
 - [ ] rerank 非降级；三项检索修各有断言（A-06）。
-- [ ] 告警在 staging 触发过一次；compose 无 EOL 组件、镜像钉 digest（A-02）。
-- [ ] RLS 双租户夹具通过（A-07）。
+- [ ] 已接入的 16 条告警的触发证据随版本回归，并在 staging 触发一次；compose 无 EOL 组件、镜像钉 digest（A-02）。
+- [ ] RLS 双租户用例在 CI 中常驻并通过（A-07）。
+- [ ] I7 残余逐项有结论：轨迹后台定位验证、备份异地 / KMS / 主备切换，完成或显式登记（A-10）。
 - [ ] 文档与代码的技术登记一致（A-09）。
 
 ---
@@ -129,7 +131,7 @@ flowchart LR
 | B-W03 | Plan 状态机与 handler | 16 op 全部可达或显式留痕；`modified` / `stale` / `blocked` / `superseded` 赋值路径与 UI；`base_field_versions` 真比对 | B-W02 | 八态全部可达；accept 后状态正确；`PLAN.STALE_FIELDS` 用例通过 |
 | B-W04 | worker 三档、预算与成本 | `worker-standard` / `worker-batch`；`interactive` 预留 ≥40%；`llm_calls` → 折算系数 → Valkey 实时计数 → 超限排队 / 拒新；`agent_runs.cost` 写入 | A-04 | 三档起且 SLA 生效；`v_group_ai_usage` 非空；对账偏差 ≤2%。**必须在 B-R02 全量开之前完成** |
 | B-W05 | observe 接线与试点开 CW | observe 落 `ai_observed_action`；试点租户开 CW 类 flag；对比报告；影子回放（**拍板后**才做） | A-08、B-W03 | 试点租户 observe 可查；至少 1 个 skill 窗口跑满 |
-| B-W06 | 记忆与撤销细节 | `valid_from` 写入 + 回填；MM45 关写验证；撤销窗口接租户配置（24h–7d）；记忆消费面 ≥3 处 | A-10（记忆链路） | 双时态成立；`truncated_state_count` >10% 真关写并留痕 |
+| B-W06 | 记忆与撤销细节 | `valid_from` 写入 + 回填；MM45 关写验证；撤销窗口接租户配置（24h–7d）；记忆消费面 ≥3 处 | 无（记忆读写链路已由 ADR-041 交付） | 双时态成立；`truncated_state_count` >10% 真关写并留痕 |
 | B-G01 | MCP 客户端底座 | 官方 SDK（2026-07-28）；仅 Streamable HTTP；平台预审 + 租户授权；指纹钉扎 + 漂移隔离；**不含 Tasks**（官方 Python SDK 未实现） | A-04 | 未授权调用 = 0；指纹漂移自动 `quarantined` |
 | B-G02 | 审计哈希链 | `prev_hash / row_hash / seq` 按日分段 + 日锚点 + 举证包 | A-10 | 篡改可检测 |
 | B-G03 | Langfuse + ClickHouse | **同批部署**（ClickHouse 是 Langfuse v3 的必需组件）；OTLP 双导出；`/ee` 不用 | A-02 | Langfuse 可查 trace；其故障不影响业务与计费 |
@@ -307,6 +309,8 @@ flowchart LR
 | 21 | 补 8 个设计有、v1.1 无的任务：B-W01、B-W03、B-W02、B-W04、B-W06、B-R02、A-08（`ff_observe_shadow`）、B-G04 | J22 | 设计 P0-7 / P0-8 / P0-9 / P0-10 / P1-4 / P1-9 / P1-10 原本没有任务行 |
 | 22 | 新增阶段 A 的技术基线对齐（A-02 Promtail → Alloy 与镜像钉版、A-09 taskiq 0.13 / ASR / LiteLLM） | — | 设计 v2.2 §2 的替换项需要任务承载 |
 | 23 | 新增派生层、触发器引擎、生产线、冷启动相关任务（B-R02、B-R08、B-W05、A-08）与 §9.1 需拍板项 | — | 设计 v2.2 §6.13–§6.15、§9.1 |
+| 24 | 基线更新为 HEAD `0e78651`；I7 完成度按「I7 核销」重述；阶段 A 改为「地基与 I7 残余」，A-07 降为 CI 常驻、A-10 改为 I7 残余 | J20 | 写文档期间仓库提交了 I7 收尾（观测栈、备份 / PITR、ADR-041） |
+| 25 | 提议的 ADR 编号自 042 起 | — | ADR-041 已被 I7 实施记录占用 |
 
 ---
 
