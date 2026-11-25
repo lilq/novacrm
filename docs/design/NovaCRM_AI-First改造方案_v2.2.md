@@ -916,14 +916,14 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 | `docs/design/OPS_DESIGN.md` | §1.2 / §3.2 / §4.2 | 服务清单补 worker-standard/batch；折算系数接实现；告警规则以配置文件形态交付（「能配但没响过」不算交付） |
 | `docs/build/BUILD_ITERATIONS.md` | §11 I8 / §12 I9 | 把本方案 §7 的追加项并入两迭代范围与验收；**不新增 I10**，除非显式搬移 |
 | `docs/build/BUILD_CONTRACTS.md` | §3 | 补 Contextual Retrieval / SMQ / EXPLAIN 三节数值契约；**Eval 三层与 judge 门槛 §3.5 已存在，v2.0「增加」不成立** |
-| `docs/build/BUILD_DECISIONS.md` | 新增 ADR-042…（v2.1 原记 041–044，顺延） | ADR-042 默认 AI 的租户预设与环境内 GATE 绑定（**若确需修订 ADR-005 部分条款，必须显式 supersede 并附理由**）；ADR-043 检索正确性三修；ADR-044 RAG 增强实验位与边界；ADR-045 流式通路 |
+| `docs/build/BUILD_DECISIONS.md` | 新增 ADR-043…（**v2.2 注：ADR-042 已被阶段 A「CI 载体与 RLS 用例常驻」实施记录实际占用（2026-11-25），本节提议编号顺延为 043 起**） | ADR-043 默认 AI 的租户预设与环境内 GATE 绑定（**若确需修订 ADR-005 部分条款，必须显式 supersede 并附理由**）；ADR-044 检索正确性三修；ADR-045 RAG 增强实验位与边界；ADR-046 流式通路 |
 | `docs/build/BUILD_TRACEABILITY.md` | §9 冲突登记 | 新增两条未登记冲突（触发器 12 vs 18、切分 512–1024 vs 300–800）；**N98 状态由「已实现」改回「未实现」**（TRACEABILITY:168 与代码冲突） |
 | `docs/design/TECH_DESIGN.md` | §1 拓扑 / §1.2 / §1.5 / §6 | **模型登记更正**：bge-m3 → Qwen3-Embedding-0.6B、bge-reranker-v2-m3 → Qwen3-Reranker-0.6B（A/B 后定）、Qwen2.5-VL-7B → Qwen3-VL-8B-Instruct、PaddleOCR 3.7 + PaddleOCR-VL-1.6；**删除 LiteLLM 行与拓扑中的 litellm**；ASR 定案（FunASR）与代码对齐；taskiq 版本基线 0.13；§6 补登记 `ai_derived` 与 `trigger_rules` |
 | `docs/design/OPS_DESIGN.md` | §1.2 | **删除 `litellm` 服务**；Promtail → Grafana Alloy；观测镜像升到当前稳定线并钉 digest（与 v2.1 的 worker 两档、折算系数、告警规则一并修订） |
 | `docs/design/AI_KB_DESIGN.md` | §4.5 / §8.2 | embedding / 重排模型与 TECH 同步；200 问集同时作为换模型的 A/B 基线 |
 | `docs/design/PRD.md` | §5.7.6 | 能力需求 9 的 Qwen2.5-VL 改为 Qwen3-VL-8B |
 | `docs/design/AI_DESIGN.md` | §8.2 / §4.1 | 网关职责删除「LiteLLM 前置薄封装」；§4.1 补 `trigger_rules.yaml` 的登记形态与增量游标 |
-| `docs/build/BUILD_DECISIONS.md` | ADR-046… | ADR-046 AI 派生层的 Effect 语义与免 GATE-2 依据；ADR-047 移除 LiteLLM；ADR-048 模型登记更正；ADR-049 Promtail → Alloy 与镜像钉版；ADR-050 触发器引擎为 P0 组件；ADR-051 observe 计数口径（**仅当 §9.1 第 3、4 步拍板后**）。**ADR-041 已被 I7 实施记录占用，本方案提议的编号自 042 起** |
+| `docs/build/BUILD_DECISIONS.md` | ADR-047… | ADR-047 AI 派生层的 Effect 语义与免 GATE-2 依据；ADR-048 移除 LiteLLM；ADR-049 模型登记更正；ADR-050 Promtail → Alloy 与镜像钉版；ADR-051 触发器引擎为 P0 组件；ADR-052 observe 计数口径（**仅当 §9.1 第 3、4 步拍板后**）。**ADR-041 已被 I7 实施记录占用、ADR-042 已被阶段 A CI 载体实施记录占用，本节提议编号自 043 起（2026-11-25 按 ADR-042 实际占用顺延）** |
 
 ---
 

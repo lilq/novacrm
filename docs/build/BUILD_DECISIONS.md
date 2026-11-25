@@ -703,3 +703,38 @@
 9. **环境注意事项**：观测栈（`--profile observability`）与热备（`--profile backup`）默认不启动；compose 变量插值须带 `--env-file .env`；
    主机重启后本地 llama-server 不会自启（脚本在 `~/.cache/nova-i7/start_llama.sh`），AI 相关端到端用例依赖它在线。
 10. **未提交**：`911dda1` 之后的改动（APP 轨迹页、指标端点与迁移、观测栈、告警规则、备份脚本、本文档）留在工作区，等待指令。
+
+## ADR-042 · 阶段 A：CI 载体落地（A-01）与 RLS 用例常驻（A-07）（2026-11-25 实施记录）
+
+**日期**：2026-11-25 ｜ **状态**：已实施并本地验证（`make gate-full` 全绿）；Woodpecker 服务器未接入，接入后 `.woodpecker.yml` 即生效
+
+**背景**：实施路线 v1.2 §3.1 阶段 A 开工。P0-1 的结论是「CI 载体不需要新设计，是 ADR-008 / CONTRACTS C-09 的落地」——本记录只写设计未定的取舍与实测发现。
+
+### A. 施工取舍（设计未定）
+
+1. **门禁分两级**（`Makefile`）：`make gate`（静态机检四脚本 + `check_undefined_names` + 单测 `-m "not db"`，无环境依赖，提交前人工跑）与 `make gate-full`（探活后追加治理列断言 + RLS db 用例 + golden + gate E2E）。分级是 fail-closed 而非 skip：环境不满足直接红，排除只允许显式发生（`-m`），不做自动 skip——与「不允许静默降级」（ADR-033）同口径。
+2. **`pytest.ini` 落在 `server/`**：`markers=db` + `asyncio_mode=strict`（既有单测已用显式 `@pytest.mark.asyncio`，不换 auto）；`asyncio_default_fixture_loop_scope=function` 消 deprecation 警告。
+3. **主库回环端口映射（`127.0.0.1:5432`）**：本地跑治理断言 / db 用例 / golden 需要宿主机直连 PG。**实测发现 Docker 对 `internal: true` 网络忽略端口发布**（`NetworkSettings.Ports` 为 null、无 docker-proxy）——主库必须同时挂 default 网端口映射才生效。nginx 本就经 internal 网可直连主库，此改动不新增容器间暴露面；绑定回环不出主机。
+4. **`governance_baseline.py` 快速失败**：连库异常原先裸抛（traceback 后 exit 1 但要等 psycopg 默认连接超时，流水线挂 2 分钟以上）；现 `connect_timeout=5` + 异常捕获 → 显式 FAIL + exit 1（5 秒出红）。`infra.db.get_engine` 加 `override_connect_args` 参数（引擎已建时 warning 不静默忽略）。
+5. **golden 的报告载体**：`eval_capture.py` stdout 即报告；`make nightly` 落盘 `var/nightly_golden_<ts>.txt`。G2 的 judge 分基线对比与调度属 B-G05 评测平台，本轮不涉及。
+6. **Woodpecker 流水线**：两段（`gate` 每次 push/PR；`gate-full` 的库侧段仅 main/cron，起 `novacrm-postgres:pg16-jieba` 服务容器 + alembic 迁移后跑治理断言与 db 用例）。每夜 golden 段注明「真模型 runner 才启用，无模型 runner 显式 SKIP 并标注，不得伪造成通过」。CI 主机前置写进文件头注释。
+
+### B. 实测发现并修复的缺陷（均为 CI 落地即暴露）
+
+1. **【门禁失效】`governance_baseline.py` 连不上库却可能被误判**：管道中 `exit=$?` 取的是 `tail` 的退出码，此前「验证通过」的记录存在假绿风险——门禁脚本的退出码必须无管道直取（本条即 CI 载体的存在价值：四脚本 5 个月没有强制调用方，没有任何机制阻止这类问题）。
+2. **【可用性】幂等缓存挂掉让智能录入 500**：`ai/capture.py` 幂等键 get/set 裸调 Valkey；`is_flag_on`（kill switch 检查在一切 AI 入口之前）的缓存读写同样裸调。Valkey 不可达时整个 AI 录入不可用，违反「缓存不可用→降级继续」与「默认 AI、降级确定」。已修：缓存读写包降级（同 `nl2sql._streak` 口径），缓存挂 = 查库 / 跳过幂等，入口不挂。
+3. **【golden 自 I7 RLS 启用后从未跑通】**：`eval_capture.py` 用 `tenant_id=0` 写记账行但不绑租户 GUC，RLS WITH CHECK 拒绝——ADR-041 验证段记的「单测 193 / E2E 436」均不含 golden，I7 RLS 启用后 golden 实际处于必挂状态且无人发现（P0-1「GATE 有判据、无载体」的实证）。已修：`bind_tenant(session, 0)`。
+4. **【文档口径】ADR-041 的「单测 193」与实测不符**：当前 tests 目录 131 个测试函数、pytest 收集 148（含参数化）；tests 自 `911dda1` 起 git 无差异，193 的统计口径无法复现。自本 ADR 起以 `make gate` 实际输出为准（148 passed + 5 db = 153 collected），不再沿用 193。
+5. **【环境】本地模型绑定 docker 网关 IP**：llama-server 绑 `172.30.0.1:8088`（容器网关），宿主机 `127.0.0.1:8088` 的「成功响应」来自本机 HTTP 代理（7890），是假象；且 **httpx 不认 `172.30.*` 形式的 NO_PROXY 前缀通配**（那是 curl 语法），走代理即超时。`make golden` 显式 `env -u` 全部代理变量并探活 `172.30.0.1:8088`。
+
+### C. 验证（2026-11-25）
+
+- `make gate`：静态四脚本 PASS + 单测 **148 passed, 5 deselected**。
+- `make gate-full`：+ governance_baseline PASS（17 表 / NULL=0 / 无 BYPASSRLS）+ **RLS db 用例 5/5**（FORCE 全量 / 跨租户读=0 / 跨租户写被 WITH CHECK 拒 / 缺上下文 fail-closed / SET LOCAL 事务级）+ **golden 0.97（57/59，验收线 ≥0.8）** + **gate E2E 13/13**。
+- 失败路径实测：库不可达时 governance_baseline 5 秒红 exit=1；PG 端口未映射时 gate-full 在探活步红并给出提示。
+
+### D. 留待与登记
+
+1. Woodpecker 服务器接入（Forgejo 已定）后按 `.woodpecker.yml` 起真流水线；PR 红灯阻断合并的机制在接入前由「提交前人工 `make gate`」承担——这是**显式登记的过渡态**，不是 G1 已完整生效的声明。
+2. `make nightly` 的每夜调度随 Woodpecker cron 配置，本轮只有入口。
+3. golden「用例全对 5/20」与 ADR-028 时代的口径（关键字段完全匹配计 1 分）并存；真正按 skill acceptance 的 judge 分基线属 B-G05。

@@ -48,10 +48,20 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def get_engine() -> AsyncEngine:
+def get_engine(override_connect_args: dict | None = None) -> AsyncEngine:
+    """override_connect_args：门禁脚本等场景的快速失败（如 {"timeout": 5}）——
+    仅在首次创建引擎时生效；显式传参的调用方负责自行 dispose（不走全局单例复用语义）。"""
     global _engine
     if _engine is None:
-        _engine = create_async_engine(get_settings().database_url, pool_pre_ping=True, pool_size=10)
+        kwargs: dict = {"pool_pre_ping": True, "pool_size": 10}
+        if override_connect_args:
+            kwargs["connect_args"] = override_connect_args
+        _engine = create_async_engine(get_settings().database_url, **kwargs)
+    elif override_connect_args:
+        # 已有全局引擎时不再重建：调用方（门禁脚本）通常紧跟 dispose，
+        # 这里提示而不是静默忽略，避免「以为加了超时」。
+        import warnings
+        warnings.warn("get_engine(override_connect_args=...) 在引擎已创建时不生效", stacklevel=2)
     return _engine
 
 
