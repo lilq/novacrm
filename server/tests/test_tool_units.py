@@ -53,7 +53,9 @@ def test_registry_loaded_and_specs_full_fields():
         assert s["idempotency"].get("key") == "run_id+tool+args_hash"
         if s["effect"] == "CONFIRM_WRITE":
             assert s["timeout_ms"] == 30000            # 工具默认 30s
-            assert s["required_permission"] == "crm.write"
+            # B-W02 起 CW 工具跨域（approval.write/bid.write/config.write…）——断言「域.写动作」词表形态
+            domain, _, action = s["required_permission"].partition(".")
+            assert domain and action in ("write",), s["id"]
         else:  # READ 工具：不得借只读之名拿到写档——上限（契约 C-01 字段）也必须是 READ
             assert s["effect_source"] == "code", s["id"]
     # I7 AI 问数：只读查询工具已登记（sql.ro_query，TOOLS §7 的权威命名）
