@@ -50,6 +50,11 @@ images:
     {license: MPL-2.0/GPL-3.0, source: "I6 doc-convert（LibreOffice headless DOCX→PDF 唯一路径 + fonts_missing 契约 + Noto CJK 字体；独立进程不链接，TECH §1.2bis〔T101〕）"}
   chrislusf/seaweedfs:3.80: {license: Apache-2.0, source: OPS §1.2 〔O32〕}
   nginx:1.26: {license: BSD-2-Clause, source: OPS §1.2}
+  redis:7-alpine: {license: BSD-3-Clause, source: "B-G03 Langfuse BullMQ 队列（官方 compose 同款；ioredis 与 valkey 8 兼容问题规避）；钉 digest 随 A-02 口径"}
+  postgres:16-alpine: {license: PostgreSQL License, source: "B-G03 Langfuse 专用库（独立于业务主库——观测数据不混业务容量）"}
+  clickhouse/clickhouse-server:24.8-alpine: {license: Apache-2.0, source: "B-G03 Langfuse v3 必需组件（同批部署，§2-14）；keeper+default 集群配置见 deploy/langfuse/clickhouse_config.xml"}
+  langfuse/langfuse:3: {license: "MIT 核心（自托管）/ee 不用", source: "B-G03 Langfuse web（v3.227；trace 观测面；OTel 原生 OTLP 入口）"}
+  langfuse/langfuse-worker:3: {license: "MIT 核心（自托管）", source: "B-G03 Langfuse 异步 worker（ingestion/评估/清理队列）"}
   grafana/alloy:latest:
     {license: Apache-2.0, source: "A-02（Promtail 2026-03-02 EOL，官方替代 Alloy；promtail-config.yaml 等价转换，形态保持文件读取不挂 docker.sock）；钉 digest。版本升级随 ADR 登记（钉 latest@digest 后升级 = 改 digest 一次发布）"}
   python:3.12-slim: {license: PSF-2.0, source: api/worker 基座}

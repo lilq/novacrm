@@ -237,8 +237,10 @@ class ToolRegistry:
             from infra.snowflake import new_id as _nid
             import hashlib as _hl
 
+            from sqlalchemy import text as _sa_text
+
             async with _ts(ctx.tenant_id) as ls:
-                await ls.execute(text(
+                await ls.execute(_sa_text(
                     "INSERT INTO tool_call_log (id, tenant_id, run_id, tool, tool_version, "
                     "effect_declared, effect_decided, effect_source, on_behalf, caller_tokens_digest, "
                     "data_class_max, taint_at_call, input_digest, result_digest, verdict, created_at) "
