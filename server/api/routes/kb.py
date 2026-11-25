@@ -19,6 +19,7 @@ from infra.config import get_settings
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.kb import service as kb
+from modules.kb import answer as kb_answer
 from ..deps import actor_of, require_principal
 from modules.identity.service import PrincipalContext, kb_tokens
 
@@ -307,6 +308,50 @@ async def kb_search(body: AskBody, session: AsyncSession = Depends(provide_sessi
     except (kb.KbError, kb.KbNotFound, kb.KbRateLimit) as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}
+
+
+class AskAnswerBody(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+    space_key: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/ask")
+async def kb_ask(body: AskAnswerBody, session: AsyncSession = Depends(provide_session),
+                 principal: PrincipalContext = Depends(require_principal)):
+    """问一问带答案（B-R01 答案层，P02 升级）：检索 → 独立充分性判定 → 带引用答案。
+
+    检索面（/search 语义不变）+ 答案面：引用逐字回指（〔AI4〕打回一次）、模型不可用降级
+    返回检索列表（degraded 显式标记）；拒答走答案层独立判定（不复用检索 τ）。"""
+    await _rag_on(principal)
+    try:
+        result = await kb.search(session, principal.tenant_id, principal.user_id,
+                                 body.query, space_key=body.space_key,
+                                 caller_tokens=kb_tokens(principal))
+    except (kb.KbError, kb.KbNotFound, kb.KbRateLimit) as exc:
+        raise _kb_err(exc) from exc
+    from infra.config import get_settings
+
+    require_serving = "local" if await _local_only(principal) else None
+    answer_out = await kb_answer.answer(session, principal.tenant_id, principal.user_id,
+                                        body.query, result.get("hits") or [],
+                                        require_serving=require_serving)
+    await session.commit()
+    return {"code": "OK", "data": {**result, "answer": answer_out["answer"],
+                                   "citations": answer_out["citations"],
+                                   "answer_refused": answer_out["refused"],
+                                   "answer_refuse_reason": answer_out.get("refuse_reason"),
+                                   "answer_degraded": answer_out.get("degraded", False),
+                                   "answer_degraded_reason": answer_out.get("degraded_reason"),
+                                   "answer_model": answer_out.get("model")}}
+
+
+async def _local_only(principal) -> bool:
+    from .flags import is_flag_on
+
+    try:
+        return await is_flag_on(principal.tenant_id, "ff_local_only")
+    except Exception:
+        return False
 
 
 class FeedbackBody(BaseModel):
