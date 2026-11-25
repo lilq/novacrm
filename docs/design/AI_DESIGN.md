@@ -46,8 +46,8 @@
 │  L2 Tool Registry：框架无关 ToolSpec 注册表                        │
 │  L1 业务数据层：CrmService / 领域校验 / 权限过滤 / 事务（永不改）     │
 └──────────────────────────────────────────────────────────────────┘
-支撑设施：事件总线/任务队列（Taskiq〔AI56〕）· 记忆服务 · 知识中心 RAG · LLM 网关（LiteLLM）
-        · Agent 框架（Pydantic AI v2 + pydantic-graph）· 推理（生产 vLLM/TEI/PaddleOCR/FunASR；开发档 NInfer/Strata 经 LiteLLM 接入〔AI75〕）
+支撑设施：事件总线/任务队列（Taskiq〔AI56〕）· 记忆服务 · 知识中心 RAG · LLM 网关（自研 infra/llm_gateway；ADR-048 移除 LiteLLM）
+        · Agent 框架（Pydantic AI v2 + pydantic-graph）· 推理（生产 vLLM/TEI/PaddleOCR/FunASR；开发档 NInfer/Strata/llama-server 经 NOVA_LLM_LOCAL_URL 直连〔AI75/ADR-048〕）
         · agent_runs 记账 · Eval 回归 · OTel 观测 · Langfuse（LLM 工程观测）
 ```
 
@@ -598,14 +598,14 @@ kb_search_log(id, tenant_id, mid, run_id, query_hash, filters, hits, returned,
 > 〔AI54〕注①（**档位映射与缺省规则，v0.8 路由表覆盖不全的补全**）：§5 的「快档 / 长上下文 / 长文档档」三个口语档位对应关系为——快档 = deepseek-chat / glm-4.7 级通用对话模型；长上下文 = 同快档模型 + 会话压缩（A7/A8 的长会话能力来自压缩而非独立模型档）；长文档档 = GLM 旗舰档 / deepseek-reasoner。**缺省规则：路由表未显式列出的技能一律命中快档**（配置 `ai/model_routes.yaml` 时按本表 + 缺省规则生成，运行期禁用「临场发明路由键」的 lint）。
 > 〔AI54〕注②（*.evaluate 的「降级规则提示」模板）：fallback 全挂时输出确定性占位卡片——评估类：按字段齐全度给保守分 + 「模型暂不可用，此为规则分，建议人工复核」；提醒类：仅回显触发事件与对象引用，不给结论。占位卡片强制带 `degraded=true` 标记（§8.3 归因）。
 
-### 8.2 网关职责（LiteLLM 前置薄封装）
+### 8.2 网关职责（应用内自研网关；ADR-048：LiteLLM 移除——2026-03 PyPI 投毒 + 自研网关已承担全部职责，代码从未引入 litellm）
 
 > 〔AI72〕**判定器（决策模型）四条网关约束**（第八轮，N139）：① **只走本地/私有化端点**——判定器的 `state` 是整段业务上下文，外发即把最敏感内容交给第三方，与 PRD C7/C8 和 `data_class` 矩阵直接冲突；② **必须钉版本**（显式版本号 + 权重 revision/校验和，如 `jev-1.13.0` 式做法），判定阈值随版本走，浮动版本会让门禁结论不可复现；③ **输出空间必须含 `other`/`unclear`**——这类模型"总会选一个答案"，薄输入时会被迫硬判，没有兜底选项就是系统性误判；④ **判定器不是动作**：网关出概率，代码按阈值分支，红线门禁与 Effect 判定**永不采信判定器**（EVAL §3.3）。
 
 - 租户级路由与 **BYOK 预留**（租户 key 覆盖平台 key，P2）
 - 〔R39〕**云端合规**：
   - 调用云端模型前，出站先经脱敏钩子（手机号/证件号/银行账号等掩码，与 Langfuse 入站共用一套规则库）。
-  - 租户可选「仅本地模型」：此时全部路由强制落到 **vLLM 开放权重档**（〔AI75〕开发/小规模联调用本地引擎 NInfer/Strata，均经 LiteLLM 统一接入，运行时对上层透明），长文档类能力降级并在 UI 提示。该档的 `data_class` 上限见 TOOLS §6.1〔D22〕：L4 任何档位都禁止；L3 本地允许、云端需租户显式开启 + 掩码 + 强审计。
+  - 租户可选「仅本地模型」：此时全部路由强制落到 **vLLM 开放权重档**（〔AI75〕开发/小规模联调用本地引擎 NInfer/Strata/llama-server，经 NOVA_LLM_LOCAL_URL 直连，运行时对上层透明；ADR-048），长文档类能力降级并在 UI 提示。该档的 `data_class` 上限见 TOOLS §6.1〔D22〕：L4 任何档位都禁止；L3 本地允许、云端需租户显式开启 + 掩码 + 强审计。
   - 云端供应商须签 DPA，供应商清单在隐私政策中披露。
 - 统一重试/超时/熔断（连续 3 次失败切 fallback；全挂 → 任务挂起）
 - **记账**：每次调用写 `llm_calls(tenant_id, agent_id, run_id?, route, model, tokens_in/out, cost, latency)`（〔T27〕run_id 可空，用于采集抽取、kb 嵌入等非 Agent 调用），汇入 `agent_runs` 与套餐配额（OPS）。
@@ -636,7 +636,7 @@ v0.5 只定义了"什么时候降级"（§8.2 连续 3 次失败切 fallback、�
 # ai/model_endpoints.yaml —— 与 model_routes.yaml 分离；CI lint 双向校验
 - endpoint_id: vllm-qwen3-32b-i1        # 唯一 ID；路由表只能引用它
   tier: local                           # local | cloud-masked | cloud   （= TOOLS §6.1 矩阵的三档）
-  base_url_ref: litellm://vllm-qwen3-32b # 实际 host 走 OPS §6.1 白名单与 §7.3 内部服务认证
+  base_url_ref: env://NOVA_LLM_CLOUD_URL # 云端点经环境变量注入（ADR-048：原 litellm:// 形态废除）；实际 host 走 OPS §6.1 白名单与 §7.3 内部服务认证
   license: apache-2.0                   # 与 TECH §1.2 选型总表一致，未知许可证禁止登记
   weight: {repo: Qwen/Qwen3-32B, revision: "≤必钉>", sha256: "<必登记>"}
   capabilities:                         # 全部显式布尔，缺项 = 不允许路由引用
@@ -861,12 +861,12 @@ ai/evals/
 
 **接入方式**（零侵入，符合原则 4 框架可替换）：
 - Pydantic AI：`pydantic-ai-slim[otel]` + `PydanticAIInstrumentor().instrument()`，BatchSpanProcessor 经 OTLP 发 Langfuse——未来换 LangGraph/DeepAgents runner 时同走 OTel 通道，埋点与后端均不变；
-- LiteLLM 网关：路由/降级/fallback 事件并行上报（§8.2），采集管道等非 Agent LLM 调用也有 trace；
+- llm_gateway（自研）：路由/降级/fallback 事件并行上报（§8.2），采集管道等非 Agent LLM 调用也有 trace；
 - **属性规范**（全部 span 透传）：`tenant_id`（租户隔离过滤的 tag）、`agent_id`、`task_id`（Langfuse session）、**`user` = 主体令牌 `p:m:<membership_id>`（〔AI52〕与 EVAL §6.2/E9 统一——不透传 `actor_user_id` 业务 ID，Langfuse 侧不落可直接识别个人的字段；v0.8 两处口径冲突）**、`route`/`model`；必备 tag 全集（model_route/degraded/taint/data_class_max/queue_tier/env）见 EVAL §6.2。
 
 **拓扑（v0.7 改）**：三个 Project（`novacrm-dev` / `novacrm-staging` / `novacrm-prod`）**按环境划分，租户仍用 trace 的 `tenant_id` 标签**（100+ 租户不逐租户建项目、不发密钥，避免开通 SOP 与密钥轮转线性膨胀；且 project 级 RBAC 是企业版功能，逐租户建 project 反而拿不到隔离收益）。评测与实验流量额外打 `environment=eval`，不进生产看板（EVAL §6.1〔E16〕）。租户侧的「用量与运行记录」仍由自研界面展示（数据来自记账层），Langfuse UI 仅平台内部账号可登录（OPS §6）。
 
-**敏感数据治理（硬性）**：ingestion 前脱敏钩子——手机号/证件号/银行账号等正则掩码，复用 LiteLLM 出站合规过滤同一规则库（单一规则源）；trace 明文仅存自托管 ClickHouse，**90 天 TTL** 滚动清理（OPS §5）；Langfuse 不暴露公网。
+**敏感数据治理（硬性）**：ingestion 前脱敏钩子——手机号/证件号/银行账号等正则掩码，复用网关出站合规过滤同一规则库（单一规则源；ADR-048 原 LiteLLM 过滤职责并入自研网关）；trace 明文仅存自托管 ClickHouse，**90 天 TTL** 滚动清理（OPS §5）；Langfuse 不暴露公网。
 
 **Prompt/Skill 版本关联（v0.7 定案，判据见 EVAL §5.5）**：事实源仍为 Git（`skills/*.md` + `ai/evals/**`），**平台是运行期镜像与实验台，不是发布通道**。CI 用服务账号 push 版本并打 `candidate` / `prod-mirror` label（**`production` 语义不由 label 承担**，发布仍走 `ai_skill.status` 状态机 + 双人确认）；反向从平台回灌仓库只生成 PR，不直写。运行期默认读仓库产物，仅 A/B 实验态可经单个 loader 适配文件按候选 label 读取，取不到即回退并计数告警。**AI Gateway、平台运行时 Prompt/Skill 发布、Halo/Ask AI、Langfuse MCP/CLI 一律不启用**（理由与复评触发条件：EVAL §4.2〔E6〕〔E25〕）。〔AI44〕原因（N62）：Langfuse MCP/CLI 不经 Tool Gateway 与主体令牌，其 project key 可读到该 project 内全部租户的 trace 原文；把它当作「agent 自己的记忆」会绕开 CAC 与 `visible()`。
 
@@ -892,7 +892,7 @@ ai/evals/
 | 10 护栏治理 | 自研 Gateway（§3.4） | 定案 |
 | 11 LLM 工程观测 | **Langfuse（MIT 核心，锁定当前稳定 minor；`/ee` 功能不用）**（自托管；tracing/线上评估/prompt 与 skill 版本关联；OTel 原生，Pydantic AI 零侵入接入） | 定案（W1 部署接入，§10.3） |
 | 11b 评测平台 | **Langfuse（MIT 核心，评测执行与留痕）+ 自研确定性 runner**（红线判定与 effect 断言）；DeepEval（Apache-2.0）/Ragas（Apache-2.0）/promptfoo（MIT）仅作指标与红队库嵌入 runner，不作并列平台 | 定案（EVAL §4〔E4〕；替换触发条件与 spike 六验证点 EVAL §4.3） |
-| 11c AI 网关 | **自研 LiteLLM 薄封装（§8.2）不变**；Langfuse AI Gateway 处于 beta 且忽略 egress 代理设置，与 TOOLS §7.5 出站管控冲突 | 不启用（EVAL §4.2〔E6〕，W3 复评） |
+| 11c AI 网关 | **应用内自研网关（§8.2，ADR-048 后不再有「LiteLLM 薄封装」提法）**；Langfuse AI Gateway 处于 beta 且忽略 egress 代理设置，与 TOOLS §7.5 出站管控冲突 | 不启用（EVAL §4.2〔E6〕，W3 复评） |
 | 11d 判定器（决策模型 / System One） | 〔AI76/AI77 → **AI88 重排**〕**W1 用 AnyJev（零新权重，over 现有 vLLM+Qwen）先验证价值**；**W2 专用权重主候选 = `Cloudflare/clef-flash`**（基座 Qwen3.5-9B、Apache-2.0、vLLM 与 SGLang 双原生支持）；**自训路线 = `jaredpalmer/kev-4b@v1.0`（载体更正为 SGLang `systemone/kev.py`，commit `ce66b3a` 2026-10-22，v0.5.21+；`kev.serve` 降为备选）**；中文兜底 = `yanqiangmiffy/chinese-decision`；**GEV 维持排除但理由更正**为「无中文声明 + 50/50 折叠概率使阈值不可复现 + 自评口径 + 基座 Gemma 条款传导」，其中"适配器仓库标 apache-2.0"不再作为可用依据（原则 9 取基座交集） | 试点（W1 零权重档；W2 分流三处：触发强度判定、A1 线索分流、评测反例排序；**红线与 Effect 判定不用；外部托管决策 API 不用**）〔AI73/AI75/AI76/AI88〕 |
 | 11d-2 判定器"零权重"路径 | **AnyJev**（Nokia Applied Research，Apache-2.0，PyPI 0.3.0）：读 next-token 分布 + **循环移位与先验校正**，后端支持 transformers / 进程内 vLLM / stock `vllm serve` / SGLang / llama.cpp | **W1 默认采用**：在专用决策权重定案前提供可复现的概率判定，且**内置我们最担心的失效模式的解法（选项顺序稳定性）**；代价 = 多次前向带来的吞吐折损（`max_concurrency` 需按"每判定 N 次前向"折算），以及精度上限低于专用权重 |
 | 11d-3 推理载体池 | **vLLM（默认）+ SGLang（按需）**，选择由权重架构决定、由 `ai_model_endpoint.serving` 固定，判据见 TECH §1.2〔T112〕 | 第十四轮更正：撤销第十轮"SGLang 全线移除"（该结论在生成模型上成立，在 kev 指针头上不成立）；两个载体均须进 OPS §1.2 服务清单与 SECURITY §7.3/§7.4 基线，各自 GPU 配额与队列隔离 |
@@ -1001,7 +1001,7 @@ ai/evals/
 | 7 | PreToolUse 可改写工具参数（updatedInput） | Gateway 自动注入 tenant_id/idempotency_key/身份，模型不碰 | §3.4 |
 | 8 | deny 必带 reason 回给模型 + 同类连续 3 次拒绝上报 M0 降级 | Gateway 拒绝路径 | §3.4 |
 | 9 | synthetic tool_result 保证 tool_use/result 配对 | 中断/重试恢复 | §4.3 |
-| 10 | streaming fallback：重试前 tombstone 孤儿消息 + 丢弃半截流 | LiteLLM fallback 链 | §8.2 |
+| 10 | streaming fallback：重试前 tombstone 孤儿消息 + 丢弃半截流 | 网关 fallback 链（§8.1 路由表候选序） | §8.2 |
 | 11 | 行为塑造靠工具结果文本（回执文案/nudge/恢复指令） | 验收打回原因带“怎么补”；卡片回执文案规范 | §4.2 |
 | 12 | 固定模板+禁止注水+阈值异步更新的会话记忆 | A8 SessionMemory | §6 |
 | 13 | session log = 模型可见上下文唯一事实源 + 派生投影（dsh） | agent_runs 先记 log，UI/历史/重放均为投影 | §10 |

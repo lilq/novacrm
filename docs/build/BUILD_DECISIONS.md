@@ -738,3 +738,54 @@
 1. Woodpecker 服务器接入（Forgejo 已定）后按 `.woodpecker.yml` 起真流水线；PR 红灯阻断合并的机制在接入前由「提交前人工 `make gate`」承担——这是**显式登记的过渡态**，不是 G1 已完整生效的声明。
 2. `make nightly` 的每夜调度随 Woodpecker cron 配置，本轮只有入口。
 3. golden「用例全对 5/20」与 ADR-028 时代的口径（关键字段完全匹配计 1 分）并存；真正按 skill acceptance 的 judge 分基线属 B-G05。
+
+## ADR-044 · A-06 检索正确性三修与 rerank 载体（2026-11-25 实施记录）
+
+**日期**：2026-11-25 ｜ **状态**：已实施并实测（对应实施路线 A-06；顺延表原 ADR-043 位）
+
+1. **〔N98〕收口的实况修正**：`SHOW hnsw.iterative_scan` 验证发现开发库上该参数**已经生效**
+   （`ALTER DATABASE novacrm SET hnsw.iterative_scan=relaxed_order` 曾在 I3 部署时手工执行）——但仓库无载体，
+   正是 N98 定性「重建即丢」的实锤。处置：迁移 `b6f1c8a3e5d2` 把三个 hnsw 参数（iterative_scan/max_scan_tuples/
+   ef_search）显式写入迁移链，检索会话再以 `SET LOCAL` 兜底；幂等（同值重复执行无副作用）。
+2. **rerank 载体三选一（设计未定，实施实测取舍）**：〔K25〕原定 `TEI@bge-reranker`，§2-8 改
+   Qwen3-Reranker-0.6B 后载体候选依次实测——**TEI cpu-1.7 在 AMD/WSL 上 MKL SGEMM 崩溃**
+   （容器日志实证，官方 AMD 兼容 issue）；**Infinity latest 的 transformers 不识别 qwen3 架构**
+   （启动失败日志）；**llama.cpp rerank 端点可用**（`--rerank` + `/v1/rerank`，语义实测正确）。
+   处置：权重本地 `convert_hf_to_gguf.py` 转 f16（1.2GB），llama-server --rerank GPU 常驻
+   （`~/.cache/nova-i7/start_rerank.sh`，:8090，与主生成模型同形态）。生产化时 vLLM/TEI 双载体随 TECH §1.2。
+3. **200 问集 A/B 显式登记**：Qwen3-Reranker vs bge-reranker-v2-m3 的 A/B 需要 KB §8.2 的 200 问集，
+   该资产不存在（评测资产仅 1 个 skill 的 20 例，P0-11）——**不做无样本对比**，直接采用 Qwen3-Reranker
+   （与 embedding 同族零迁移、§2-8 默认取新）；A/B 待 B-R08 评测生产线交付问集后补。
+4. **τ 出处修正**：`TAU` → `REFUSE_COSINE_TAU`（出处改为 AI_DESIGN §7.3 步⑥ / CONTRACTS §3.4）——
+   KB §6.1 的 0.35 是 external 来源权重，同名同值不同义的炸弹拆除（附录 B 原案）。
+
+## ADR-046 · A-05 流式通路与首字真值（2026-11-25 实施记录）
+
+**日期**：2026-11-25 ｜ **状态**：已实施并实测（对应实施路线 A-05；顺延表原 ADR-045 位）
+
+1. **M0 直接答疑补齐**：附录 A 定义 M0 职责含「直接答疑」，此前代码只有意图分类（结构化输出）无答疑路径。
+   本轮新增 `POST /ai/copilot/chat`（202 受理）+ `stream_chat_reply` 生成器，**流式的首个真实消费者**。
+2. **run_id 单源（实测缺陷修复）**：首跑发现 WS 帧的 run_id 三处不一致——begin/end 帧用受理层 id、
+   delta 帧用生成器自造 id、agent_runs 记账又是一个。客户端按 run_id 过滤帧会拿到残缺流。
+   处置：受理层预生成单一 run_id，全链（帧/agent_runs/llm_calls）同值。
+3. **首字 SLA 口径**：`first_token_ms` 真值不含池排队（排队时长另在 FIRST_TOKEN 观测里叠加）——
+   「首字 P95 ≤3s」是用户感知口径，观测与记账两个数字分开保留。
+4. **WS 帧协议**：`ai.stream.begin/delta/end`（AG-UI RUN_STARTED/TEXT_MESSAGE_CONTENT/RUN_FINISHED
+   的语义映射，传输走既有 ws:chan pubsub + Stream 24h 回放，§2-21 口径不变）。
+
+## ADR-048 · A-09 依赖与选型对齐：移除 LiteLLM、taskiq 钉版、ASR 定案核对（2026-11-25 实施记录）
+
+**日期**：2026-11-25 ｜ **状态**：已实施（对应实施路线 A-09；顺延表原 ADR-047 位）
+
+1. **移除 LiteLLM（设计 v2.2 §2-12 的落码）**：OPS §1.2 服务行标记移除（原 litellm proxy ×2）、
+   TECH §1.2 网关行与拓扑、AI_DESIGN §8.2「LiteLLM 前置薄封装」标题与 §4.1/§10 引用全部改写。
+   理由（§2-12 原案）：①2026-03 PyPI 包投毒（1.82.7/1.82.8 恶意 .pth）；②自研 `infra/llm_gateway`
+   已承担端点登记/路由键解析/记账/降级/local_only 断言，多一层代理 = 多一跳多一个策略执行点；
+   ③代码从未引入 litellm——文档有而代码无，正是「文档与代码不能各说各话」。保留处：
+   `check_architecture` 的「业务代码禁直连 litellm/langfuse SDK」断言与变更记录原文——前者是防回归机检，后者是历史。
+2. **taskiq 钉 0.13.x**：requirements `>=0.11` → `>=0.13,<0.14`（环境实测 0.13.0；0.13 为 Pydantic v2-only，
+   本项目已是 v2，全量回归通过）；registry.yaml 同步版本基线说明。
+3. **ASR 定案核对（无需改码）**：TECH §1.5「FunASR 默认档 / faster-whisper 备用」与代码形态**已经一致**——
+   `NOVA_ASR_URL` 远程路径即 FunASR runtime 的 OpenAI 兼容端点（`NOVA_ASR_MODEL` 默认 `sensevoice`），
+   faster-whisper base@int8 为本地回退。部署侧缺口显式登记：FunASR runtime 容器未部署（当前无音频转写
+   实时链路在跑，I6 验证按本地 whisper 完成）；上线语音功能前以 compose 服务接入。

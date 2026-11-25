@@ -33,7 +33,7 @@
 | postgres | PostgreSQL 16 + **pgvector 0.8+ / pg_jieba / PGroonga（W3）/ pg_partman / pg_repack**；镜像需预装扩展并锁 digest | 1 主 + 1 热备（流复制，**独立主机**）〔O1〕 | 内网 5432 |
 | **valkey**〔O32〕 | 会话/队列/**实时配额计数器**（AOF everysec；Redis 协议兼容，BSD-3） | 1 | 内网 6379 |
 | **seaweedfs**〔O32〕 | 附件/标书/工具结果落盘（S3 兼容，Apache-2.0；替代已归档的 MinIO 社区版） | 1 | 内网 8333 |
-| ~~ollama~~ | 〔O50〕**移除**（用户拍板 2026-11-18：本地开发用 NInfer/Strata、生产只部署 vLLM）：本地生成生产唯一承载 = `vllm`（下两行）；embedding/rerank = `tei`；开发机自备引擎（NInfer/Strata，OpenAI 兼容 API）不入本清单，经 LiteLLM base_url 接入 dev 环境 | — | — |
+| ~~ollama~~ | 〔O50〕**移除**（用户拍板 2026-11-18：本地开发用 NInfer/Strata、生产只部署 vLLM）：本地生成生产唯一承载 = `vllm`（下两行）；embedding/rerank = `tei`；开发机自备引擎（NInfer/Strata，OpenAI 兼容 API）不入本清单，经自研 llm_gateway 的 NOVA_LLM_LOCAL_URL 直连（ADR-048：litellm 移除，2026-03 PyPI 投毒事件 + 自研网关已承担路由/记账/降级） | — | — |
 | **vllm**〔O33/O60〕 | 开放权重模型生产推理（Qwen3 / DeepSeek 蒸馏档；仅本地模型租户的唯一生成面） | **2（GPU；容量口径 = `ai_model_endpoint.max_concurrency × 副本数`，W1 基准实测；本地打满只排队不溢出云端）** | 内网 8001 |
 | **sglang**〔O64〕 | **按需部署的第二推理载体**：仅当 `ai_model_endpoint.serving=sglang` 时启用（当前唯一刚需 = kev 指针头 `systemone/kev.py`，v0.5.21+）；与 vLLM 各自 GPU 配额、各自队列，禁判定流量抢占 `interactive` | 0–1（按注册表） | 内网 8000；Bearer 服务令牌；镜像 cosign 验签后启动 |
 | **doc-convert**〔O62〕 | LibreOffice headless（`soffice --headless --convert-to pdf`）池：**DOCX→PDF 版式保真的唯一允许路径**；独立进程、无出网、无业务库凭据、CPU/内存/时长上限、字体缺失即返回 `fonts_missing`、profile 用后即焚 | 1–2（CPU 池） | 仅 api/worker 可达；不接受外部 URL 输入 |
@@ -50,8 +50,8 @@
 | decision-serve〔O46/O51/O52〕 | 判定器服务化（`/v1/systemone`），权重 revision 与 `sha256` 登记 `decision_model_registry`。〔O52〕**载体随权重定**：主候选 kev 用其自带 **`kev.serve`**（Apache-2.0，默认绑 127.0.0.1、`KEV_API_KEY` Bearer——满足 §7.4 内网+令牌；vLLM 不能承载 kev 指针头架构）；标准架构权重才走 vllm structured decisions。〔O51〕候选国产化：kev（Qwen3.5 基座 0.8B/4B/9B）/Chinese Decision（0.8B/2B 中文优化），ModelScope 直连；GEV 国外系排除（Gemma Terms；网络可用性已核实不是障碍）——W2 spike 恢复，过阈值后部署 | 0–1（spike 通过后按 GPU 水位定；kev-4B 在 H100 实测 ~101 req/s，单卡可承载判定分流） | 仅 worker/Langfuse 白名单端可达 |
 | **alertmanager**〔O36〕 | 告警路由（与 Prometheus 配套，Apache-2.0） | 1 | 内网 9093 |
 | **ai-eval-sandbox**〔O17〕 | Langfuse code evaluator 的 external HTTP dispatcher 替代（官方形态是 AWS Lambda，我们没有）：跑确定性红线断言；**无出网路由**、只读挂载仓库产物与用例快照、2 vCPU/4 GiB/60s 限额、镜像随 CI 构建禁热更 | 1–2 | 仅 Langfuse worker 可达 |
-| ~~langfuse-gateway~~ | **不部署**：AI Gateway 处于 beta 且忽略 `HTTP_PROXY`/`HTTPS_PROXY`，与 §6.1 的 egress 管控直接冲突；模型出口一律走 LiteLLM + egress-proxy（EVAL §4.2〔E6〕） | — | — |
-| **litellm**〔O24〕 | LiteLLM proxy（MIT 核心，独立服务，2 副本）：模型出口唯一网关——路由/fallback/degraded/`llm_calls` 记账都在这一层；api/worker 内嵌 LiteLLM SDK 统一指向本服务；本服务是 egress-proxy 唯一允许出网的客户端段之一。**v0.5 漏列**：它是计费事实源的采集点，无部署形态则容量/监控/egress 绑定都无从规划 | 2 | 内网 4000 |
+| ~~langfuse-gateway~~ | **不部署**：AI Gateway 处于 beta 且忽略 `HTTP_PROXY`/`HTTPS_PROXY`，与 §6.1 的 egress 管控直接冲突；模型出口一律走自研 llm_gateway + egress-proxy（ADR-048；EVAL §4.2〔E6〕） | — | — |
+| ~~litellm~~〔O24〕 | **移除**（ADR-048，2026-11-25：①2026-03 PyPI 包投毒事件（1.82.7/1.82.8 恶意 .pth）暴露供应链面；②自研 llm_gateway 已承担端点登记/路由/记账/降级，多一层代理=多一跳/多一个策略执行点；③代码从未引入 litellm——文档有而代码无正是「文档与代码不能各说各话」）模型出口唯一网关 = 应用内 `infra/llm_gateway`（路由键→端点解析、llm_calls 记账、local_only 断言）；云端点出站仍经 egress-proxy | — | — |
 
 - 配置全部走 `.env` + 启动注入；密钥不入库不入仓（PRD 合规），生产密钥统一由 **OpenBao** 注入（〔O34〕）。
 - **Langfuse 复用现有实例**：postgres（独立 database：langfuse 元数据/prompt/数据集/score）、valkey（独立 db 号）、seaweedfs（独立 bucket：原始事件与多模态附件）；仅 ClickHouse 为新增存储。OTLP 双导出：AI 埋点 → langfuse（工程观测）+ otel-collector（基础设施）。
@@ -287,7 +287,7 @@ agent_quota(tenant_id, period, token_limit, token_used, status)  -- AI 月度池
 
 - TLS 证书自动续期（acme）；内网服务不暴露公网（仅 nginx 入口）。
 - 密钥清单与轮换周期（DB/Valkey/SeaweedFS/LLM key/JWT 签名/**Langfuse API key**/**OpenBao 根令牌与租户密钥**），LLM key 按模型分账户便于计量与封禁。
-- **Langfuse 访问控制**：UI/API 仅平台内部账号（不进租户功能树、不对外网暴露）；trace 入站前脱敏（手机号/证件号/银行账号正则掩码，与 LiteLLM 出站合规过滤同一规则库，AI_DESIGN §10.3）；标注人员按最小知悉原则开通。**trace 明细用于标注、转数据集之前，必须获得该租户的数据使用授权**（合同条款/租户管理员开关，默认关闭，AI_DESIGN §9.4〔AI8〕）；未授权租户的 trace 只用于故障排查，不进标注队列、不进 dataset。
+- **Langfuse 访问控制**：UI/API 仅平台内部账号（不进租户功能树、不对外网暴露）；trace 入站前脱敏（手机号/证件号/银行账号正则掩码，与网关出站合规过滤同一规则库（原 LiteLLM 过滤职责并入，ADR-048），AI_DESIGN §10.3）；标注人员按最小知悉原则开通。**trace 明细用于标注、转数据集之前，必须获得该租户的数据使用授权**（合同条款/租户管理员开关，默认关闭，AI_DESIGN §9.4〔AI8〕）；未授权租户的 trace 只用于故障排查，不进标注队列、不进 dataset。
 - 审计导出：管理员界面按人/时间/对象导出（CSV，必审计）；等保/个保法条目对照清单（PRD §8）随版本评审。
 - 越权测试用例纳入 CI（跨租户访问/改写他租户对象必须 403/404）。
 
@@ -313,7 +313,7 @@ agent_quota(tenant_id, period, token_limit, token_used, status)  -- AI 月度池
 | 入向内容 | 代理返回内容进 L4 前按 TOOLS §6.1 清洗：URL scheme 白名单（拒 `javascript:`/`data:`/`file:`/`vbscript:`）、隐形字符剥离、注入特征扫描、**禁止用 shell 打开 URL**（`os.startfile`/`xdg-open` 一类调用在代码审查中列为红线） |
 | 留痕 | `egress_log(ts, tenant_id, run_id, agent, tool, target_host, resolved_ip, decision, bytes, status)`，保留 180 天；单租户 5min 内对同一 host 请求数与总字节做速率闸 |
 
-**〔O24〕Compose 实现细则（egress-deny 在 Docker Compose 下的落地，N78）**：Compose 没有 Kubernetes NetworkPolicy 等价物，「网络策略默认 egress-deny」必须显式实现——①业务服务（api/worker/scheduler/litellm）全部挂在 `internal: true` 的桥接网络；②egress-proxy 单独桥接外网；③宿主机 `DOCKER-USER` 链按容器网段默认 DROP 出网（仅放行 egress-proxy 段与 PG 主备复制段）；④容器 DNS 指向内网 resolver（防绕过代理直连外网域名）。**交付验收用例：`docker exec worker curl https://任意外网` 必须失败**——该用例进 §2.2 交付验收与 CI 巡检。原因：「默认拒绝出站」是 N3 最高优先级安全控制，无实现载体时交付现场最可能被「先跑起来再说」绕过。
+**〔O24〕Compose 实现细则（egress-deny 在 Docker Compose 下的落地，N78）**：Compose 没有 Kubernetes NetworkPolicy 等价物，「网络策略默认 egress-deny」必须显式实现——①业务服务（api/worker/scheduler；原 litellm 已移除见 §1.2，ADR-048）全部挂在 `internal: true` 的桥接网络；②egress-proxy 单独桥接外网；③宿主机 `DOCKER-USER` 链按容器网段默认 DROP 出网（仅放行 egress-proxy 段与 PG 主备复制段）；④容器 DNS 指向内网 resolver（防绕过代理直连外网域名）。**交付验收用例：`docker exec worker curl https://任意外网` 必须失败**——该用例进 §2.2 交付验收与 CI 巡检。原因：「默认拒绝出站」是 N3 最高优先级安全控制，无实现载体时交付现场最可能被「先跑起来再说」绕过。
 
 **入站（webhook/回调）侧**同步收紧：签名校验 + 时间戳防重放 + `resource_metadata`/`authorization_servers`/`token_endpoint` 等**由远端返回的 URL 一律视为不可信并过同一张出站表**（MCP 安全最佳实践把这几个字段点名为 SSRF 入口，因为它们是"服务端告诉客户端去哪儿取"）。
 
