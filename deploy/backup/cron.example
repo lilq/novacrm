@@ -8,3 +8,5 @@ MAILTO=ops@example.com
 0 3 * * *   /opt/novacrm/deploy/backup/bin/verify-latest.sh
 # 每月 1 日 03:30 自动做一次 PITR 演练（季度正式演练另由人工执行并归档记录）
 30 3 1 * *  /opt/novacrm/deploy/backup/bin/pitr-drill.sh >> /var/log/novacrm-pitr-drill.log 2>&1
+# 每日异地同步（全量备份之后 30 分钟；NOVA_BACKUP_REMOTE_DIR 未配置时该任务留 SKIP 痕迹）
+40 3 * * * cd /path/to/novacrm && NOVA_BACKUP_REMOTE_DIR=/mnt/remote/backup deploy/backup/bin/sync-remote.sh >> deploy/backup/data/sync.log 2>&1

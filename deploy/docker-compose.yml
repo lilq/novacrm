@@ -33,6 +33,10 @@ services:
       - max_wal_senders=5
       - -c
       - max_replication_slots=5
+      # A-10（I7 残余收口）：archive_timeout=300s——低写入量时段 WAL 归档也有 ≤5min RPO 上界
+      # （OPS §5；ADR-041 缺口 3「archive_timeout 未做」收口。归档命令失败不影响主库运行。）
+      - -c
+      - archive_timeout=300
     volumes:
       - pgdata:/var/lib/postgresql/data
       # initdb 脚本挂载（角色/扩展初始化随代码演进；镜像内 COPY 仅为首次兜底）

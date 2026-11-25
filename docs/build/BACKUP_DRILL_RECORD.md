@@ -57,10 +57,33 @@
 6. `verify-latest.sh` 的校验行格式写反，且未对照清单里的哈希；PostgreSQL 的 `recovery_target_time` 不接受 `T…Z` 写法；
    演练脚本的故障判定把「恢复期间拒绝连接」的正常日志误判为失败。均已修正。
 
-### 未完成
+### 未完成（2026-11-25 A-10 更新：前三项状态变化，见文末追记）
 
-- 异地备份同步（〔O7〕）：备份只在本机；对象存储凭据与选型未定。
-- KMS 包裹密钥：现为密钥文件。
-- 主备切换演练（每半年）：热备已流复制，切换流程未演练。
-- `archive_timeout` 未设置：低写入量时 WAL 段可能长时间不归档，RPO 不保证 ≤ 5 分钟（见 OPS 目标）。
+- 异地备份同步（〔O7〕）：**脚本已就绪（sync-remote.sh + cron 示例）**；远端目录/对象存储凭据与选型未定（接入即生效）。
+- KMS 包裹密钥：现为密钥文件（依赖 OpenBao，§6A-1 登记 I8）。
+- 主备切换演练（每半年）：**安全部分已演练（2026-11-25：停主→备只读服务→主恢复→复制自动续流）**；promote 全切换随 staging 执行（预案见文末追记）。
+- ~~`archive_timeout` 未设置~~：**已配置 300s**（2026-11-25，RPO ≤5 分钟保证）。
 - 生产量级下的 RTO 未测。
+
+---
+
+## 追记（2026-11-25 · A-10 I7 残余收口）
+
+**archive_timeout**：主库 `archive_timeout=300s` 已配置（compose 参数，重启生效实测 `SHOW archive_timeout = 5min`）
+——低写入量时段 WAL 归档也有 ≤5min RPO 上界（ADR-041 缺口 3 收口）。
+
+**主备切换演练（安全部分，2026-11-25 实测）**：
+1. 演练前：standby 处于流复制（`pg_stat_wal_receiver` status=streaming），replay lag ≈6 分钟（低写入量时段 + archive_timeout 未启用期间的存量间隙）；
+2. **停主库** → standby 只读查询正常服务（crm_customer 832 行可读）——「主不可达时备可读」验证通过；
+3. **重启主库** → standby 流复制自动恢复（status=streaming, receiver_ok=t），应用连接主库读写正常；
+4. **promote 全切换不在开发机执行**（显式登记）：promote 后原主回来会双主冲突，需完整重建主从拓扑
+   （pg_basebackup 重做基线），该演练属 staging/生产发布流程的一部分——随 staging 环境就绪执行，
+   脚本口径 = `pg_ctl promote` + 应用连接串切 standby + 原主降级重建，已写入本记录作为预案。
+
+**异地同步**：`deploy/backup/bin/sync-remote.sh` 新增（rsync 增量 → `NOVA_BACKUP_REMOTE_DIR`；
+未配置显式退出 exit 2 留痕不静默；cron.example 追加每日任务）。生产形态 = 对象存储 + 服务端加密，
+随 OPS §5 生产部署接入。**KMS 包裹登记**：备份密钥 KMS 包装依赖 OpenBao（§6A-1 错位登记：I8），
+当前密钥文件权限模型不变。
+
+**APP 轨迹（登记，条件不具备）**：后台定位技术验证与真机验证仍需 Android 模拟器/真机（本机无 adb/emulator）；
+现实现为前台采集（TrackScreen `Geolocation.getCurrentPosition`，页面告知成员口径），与 ADR-041 A.11 一致。
