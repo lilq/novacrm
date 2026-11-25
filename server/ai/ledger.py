@@ -115,6 +115,9 @@ class LlmCall(Base):
     cost_pool: Mapped[str] = mapped_column(String(16), nullable=False, default="tenant")  # tenant/platform
     endpoint_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     route_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)  # A-04 路由键（子任务成本归因维度）
+    # B-W04〔O29〕折算快照：tokens×当期系数 与 rate_version 逐调用落列——系数调整不影响历史对账
+    cost_num: Mapped[float | None] = mapped_column(nullable=True)
+    rate_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     tokens_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tokens_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

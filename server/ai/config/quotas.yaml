@@ -1,0 +1,26 @@
+# C-07 AI 配额与折算系数（B-W04，OPS §3.2/§3.3 落码）
+#
+# 口径（〔O53〕：本文件属「模型侧四类变更 = 发布事件」——系数调整走 PR + 双人 + ai_route_change 留痕）：
+#   - rate_version 版本化：llm_calls 同时落原始 tokens 与当期 rate_version/cost 快照列——
+#     系数调整只影响新调用，历史月度对账不随系数漂移（〔O29〕）
+#   - 实时计数 = Valkey INCRBY quota:{tenant}:{yyyymm}（配额判定的实时口径，不作账）；
+#     对账作业每 5 分钟用 llm_calls 聚合校正（scheduler quota_reconcile）
+#   - decision 档记平台成本池、不吃租户配额；byok 计额度、cost 记 0
+rate_version: v1
+
+rates:
+  local: 0.2          # serving=local（本地 vLLM/TEI/llama.cpp 开放权重）
+  fast: 1.0           # 云快档（deepseek-chat/glm-flash）
+  flagship: 3.0       # GLM 旗舰/长文档档
+  deep_research: 5.0  # A4 深度调研（实验期单独计量）
+  decision: 0.05      # 判定器（平台成本池）
+
+# 租户档位 → 系数键的映射（端点 provider/tier 近似；云端点接入后按 endpoint_id 细化）
+tier_rate:
+  local: local
+  cloud: fast
+
+# 租户月度配额初始值（折算 token/月；〔O3〕运行期按真实用量校准；套餐差异由运营按租户覆盖）
+tenant_monthly_quota: 2000000
+# 80% 预警线（站内通知管理员——通知面随批次接入，本文件先承载阈值）
+warn_ratio: 0.8

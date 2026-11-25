@@ -141,6 +141,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         "rejected_reason": rejected, "turns": turns,
         "suggest_reports": rejected is not None and streak >= 2,
         "llm": {"tokens_in": llm.tokens_in, "tokens_out": llm.tokens_out, "model": llm.model,
+                "cost": (llm.cost or 0),  # B-W04
                 "endpoint_id": llm.endpoint_id, "latency_ms": llm.latency_ms,
                 "first_token_ms": llm.first_token_ms},
         "latency_ms": latency, "allowed_views": sorted(ALLOWED_VIEWS),

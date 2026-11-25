@@ -63,6 +63,7 @@ class LlmResult:
     first_token_ms: int | None = None
     degraded: bool = False
     degraded_reason: str | None = None
+    cost: float | None = None  # B-W04：本次调用折算 token（tokens×档位系数；byok=0）
     evidence_tier: str = "smoke"  # kind=dev 端点固定 smoke（ADR-011）
 
 
@@ -177,6 +178,11 @@ async def chat_completion(
         raise ContractError(
             f"local_only 溢出断言：租户 require_serving={required}，"
             f"端点 {endpoint_id} serving={ep.get('serving')}——禁止外发（〔D44〕/G2-4）")
+
+    # 检查点②（B-W04〔R42〕）：LLM 调用前读 Valkey 实时配额——超限拒新（在途调用不中断）
+    from infra.quota import check_budget, rate_for
+
+    await check_budget(tenant_id, incoming_tokens=int(max_tokens * rate_for(ep)))
 
     base = _llm_base_url(ep)
     if not base:
@@ -345,16 +351,23 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     tokens_in = usage.get("prompt_tokens", 0)
     tokens_out = usage.get("completion_tokens", 0)
 
+    # B-W04：折算 cost（tokens×系数，rate_version 快照）；byok 端点计额度不记费（cost=0，OPS §3.2）
+    from infra.quota import accrue, load_quota_config, rate_for
+
+    rate = rate_for(ep)
+    cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
     await _record_llm_call(
         tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
-        route_key=route_key,
+        route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
     )
+    await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
     return LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
         tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
-        first_token_ms=first_token_ms, evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
+        first_token_ms=first_token_ms, cost=cost,
+        evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
     )
 
 
@@ -463,15 +476,20 @@ async def stream_chat_completion(
     if first_token_ms is None:
         first_token_ms = latency_ms  # 无任何 delta（空流）：上界口径同非流式
     _metrics.FIRST_TOKEN.observe(first_token_ms / 1000 + slot.waited, pool)  # 观测口径含排队（同非流式）
+    from infra.quota import accrue, load_quota_config, rate_for
+
+    rate = rate_for(ep)
+    cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
     await _record_llm_call(
         tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
-        route_key=route_key,
+        route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
     )
+    await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
     # 末帧汇总（调用方 run 记账用；非 delta 事件）
     yield {"run_id": run_id, "final": True, "content": "".join(chunks),
-           "tokens_in": tokens_in, "tokens_out": tokens_out,
+           "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,
            "latency_ms": latency_ms, "first_token_ms": first_token_ms,
            "endpoint_id": endpoint_id, "model": model}
 

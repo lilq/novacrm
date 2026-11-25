@@ -161,6 +161,7 @@ async def run_capture(
         skill=SKILL_ID, skill_version=SKILL_VERSION,
         trigger=source_channel, queue_class=skill.queue_class,
         status=1, turns=1, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
+        cost=(result.cost or 0),  # B-W04
         model=result.model, endpoint_id=result.endpoint_id,
         latency_ms=result.latency_ms, first_token_ms=result.first_token_ms,
         degraded=result.degraded, creator_id=user_id, creator_name=realname or f"成员{user_id}",

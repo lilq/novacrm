@@ -483,6 +483,7 @@ async def run_copilot(
         trigger=source_channel, queue_class="interactive",
         status=1, turns=(2 if classify_mode == "llm" and llm_result and degraded is False and len(tool_calls_record) else 1),
         tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
+        cost=(llm_result.cost if llm_result else 0),  # B-W04：run 成本 = 该 run 各次调用折算累计（单次调用 run 即本次 cost）
         model=(llm_result.model if llm_result else "keyword_rules"), endpoint_id=(llm_result.endpoint_id if llm_result else None),
         latency_ms=(llm_result.latency_ms if llm_result else 0), first_token_ms=(llm_result.first_token_ms if llm_result else 0),
         degraded=degraded, tool_calls=tool_calls_record,
@@ -594,6 +595,7 @@ async def stream_chat_reply(
                     skill_version=SKILL_VERSION, trigger="web_ui", queue_class="interactive",
                     status=status, turns=1,
                     tokens_in=(final or {}).get("tokens_in", 0), tokens_out=(final or {}).get("tokens_out", 0),
+                    cost=(final or {}).get("cost", 0),  # B-W04
                     model=(final or {}).get("model"), endpoint_id=(final or {}).get("endpoint_id"),
                     latency_ms=(final or {}).get("latency_ms", 0), first_token_ms=(first_token_ms or 0),
                     degraded=False, tool_calls=None,
