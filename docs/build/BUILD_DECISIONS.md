@@ -789,3 +789,34 @@
    `NOVA_ASR_URL` 远程路径即 FunASR runtime 的 OpenAI 兼容端点（`NOVA_ASR_MODEL` 默认 `sensevoice`），
    faster-whisper base@int8 为本地回退。部署侧缺口显式登记：FunASR runtime 容器未部署（当前无音频转写
    实时链路在跑，I6 验证按本地 whisper 完成）；上线语音功能前以 compose 服务接入。
+
+## ADR-050 · A-02 观测补全（阶段一）：Promtail→Alloy 与镜像钉 digest（2026-11-25 实施记录）
+
+**日期**：2026-11-25 ｜ **状态**：部分实施（本 ADR 范围内已落地；OTel 与镜像版本升级显式登记，见 §3）
+
+### A. 已实施
+
+1. **Promtail → Grafana Alloy**（Promtail 2026-03-02 EOL，官方替代）：`promtail-config.yaml` 等价转换为
+   `config.alloy`（local.file_match + loki.source.file + loki.process + loki.write；形态保持——只读挂
+   `/var/lib/docker/containers` 文件采集，**不挂 docker.sock** 口径不变；cid 标签 = 容器 ID 前 12 位不变）。
+   实测：alloy fmt/validate 通过 → 容器运行 → `dockerlogs` 流进入 Loki（cid/stream 标签齐）。
+   历史 json.log 回放的旧行被 Loki `entry too far behind` 拒收——预期防污染行为，实时流正常。
+2. **观测栈镜像钉 digest**（TECH 原则 4；验收「compose 无 EOL 组件、镜像带 digest」）：
+   prometheus v2.53.4 / alertmanager v0.27.0 / loki 3.3.2 / grafana 11.4.0 / alloy latest 全部带
+   `@sha256:`。digest 取自当前运行镜像（`docker images --digests`），升级 = 改 digest 一次发布。
+3. **实测并修复潜伏 YAML 缺陷**：钉 digest 触发 prometheus 容器重建时暴露——compose 里 prometheus 的
+   `volumes:` 键被吞进上一行注释（HEAD 里即如此）。旧容器从不重建所以 I7 以来没炸；这是 ADR-042
+   「重建即暴露」的又一实证。已修复并留注释。
+
+### B. 验证
+
+- 观测栈 5 容器全部 Up；prometheus 规则组 5 个 / 规则 16 条加载正常（I7 的 16 条告警证据载体未破坏）；
+- Alloy→Loki 实时链路通；`docker compose config` 解析无错。
+
+### C. 显式登记（本 ADR 不覆盖、不静默）
+
+1. **OTel SDK 埋点 + otel-collector**：随 B-G03（Langfuse + ClickHouse）同批——ADR-041 A.7 口径不变
+   （应用侧无埋点不部署空壳 collector）；「trace_id 三处同值」验收随该批落地。
+2. **镜像版本升级**（prometheus 2.53→3.x、alertmanager 0.27→0.35、loki 3.3→3.7）：属发布事件〔R96〕，
+   需在 staging 重放 16 条告警触发证据后进行——当前无 staging 环境，登记为环境就绪后的待办。
+3. **rules-pending 26 条**：口径不变（数据源落地一条、迁一条、触发一次）；当前无新数据源落地，不迁。

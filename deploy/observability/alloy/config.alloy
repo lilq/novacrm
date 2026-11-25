@@ -1,0 +1,56 @@
+// Grafana Alloy(A-02:Promtail 已 EOL,官方替代;由 promtail-config.yaml 等价转换,形态保持:
+// 只读挂载 /var/lib/docker/containers 采集 docker json-file,不挂 docker 套接字)。
+// 代价与 promtail 相同:container 标签 = 容器 ID 前 12 位(docker ps --no-trunc 对照)。
+
+local.file_match "docker" {
+  path_targets = [
+    {
+      __path__ = "/var/lib/docker/containers/*/*-json.log",
+      job      = "dockerlogs",
+    },
+  ]
+}
+
+loki.source.file "docker" {
+  targets    = local.file_match.docker.targets
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.process "docker" {
+  forward_to = [loki.write.loki.receiver]
+
+  stage.regex {
+    source     = "filename"
+    expression = "/var/lib/docker/containers/(?P<cid>[0-9a-f]{64})/"
+  }
+  stage.template {
+    source   = "cid"
+    template = "{{ substr 0 12 .Value }}"
+  }
+  stage.labels {
+    values = { cid = "cid" }
+  }
+  stage.json {
+    expressions = {
+      log    = "log",
+      stream = "stream",
+      time   = "time",
+    }
+  }
+  stage.labels {
+    values = { stream = "stream" }
+  }
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+  stage.output {
+    source = "log"
+  }
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
