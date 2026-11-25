@@ -37,7 +37,7 @@ from ai.plan_service import (
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog, SysMembership, SysUser
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, kb_tokens
 
 from ..deps import actor_of, require_principal
 
@@ -396,3 +396,42 @@ async def gov_overview(session: AsyncSession = Depends(provide_session),
                   "llm_calls": int(usage["calls"]), "agent_runs": int(runs)},
         "time": datetime.now(UTC),
     }}
+
+
+# ── B-R09 全局找记录（⌘K 自然语言找线索/客户/项目/文档；无权对象不出现）──
+
+@router.get("/search")
+async def global_search(q: str, limit: int = 10,
+                        principal: PrincipalContext = Depends(require_principal),
+                        session: AsyncSession = Depends(provide_session)):
+    """跨对象语义找记录（B-R09）：复用 READ 工具的数据面（keyword 投影）+ KB 检索；
+    行级数据范围闸沿用（scope=1 仅本人；无权对象不出现）。LLM 语义解析随增强批次——
+    当前为关键词分发（确定性），无权与不存在不可区分口径不变。"""
+    from sqlalchemy import or_ as _or
+
+    from modules.crm.models import (CrmCustomer, CrmLead, CrmOpportunity)
+    kw = f"%{q.strip()}%"
+    out: list[dict] = []
+    if len(q.strip()) >= 2:
+        for model, kind in ((CrmLead, "lead"), (CrmCustomer, "customer"), (CrmOpportunity, "opportunity")):
+            cond = [_or(getattr(model, c).ilike(kw) for c in
+                        ("project_name", "customer_name") if hasattr(model, c))]
+            qq = select(model).where(model.tenant_id == principal.tenant_id,
+                                     model.deleted_at.is_(None), *cond)
+            if principal.data_scope == 1 and hasattr(model, "owner_user_id"):
+                qq = qq.where(model.owner_user_id == principal.user_id)
+            rows = (await session.execute(qq.order_by(model.id.desc()).limit(limit))).scalars().all()
+            for r in rows:
+                out.append({"kind": kind, "id": str(r.id),
+                            "title": getattr(r, "project_name", None) or getattr(r, "customer_name", "")})
+    try:
+        from modules.kb.service import search as kb_search
+
+        kb_out = await kb_search(session, principal.tenant_id, principal.user_id, q,
+                                 k=min(limit, 8), caller_tokens=kb_tokens(principal))
+        for h in kb_out.get("hits") or []:
+            out.append({"kind": "kb", "id": h.get("chunk_id"), "title": h.get("title"),
+                        "quote": (h.get("quote") or "")[:80]})
+    except Exception:
+        pass  # KB 不可用 → 结构化对象结果仍返回（降级不静默在 kb 层有 refused 标记）
+    return {"code": "OK", "data": {"items": out[:limit], "q": q}}

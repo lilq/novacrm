@@ -165,3 +165,103 @@ def test_undo_table_follows_tool():
 
     assert TOOL_UNDO_TABLE["crm.activity.create"] == "crm_activity"
     assert TOOL_UNDO_TABLE["crm.task.create"] == "crm_task"
+
+
+# ── B-W03 八态收口：superseded / modified / PLAN.STALE_FIELDS ──────────
+
+@pytest.mark.asyncio
+async def test_plan_superseded_on_repropose():
+    """superseded：同对象同 op 的旧 pending 被新提案替代（八态 superseded 赋值路径）。"""
+    from ai.ledger import AiPlan
+    from ai.plan_service import create_plan
+    from infra.db import get_session_factory
+    from infra.snowflake import new_id
+
+    from infra.db import tenant_session
+
+    tid = 945000
+    async with tenant_session(tid) as s:
+        p1 = await create_plan(s, tenant_id=tid, agent_id="m0_copilot", run_id=None, on_behalf=None,
+                               op="task.create", target_type="crm_opportunity", target_id="999",
+                               diff={"args": {"title": "第一版"}}, reason="r", proposed_by=1,
+                               proposed_name="a", current_values={})
+        await s.commit()
+        p2 = await create_plan(s, tenant_id=tid, agent_id="m0_copilot", run_id=None, on_behalf=None,
+                               op="task.create", target_type="crm_opportunity", target_id="999",
+                               diff={"args": {"title": "第二版"}}, reason="r", proposed_by=1,
+                               proposed_name="a", current_values={})
+        await s.commit()
+        from sqlalchemy import text as _t
+
+        st = (await s.execute(_t("SELECT status FROM ai_plan WHERE id = :i"),
+                              {"i": int(p1["plan_id"])})).scalar()
+        assert st == "superseded", f"旧 pending 应被替代：{st}"
+        assert p2["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_plan_modified_on_accept_with_diff():
+    """modified：确认人修改 args → status=modified，diff 记两版（八态 modified 赋值路径）。"""
+    from ai.ledger import AiPlan
+    from ai.plan_service import accept_plan
+    from infra.db import get_session_factory
+    from infra.snowflake import new_id
+
+    from infra.db import tenant_session
+
+    tid = 945100
+    async with tenant_session(tid) as s:
+        row = AiPlan(id=new_id(), tenant_id=tid, agent_id="m0_copilot", op="task.create",
+                     target_type="crm_opportunity", target_id="888",
+                     diff={"args": {"title": "AI 原版"}}, reason="r", status="pending",
+                     expires_at=__import__("datetime").datetime.now(
+                         __import__("datetime").UTC) + __import__("datetime").timedelta(hours=2),
+                     creator_id=1, creator_name="a")
+        s.add(row)
+        await s.commit()
+        principal = __import__("types").SimpleNamespace(
+            user_id=2, permissions={}, caller_tokens=[], data_scope=1, realname="b")
+        out = await accept_plan(s, row, 2, "b", principal, single_admin=False,
+                                modified_diff={"title": "人改版"})
+        await s.commit()
+        assert out["status"] == "modified"
+        await s.refresh(row)
+        assert row.diff["original_args"] == {"title": "AI 原版"}
+        assert row.diff["args"] == {"title": "人改版"}
+
+
+@pytest.mark.asyncio
+async def test_plan_stale_fields():
+    """PLAN.STALE_FIELDS：diff 涉及字段被他人改动 → 字段级 stale（〔R29〕真比对）。"""
+    from ai.ledger import AiPlan
+    from ai.plan_service import PlanStale, _check_field_stale
+    from infra.db import tenant_session
+    from infra.snowflake import new_id
+    from modules.crm.models import CrmOpportunity
+
+    from modules.crm.models import CrmCustomer
+
+    tid = 945200
+    async with tenant_session(tid) as s:
+        cust = CrmCustomer(id=new_id(), tenant_id=tid, customer_code=f"ST{new_id()}",
+                           customer_name="stale 客户", owner_user_id=1)
+        s.add(cust)
+        await s.flush()
+        opp = CrmOpportunity(id=new_id(), tenant_id=tid, project_name="stale 用例",
+                             customer_id=cust.id,
+                             estimate_bid_date=__import__("datetime").datetime(2026, 12, 20),
+                             owner_user_id=1)
+        s.add(opp)
+        await s.commit()
+        row = AiPlan(id=new_id(), tenant_id=tid, agent_id="m0_copilot", op="record.update",
+                     target_type="crm_opportunity", target_id=str(opp.id),
+                     diff={"args": {"estimate_bid_date": "2026-12-25"}},
+                     base_field_versions={"estimate_bid_date": "2026-12-20T00:00:00"},
+                     reason="r", status="pending",
+                     expires_at=__import__("datetime").datetime.now(
+                         __import__("datetime").UTC) + __import__("datetime").timedelta(hours=2),
+                     creator_id=1, creator_name="a")
+        s.add(row)
+        await s.commit()
+        with pytest.raises(PlanStale):
+            await _check_field_stale(s, row)
