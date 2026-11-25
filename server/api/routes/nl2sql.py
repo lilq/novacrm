@@ -124,3 +124,66 @@ async def ask_history(session: AsyncSession = Depends(provide_session),
         {"question": (r.before or {}).get("question"), "sql": (r.after or {}).get("sql_rewritten"),
          "status": (r.after or {}).get("status"), "row_count": (r.after or {}).get("row_count"),
          "time": r.gmt_create_time} for r in rows]}
+
+
+# ── B-R07 语义层（〔K12〕）：只读查询（全体成员）+ 口径写入（租户管理员，maker-checker）──
+
+@router.get("/semantic")
+async def semantic_list(principal: PrincipalContext = Depends(require_principal),
+                        session: AsyncSession = Depends(provide_session), view: str | None = None):
+    """语义层只读（AI/成员共用；formula_sql 随行返回但生成路径不接受模型产出）。"""
+    from sqlalchemy import or_ as _or
+
+    from modules.semantic.models import SemanticMetric
+
+    q = select(SemanticMetric).where(
+        _or(SemanticMetric.tenant_id == principal.tenant_id, SemanticMetric.tenant_id == 0),
+        SemanticMetric.status == 1, SemanticMetric.deleted_at.is_(None))
+    if view:
+        q = q.where(SemanticMetric.view_name == view)
+    rows = (await session.execute(q.order_by(SemanticMetric.view_name, SemanticMetric.column_name)
+                                  .limit(200))).scalars().all()
+    conflicts = await _conflicts(session, principal.tenant_id)
+    return {"code": "OK", "data": {"metrics": [
+        {"id": str(r.id), "view": r.view_name, "column": r.column_name, "name": r.name,
+         "description": r.description, "unit": r.unit, "formula_sql": r.formula_sql,
+         "platform": r.tenant_id == 0} for r in rows], "conflicts": conflicts}}
+
+
+async def _conflicts(session, tenant_id: int) -> list[dict]:
+    from modules.semantic.service import detect_conflicts
+
+    try:
+        return await detect_conflicts(session, tenant_id)
+    except Exception:
+        return []
+
+
+class SemanticUpsert(BaseModel):
+    view_name: str = Field(min_length=3, max_length=64)
+    column_name: str = Field(min_length=2, max_length=64)
+    name: str = Field(min_length=2, max_length=128)
+    description: str = Field(default="", max_length=512)
+    formula_sql: str | None = Field(default=None, max_length=2000)
+    unit: str | None = Field(default=None, max_length=32)
+
+
+@router.put("/semantic")
+async def semantic_upsert(body: SemanticUpsert, principal: PrincipalContext = Depends(require_principal),
+                          session: AsyncSession = Depends(provide_session)):
+    """口径写入（租户管理员 only；maker-checker：改他人 published 行 → pending 第二人确认）。"""
+    from modules.identity.models import SysMembershipRole, SysRole
+    from sqlalchemy import select as _select
+
+    roles = (await session.execute(
+        _select(SysRole.code).join(SysMembershipRole, SysMembershipRole.role_id == SysRole.id)
+        .where(SysMembershipRole.membership_id == principal.membership_id))).scalars().all()
+    if "tenant_admin" not in roles and "*" not in roles:
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
+                                                     "message": "语义层口径变更仅租户管理员可操作"})
+    from modules.semantic.service import upsert_metric
+
+    out = await upsert_metric(session, principal.tenant_id,
+                              (principal.user_id, principal.realname), body.model_dump())
+    await session.commit()
+    return {"code": "OK", "data": out}
