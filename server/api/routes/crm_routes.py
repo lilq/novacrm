@@ -729,7 +729,7 @@ class AiConfirmBody(BaseModel):
 @router.post("/ai/actions/{action_id}/confirm")
 async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """人确认/拒绝 AI 提案（ADR-005：AI 只提案、确定性代码执行）。确认后写库（建线索）。"""
-    from ai.ledger import AiAction
+    from ai.ledger import AgentRun, AiAction
 
     row = (
         await session.execute(select(AiAction).where(AiAction.id == int(action_id), AiAction.tenant_id == principal.tenant_id, AiAction.deleted_at.is_(None)))

@@ -74,6 +74,7 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         id=plan["run_id"], tenant_id=principal.tenant_id, agent_id=nl.AGENT_ID, skill=nl.SKILL_TAG,
         skill_version=nl.SKILL_VERSION, trigger="web_ui", queue_class="interactive",
         status=1 if status == "ok" else 2, turns=plan["turns"], tokens_in=llm["tokens_in"], tokens_out=llm["tokens_out"],
+        cost=(llm.get("cost") or 0),  # B-W04
         model=llm["model"], endpoint_id=llm["endpoint_id"], latency_ms=plan["latency_ms"],
         first_token_ms=llm["first_token_ms"], degraded=False, error=(error or "")[:400] or None,
         tool_calls=([{"tool_id": "sql.ro_query", "verdict": "executed" if status == "ok" else "failed",

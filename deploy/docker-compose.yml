@@ -199,6 +199,60 @@ services:
       - 172.30.0.11
     restart: unless-stopped
 
+  # B-W04 三档（〔D10/O31〕）：同镜像不同 TASKIQ_QUEUE。interactive 档独占一个 worker 进程
+  # ——批处理永不抢占在线队列，即单机形态下的「interactive 预留 ≥40%」（容量口径：应用机
+  # 扩容时 interactive 副本资源占比 ≥40%，由部署基线保证，OPS §1.2）；standard 300s / batch
+  # 600s 的任务级 SLA 由调用方 pool_wait_s + 调度器上限表达。
+  worker-standard:
+    image: novacrm-api:i0
+    container_name: novacrm-worker-standard
+    volumes:
+      - ../server:/app
+      - /home/lileiqiang/models:/models:ro
+      - uploaddata:/app/var/uploads
+    command: ["taskiq", "worker", "worker.main:broker"]
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: worker
+      NOVA_MACHINE_ID: "4"
+      TASKIQ_QUEUE: standard
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    restart: unless-stopped
+
+  worker-batch:
+    image: novacrm-api:i0
+    container_name: novacrm-worker-batch
+    volumes:
+      - ../server:/app
+      - /home/lileiqiang/models:/models:ro
+      - uploaddata:/app/var/uploads
+    command: ["taskiq", "worker", "worker.main:broker"]
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: worker
+      NOVA_MACHINE_ID: "5"
+      TASKIQ_QUEUE: batch
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      internal:
+    dns:
+      - 172.30.0.11
+    restart: unless-stopped
+
   # I6 docs profile（BUILD §10.1：--profile docs up → + clamav/file-worker；vllm/doc-parse/asr/doc-convert 随 GPU 节点）
   clamav:
     image: clamav/clamav:1.4

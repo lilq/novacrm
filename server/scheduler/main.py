@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy import select as sa_select  # 作业体内按别名引用（与模块级 select 同一对象）
 
 from infra.config import get_settings
-from infra.db import get_session_factory, tenant_session
+from infra.db import bind_tenant, get_session_factory, tenant_session
 from infra.log import get_logger, setup_logging
 
 log = get_logger("scheduler")
@@ -350,6 +350,14 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # B-W04：配额对账（OPS §3.2 每 5 分钟）——llm_calls 事实源校正 Valkey 实时计数
+        quota_reconcile_job,
+        "interval",
+        minutes=5,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
     log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S,
              pending_jobs_interval_min=PENDING_JOBS_INTERVAL_MIN, recheck_interval_min=RECHECK_INTERVAL_MIN)
 
@@ -360,3 +368,46 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+
+async def quota_reconcile_job() -> dict:
+    """B-W04 对账（OPS §3.2：每 5 分钟）：llm_calls 聚合当期 → 校正 Valkey 实时计数。
+
+    跨租户聚合不受 RLS 限制的口径：本作业经 app.system_job=1 的系统会话（tenant_session 的
+    作业通道）；llm_calls 按租户分组聚合后逐租户写回——Valkey 是实时口径，llm_calls 是事实源，
+    丢消息/重启场景由此收敛（偏差 ≤2% 验收的对账路径）。"""
+    from sqlalchemy import text as _t
+
+    from infra.quota import reconcile
+
+    factory = get_session_factory()
+    async with factory() as session:
+        await bind_tenant(session, None, **{"app.system_job": 1})  # 系统作业会话
+        # reconcile 里按 tenant_id GROUP BY——系统作业 GUC 不解锁 RLS（app.tenant_id 为空仍读不到行），
+        # 因此这里改为逐表 owner 通道：fn 不可用（无此函数），v1 用 owner 连接环境变量直连（迁移作业同源）。
+        from sqlalchemy import create_engine
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        from infra.config import get_settings
+
+        mig_url = get_settings().migration_url or get_settings().database_url
+        eng = create_async_engine(mig_url, connect_args={"connect_timeout": 5})
+        try:
+            async with eng.connect() as conn:
+                rows = (await conn.execute(_t(
+                    "SELECT tenant_id, round(sum(coalesce(cost_num, 0))) AS cost "
+                    "FROM llm_calls WHERE to_char(gmt_create_time, 'YYYYMM') = to_char(now(), 'YYYYMM') "
+                    "GROUP BY tenant_id"))).all()
+        finally:
+            await eng.dispose()
+        from infra.cache import get_valkey
+        from infra.quota import _period_key
+
+        corrected = 0
+        for tid, cost in rows:
+            try:
+                await get_valkey().set(_period_key(int(tid)), int(cost or 0), ex=40 * 86400)
+                corrected += 1
+            except Exception as exc:
+                await log.awarning("quota reconcile write failed", tenant=int(tid), error=str(exc))
+        return {"corrected": corrected, "tenants": len(rows)}

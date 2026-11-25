@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     role: str = "api"  # api / worker / scheduler
 
     database_url: str = "postgresql+psycopg://novacrm_app:novacrm_dev_pw@localhost:5432/novacrm"
+    migration_url: str = ""  # B-W04 对账作业的 owner 通道（NOVA_MIGRATION_URL；空则退 database_url）
     valkey_url: str = "redis://localhost:6379/0"
     s3_endpoint: str = "http://localhost:8333"
     s3_access_key: str = "nova"
