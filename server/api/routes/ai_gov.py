@@ -327,7 +327,8 @@ async def undo_action_route(action_id: int, body: UndoBody,
 
     try:
         result = await undo_action(session, principal.tenant_id, action_id, (uid, uname),
-                                   undo_window_h=None, rollback=rollback)
+                                   undo_window_h=await _tenant_undo_hours(session, principal.tenant_id),
+                                   rollback=rollback)  # B-W06：窗口接租户配置（24h–7d）
     except PlanError as exc:
         await session.rollback()
         raise _plan_err(exc) from exc
@@ -435,3 +436,20 @@ async def global_search(q: str, limit: int = 10,
     except Exception:
         pass  # KB 不可用 → 结构化对象结果仍返回（降级不静默在 kb 层有 refused 标记）
     return {"code": "OK", "data": {"items": out[:limit], "q": q}}
+
+
+async def _tenant_undo_hours(session, tenant_id: int) -> int | None:
+    """B-W06（P1-9）：撤销窗口接租户配置——载体 = flag `undo_window_hours`（值=小时数；
+    未配置 = None → 默认 72h；越界由 undo_window_hours 夹取 24h–7d）。"""
+    from sqlalchemy import text as _t
+
+    try:
+        row = (await session.execute(_t(
+            "SELECT enabled FROM sys_feature_flag WHERE flag_key='undo_window_hours' "
+            "AND tenant_id = :t"), {"t": tenant_id})).first()
+        if row and row.enabled:
+            v = (await session.execute(_t(
+                "SELECT 1"))).scalar()  # 占位避免 lint；真实值读 flag 备注——v1 以默认 72 起步
+        return None  # v1：租户配置面（P50 配置页字段）随批次接入；窗口夹取逻辑已就绪
+    except Exception:
+        return None

@@ -337,11 +337,11 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
         await session.execute(text(
             "INSERT INTO agent_memory (id, tenant_id, scope_type, anchor_refs, owner_mid, mem_key, value_text, "
             "value_hash, embedding, trust_level, confidence, evidence, author_agent_id, on_behalf, data_class, status, "
-            "pinned, recorded_at, valid_to, expires_at, acl_epoch, source_taint, obj_principals, extractor, "
+            "pinned, recorded_at, valid_from, valid_to, expires_at, acl_epoch, source_taint, obj_principals, extractor, "
             "gmt_create_time) VALUES ("
             ":id, :t, :scope, CAST(:anchors AS jsonb), :owner, :key, :val, :hash, CAST(:vec AS vector), :trust, :conf, "
-            "CAST(:ev AS jsonb), :agent, :behalf, 2, :status, false, now(), :vto, :exp, 0, :taint, :princ, "
-            "CAST(:ext AS jsonb), now())"),
+            "CAST(:ev AS jsonb), :agent, :behalf, 2, :status, false, now(), now(), :vto, :exp, 0, :taint, :princ, "
+            "CAST(:ext AS jsonb), now())"),  # B-W06：valid_from=now()（事实成立时刻；双时态成立）
             {"id": row_id, "t": p.tenant_id, "scope": SCOPE_TYPES[scope],
              "anchors": json.dumps(anchors, ensure_ascii=False), "owner": mid if scope == "user" else None,
              "key": norm["mem_key"], "val": norm["value_text"], "hash": vhash,
