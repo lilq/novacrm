@@ -27,10 +27,10 @@
   infra/（db/valkey/oss/llm_gateway/event_bus/scheduler/otel——OTLP 双导出：Langfuse + Collector）
   worker/（〔T60〕Taskiq 任务）  scheduler/（APScheduler 定时）
 数据：PostgreSQL 16（pgvector 0.8+ / pg_jieba / PGroonga）· Valkey 8 · SeaweedFS（S3 兼容）· ClickHouse（Langfuse trace）
-模型：vLLM（GPU 生产，本地生成唯一承载）· TEI（embedding/reranker）· PaddleOCR（文档解析）· FunASR（语音）；〔T87〕开发/本机联调 = 开发者自备的本地引擎（NInfer/Strata，OpenAI 兼容 API 经 LiteLLM base_url 接入），不入生产服务清单
+模型：vLLM（GPU 生产，本地生成唯一承载）· TEI（embedding/reranker）· PaddleOCR（文档解析）· FunASR（语音）；〔T87〕开发/本机联调 = 开发者自备的本地引擎（NInfer/Strata/llama-server，OpenAI 兼容 API 经自研 llm_gateway 的 NOVA_LLM_LOCAL_URL 直连；ADR-048 移除 litellm），不入生产服务清单
 部署：Docker Compose（nginx / api / worker / scheduler / postgres / valkey / seaweedfs / vllm
-       / tei / doc-parse / asr / openbao / egress-proxy / litellm / otel 栈 / langfuse-web / langfuse-worker / clickhouse），详见 OPS_DESIGN
-       〔T58：完整服务清单（含 egress-proxy、litellm、ai-eval-sandbox）以 OPS §1.2 为准——§1 只列技术栈组件，清单漂移以 OPS 为单一事实源〕
+       / tei / doc-parse / asr / openbao / egress-proxy / otel 栈 / langfuse-web / langfuse-worker / clickhouse），详见 OPS_DESIGN
+       〔T58：完整服务清单（含 egress-proxy、ai-eval-sandbox；原 litellm 已移除见 OPS §1.2/ADR-048）以 OPS §1.2 为准——§1 只列技术栈组件，清单漂移以 OPS 为单一事实源〕
 ```
 
 > 〔T60〕**本节新增 §1.1–§1.4，是全文技术选型的唯一事实源**。此前选型分散在 §1 代码块、AI_DESIGN §11、OPS §1.2 与五份专项的“自研/开源思路”里：有的只写产品名没有版本，有的写“类/思路”没有可安装的库，有的把非开源组件（Elasticsearch、Redis 7.4、MinIO 社区版、云 ASR）当成既定选型。实现方按不同章节会装出两套环境。本节统一回答四件事：**用什么、什么许可证、为什么、什么时候换**。
@@ -117,7 +117,7 @@
 
 | 模块 | 选型 | 版本基线 | 许可证 | 开源属性 | 用途/边界 |
 |---|---|---|---|---|---|
-| 本地推理（**开发档，第十五轮定案**） | **llama.cpp（`llama-server`）**〔T114〕 | 当前稳定 release（CUDA 12.8+ / Blackwell 构建；`/v1/systemone` 需含 2026-10-02 合并的 PR #29818，一手核验支持 `laya`/`julia-1`/`lev`/`openjev`/`kev`） | MIT | OSI | **开发机与本地评测的默认载体**：OpenAI 兼容 `/v1/chat/completions` + 原生 `/v1/systemone` + `--embedding`/`--rerank` + `--mmproj` 多模态 + GGUF 量化与专家层 CPU offload，单卡 24GB 可多模型常驻（预算见 §1.2quater）。经 LiteLLM 薄封装接入，端点登记在 `ai_model_endpoint`（`kind=dev`）。**不承载生产流量、不进生产镜像、CI 不安装** |
+| 本地推理（**开发档，第十五轮定案**） | **llama.cpp（`llama-server`）**〔T114〕 | 当前稳定 release（CUDA 12.8+ / Blackwell 构建；`/v1/systemone` 需含 2026-10-02 合并的 PR #29818，一手核验支持 `laya`/`julia-1`/`lev`/`openjev`/`kev`） | MIT | OSI | **开发机与本地评测的默认载体**：OpenAI 兼容 `/v1/chat/completions` + 原生 `/v1/systemone` + `--embedding`/`--rerank` + `--mmproj` 多模态 + GGUF 量化与专家层 CPU offload，单卡 24GB 可多模型常驻（预算见 §1.2quater）。经自研 llm_gateway 的 NOVA_LLM_LOCAL_URL 直连接入（ADR-048），端点登记在 `ai_model_endpoint`（`kind=dev`）。**不承载生产流量、不进生产镜像、CI 不安装** |
 | 本地推理（开发档·实验位） | NInfer / Strata | — | Apache-2.0 / MIT | 个人项目 | 〔T115〕由第十轮的"开发档主承载"**降级为可选实验位**（一手核验：无 `/v1/systemone`、无多模型常驻、无企业支持通道），不进入任何验收路径与门禁证据链；仅在需要其独有量化格式时由开发者自备 |
 | 本地推理（生产） | vLLM | 当前稳定版 | Apache-2.0 | OSI | 生产本地模型唯一承载（T64）；embedding/rerank 归 TEI |
 | 生产推理（GPU） | vLLM | 当前稳定版 | Apache-2.0 | OSI | 开放权重模型的高吞吐服务 |
@@ -157,7 +157,7 @@
 | 看板 | Grafana | 当前稳定版 | AGPL-3.0 | OSI（AGPL，仅内部） | 运营/租户/AI 三视图 |
 | 链路 | OpenTelemetry Collector（+ Tempo 可选） | 当前稳定版 | Apache-2.0 | OSI | OTLP 双导出 |
 | LLM 观测/评测 | Langfuse | v4.x 当前稳定 minor（锁定 minor） | MIT 核心（`/ee` 不用） | OSI | trace/数据集/实验/标注；EE 功能不启用 |
-| 网关 | LiteLLM（薄封装） | 当前稳定版 | MIT 核心 | OSI | 路由/降级/记账；企业目录功能不用 |
+| 网关 | ~~LiteLLM~~ → 应用内自研 `infra/llm_gateway` | — | 自有代码（httpx） | — | **ADR-048 移除 LiteLLM**（2026-03 PyPI 投毒 + 职责已在自研网关）；路由/降级/记账（`llm_calls`）+ 路由键解析（A-04） |
 | 评测库 | pytest + DeepEval / Ragas / promptfoo | 当前稳定版 | MIT / Apache-2.0 / Apache-2.0 / MIT | OSI | 指标与红队库，嵌进自研 runner；不作并列平台 |
 
 **导出、标识与文档转换链（第十四轮补登记，〔T101〕–〔T103〕；此前 C1/C2 标识义务与标书交付有要求、无组件承载）**
@@ -255,7 +255,7 @@ RAM 上界  = 48 GB（64 GB − Docker Desktop/WSL VM ≈ 16 GB，按实际分�
 
 **常驻组合（推荐 dev preset）**：`nova-dev` = 9B 生成 + 判定档 + embedding + rerank ≈ 12–15 GB VRAM，留 7–10 GB 给 KV 增长与多会话并发；27B/MoE 大档经 `--models-dir` 动态挂载（`--models-max 4`、`--models-memory-margin 1024`、`--models-autoload off`），拉起大档时判定档 `--keep` 保常驻、embedding 落 CPU——**这才是"同时跑多个模型"在单卡上的正确形态**。
 
-**进程形态定案（与直觉相反，故显式写出）**：**不要"一模型一 `llama-server` 进程"**。单进程多模型（`--models-dir` + `--models-preset` + `--slots` + `--parallel`）才共享 KV 预算并有 LRU 卸载；多进程各自锁显存，24GB 起两三个即 OOM，且端口与 `--api-key` 无统一治理。LiteLLM 侧把多个模型名映射到同一 base_url 的 `model` 字段，注册表按**"一条 endpoint × 多行 model"**落库〔T117〕。
+**进程形态定案（与直觉相反，故显式写出）**：**不要"一模型一 `llama-server` 进程"**。单进程多模型（`--models-dir` + `--models-preset` + `--slots` + `--parallel`）才共享 KV 预算并有 LRU 卸载；多进程各自锁显存，24GB 起两三个即 OOM，且端口与 `--api-key` 无统一治理。网关侧把多个模型名映射到同一 base_url 的 `model` 字段（ADR-048 后由自研网关的端点登记承载），注册表按**"一条 endpoint × 多行 model"**落库〔T117〕。
 
 **参数基线（可直接作为 dev 脚本 / Compose 模板）**
 
