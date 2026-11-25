@@ -504,3 +504,95 @@ async def run_copilot(
     except Exception as exc:  # 幂等写失败不影响结果（损失的是重放去重，不是功能）
         log.awarning("copilot idempotency store failed", error=str(exc))
     return out
+
+
+# ── A-05：M0 直接答疑（流式；附录 A「直接答疑」职责的落码）───────────────────
+
+_CHAT_SYSTEM = (
+    "你是 NovaCRM 的智能助手（M0）。用简体中文、基于用户给出的上下文简洁作答；"
+    "不知道就说不知道，不编造业务数据。回答以纯文本输出，不要输出 JSON。"
+)
+
+
+async def stream_chat_reply(
+    *, tenant_id: int, user_id: int, membership_id: int,
+    permissions: dict[str, list[str]], data_scope: int, caller_tokens: list[str],
+    text: str, context: dict | None = None, realname: str = "",
+    require_serving: str | None = None,
+    run_id: int | None = None,  # A-05：受理层预生成，WS 帧 / agent_runs / llm_calls 三处同值
+):
+    """M0 直接答疑的流式生成器（A-05）：治理判定 → 逐 delta yield → agent_runs 记账。
+
+    治理先于首字（§6.10）：kill switch 与预算检查全部发生在首个 delta 之前；
+    生成过程中断（客户端断线/取消）由调用方以 GeneratorExit 处理，run 记账标 interrupted。
+    """
+    from datetime import UTC, datetime
+
+    from ai.gateway import check_kill_switch
+    from infra.llm_gateway import stream_chat_completion
+
+    async def _flag_checker(t, key):
+        from api.routes.flags import is_flag_on
+
+        return await is_flag_on(t, key)
+
+    await check_kill_switch(_flag_checker, tenant_id=tenant_id)
+    text = (text or "").strip()
+    if len(text) < 2:
+        raise ValueError("输入过短")
+
+    run_id = run_id or new_id()
+    from infra.db import tenant_session
+
+    # G1-5 装配预算（同 run_copilot 口径；基数 = 路由端点 ctx_window，A-04）
+    from ai.routes_registry import ctx_window_for
+
+    budget = int(ctx_window_for("chat.assistant") * 0.6)
+    est = int((len(text) + len(json.dumps(context or {}, ensure_ascii=False))) * 0.6)
+    if est > budget:
+        raise RuntimeError(f"装配预算超限（{est} > {budget} tokens）")
+
+    collected: list[str] = []
+    first_token_ms = None
+    final: dict | None = None
+    status = 1  # 1 ok / 2 failed / 3 interrupted（AgentRun.status 口径见 I4）
+    try:
+        async for ev in stream_chat_completion(
+            tenant_id=tenant_id, route_key="chat.assistant",
+            system=_CHAT_SYSTEM, user_content=f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}",
+            temperature=0.4, max_tokens=1024,
+            agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
+            require_serving=require_serving,
+        ):
+            if ev.get("final"):
+                final = ev  # 末帧汇总（tokens/latency/model）；不向客户端转发
+                continue
+            if first_token_ms is None:
+                first_token_ms = ev["first_token_ms"]
+            collected.append(ev["delta"])
+            yield ev
+    except GeneratorExit:
+        status = 3  # 客户端断开/取消：run 记 interrupted（I9 验收 interrupted_rate 的分子）
+        raise
+    except Exception:
+        status = 2
+        raise
+    finally:
+        # run 记账：与 run_copilot 同表（agent_runs；skill=chat.assistant 区别于 router.classify）
+        try:
+            async with tenant_session(tenant_id) as session:
+                from ai.ledger import AgentRun
+
+                session.add(AgentRun(
+                    id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill="chat.assistant",
+                    skill_version=SKILL_VERSION, trigger="web_ui", queue_class="interactive",
+                    status=status, turns=1,
+                    tokens_in=(final or {}).get("tokens_in", 0), tokens_out=(final or {}).get("tokens_out", 0),
+                    model=(final or {}).get("model"), endpoint_id=(final or {}).get("endpoint_id"),
+                    latency_ms=(final or {}).get("latency_ms", 0), first_token_ms=(first_token_ms or 0),
+                    degraded=False, tool_calls=None,
+                    creator_id=user_id, creator_name=realname or f"成员{user_id}",
+                ))
+                await session.commit()
+        except Exception as exc:  # 记账失败不影响已送达的流（失败告警日志）
+            await log.aerror("chat.assistant run 记账失败", error=str(exc))
