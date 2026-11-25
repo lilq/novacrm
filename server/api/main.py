@@ -13,6 +13,7 @@ from .ws_gateway import ws_endpoint
 from .deps import ws_auth
 from .bigint_safe import BigintSafeMiddleware
 from infra.log import get_logger, setup_logging
+from infra.metrics import MetricsMiddleware
 from infra.config import get_settings
 
 log = get_logger("api")
@@ -42,6 +43,17 @@ def create_app() -> FastAPI:
     # 雪花 ID JS 端丢精度防护：>2^53 的整数输出为字符串（前端按字符串消费 id）。
     # 注意：必须包在 CORS 等之前、直接加到 app（middleware 栈顺序 = 后加先执行）
     app.add_middleware(BigintSafeMiddleware)
+    # 观测（I7）：请求量 / 时延计数。nginx 不对外转发 /metrics，Prometheus 在容器网络内直接抓取
+    app.add_middleware(MetricsMiddleware)
+
+    from fastapi import Response
+
+    from infra import metrics as metrics_mod
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics_endpoint():
+        """Prometheus 抓取端点：进程内指标 + 跨租户聚合快照（SECURITY DEFINER 汇总函数，只出聚合数）。"""
+        return Response(content=await metrics_mod.render_all(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request, exc: RequestValidationError):

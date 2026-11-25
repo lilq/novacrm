@@ -1,0 +1,37 @@
+# Promtail：采集 docker json-file 日志。只读挂载 /var/lib/docker/containers——不挂 docker 套接字
+# （那等于开放容器管理接口）。代价是取不到容器名：container 标签 = 容器 ID 前 12 位，
+# 用 `docker ps --no-trunc` 对照（例如 454e7ad19121 → novacrm-api）。
+server:
+  http_listen_port: 9080
+positions:
+  filename: /tmp/positions.yaml
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+scrape_configs:
+  - job_name: docker
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: dockerlogs
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      - regex:                      # 从日志文件路径取容器 ID（目录名即 64 位容器 ID）
+          source: filename
+          expression: '/var/lib/docker/containers/(?P<cid>[0-9a-f]{64})/'
+      - template:
+          source: cid
+          template: '{{ substr 0 12 .Value }}'
+      - labels:
+          cid:                      # 经上一步 template 后 cid 即前 12 位
+      - json:
+          expressions:
+            log: log
+            stream: stream
+            time: time
+      - labels:
+          stream:
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+      - output:
+          source: log

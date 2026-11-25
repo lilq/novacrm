@@ -74,6 +74,10 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
           <TouchableOpacity style={styles.copilotButton} onPress={() => navigation.navigate("Copilot")}>
             <Text style={styles.copilotText}>🧩 AI 助手（建任务/跟进/补要素 → 提案确认）</Text>
           </TouchableOpacity>
+          {/* I7：单独一行入口——快捷入口那排已按 8 个平分宽度，再挤进去会看不清 */}
+          <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} onPress={() => navigation.navigate("Track")}>
+            <Text style={styles.copilotText}>📍 外勤轨迹（单独同意 · 工作时段定位上报 · 团队看板）</Text>
+          </TouchableOpacity>
 
           <View style={styles.shortcutRow}>
             {shortcuts.map((s) => (

@@ -1,0 +1,47 @@
+# 【未加载】数据源尚未接入的 OPS §4.2 告警规则清单（I7 观测）。
+#
+# Prometheus 只加载 ../rules/*.yml；本目录不加载。这里逐条记录 OPS §4.2 里**在 v1 代码中还找不到数据源**的规则，
+# 以及接入前提——避免「规则配了但永远不会响」被当成已覆盖（ITERATIONS §10：能配但没响过不算交付）。
+# 接入一条的步骤：数据源落地 → 从本目录移到 ../rules/ → 在 ALERT_DRILL_RECORD.md 留一次真实触发证据。
+#
+# ── 计量与配额 ─────────────────────────────────────────────────────────────
+# 配额 80% / 100%（P2 → 租户管理员站内信）        缺：配额账本（套餐额度与已用量）尚无表；需 llm_calls 折算 token 的累计视图
+# Valkey 配额计数与 llm_calls 对账偏差 > 2%（P2）   缺：Valkey 侧配额计数器尚未实现（对账的两边都缺一边）
+# 成本日环比 +50%（P1）                            v1 以 token 口径近似（已接入 NovaLlmTokensDayOverDay）；接入计价后改为金额
+#
+# ── 上下文与安全 ───────────────────────────────────────────────────────────
+# acl_epoch 重算作业落后 > 10min（P1）              缺：acl_epoch 重算作业与心跳时间戳
+# 污点降级率 7 日环比 > 3 倍 或长期恒为 0（P1）      缺：污点判定计数（R3 命中 / CONFIRM_WRITE 判定数）
+# capability_mismatch 计数 > 0（P2）                缺：路由层的 capability_mismatch 计数指标
+# interrupted_rate > 0.5%（P1）                     缺：interactive 流式中断计数（v1 无流式）
+# 判定器载体 501 / systemone_adapter 不匹配（P1）   缺：判定器载体（I8 路由表落地后）
+# decision-serve 退路命中率 > 30% 持续 1h（P2）     同上
+# 权限拒绝率（AUTHZ.*）单租户 24h > 基线 5 倍（P1）  缺：按租户的授权拒绝计数指标
+# overlay 变更未经 maker-checker 即生效（P1）        不可判别：设计允许单管理员租户冷却后自确认（confirmed_by = proposed_by），
+#                                                   仅凭数据行分不清它与真正的绕过；需 overlay 审计记录单管理员豁免标记
+# 批量补救 dry_run 与实执行偏差                     缺：补救作业的 dry_run / 实执行计数
+#
+# ── 异步与作业 ─────────────────────────────────────────────────────────────
+# outbox 积压 > 1000 或最老未派发 > 5min（P1）       缺：发件箱派发器。实测 v1 的 domain_events 只写不派（0/253 被标记 dispatched_at），
+#                                                   实时通知走另一条 WS 通道——规则现在接入会永远处于触发状态
+# batch 队列积压 > 阈值 / 最老 batch 任务 > 6h（P2） 缺：worker 进程的指标端点（/metrics 只在 API 进程暴露）
+#
+# ── 评测与发布（I8 评测平台 / 发布门禁落地后）───────────────────────────────
+# Eval nightly 回归通过率 < 95%（P1）
+# Eval 红线集 CI 阻断（P1，发布阻断）
+# judge 漂移（judge_kappa < 0.6 或月度复检偏差 > 10%）（P1）
+# dispatcher 不可用 / ai-eval-sandbox 队列积压（P1）
+# 评测预算超限（nightly 成本 > 业务日均 8%）（P2）
+# ClickHouse 水位 > 70% / trace 摄入丢失率 > 1%（P1）
+# 发布存在模型侧变更但 ai_route_change.gate_result_id 为空（P1）
+# MCP fingerprint != baseline_fingerprint（P0） / ai_skill 进入 quarantined（P1）
+#
+# ── 观测栈自身与基础设施 ───────────────────────────────────────────────────
+# Langfuse 不可用 / langfuse-worker 积压（P2）       缺：Langfuse 未部署（v1 无 LLM 工程层观测）
+# PG 主备延迟 / 磁盘 > 80%（P1）                    缺：postgres_exporter / node_exporter 未部署（热备随备份作业上线）
+# 推送证书 / TLS 证书 30 天内到期（P2）              缺：证书到期探测（blackbox_exporter）；v1 经 nginx 明文 :80
+# APP 崩溃率 > 0.3%（P1）                           缺：移动端崩溃上报（发布链）
+#
+# 小计：已接入并验证 16 条（../rules/nova.yml）；待接入 26 条。
+# ITERATIONS §10 写的是「30+ 条以配置文件形态交付」——按「只交付能响的」口径，当前实际可加载 16 条，
+# 差额来自上列数据源缺失，属未完成项，不以未验证的规则充数。

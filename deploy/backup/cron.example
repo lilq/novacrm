@@ -1,0 +1,10 @@
+# NovaCRM 备份调度（I7；OPS §5）。装到运行 docker 的宿主机 crontab，按需修改仓库路径与密钥路径。
+# 变量通过 crontab 顶部传入；日志进 syslog。verify-latest 非零退出时由 cron 发信（MTA）或接到告警通道。
+NOVA_BACKUP_KEY_FILE=/secure/path/outside/repo/backup.key
+MAILTO=ops@example.com
+# 每日 02:30 全量备份（从热备拉取；含 30 天全量 / 7 天 WAL 的过期清理）
+30 2 * * *  /opt/novacrm/deploy/backup/bin/pg-backup.sh
+# 每日 03:00 解密校验（AES-256-GCM 认证 + 归档可读）
+0 3 * * *   /opt/novacrm/deploy/backup/bin/verify-latest.sh
+# 每月 1 日 03:30 自动做一次 PITR 演练（季度正式演练另由人工执行并归档记录）
+30 3 1 * *  /opt/novacrm/deploy/backup/bin/pitr-drill.sh >> /var/log/novacrm-pitr-drill.log 2>&1

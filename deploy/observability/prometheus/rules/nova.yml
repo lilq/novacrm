@@ -1,0 +1,183 @@
+# NovaCRM 告警规则（I7 观测；OPS §4.2 初始阈值，运行期校准）。
+#
+# 本文件只收录**数据源在 v1 已存在且已验证可触发**的规则（取证见 docs/build/ALERT_DRILL_RECORD.md）。
+# 数据源尚未接入的 OPS §4.2 条目不在本文件——见 ../rules-pending/（Prometheus 不加载该目录），
+# 以免「能配但永远不会响」的规则造成覆盖假象。
+#
+# 比例类规则带最小样本量（and ... >= N）：小样本下 1/1 就触发会把新租户/低峰期误判成故障。
+# 阈值与最小样本量均为初始值，按 OPS §4.2「运行期校准」调整。
+groups:
+  - name: nova-api
+    rules:
+      - alert: NovaApiErrorRateHigh
+        expr: >
+          (sum(rate(nova_http_requests_total{code=~"5.."}[5m])) / clamp_min(sum(rate(nova_http_requests_total[5m])), 1e-9) > 0.05)
+          and (sum(increase(nova_http_requests_total[5m])) > 20)
+        for: 1m
+        labels: { severity: P0, area: api }
+        annotations:
+          summary: "API 错误率 > 5%（5 分钟窗口）"
+          description: "近 5 分钟 5xx 占比 {{ $value | humanizePercentage }}。P0：短信/电话（一期站内 + 运维群）。"
+          runbook: "OPS §4.2；先看 nova_http_requests_total 按 route/code 的分布定位接口，再查 api 日志（Loki job=dockerlogs）"
+
+      - alert: NovaApiListP95High
+        expr: >
+          (histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class="list"}[10m]))) > 0.5)
+          and (sum(increase(nova_http_request_duration_seconds_count{route_class="list"}[10m])) > 20)
+        for: 10m
+        labels: { severity: P1, area: api }
+        annotations:
+          summary: "列表接口 P95 > 500ms 持续 10 分钟"
+          description: "当前 P95 {{ $value | humanizeDuration }}（SLO：列表 <500ms，OPS §4.1）。"
+          runbook: "查慢查询与索引；对照 nova_outbox_* / 数据库负载"
+
+      - alert: NovaApiDetailP95High
+        expr: >
+          (histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class="detail"}[10m]))) > 0.8)
+          and (sum(increase(nova_http_request_duration_seconds_count{route_class="detail"}[10m])) > 20)
+        for: 10m
+        labels: { severity: P1, area: api }
+        annotations:
+          summary: "详情接口 P95 > 800ms 持续 10 分钟"
+          description: "当前 P95 {{ $value | humanizeDuration }}（SLO：详情 <800ms）。"
+          runbook: "查慢查询与关联加载次数"
+
+      - alert: NovaLlmFirstTokenP95High
+        expr: >
+          (histogram_quantile(0.95, sum by (le) (rate(nova_llm_first_token_seconds_bucket{pool="interactive"}[10m]))) > 3)
+          and (sum(increase(nova_llm_first_token_seconds_count{pool="interactive"}[10m])) >= 10)
+        for: 10m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "interactive 首字 P95 > 3s（10 分钟窗口，含排队）"
+          description: "当前 P95 {{ $value | humanizeDuration }}；TECH §7 承诺 ≤3s。会话无响应在用户侧等同于宕机，优先处理。"
+          runbook: "扩 worker / 把 batch 降并发；核对本池并发上限（max_concurrency）"
+
+      - alert: NovaLlmQueueWaitP95High
+        expr: >
+          (histogram_quantile(0.95, sum by (le) (rate(nova_llm_pool_wait_seconds_bucket[10m]))) > 2)
+          and (sum(increase(nova_llm_pool_wait_seconds_count[10m])) >= 10)
+        for: 5m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "模型调用池排队等待 P95 > 2s"
+          description: "当前 P95 {{ $value | humanizeDuration }}；还没开跑就超首字预算。优先于 API 错误率处理。"
+          runbook: "处置 = 扩 worker 或把 batch 降并发（OPS §4.2〔O10〕）。本指标只覆盖 API 进程内的调用；worker 内的排队见 agent_runs 账本"
+
+      - alert: NovaAvailability30dLow
+        expr: >
+          (1 - sum(increase(nova_http_requests_total{code=~"5.."}[30d])) / clamp_min(sum(increase(nova_http_requests_total[30d])), 1) < 0.995)
+          and (sum(increase(nova_http_requests_total[30d])) > 1000)
+        for: 1h
+        labels: { severity: P1, area: api }
+        annotations:
+          summary: "可用率滚动 30 天 < 99.5%"
+          description: "SLI = 非 5xx 请求占比，当前 {{ $value | humanizePercentage }}；年度预算 ≈43.8h。"
+          runbook: "叠加外网拨测复核；统计误差预算消耗（OPS §7）"
+
+  - name: nova-ai
+    rules:
+      - alert: NovaAgentFailureRateHigh
+        expr: >
+          (sum(nova_agent_failed_24h) / clamp_min(sum(nova_agent_runs_24h), 1) > 0.05)
+          and (sum(nova_agent_runs_24h) >= 20)
+        for: 5m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "Agent 任务失败率 > 5%（近 24 小时）"
+          description: "失败率 {{ $value | humanizePercentage }}（数据源 agent_runs 账本，覆盖 worker 内的运行）。"
+          runbook: "按 agent 标签定位；查对应 run 的 error 与 llm_calls"
+
+      - alert: NovaAgentConsecutiveFailures
+        expr: max by (agent) (nova_agent_consecutive_failures) >= 5   # 保留 agent 标签：通知里要说明是哪个 Agent
+        for: 5m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "单个 Agent 连续失败 ≥ 5 次"
+          description: "最高连续失败 {{ $value }} 次（{{ $labels.agent }}）。"
+          runbook: "连续失败优先怀疑端点/模型不可用或提示词契约被改"
+
+      - alert: NovaAgentUndoRateHigh
+        expr: >
+          (nova_agent_undone_7d / clamp_min(nova_agent_auto_applied_7d, 1) > 0.15)
+          and (nova_agent_auto_applied_7d >= 20)
+        for: 30m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "单 Agent 7 日撤销率 > 15%"
+          description: "撤销率 {{ $value | humanizePercentage }}（{{ $labels.agent }}）：自动写质量恶化。"
+          runbook: "评估是否对该技能降为 L0（AI_DESIGN §10.2）"
+
+      - alert: NovaLlmTokensDayOverDay
+        # 注意 ignoring(day)：向量与向量运算默认按全部标签匹配，「今日」与「昨日」序列的 day 标签不同，
+        # 直接运算会得到空集（首版即因此永不触发——真实演练中发现）。改写为「今日 > 1.5 × 昨日」避免除零。
+        expr: >
+          (sum(nova_llm_tokens{day="today"}) > ignoring(day) (1.5 * sum(nova_llm_tokens{day="yesterday"})))
+          and ignoring(day) (sum(nova_llm_tokens{day="yesterday"}) >= 1000)
+        for: 30m
+        labels: { severity: P1, area: ai }
+        annotations:
+          summary: "模型用量日环比 +50%（token 口径）"
+          description: "今日 / 昨日 = {{ $value | humanize }}。开发档本地模型金额成本为 0，故按 token 计；接入计价后改为金额口径。"
+          runbook: "核对是否有异常用量租户 / 重试风暴"
+
+      - alert: NovaTruncatedStateRatioHigh
+        expr: >
+          (nova_llm_truncated_calls_7d / clamp_min(nova_llm_judged_calls_7d, 1) > 0.10)
+          and (nova_llm_judged_calls_7d >= 20)
+        for: 30m
+        labels: { severity: P2, area: ai }
+        annotations:
+          summary: "抽取/判定调用的状态截断占比 > 10%（7 日）"
+          description: "能力受限而非故障：{{ $value | humanizePercentage }}。同期调度器已对超阈值租户关闭自动写入（〔MM45〕）。"
+          runbook: "核对 max_state_tokens / state_policy；连续升高按 OPS §7.1 AI-P2 建单"
+
+  - name: nova-jobs
+    rules:
+      - alert: NovaRuleJobConsecutiveFailures
+        expr: max by (rule) (nova_rule_consecutive_failures) >= 2     # 保留 rule 标签：通知里要说明是哪条规则
+        for: 1m
+        labels: { severity: P1, area: jobs }
+        annotations:
+          summary: "rules/ 作业连续 2 次失败"
+          description: "规则 {{ $labels.rule }} 连续失败 {{ $value }} 次（公海回收 / 租户状态迁移失败直接影响业务规则执行）。"
+          runbook: "查 rule_job_log.error 与调度器日志"
+
+  - name: nova-governance
+    rules:
+      - alert: NovaKillSwitchTripped
+        expr: nova_kill_switch_on > 0
+        for: 30m
+        labels: { severity: P1, area: governance }
+        annotations:
+          summary: "AI 全局止血处于触发状态超过 30 分钟"
+          description: "当前有 {{ $value }} 个开关处于止血状态：止血有效，但需给出恢复计划与租户通知。"
+          runbook: "OPS §7.1 AI 事件响应；恢复前完成根因确认"
+
+      - alert: NovaFileQuarantined
+        expr: increase(nova_files_quarantined[10m]) > 0
+        labels: { severity: P1, area: governance }
+        annotations:
+          summary: "有文件进入隔离（病毒/闸门命中）"
+          description: "近 10 分钟新增隔离 {{ $value | humanize }} 个。"
+          runbook: "查 sys_file.scan_detail 与通知；确认是否来自同一上传者/来源"
+
+  - name: nova-observability
+    rules:
+      - alert: NovaApiScrapeFailed
+        expr: up{job="nova-api"} == 0
+        for: 3m
+        labels: { severity: P0, area: observability }
+        annotations:
+          summary: "API 指标抓取失败（实例不可达或 /metrics 报错）"
+          description: "抓取失败期间所有 API 类规则失效——先于其它告警处理。"
+          runbook: "docker inspect novacrm-api 健康；容器内访问 127.0.0.1:8000/metrics"
+
+      - alert: NovaMetricsDbDown
+        expr: nova_metrics_db_up == 0
+        for: 5m
+        labels: { severity: P1, area: observability }
+        annotations:
+          summary: "指标快照取数失败（数据库聚合函数）"
+          description: "AI / 作业 / 治理类规则在此期间拿不到数据；查 api 日志中的 metrics db snapshot failed。"
+          runbook: "核对 fn_metrics_snapshot() 的权限与迁移版本"

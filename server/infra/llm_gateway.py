@@ -171,21 +171,30 @@ async def chat_completion(
         raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
 
     # 本地池并发闸（〔D44〕容量口径 = max_concurrency × 副本数；v1 单副本，副本数 I8 落库接管）
+    # 观测（I7；OPS §4.2〔O10〕〔O26〕）：interactive = 池满即拒的在线档；queued = 可排队的标准/批量档
+    from infra import metrics as _metrics
+
+    pool = "interactive" if pool_wait_s <= 0 else "queued"
     if required is not None:
         limit = int(ep.get("max_concurrency") or 4)
-        async with _pool_slot(endpoint_id, limit, wait_s=pool_wait_s):
-            return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
-                                    base=base, model=model, system=system,
-                                    user_content=user_content, temperature=temperature,
-                                    max_tokens=max_tokens, response_json=response_json,
-                                    agent_id=agent_id, skill_version=skill_version,
-                                    run_id=run_id, state_truncated=state_truncated)
-    return await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
-                            base=base, model=model, system=system,
-                            user_content=user_content, temperature=temperature,
-                            max_tokens=max_tokens, response_json=response_json,
-                            agent_id=agent_id, skill_version=skill_version,
-                            run_id=run_id, state_truncated=state_truncated)
+        slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
+        async with slot:
+            result = await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
+                                      base=base, model=model, system=system,
+                                      user_content=user_content, temperature=temperature,
+                                      max_tokens=max_tokens, response_json=response_json,
+                                      agent_id=agent_id, skill_version=skill_version,
+                                      run_id=run_id, state_truncated=state_truncated)
+        _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000 + slot.waited, pool)  # 首字含排队
+        return result
+    result = await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
+                              base=base, model=model, system=system,
+                              user_content=user_content, temperature=temperature,
+                              max_tokens=max_tokens, response_json=response_json,
+                              agent_id=agent_id, skill_version=skill_version,
+                              run_id=run_id, state_truncated=state_truncated)
+    _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000, pool)
+    return result
 
 
 _pool_sem: dict[str, int] = {}
@@ -215,7 +224,14 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
     import time
 
     class _Slot:
+        waited = 0.0  # 实际排队秒数（调用方把它加到首字时延上）
+
         async def __aenter__(self):
+            from infra import metrics as _metrics
+
+            pool = "interactive" if wait_s <= 0 else "queued"
+            t_wait = time.monotonic()
+            Slot = type(self)
             deadline = time.monotonic() + wait_s if wait_s > 0 else None
             while True:
                 async with _pool_lock_get():
@@ -223,8 +239,12 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
                     if cur < limit:
                         _pool_sem[endpoint_id] = cur + 1
                         _pool_sem[f"{endpoint_id}:max"] = max(_pool_sem.get(f"{endpoint_id}:max", 0), cur + 1)
+                        Slot.waited = time.monotonic() - t_wait
+                        _metrics.POOL_WAIT.observe(Slot.waited, pool, "acquired")
                         return
                 if deadline is None or time.monotonic() >= deadline:
+                    Slot.waited = time.monotonic() - t_wait
+                    _metrics.POOL_WAIT.observe(Slot.waited, pool, "rejected")
                     raise LocalPoolFull(
                         f"本地池已满（{endpoint_id} 并发 {cur}/{limit}）——仅本地租户只排队/拒新任务，"
                         f"禁止溢出云端（〔D44〕/G2-4）")
