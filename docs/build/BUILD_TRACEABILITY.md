@@ -193,7 +193,15 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | §13 观测 | /metrics（进程内 + 跨租户聚合快照）、Prometheus / Alertmanager / Grafana / Loki | **部分实现** | 见 `deploy/observability/`；**otel-collector 未部署**（应用侧无 OTel 埋点，不部署空壳） |
 | §13 告警规则 | OPS §4.2 共 36 条 | **部分实现：16 条已接入** | 10 条在真实栈触发、8 条 promtool 单测覆盖（`docs/build/ALERT_DRILL_RECORD.md`）；**其余 26 条数据源在 v1 不存在**，逐条登记于 `rules-pending/README.yml`——ITERATIONS 写的「30+ 条」未达成 |
 | §13 备份与恢复 | 热备 + WAL 归档 + AES-256-GCM + 每日解密校验 + PITR 演练 | **部分实现** | 演练通过，RTO 7 秒（72 MB 开发库，`docs/build/BACKUP_DRILL_RECORD.md`）；**异地同步 / KMS 包裹 / 主备切换演练 / archive_timeout 未做** |
-| 测试资产 | 单测 193 / E2E 436（十套件；I7 套件含其后新增的 2 例共 205）/ CI 四脚本 | 全绿（2026-11-25） | 提交点与其后改动各跑过一次全量 436/436；最后新增的 2 例只单组验证，详见 ADR-041 验证段 |
+| 测试资产 | 单测 193 / E2E 436（十套件；I7 套件含其后新增的 2 例共 205）/ CI 四脚本 | 全绿（2026-11-25） | 提交点与其后改动各跑过一次全量 436/436；最后新增的 2 例只单组验证，详见 ADR-041 验证段。**ADR-042 更正：「单测 193」口径不可复现，自 ADR-042 起以 `make gate` 实际输出为准** |
+
+**阶段 A 核销（2026-11-25 起；实施路线 v1.2 §3.1 逐任务追记）**——任务定义见该文件 §3.1，此处只记**实施状态与证据**。
+
+| ID | 任务 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| A-01 | CI 载体（`make gate` + Woodpecker + pytest.ini） | **已实现（本地）** | ADR-042：`make gate` / `gate-full` / `nightly` 三级入口；静态四脚本 + check_undefined_names 有调用方；`.woodpecker.yml` 就绪待 CI 主机接入——**过渡态显式登记：接入前红线阻断由提交前人工 `make gate` 承担** |
+| A-07 | RLS 双租户用例纳入 CI 常驻 | **已实现** | `tests/test_rls_units.py` 5 例（FORCE 全量 / 跨租户读=0 / 跨租户写被拒 / 缺上下文 fail-closed / SET LOCAL 事务级）；`make gate-full` 探活后必跑；Woodpecker 库侧段常驻 |
+| A-03 | `agents.yaml` 与名册 | **已实现** | `ai/config/agents.yaml`（10 Profile，M0 入册，九字段）+ `ai/agents_registry.py` 加载器 + 名册 API 100% 由注册表生成；`check_contracts.py` 双向差集机检（代码调用 ⊆ 注册表；active ⇔ 有调用点，负向注入验证过拦截）；单测 6 例（tests/test_agents_registry.py） |
 
 ## 6A. 波次错位登记（**排期偏好类**：有意后移，显式登记，不做静默下修）
 

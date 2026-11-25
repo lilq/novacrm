@@ -1,0 +1,132 @@
+# Agent 注册表（A-03，实施路线 v1.2 §3.1）——名册（P41 /ai/agents）的唯一事实源。
+#
+# 口径：
+#   - 名册 API 100% 由本文件生成（api/routes/crm_routes.py 读本文件），不再手工维护；
+#   - status=active ⇔ 代码存在该 agent_id 的真实调用点（AI_DESIGN §5 / ITERATIONS 附录 A 的
+#     「首次可用/完整」是**计划值**，照抄不改；active 与否以代码实况为准，由 check_contracts 机检）；
+#   - max_effect 是该 Profile 允许声明的 Effect 上限（policy kernel 四源之一，B-W01 起生效；
+#     现阶段作为登记与 lint 值——declared 超上限的 skill 在注册表 lint 即失败）；
+#   - route_keys 引用 AI_DESIGN §8.1 路由表键名（A-04 落码后成为装配输入），运行期不得临场发明；
+#   - queue_class ∈ interactive / standard / batch（〔O10/O31〕三档；worker 两档随 B-W04 起）。
+contract_version: 1
+
+agents:
+  # ── M0 主 Agent（唯一入口：意图分类/转发/验收；不持写工具）──────────────
+  - id: m0_copilot
+    name: 智能助手（M0）
+    description: 唯一入口——意图分类、转发子 Profile、结果验收；自身不持写工具
+    status: active            # ai/copilot.py AGENT_ID（I4）
+    first_avail_iteration: I1
+    queue_class: interactive
+    max_effect: READ          # 〔PRD §5.7.7〕M0 本身不持写工具；写由子 Profile 的 skill 判定
+    skills: [router.classify@v1]
+    tools: []
+    route_keys: [router.classify, chat.assistant]
+
+  # ── A1 线索专员（评估/去重/公海巡检；B-R03 落地）───────────────────────
+  - id: a1_lead
+    name: 线索专员
+    description: 线索评估与去重建议（判断归模型，落派生层）
+    status: planned           # 代码尚无调用点（B-R03）
+    first_avail_iteration: I1
+    queue_class: standard
+    max_effect: CONFIRM_WRITE # 附录 A：crm.lead.update（proposal）走 Plan
+    skills: [lead.evaluate, lead.dedupe_suggest]
+    tools: []
+    route_keys: ["*.evaluate"]
+
+  # ── A2 立项专员（立项 Plan、撞单校验、建档；D-01 落地）──────────────────
+  - id: a2_establish
+    name: 立项专员
+    description: 立项办理管道——Plan 由人确认（A4 自主为 I9 目标）
+    status: planned           # 代码尚无调用点（C-R01/D-01）
+    first_avail_iteration: I5
+    queue_class: interactive
+    max_effect: CONFIRM_WRITE
+    skills: [lead.establish]
+    tools: []
+    route_keys: ["*.prepare"]
+
+  # ── A3 项目管家（智能录入/语音/简报/任务）─────────────────────────────
+  - id: a3_project
+    name: 项目管家
+    description: 智能录入（10 字段提案）、语音纪要、简报与任务
+    status: active            # ai/capture.py、modules/crm/voice_notes.py
+    first_avail_iteration: I1
+    queue_class: interactive
+    max_effect: CONFIRM_WRITE
+    skills: [project.capture@v1]
+    tools: [crm.lead.create]  # capture 提案确认经 registry 执行（当前经 Plan 单轨）
+    route_keys: ["*.evaluate"]
+
+  # ── A4 情报分析员（公司画像/竞对；外部内容只进待审）────────────────────
+  - id: a4_intel
+    name: 情报分析员
+    description: 信号扫描、竞对画像；外部内容一律待审区
+    status: planned           # 代码尚无调用点（C-R09/D-02）
+    first_avail_iteration: I3
+    queue_class: batch
+    max_effect: CONFIRM_WRITE # 待审区写入为 CW（〔D24〕外部内容永不 AUTO_WRITE）
+    skills: [intel.competitor, intel.signal_scan]
+    tools: []
+    route_keys: [doc.long, extract.batch]
+
+  # ── A5 投标助理（招标解析/分册起草/赢输单报告）────────────────────────
+  - id: a5_bid
+    name: 投标助理
+    description: 招标文件抽取、三分册起草、赢输单报告起草
+    status: active            # modules/bid/extract.py、modules/bid/draft.py、modules/crm/win_loss_draft.py
+    first_avail_iteration: I6
+    queue_class: standard     # 抽取/起草为 worker 任务（interactive 不承载）
+    max_effect: CONFIRM_WRITE # 写限草稿区〔R16〕；审定归人（global_forbidden）
+    skills: [bid.extract@v1, bid.draft@v1, win_loss.draft@v1]
+    tools: []
+    route_keys: [doc.long, "*.evaluate"]
+
+  # ── A6 审批秘书（预审/材料检查；不代替审批人）─────────────────────────
+  - id: a6_approval
+    name: 审批秘书
+    description: 材料完整性、先例 RAG、风险清单——仅审批人可见
+    status: planned           # 代码尚无调用点（B-R05）
+    first_avail_iteration: I5
+    queue_class: interactive
+    max_effect: READ          # 预审只读（决定归人）
+    skills: [approval.pre_review]
+    tools: []
+    route_keys: ["*.evaluate", "*.prepare"]
+
+  # ── A7 数据分析师（问数/报表解读；只读视图）───────────────────────────
+  - id: a7_analyst
+    name: 数据分析师
+    description: AI 问数（只读安全视图）、报表/周报解读
+    status: active            # modules/nl2sql（qa.nl2sql）
+    first_avail_iteration: I7
+    queue_class: interactive
+    max_effect: READ          # 只读视图 + 强制 LIMIT；导出决定归人（global_forbidden）
+    skills: [qa.nl2sql@v1]
+    tools: [sql.ro_query, report.read]
+    route_keys: [qa.nl2sql, doc.long]
+
+  # ── A8 销售教练（记忆/跟进建议；以成员本人身份）───────────────────────
+  - id: a8_coach
+    name: 销售教练
+    description: 记忆抽取、跟进建议；成员输入按数据处理
+    status: active            # modules/memory/extract.py（memory.extract）
+    first_avail_iteration: I1
+    queue_class: standard     # 抽取归 batch？〔MM12〕记忆抽取归 batch 队列——现挂 worker 内存抽取队列，B-W04 三档后归位
+    max_effect: CONFIRM_WRITE
+    skills: [memory.extract@v1]
+    tools: [memory.search]
+    route_keys: [chat.assistant, extract.batch]
+
+  # ── A9 运营管家（配置审计/引导；配置写入必须双人）─────────────────────
+  - id: a9_ops
+    name: 运营管家
+    description: 配置审计、新人引导；配置写入必须双人
+    status: planned           # 代码尚无调用点（D-02/D-05）
+    first_avail_iteration: I5
+    queue_class: standard
+    max_effect: CONFIRM_WRITE
+    skills: [ops.config_audit, ops.onboard_guide]
+    tools: []
+    route_keys: ["*.prepare"]

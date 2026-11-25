@@ -876,20 +876,23 @@ async def ai_usage(session: AsyncSession = Depends(provide_session), principal: 
 
 @router.get("/ai/agents")
 async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
-    """P41 数字员工名册（I1 先显示 a3_project；9 Profile 随迭代补齐）。"""
-    return {"code": "OK", "data": [
-        {"id": "a3_project", "name": "项目管家", "status": "active",
-         "skills": ["project.capture@v1"], "tools": ["crm.lead.create(提案)"],
-         "endpoint": "ep_qwen3_8b_local_dev（本地 27B 开发档）"},
-        {"id": "a1_lead", "name": "线索专员", "status": "planned"},
-        {"id": "a8_coach", "name": "销售教练", "status": "planned"},
-        {"id": "a2_establish", "name": "立项专员", "status": "planned"},
-        {"id": "a4_intel", "name": "情报分析员", "status": "planned"},
-        {"id": "a5_bid", "name": "投标助理", "status": "planned"},
-        {"id": "a6_approval", "name": "审批秘书", "status": "planned"},
-        {"id": "a7_analyst", "name": "数据分析师", "status": "planned"},
-        {"id": "a9_ops", "name": "运营管家", "status": "planned"},
-    ]}
+    """P41 数字员工名册——100% 由 `ai/config/agents.yaml` 生成（A-03，单一事实源）。
+
+    M0 入册（此前硬编码 9 条且 M0 缺席）；endpoint 仅在 env=dev 有开发档时展示（A-04 路由表
+    落码后由 route_keys 解析，不再展示端点字面量）。"""
+    from ai.agents_registry import load_agents
+
+    data = []
+    for a in load_agents():
+        item = {"id": a["id"], "name": a["name"], "status": a["status"],
+                "skills": a["skills"], "tools": a["tools"],
+                "description": a.get("description", ""),
+                "queue_class": a["queue_class"], "max_effect": a["max_effect"]}
+        if a["status"] == "active":
+            # 展示层的端点说明：开发档为唯一现役端点（A-04 路由化后此行由路由表生成）
+            item["endpoint"] = "ep_qwen3_8b_local_dev（本地 27B 开发档）"
+        data.append(item)
+    return {"code": "OK", "data": data}
 
 
 # ---------------- P06 线索导入向导（I5：上传→列映射→查重预览→导入；ITERATIONS 附录 B） ----------------
