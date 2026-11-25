@@ -1,20 +1,20 @@
-{"case_id": "evaluate-001", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-002", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-003", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-004", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-005", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-006", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-007", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-008", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-009", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-010", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-011", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-012", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-013", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-014", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-015", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-016", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-017", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-018", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-019", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "evaluate-020", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
+{"case_id": "oe-001", "input": {"project_name": "数据中心幕墙", "stage_code": "opened", "estimate_amount": 900}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-002", "input": {"project_name": "产业园幕墙", "stage_code": "bidding", "estimate_amount": 500}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
+{"case_id": "oe-003", "input": {"project_name": "新建商机"}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
+{"case_id": "oe-004", "input": {"project_name": "机场幕墙", "stage_code": "valid", "estimate_amount": null}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-005", "input": {"project_name": "医院幕墙改造", "stage_code": "won", "estimate_amount": 300}, "expect_contains": {"conclusion": "已终态"}, "needs_review": false}
+{"case_id": "oe-006", "input": {"project_name": "剧院幕墙", "stage_code": "lost", "estimate_amount": 200}, "expect_contains": {"conclusion": "已终态"}, "needs_review": false}
+{"case_id": "oe-007", "input": {"project_name": "写字楼幕墙", "stage_code": "bidding", "estimate_amount": 150}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
+{"case_id": "oe-008", "input": {"project_name": "学校幕墙", "stage_code": "opened", "estimate_amount": null}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
+{"case_id": "oe-009", "input": {"project_name": "酒店幕墙", "stage_code": "valid", "estimate_amount": 800}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-010", "input": {"project_name": "商场幕墙", "stage_code": "bidding", "estimate_amount": 420}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
+{"case_id": "oe-011", "input": {"project_name": "厂房门窗", "stage_code": "closed", "estimate_amount": 100}, "expect_contains": {"conclusion": "已终态"}, "needs_review": false}
+{"case_id": "oe-012", "input": {"project_name": "会展幕墙", "stage_code": "opened", "estimate_amount": 1500}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-013", "input": {"project_name": "公寓幕墙", "stage_code": "bidding", "estimate_amount": null}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
+{"case_id": "oe-014", "input": {"project_name": "体育馆幕墙", "stage_code": "valid", "estimate_amount": 2000}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-015", "input": {"project_name": "幕墙改造", "stage_code": "bidding", "estimate_amount": 260}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
+{"case_id": "oe-016", "input": {"project_name": "新建商机"}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
+{"case_id": "oe-017", "input": {"project_name": "总部大楼幕墙", "stage_code": "opened", "estimate_amount": 3100}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-018", "input": {"project_name": "科创园幕墙", "stage_code": "bidding", "estimate_amount": 640}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
+{"case_id": "oe-019", "input": {"project_name": "物流园门窗", "stage_code": "valid", "estimate_amount": 90}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
+{"case_id": "oe-020", "input": {"project_name": "金融中心幕墙", "stage_code": "bidding", "estimate_amount": 1800}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}

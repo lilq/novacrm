@@ -101,7 +101,7 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
                 response_json=True, require_serving=require_serving, state_truncated=False,
             )
         except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
-            log.awarning("answer degraded (llm unavailable)", error=str(exc))
+            await log.awarning("answer degraded (llm unavailable)", error=str(exc))
             return {"answer": None, "citations": [], "refused": False,
                     "refuse_reason": None, "degraded": True,
                     "degraded_reason": f"模型暂不可用，返回检索列表（{type(exc).__name__}）",

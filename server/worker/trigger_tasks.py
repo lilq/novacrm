@@ -103,7 +103,7 @@ async def _fact_pack(session, rule_id: str, payload: dict) -> dict:
                               "estimate_amount": float(r.estimate_amount or 0)})
                 facts["evidence"]["stage_code"] = r.stage_code
     except Exception as exc:
-        log.awarning("fact pack partial", rule=rule_id, error=str(exc))
+        await log.awarning("fact pack partial", rule=rule_id, error=str(exc))
     return facts
 
 
@@ -137,7 +137,7 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict) -> t
             temperature=0.2, max_tokens=700, agent_id=agent_id, skill_version="v1",
             state_truncated=False, pool_wait_s=30)
     except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
-        log.awarning("trigger infer degraded", skill=skill_id, error=str(exc))
+        await log.awarning("trigger infer degraded", skill=skill_id, error=str(exc))
         return fallback
     from ai.capture import _parse_json
 
@@ -158,5 +158,5 @@ async def run_trigger_task_safe(tenant_id: int, card: dict) -> dict:
     try:
         return await run_trigger_task(tenant_id, card)
     except Exception as exc:
-        log.aerror("trigger task failed", rule=card.get("rule_id"), error=str(exc))
+        await log.aerror("trigger task failed", rule=card.get("rule_id"), error=str(exc))
         return {"ok": False, "reason": str(exc)[:200]}
