@@ -228,6 +228,13 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | A-02 | 观测补全与技术基线对齐 | **部分实现（ADR-050）** | ①**Promtail→Alloy** 落地（Promtail EOL；配置等价转换，不挂 docker.sock 口径不变，fmt/validate+实机验证日志进 Loki）；②**观测栈镜像钉 digest**（prometheus/alertmanager/loki/grafana/alloy 全部 @sha256）；③实测并修复潜伏 compose YAML 缺陷（prometheus `volumes:` 被吞进注释行——重建才暴露，同类于 ADR-042）；④16 条告警规则加载验证完好；**显式登记**：OTel 埋点+collector 随 B-G03 同批（ADR-041 A.7 口径）、镜像版本升级待 staging 重放触发证据、rules-pending 26 条随数据源逐条迁 |
 | A-09 | 依赖与选型对齐 | **已实现** | taskiq 钉 `>=0.13,<0.14`（环境实测 0.13.0，全量回归绿；registry.yaml 同步）；**LiteLLM 移除**（ADR-048：OPS §1.2 服务行标删、TECH §1.2 网关行与拓扑、AI_DESIGN §8.2 标题与 §4.1/§10 引用全部改写；保留 check_architecture 的防回归断言与历史变更记录原文）；ASR 定案核对：TECH §1.5 与代码**已一致**（NOVA_ASR_URL=FunASR runtime 主档/sensevoice + faster-whisper 本地回退），部署侧缺口显式登记（FunASR runtime 容器未部署，上线语音功能前接入）；`check_manifest` 差集 = 0 |
 
+**阶段 C 迭代记录（2026-11-26 起；实施路线 v1.2 §5.1 逐任务追记）**：
+
+| ID | 任务 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| C-R01 | 多对象智能建档 | **已实现（2026-11-26，端到端过）** | capture 确认面加 `establish` 参数：确认时同步立项 → establish_lead 产客户+联系人+商机三对象（本事务；立项人=确认人；立项校验失败不吞线索成果——establish_error 回执）；E2E 实测：capture 抽取（project/customer 双字段回指）→ confirm(establish=true) → **四对象落库**（lead/customer/contact/opportunity + stage_code=valid）；字段准确率基线随 golden 扩容（登记） |
+| C-R06 | SMQ + 编译 + EXPLAIN | **部分实现（2026-11-26 停点；下轮继续）** | **已完成**：`modules/nl2sql/smq.py`（SMQ schema Pydantic 全列校验 + parse_smq/compile_smq 确定性编译——列白名单防模型造列、in/like/时间窗/排序/LIMIT 全路径；单测 5 例含越界拒）；ask() 加 SMQ 优先路径（模型只出语义查询 → 编译 → 失败回退直出 SQL 老路径并 note 显式标记降级）。**剩余步骤（下次继续）**：①EXPLAIN dry-run 第四关；②审计三件齐（SMQ+编译SQL+guard 同存审计）；③SMQ golden ≥20 例与 ask() 端到端联调；④guard 双保险路径回归用例 |
+
 **阶段 B 出口核验（2026-11-26；实施路线 v1.2 §4.3 对表）**：
 
 - [x] 触发动作覆盖 ≥12/18：trigger_rules 11 行（P0 8 + P1 3）+ 5 事件源埋点 + 巡检作业；P0 8/8（check_contracts P0 事件集机检）；inferred 任务业务写=0（G1-2 用例锁死）。
