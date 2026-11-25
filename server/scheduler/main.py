@@ -350,6 +350,15 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # B-G02 日锚点封段（审计哈希链按日分段；锚点独立存储）
+        audit_anchor_job,
+        "cron",
+        hour=0,
+        minute=5,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
     scheduler.add_job(  # B-R02 巡检触发（PRD #2/#3 增量；〔R31〕只处理有变更对象）
         trigger_scan_job,
         "interval",
@@ -466,3 +475,13 @@ async def trigger_scan_job() -> dict:
             except Exception as exc:
                 await log.awarning("trigger scan failed", tenant=tid, cursor=cursor_key, error=str(exc))
     return {"dispatched": dispatched}
+
+
+async def audit_anchor_job() -> dict:
+    """B-G02 日锚点封段（每日 00:05）：昨日最后 row_hash 写独立锚点存储（改库内历史无法伪造配套锚点）。"""
+    from infra.audit_chain import seal_yesterday
+
+    factory = get_session_factory()
+    async with factory() as session:
+        await bind_tenant(session, None, **{"app.system_job": 1})
+        return await seal_yesterday(session)
