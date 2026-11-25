@@ -26,7 +26,7 @@ unit-tests:
 
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────
 
-gate-full: gate probe-db gov-baseline db-tests golden gate-e2e
+gate-full: gate probe-db gov-baseline db-tests golden gate-e2e stream-e2e
 	@echo "== gate-full: PASS =="
 
 probe-db:
@@ -54,6 +54,9 @@ gate-e2e:
 	@curl -sf --max-time 4 -o /dev/null http://127.0.0.1/healthz || \
 	  { echo "gate-e2e: FAIL —— API 经 nginx :80 不可达（compose 栈未启动？）"; exit 1; }
 	$(PY) tools/e2e/gate_e2e_test.py
+
+stream-e2e:
+	$(PY) tools/e2e/stream_e2e_test.py
 
 nightly: gate-full
 	@mkdir -p var && ts=$$(date +%Y%m%d_%H%M%S) && \

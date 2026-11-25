@@ -79,3 +79,93 @@ async def list_tools(principal: PrincipalContext = Depends(require_principal)):
     for s in specs:
         s["available_to_me"] = bool(s["handler_bound"]) and rbac_has(principal.permissions, s["required_permission"])
     return {"code": "OK", "data": specs}
+
+
+# ── A-05：M0 直接答疑（流式；WS 按 run_id 推 token 帧）──────────────────────
+# 事件语义向 AG-UI 对齐（§2-21：传输不变、事件类型映射）：
+#   ai.stream.begin  ≈ RUN_STARTED（携带 run_id）
+#   ai.stream.delta  ≈ TEXT_MESSAGE_CONTENT（携带增量文本）
+#   ai.stream.end    ≈ RUN_FINISHED（携带 status/error）
+# 传输走既有 WS 通道（infra/events：Stream 24h 回放 + pub/sub 在线扇出），不引入新传输。
+
+_pending_streams: set = set()  # 防 GC：请求返回后后台生成任务必须存活（asyncio.create_task 弱引用问题）
+
+
+class CopilotChatBody(BaseModel):
+    text: str = Field(min_length=2, max_length=5000, description="自然语言问题（直接答疑，不走工具提案）")
+    context: dict | None = Field(default=None, description="页面上下文（透明拼入模型）")
+
+
+@router.post("/copilot/chat", status_code=202)
+async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(provide_session),
+                       principal: PrincipalContext = Depends(require_principal)):
+    """M0 直接答疑（A-05）：202 受理 + WS 按 run_id 推 ai.stream.* 帧。
+
+    治理（kill switch/预算/路由）在受理时判定——失败同步返回 4xx；
+    生成异步进行，首字与后续增量经 WS 送达（首字 P95 ≤3s 由 metrics 出数）。
+    """
+    import asyncio
+
+    from .flags import is_flag_on
+
+    if not await is_flag_on(principal.tenant_id, "ff_tools"):
+        raise HTTPException(status_code=403, detail={"code": "COPILOT.DISABLED",
+                                                     "message": "AI 工具助手未开启（ff_tools），请管理员在设置页开启"})
+    from ai.gateway import KillSwitchActive
+    from infra.events import publish_event
+
+    require_serving = "local" if await is_flag_on(principal.tenant_id, "ff_local_only") else None
+
+    # 受理期治理判定（先于任何输出帧）——提前拿到 run_id：生成器内部 new_id 与这里不同源，
+    # 所以受理阶段先做「轻判定」（kill switch + 文本长度），重判定在生成器首帧前完成（治理先于首字不变）。
+    from ai.gateway import check_kill_switch
+
+    async def _flag_checker(t, key):
+        return await is_flag_on(t, key)
+
+    try:
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
+    except KillSwitchActive:
+        raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
+                                                     "message": "AI 全局止血生效，所有 AI 入口暂停；业务读写不受影响"}) from None
+    if len(body.text.strip()) < 2:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["输入过短"]})
+
+    async def _run() -> None:
+        from ai.copilot import stream_chat_reply
+        from infra.llm_gateway import LlmUnavailable
+
+        await publish_event(principal.tenant_id, principal.user_id, "ai.stream.begin",
+                            {"run_id": str(_run_id), "skill": "chat.assistant"})
+        try:
+            agen = stream_chat_reply(
+                tenant_id=principal.tenant_id, user_id=principal.user_id,
+                membership_id=principal.membership_id, permissions=principal.permissions,
+                data_scope=principal.data_scope, caller_tokens=list(principal.caller_tokens),
+                text=body.text, context=body.context, realname=principal.realname,
+                require_serving=require_serving, run_id=_run_id,
+            )
+            async for ev in agen:
+                await publish_event(principal.tenant_id, principal.user_id, "ai.stream.delta",
+                                    {"run_id": str(ev["run_id"]), "delta": ev["delta"]})
+            await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
+                                {"run_id": str(_run_id), "status": "ok"})
+        except LlmUnavailable as exc:
+            await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
+                                {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
+        except Exception as exc:
+            await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
+                                {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
+        finally:
+            _pending_streams.discard(task)
+
+    # run_id 预生成：受理响应即可携带，客户端按它过滤 WS 帧
+    from infra.snowflake import new_id
+
+    _run_id = new_id()
+
+    task = asyncio.create_task(_run())
+    _pending_streams.add(task)
+    await session.commit()
+    return {"code": "OK", "data": {"run_id": str(_run_id), "skill": "chat.assistant",
+                                   "ws_hint": "订阅 ws://…/ws 并按 type=ai.stream.* 且 run_id 过滤"}}

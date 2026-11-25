@@ -358,6 +358,124 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     )
 
 
+async def stream_chat_completion(
+    *,
+    tenant_id: int,
+    system: str,
+    user_content: str,
+    route_key: str,
+    temperature: float = 0.2,
+    max_tokens: int = 2048,
+    agent_id: str = "a3_project",
+    skill_version: str = "v1",
+    run_id: int | None = None,
+    require_serving: str | None = None,
+    pool_wait_s: float = 0.0,
+):
+    """流式 chat 出口（A-05）：async generator 逐 delta yield。
+
+    口径（§6.10 / 实施路线 A-05）：
+    - **治理判定先于首字**：路由解析、serving 断言、本地池闸全部在首个 delta 之前完成——
+      流式不是绕过治理的通道；生成中途不再做任何判定（第一帧后失败只能以 error 结束）。
+    - `first_token_ms` **真值**：首帧到达时刻单独计时（非流式路径只能以总时延近似，
+      PRD〔R55〕首字 P95 ≤3s 只有流式才可测）。
+    - 事件语义向 AG-UI 对齐（§2-21）：调用方把 delta 映射为 TEXT_MESSAGE_CONTENT 帧；
+      本函数只产出纯文本增量，传输归调用方（REST/SSE/WS）。
+    - 记账：与 chat_completion 同一行 llm_calls（含 first_token_ms 真值与 tokens 口径）。
+    """
+    from ai.routes_registry import resolve_route
+
+    required = await _required_serving(tenant_id, require_serving)
+    ep = resolve_route(route_key, serving=required)
+    endpoint_id = ep["endpoint_id"]
+    if required is not None and ep.get("serving") != required:
+        raise ContractError(
+            f"local_only 溢出断言：租户 require_serving={required}，"
+            f"端点 {endpoint_id} serving={ep.get('serving')}——禁止外发（〔D44〕/G2-4）")
+    base = _llm_base_url(ep)
+    if not base:
+        raise RuntimeError(f"端点 {endpoint_id} 缺 base_url 配置")
+    model = ep.get("model")
+    if not model:
+        raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
+
+    run_id = run_id or new_id()
+    t0 = time.perf_counter()
+    first_token_ms: int | None = None
+    chunks: list[str] = []
+    tokens_in = 0
+    tokens_out = 0
+
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": True,
+        "stream_options": {"include_usage": True},  # OpenAI 兼容：末帧带 usage
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+
+    from infra import metrics as _metrics
+
+    pool = "interactive" if pool_wait_s <= 0 else "queued"
+    limit = int(ep.get("max_concurrency") or 4)
+    slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
+    async with slot:
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                async with client.stream(
+                    "POST", f"{base}/chat/completions",
+                    headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
+                    json=payload,
+                ) as resp:
+                    if resp.status_code != 200:
+                        body = (await resp.aread())[:300]
+                        log.error("llm stream failed", endpoint=endpoint_id, status=resp.status_code, body=body)
+                        raise LlmUnavailable(f"LLM 调用失败 HTTP {resp.status_code}")
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data)
+                        except ValueError:
+                            continue
+                        if usage := obj.get("usage"):
+                            tokens_in = int(usage.get("prompt_tokens", 0))
+                            tokens_out = int(usage.get("completion_tokens", 0))
+                        delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content")
+                        if delta:
+                            if first_token_ms is None:
+                                first_token_ms = int((time.perf_counter() - t0) * 1000) - int(slot.waited * 1000)
+                            chunks.append(delta)
+                            yield {"run_id": run_id, "delta": delta,
+                                   "endpoint_id": endpoint_id, "model": model,
+                                   "first_token_ms": first_token_ms}
+        except httpx.TimeoutException as exc:
+            raise LlmUnavailable(f"LLM 端点超时（{endpoint_id}）") from exc
+        except (httpx.ConnectError, httpx.HTTPError) as exc:
+            raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
+
+    latency_ms = int((time.perf_counter() - t0) * 1000)
+    if first_token_ms is None:
+        first_token_ms = latency_ms  # 无任何 delta（空流）：上界口径同非流式
+    _metrics.FIRST_TOKEN.observe(first_token_ms / 1000 + slot.waited, pool)  # 观测口径含排队（同非流式）
+    await _record_llm_call(
+        tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
+        kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
+        latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
+        route_key=route_key,
+    )
+    # 末帧汇总（调用方 run 记账用；非 delta 事件）
+    yield {"run_id": run_id, "final": True, "content": "".join(chunks),
+           "tokens_in": tokens_in, "tokens_out": tokens_out,
+           "latency_ms": latency_ms, "first_token_ms": first_token_ms,
+           "endpoint_id": endpoint_id, "model": model}
+
+
 def _load_endpoints() -> list[dict]:
     """model_endpoints.yaml 读取（ai.contracts 缓存版对齐）。"""
     from ai.contracts import load_endpoints
