@@ -301,9 +301,11 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     # Qwen3 系列 thinking 模式：结构化抽取关闭思考（reasoning 会耗尽 max_tokens 且 content 为空）
     payload["chat_template_kwargs"] = {"enable_thinking": False}
 
+    # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
+    # 不读进程环境代理变量（宿主机 HTTP_PROXY 劫持 172.30.* 直连；GATE-0 口径 = 出站显式配置）
     # 非流式调用（capture 场景一次性取结果；流式 UI 场景 I1 后续按 queue_class 分流）
     # 重试契约（TOOLS §8.3）：429/读超时指数退避 ≤3 次；连接拒绝不重试（端点不在线，退避无意义，快速降级）
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
         attempt = 0
         while True:
             try:
@@ -435,8 +437,10 @@ async def stream_chat_completion(
     limit = int(ep.get("max_concurrency") or 4)
     slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
     async with slot:
+            # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
+            # 不读进程环境代理变量（宿主机 HTTP_PROXY 劫持 172.30.* 直连；GATE-0 口径 = 出站显式配置）
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
                 async with client.stream(
                     "POST", f"{base}/chat/completions",
                     headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
