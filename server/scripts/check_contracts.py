@@ -124,6 +124,28 @@ def main() -> int:
     except Exception as exc:
         problems.append(f"agents registry: {exc}")
 
+    # B-W02 两条差集断言（SKILLS §7.2「未注册即发版失败」的机检）：
+    #   ①每个 SKILL.md 的 tools_allow ⊆ 注册表 ids；②PLAN_OPS 16 op 每项在 OP_TOOL 有键
+    #   （值 None = 显式留痕——合法，但必须有键，不允许「缺失」这种静默降级）。
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.contracts import load_tool_registry
+        from ai.skill_loader import load_skills
+
+        registered_ids = {t["id"] for t in load_tool_registry()}
+        for sid, spec in load_skills().items():
+            unknown = set(spec.tools_allow or []) - registered_ids
+            if unknown:
+                problems.append(f"skill {sid}: tools_allow 引用未注册工具 {sorted(unknown)}（SKILLS §7.2）")
+        from ai.plan_service import OP_TOOL, PLAN_OPS
+
+        for op in PLAN_OPS:
+            if op not in OP_TOOL:
+                problems.append(f"PLAN_OPS 的 op {op} 缺 OP_TOOL 键（值可为 None 留痕，不允许缺失）")
+    except Exception as exc:
+        problems.append(f"tool/op 差集机检: {exc}")
+
     # A-04 路由表：键闭集 + 「requires ⊆ capabilities」+ 候选端点已登记（CI 静态断言；
     # 运行期同口径双检在 ai.routes_registry.resolve_route）
     try:

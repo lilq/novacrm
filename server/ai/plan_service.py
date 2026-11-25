@@ -74,7 +74,7 @@ def is_pilot_tenant(tenant_id: int | str | None) -> bool:
     if not PILOT_TENANTS:
         return False
     return str(tenant_id) in PILOT_TENANTS
-# op → I4 工具映射（I4 三工具已注册；其余 op 的确定性 handler 随业务面迭代补）
+# op → 工具映射（B-W02 第一批后 13/16 可达；其余显式 None 留痕——机检 check_contracts 断言）
 OP_TOOL = {
     "task.create": "crm.task.create",
     "record.create": "crm.activity.create",
@@ -83,8 +83,20 @@ OP_TOOL = {
     # execution_failed，且报错是误导性的「crm.activity.create 参数缺失」（I6 全量测试实证）
     "record.update": "crm.opportunity.update",
     "comment.create": "crm.activity.create",
-    "stage.advance": None,  # 阶段推进走 crm.update_opportunity_stage（routes 内确定性执行）
-    "config.write": None,   # 配置写走 flags/pool 配置 service（P50）
+    # ── B-W02 新增映射（16 op 可达 13/16）──
+    "lead.establish": "crm.lead.establish",
+    "task.recordOutcome": "task.recordOutcome",
+    "approval.submit": "approval.submit",
+    "approval.withdraw": "approval.withdraw",
+    "collision.apply": "collision.apply",
+    "bid_request.submit": "bid_request.submit",
+    "config.write": "config.write",   # 租户级 flag 写（平台级键 WITH CHECK 拒，P50 语义不变）
+    # ── 显式 None 留痕（handler 随 B-W03 / 业务面迭代）──
+    "stage.advance": None,      # 系统驱动阶段（ADR-030）：投标受理自动推进，不走工具；crm.opportunity.stage 工具是 copilot 提案面
+    "mail.draft": None,         # 起草类：发送一律人工（〔R50〕）；handler 随 B-W03
+    "suggestion.decide": None,  # 建议采纳裁决 = 人（AI 治理台 P44）；非工具
+    "bid_doc.finalize": None,   # 标书定稿审定 = F（global_forbidden bid_doc.approve 域）；finalize 流程随投标域迭代
+    "report.submit": None,      # 报告提交 handler 随 B-W03（工具已注册 ToolSpec）
 }
 # 工具 → op（一个工具可对应多个 op：crm.activity.create 兼 record.create / comment.create，取先出现的）
 TOOL_OP: dict[str, str] = {}

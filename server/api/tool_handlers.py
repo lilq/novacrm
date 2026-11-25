@@ -146,3 +146,259 @@ def register_all() -> None:
     reg = get_registry()
     for tool_id, handler in HANDLERS.items():
         reg.register_handler(tool_id, handler)
+
+
+# ── B-W02 功能工具化第一批（READ 14 + CW 批）─────────────────────────────
+# READ 同样过判定链（rbac/数据范围在 registry + handler 双闸）；CW 的未绑 handler 工具
+# （crm.lead.update / report.submit / mail.draft 等）ToolSpec 已注册、catalog 因 handler_bound=False
+# 不进提案目录——显式留痕，handler 随 B-W03(Plan 状态机)补。
+
+import math
+
+from modules.approval import service as approval_svc
+from modules.bid import service as bid_svc
+from modules.crm.models import (
+    CrmActivity, CrmContact, CrmContract, CrmInvoice, CrmLead, CrmReceivables, CrmTask,
+)
+
+
+def _mask_amount(v) -> float | None:
+    """低权限脱敏：金额仅保留数量级（尾数清零）——invoice.read 的 read 权限投影。"""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f == 0:
+        return 0.0
+    digits = max(0, 10 ** (int(math.log10(abs(f))) - 1))
+    return math.floor(f / digits) * digits if digits > 1 else f
+
+
+def _row_id(r) -> str:
+    return str(r.id)
+
+
+def _make_list_reader(model, fields: list[str], owner_col: str | None = "owner_user_id",
+                      keyword_cols: tuple[str, ...] = (), mask: dict[str, callable] | None = None):
+    """通用 READ handler 工厂：按 id 详情或关键词列表；数据范围闸（scope=1 仅本人）；
+    mask 字段投影脱敏（如发票金额）。READ 工具同样过判定链——rbac 在 registry.decide，
+    行级范围在此（与 _ensure_obj_visible 同口径，确保「无权对象不出现」）。"""
+
+    async def _reader(ctx: ToolCallContext, args: dict) -> dict:
+        async with tenant_session(ctx.tenant_id) as s:
+            q = select(model).where(model.tenant_id == ctx.tenant_id, model.deleted_at.is_(None))
+            rid = args.get(f"{model.__tablename__.split('_')[-1]}_id") or args.get("id")
+            if rid:
+                q = q.where(model.id == int(rid))
+                if ctx.data_scope == 1 and owner_col and getattr(model, owner_col, None) is not None:
+                    q = q.where(getattr(model, owner_col) == ctx.user_id)
+                row = (await s.execute(q.limit(1))).scalars().first()
+                if row is None:
+                    # 越权与不存在不可区分（C14 同口径）
+                    raise ToolPermDenied("目标对象不在你的数据范围内（PERM_DENIED 不重试）")
+                rows = [row]
+            else:
+                if ctx.data_scope == 1 and owner_col and getattr(model, owner_col, None) is not None:
+                    q = q.where(getattr(model, owner_col) == ctx.user_id)
+                kw = args.get("keyword")
+                if kw and keyword_cols:
+                    from sqlalchemy import or_
+
+                    q = q.where(or_(*[getattr(model, c).ilike(f"%{kw}%") for c in keyword_cols
+                                       if hasattr(model, c)]))
+                for k in ("activity_type",):
+                    if k in args and hasattr(model, k):
+                        q = q.where(getattr(model, k) == int(args[k]))
+                rows = (await s.execute(
+                    q.order_by(model.id.desc()).limit(min(int(args.get("limit") or 10), 50)))).scalars().all()
+        out = []
+        for r in rows:
+            item = {f: getattr(r, f, None) for f in fields if hasattr(r, f)}
+            for f, fn in (mask or {}).items():
+                if f in item:
+                    item[f] = fn(item[f])
+            item["id"] = str(r.id)
+            out.append(item)
+        return {"items": out}
+
+    return _reader
+
+
+async def _lead_create(ctx: ToolCallContext, args: dict) -> dict:
+    """crm.lead.create（P0-9：SKILL.md tools_allow 引用而未注册——B-W02 先补）。
+    归属强值保护：owner=确认人本人（args 不接受 owner_user_id）。"""
+    async with tenant_session(ctx.tenant_id) as s:
+        lead = await crm.create_lead(s, ctx.tenant_id,
+                                     (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"),
+                                     {"project_name": args["project_name"],
+                                      "customer_name": args.get("customer_name"),
+                                      "intent_amount": args.get("intent_amount"),
+                                      "memo": args.get("memo")})
+        await s.commit()
+        return {"lead_id": str(lead.id), "project_name": lead.project_name}
+
+
+async def _lead_establish(ctx: ToolCallContext, args: dict) -> dict:
+    """crm.lead.establish：线索→客户+联系人+商机（固定走 Plan 人确认，TECH §8）。"""
+    async with tenant_session(ctx.tenant_id) as s:
+        cust, contact, opp = await crm.establish_lead(
+            s, ctx.tenant_id, int(args["lead_id"]),
+            (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"),
+            customer_name=args.get("customer_name"))
+        await s.commit()
+        return {"customer_id": str(cust.id), "opportunity_id": str(opp.id), "contact_id": str(contact.id)}
+
+
+async def _opp_stage(ctx: ToolCallContext, args: dict) -> dict:
+    """crm.opportunity.stage：阶段推进（确认后执行；STAGE_GATES 闸在 service 内）。"""
+    async with tenant_session(ctx.tenant_id) as s:
+        opp = await crm.update_opportunity_stage(s, ctx.tenant_id, int(args["opp_id"]),
+                                                 str(args["stage_code"]),
+                                                 (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"))
+        await s.commit()
+        return {"opp_id": str(opp.id), "stage_code": opp.stage_code}
+
+
+async def _approval_submit(ctx: ToolCallContext, args: dict) -> dict:
+    async with tenant_session(ctx.tenant_id) as s:
+        inst = await approval_svc.submit_approval(
+            s, tenant_id=ctx.tenant_id, biz_type=str(args["biz_type"]), biz_id=int(args["biz_id"]),
+            submitter=(ctx.user_id, ctx.realname or f"成员{ctx.user_id}"))
+        await s.commit()
+        return {"instance_id": str(inst["instance_id"] if isinstance(inst, dict) else inst.id)}
+
+
+async def _approval_withdraw(ctx: ToolCallContext, args: dict) -> dict:
+    async with tenant_session(ctx.tenant_id) as s:
+        out = await approval_svc.withdraw_approval(
+            s, ctx.tenant_id, int(args["instance_id"]),
+            (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"))
+        await s.commit()
+        return {"instance_id": str(args["instance_id"]), **(out if isinstance(out, dict) else {})}
+
+
+async def _bid_request_submit(ctx: ToolCallContext, args: dict) -> dict:
+    async with tenant_session(ctx.tenant_id) as s:
+        req = await bid_svc.create_request(
+            s, ctx.tenant_id, (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"),
+            {"opp_id": int(args["opp_id"]), "tender_name": args.get("tender_name")})
+        await s.commit()
+        return {"request_id": str(req.id), "status": req.status}
+
+
+async def _collision_apply(ctx: ToolCallContext, args: dict) -> dict:
+    """collision.apply：发起撞单申请（SECURITY DEFINER 校验；仲裁归人 = global_forbidden F）。"""
+    from types import SimpleNamespace
+
+    from modules.group.service import create_collision
+
+    p = SimpleNamespace(tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                        realname=ctx.realname or f"成员{ctx.user_id}", data_scope=ctx.data_scope,
+                        caller_tokens=list(ctx.caller_tokens), permissions=dict(ctx.permissions))
+    async with tenant_session(ctx.tenant_id) as s:
+        req_id = await create_collision(s, p, int(args["opp_id"]),
+                                        int(args["target_tenant_id"]),
+                                        int(args.get("target_opp_id") or 0),
+                                        args.get("reason"))
+        await s.commit()
+        return {"request_id": str(req_id)}
+
+
+async def _task_record_outcome(ctx: ToolCallContext, args: dict) -> dict:
+    async with tenant_session(ctx.tenant_id) as s:
+        task = await crm.complete_task(s, ctx.tenant_id, int(args["task_id"]),
+                                       (ctx.user_id, ctx.realname or f"成员{ctx.user_id}"),
+                                       note=str(args.get("note") or ""),
+                                       restrict_owner_user_id=ctx.user_id if ctx.data_scope == 1 else None)
+        await s.commit()
+        return {"task_id": str(task.id), "status": task.status}
+
+
+async def _config_write(ctx: ToolCallContext, args: dict) -> dict:
+    """config.write：租户级 flag 写入（平台级键 tenant_id IS NULL 不可经工具写——WITH CHECK 亦拒）。"""
+    from modules.identity.models import SysFeatureFlag
+
+    from infra.snowflake import new_id
+
+    async with tenant_session(ctx.tenant_id) as s:
+        s.add(SysFeatureFlag(id=new_id(), tenant_id=ctx.tenant_id,
+                             flag_key=str(args["flag_key"]), enabled=bool(args.get("enabled"))))
+        await s.commit()
+    return {"flag_key": str(args["flag_key"]), "enabled": bool(args.get("enabled"))}
+
+
+async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
+    """kb.search：知识检索工具化入口（B-R01 答案层的检索面）。READ 同样过判定链。"""
+    from modules.kb.service import search as kb_search
+
+    async with tenant_session(ctx.tenant_id) as s:
+        from modules.identity.service import resolve_membership
+
+        principal = await resolve_membership(s, ctx.user_id, ctx.tenant_id)
+        if principal is None:
+            raise ToolPermDenied("目标对象不在你的数据范围内（PERM_DENIED 不重试）")
+        principal.caller_tokens = list(ctx.caller_tokens)
+        out = await kb_search(s, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                              query=str(args.get("query") or ""),
+                              space_key=args.get("space_key"), k=int(args.get("k") or 5),
+                              caller_tokens=list(ctx.caller_tokens))
+        await s.commit()
+    return {"hits": out.get("hits", []), "refused": out.get("refused", False),
+            "notice": "检索结果仅供参考；与业务数据冲突时以业务数据为准"}
+
+
+async def _config_read(ctx: ToolCallContext, args: dict) -> dict:
+    """config.read：租户 AI 开关状态只读投影（不含平台级密钥/凭据类键）。"""
+    from sqlalchemy import text as _t
+
+    async with tenant_session(ctx.tenant_id) as s:
+        rows = (await s.execute(_t(
+            "SELECT flag_key, enabled FROM sys_feature_flag "
+            "WHERE tenant_id = :t OR tenant_id IS NULL ORDER BY flag_key LIMIT :lim"),
+            {"t": ctx.tenant_id, "lim": min(int(args.get("limit") or 30), 60)})).all()
+    return {"flags": [{"flag_key": k, "enabled": bool(e)} for k, e in rows]}
+
+
+_LEAD_ID, _CUST_ID = "lead_id", "customer_id"
+
+HANDLERS.update({
+    # READ 14（通用工厂实例化）
+    "crm.lead.read": _make_list_reader(CrmLead, ["project_name", "customer_name", "status"],
+                                       keyword_cols=("project_name", "customer_name")),
+    "crm.customer.read": _make_list_reader(CrmCustomer, ["customer_name", "customer_code"],
+                                           keyword_cols=("customer_name", "customer_code")),
+    "crm.contact.read": _make_list_reader(CrmContact, ["name", "phone", "customer_id"],
+                                          owner_col=None, keyword_cols=("name",)),
+    "crm.opportunity.read": _make_list_reader(CrmOpportunity, ["project_name", "stage_code", "owner_user_id"],
+                                              keyword_cols=("project_name",)),
+    "crm.activity.read": _make_list_reader(CrmActivity, ["activity_type", "activity_type_id", "content"],
+                                           owner_col=None),
+    "crm.task.read": _make_list_reader(CrmTask, ["title", "status", "deadline"]),
+    "crm.contract.read": _make_list_reader(CrmContract, ["contract_name", "amount", "opp_id"],
+                                           keyword_cols=("contract_name",)),
+    "crm.receivable.read": _make_list_reader(CrmReceivables, ["contract_id", "amount", "due_date"],
+                                             owner_col=None),
+    "crm.invoice.read": _make_list_reader(CrmInvoice, ["invoice_no", "amount", "tax_amount"],
+                                          owner_col=None,
+                                          mask={"amount": _mask_amount, "tax_amount": _mask_amount}),
+    "approval.read": _make_list_reader(__import__("modules.approval.models", fromlist=["ApprovalInstance"]).ApprovalInstance,
+                                       ["biz_type", "biz_id", "status"], owner_col="submitter_id"),
+    "bid.read": _make_list_reader(__import__("modules.bid.models", fromlist=["BidRequest"]).BidRequest,
+                                  ["tender_name", "status", "opp_id"], keyword_cols=("tender_name",)),
+    "report.read": _make_list_reader(__import__("modules.crm.models", fromlist=["CrmWinLossReport"]).CrmWinLossReport,
+                                     ["opp_id", "rtype", "status"], owner_col=None),
+    "config.read": _config_read,
+    "kb.search": _kb_search,
+    # CW（有确定性 service 的先绑定；其余 ToolSpec 已注册、handler 随 B-W03）
+    "crm.lead.create": _lead_create,
+    "crm.lead.establish": _lead_establish,
+    "crm.opportunity.stage": _opp_stage,
+    "approval.submit": _approval_submit,
+    "approval.withdraw": _approval_withdraw,
+    "bid_request.submit": _bid_request_submit,
+    "collision.apply": _collision_apply,
+    "task.recordOutcome": _task_record_outcome,
+    "config.write": _config_write,
+})

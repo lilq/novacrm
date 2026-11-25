@@ -98,6 +98,552 @@ tools:
     audit: {record_effect_decided: true}
 
   # ===== I7 AI 问数（A7 a7_analyst）：只读查询——经统一判定链的 READ 工具 =====
+  - id: crm.lead.read
+    description: 读取线索（按 id 详情或关键词列表，数据范围内）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {lead_id: {type: string}, keyword: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.customer.read
+    description: 读取客户（按 id 详情或关键词列表，数据范围内）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {customer_id: {type: string}, keyword: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.contact.read
+    description: 读取联系人（按客户或关键词）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {contact_id: {type: string}, customer_id: {type: string}, keyword: {type: string}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.opportunity.read
+    description: 读取商机（按 id 或关键词；含阶段/要素）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {opp_id: {type: string}, keyword: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.activity.read
+    description: 读取跟进记录（按对象）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {activity_type: {type: integer}, activity_type_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.task.read
+    description: 读取任务（本人/数据范围内）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {task_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.contract.read
+    description: 读取合同台账（数据范围内）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {contract_id: {type: string}, opp_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.receivable.read
+    description: 读取回款台账（数据范围内）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {receivable_id: {type: string}, contract_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.invoice.read
+    description: 读取发票台账（低权限脱敏金额尾号）（脱敏：read 权限下金额仅尾 2 位可见）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {invoice_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: approval.read
+    description: 读取审批实例（仅与本人相关的投影）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: approval.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {instance_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: bid.read
+    description: 读取投标申请与文档（按权限投影）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: bid.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {request_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: report.read
+    description: 读取报表/分析报告列表与摘要
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: report.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {report_id: {type: string}, opp_id: {type: string}, limit: {type: integer}}
+    result_schema:
+      properties: {items: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: config.read
+    description: 读取租户 AI 开关状态（只读投影，不含平台级密钥）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: config.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {limit: {type: integer}}
+    result_schema:
+      properties: {flags: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: kb.search
+    description: 知识库检索（三路召回入口的工具化；READ 同样过判定链）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: kb.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: null
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {query: {type: string}, space_key: {type: string}, k: {type: integer}}
+    result_schema:
+      properties: {hits: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: crm.lead.create
+    description: 创建线索（capture/copilot 提案 → 人确认执行；〔R28〕归属=确认人）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {project_name: {type: string}, customer_name: {type: string}, intent_amount: {type: number}, memo: {type: string}}
+    result_schema:
+      properties: {lead_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: crm.lead.establish
+    description: 线索立项（lead→客户+商机；固定走 Plan 人确认，TECH §8）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {lead_id: {type: string}, customer_name: {type: string}, estimate_bid_date: {type: string}}
+    result_schema:
+      properties: {customer_id: {type: string}, opportunity_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: crm.lead.update
+    description: 更新线索（状态/备注；强值保护字段不可改）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id,creator_id]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {lead_id: {type: string}, status: {type: integer}, note: {type: string}}
+    result_schema:
+      properties: {lead_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: crm.opportunity.stage
+    description: 商机阶段推进建议的执行（确认后过 STAGE_GATES 闸）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {opp_id: {type: string}, stage_code: {type: string}}
+    result_schema:
+      properties: {opp_id: {type: string}, stage_code: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: approval.submit
+    description: 提交审批（biz_type+biz_id；审批流解析走确定性 service）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: approval.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {biz_type: {type: string}, biz_id: {type: string}}
+    result_schema:
+      properties: {instance_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: approval.withdraw
+    description: 撤回审批（仅发起人本人）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: approval.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {instance_id: {type: string}, reason: {type: string}}
+    result_schema:
+      properties: {instance_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: collision.apply
+    description: 发起跨租户撞单申请（集团域；仲裁归人 F）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {opp_id: {type: string}, target_tenant_id: {type: string}, reason: {type: string}}
+    result_schema:
+      properties: {request_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: bid_request.submit
+    description: 发起投标申请（撞单校验通过后受理）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: bid.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {opp_id: {type: string}, tender_name: {type: string}}
+    result_schema:
+      properties: {request_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: report.submit
+    description: 提交分析报告（赢输单归档闸的前置）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: report.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {opp_id: {type: string}, rtype: {type: integer}, summary: {type: string}}
+    result_schema:
+      properties: {report_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: config.write
+    description: 写租户 AI 开关（config.write 域；平台级键不可写）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: config.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {flag_key: {type: string}, enabled: {type: boolean}}
+    result_schema:
+      properties: {flag_key: {type: string}, enabled: {type: boolean}}
+    audit: {record_effect_decided: true}
+  - id: mail.draft
+    description: 起草邮件/消息（发送一律人工，〔R50〕）——handler 随 B-W03
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {to: {type: string}, subject: {type: string}, body: {type: string}}
+    result_schema:
+      properties: {draft_id: {type: string}}
+    audit: {record_effect_decided: true}
+  - id: task.recordOutcome
+    description: 任务结果回填（完成/失败+备注）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: crm.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: [owner_user_id]
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      properties: {task_id: {type: string}, outcome: {type: integer}, note: {type: string}}
+    result_schema:
+      properties: {task_id: {type: string}}
+    audit: {record_effect_decided: true}
   - id: sql.ro_query
     description: 在只读安全视图上执行已通过安全层校验的 SELECT（AI 问数；只读事务、5s 超时、强制 LIMIT 1000）
     effect: READ
