@@ -23,21 +23,10 @@ from sqlalchemy import text
 # db：需活库（make gate-full / CI gate-full 段）；asyncio：strict 模式显式标记（同既有单测惯例）
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-from infra.db import dispose_engine, get_engine, get_session_factory, tenant_session  # noqa: E402
+from infra.db import get_session_factory, tenant_session  # noqa: E402
 from infra.snowflake import new_id  # noqa: E402
 from modules.crm.models import CrmCustomer  # noqa: E402
 from modules.identity.models import SysTenant  # noqa: E402
-
-
-@pytest_asyncio.fixture()
-async def db_ready():
-    """用例前置：库可达。连不上让用例 ERROR（红）而非 skip——CI 里不可达本身就是故障。"""
-    engine = get_engine()
-    async with engine.connect() as conn:
-        await conn.execute(text("SELECT 1"))
-    yield engine
-    await dispose_engine()
-
 
 def _ts_suffix() -> str:
     return str(int(time.time() * 1000))[-9:]

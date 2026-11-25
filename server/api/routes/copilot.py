@@ -131,6 +131,12 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
     if len(body.text.strip()) < 2:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["输入过短"]})
 
+    # run_id 预生成：受理响应即可携带，客户端按它过滤 WS 帧（先于 _run 定义——静态检查要求定义先于闭包引用）
+    from infra.snowflake import new_id
+
+    _run_id = new_id()
+    task: asyncio.Task | None = None
+
     async def _run() -> None:
         from ai.copilot import stream_chat_reply
         from infra.llm_gateway import LlmUnavailable
@@ -158,11 +164,6 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
                                 {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
         finally:
             _pending_streams.discard(task)
-
-    # run_id 预生成：受理响应即可携带，客户端按它过滤 WS 帧
-    from infra.snowflake import new_id
-
-    _run_id = new_id()
 
     task = asyncio.create_task(_run())
     _pending_streams.add(task)

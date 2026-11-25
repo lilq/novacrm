@@ -410,14 +410,18 @@ async def run_copilot(
             tool_calls_record.append({"tool_id": spec.id, "verdict": "denied", "reason": decision.reason})
             continue
         op = TOOL_OP.get(spec.id, "record.create")
-        # G2-1 observe 影子：判定链已全跑（decide + validate），写意图无论走哪条路都留痕
-        await record_observed(
-            session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
-            skill_version=SKILL_VERSION, op=op, intended_effect=spec.effect.value,
-            effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
-            denied_reason=None, model=(llm_result.model if llm_result else None),
-            overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
-        )
+        # G2-1 observe 影子：判定链已全跑（decide + validate），写意图无论走哪条路都留痕。
+        # P1-10 收口：ff_observe_shadow 默认开（零副作用），显式关的租户跳过——GATE-2 数据源可按租户关
+        from ai.plan_service import observe_shadow_enabled as _observe_on
+
+        if await _observe_on(session, tenant_id):
+            await record_observed(
+                session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
+                skill_version=SKILL_VERSION, op=op, intended_effect=spec.effect.value,
+                effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
+                denied_reason=None, model=(llm_result.model if llm_result else None),
+                overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
+            )
         args = it.get("args") or {}
         # 目标对象当前值快照（字段级 stale 判定〔T21〕）
         current_values = {}
