@@ -340,14 +340,17 @@ services:
   # 端口只绑 127.0.0.1；组件之间走 internal 网络（抓取 api:8000/metrics、推送 Loki、通知 Alertmanager）。
   # 镜像版本固定；规则文件只加载 rules/ 目录（rules-pending/ 不加载，见其 README）。
   prometheus:
-    image: prom/prometheus:v2.53.4
+    image: prom/prometheus:v2.53.4@sha256:502ad90314c7485892ce696cb14a99fceab9fc27af29f4b427f41bd39701a199
     container_name: novacrm-prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=45d   # 可用率按 30 天滚动计算：保留期必须 > 30 天（默认 15d 不够）
 
-      - --web.enable-lifecycle            # 允许 POST /-/reload（规则文件变更后免重启重载）    volumes:
+      - --web.enable-lifecycle            # 允许 POST /-/reload（规则文件变更后免重启重载）
+    # A-02 钉 digest 触发重建时暴露的潜伏 YAML 缺陷：此前的 volumes: 键被吞进上一行注释，
+    # 旧容器从不重建所以一直没炸——与 ADR-042「重建即暴露」同类。此处断行修复。
+    volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/rules:/etc/prometheus/rules:ro
       - promdata:/prometheus
@@ -358,7 +361,7 @@ services:
     profiles: ["observability"]
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
     container_name: novacrm-alertmanager
     # 配置文件不支持环境变量：启动时用 sed 把通知地址写进去（生产在 .env 里指向运维群/短信网关）
     entrypoint: ["/bin/sh", "-c"]
@@ -376,7 +379,7 @@ services:
     profiles: ["observability"]
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:11.4.0@sha256:d8ea37798ccc41061a62ab080f2676dda6bf7815558499f901bdb0f533a456fb
     container_name: novacrm-grafana
     environment:
       # 管理员口令只从 .env 读（.env 不入库）；未设置时拒绝启动，避免用默认口令
@@ -394,7 +397,7 @@ services:
     profiles: ["observability"]
 
   loki:
-    image: grafana/loki:3.3.2
+    image: grafana/loki:3.3.2@sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f
     container_name: novacrm-loki
     command: ["-config.file=/etc/loki/loki-config.yaml"]
     volumes:
@@ -406,14 +409,16 @@ services:
     restart: unless-stopped
     profiles: ["observability"]
 
-  promtail:
-    image: grafana/promtail:3.3.2
-    container_name: novacrm-promtail
-    command: ["-config.file=/etc/promtail/promtail-config.yaml"]
+  # A-02：Promtail 已 EOL（2026-03-02）→ Grafana Alloy（官方替代；promtail-config.yaml 等价转换）。
+  # 镜像钉 digest（TECH 原则 4）；只读挂日志目录（不挂 docker 套接字，口径不变）。
+  alloy:
+    image: grafana/alloy:latest@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+    container_name: novacrm-alloy
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path", "/var/lib/alloy/data"]
     volumes:
-      - ./observability/promtail/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
-      # 只读挂日志目录（不挂 docker 套接字：那等于开放容器管理接口）。stream 标签 = 容器 ID 前 12 位
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - alloydata:/var/lib/alloy/data
     networks: [internal]
     restart: unless-stopped
     profiles: ["observability"]
@@ -444,6 +449,7 @@ networks:
         - subnet: 172.31.0.0/24
 
 volumes:
+  alloydata:
   pgdata:
   valkeydata:
   seaweeddata:

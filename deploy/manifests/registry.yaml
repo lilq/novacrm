@@ -47,6 +47,8 @@ images:
     {license: MPL-2.0/GPL-3.0, source: "I6 doc-convert（LibreOffice headless DOCX→PDF 唯一路径 + fonts_missing 契约 + Noto CJK 字体；独立进程不链接，TECH §1.2bis〔T101〕）"}
   chrislusf/seaweedfs:3.80: {license: Apache-2.0, source: OPS §1.2 〔O32〕}
   nginx:1.26: {license: BSD-2-Clause, source: OPS §1.2}
+  grafana/alloy:latest:
+    {license: Apache-2.0, source: "A-02（Promtail 2026-03-02 EOL，官方替代 Alloy；promtail-config.yaml 等价转换，形态保持文件读取不挂 docker.sock）；钉 digest。版本升级随 ADR 登记（钉 latest@digest 后升级 = 改 digest 一次发布）"}
   python:3.12-slim: {license: PSF-2.0, source: api/worker 基座}
   debian:12-slim: {license: 各包按 Debian 社会契约, source: egress-proxy 基座（Smokescreen 静态二进制）}
   alpine:3.20: {license: 各包按 Alpine GPL 例外, source: dnsmasq 内网 resolver}
