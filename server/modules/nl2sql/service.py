@@ -131,9 +131,42 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         raise ValueError("问题长度须为 4–500 字")
     t0 = time.perf_counter()
     run_id = new_id()
-    llm, data = await generate_sql(p.tenant_id, question, run_id)
-    sql_raw, note = data.get("sql"), str(data.get("note") or "")
-    turns = 1
+
+    # ── C-R06 SMQ 优先路径：模型只出语义查询 → 确定性编译（无 SQL 通道；失败回退直出 SQL 老路径）──
+    from .smq import SmqError, compile_smq, parse_smq
+
+    llm, data, sql_raw, note, rewritten, tables, turns = None, {}, None, "", None, [], 1
+    try:
+        smq_llm = await chat_completion(
+            tenant_id=p.tenant_id, route_key="qa.nl2sql", system=(
+                "你是语义查询编译器的前端。把用户问题转成 SMQ 语义查询 JSON："
+                '{"view": "v_nl_opportunity|v_nl_customer|v_nl_lead|v_nl_contract|v_nl_receivable'
+                '|v_nl_activity|v_nl_task|v_nl_member|v_crm_quote_visible", '
+                '"metrics": [], "group_by": ["列"], '
+                '"filters": [{"column": "列", "op": "=|!=|>|>=|<|<=|in|like", "value": ...}], '
+                '"time_range": {"column": "时间列", "from": "...", "to": "..."}, '
+                '"order_by": {"column": "列", "dir": "desc"}, "limit": 100}。'
+                "列名必须用资料里给的列。只输出 JSON。"),
+            user_content=f"用户问题：{question}\n\n可用视图与列口径：\n{schema_text()}",
+            temperature=0.0, max_tokens=500, response_json=True,
+            agent_id=AGENT_ID, skill_version=SKILL_VERSION, state_truncated=False,
+        )
+        smq = parse_smq(smq_llm.content)
+        rewritten = compile_smq(smq)
+        llm = smq_llm
+        turns = 1
+    except (SmqError, Exception) as exc:  # SMQ 失败回退直出 SQL 老路径（降级显式：note 记录）
+        note_smq = f"SMQ 回退：{type(exc).__name__}"
+        llm, data = await generate_sql(p.tenant_id, question, run_id)
+        sql_raw, note = data.get("sql"), str(data.get("note") or "") + f"｜{note_smq}"
+        rewritten = None
+    if rewritten:
+        tables = [rewritten.split("FROM")[1].strip().split()[0].strip('"')]
+        sql_raw = rewritten
+    else:
+        pass
+    # 老路径（SMQ 失败时 rewritten=None → 下方原逻辑处理 sql_raw/data）
+
     try:
         if sql_raw is None:
             raise NlSqlRejected("数据不足")  # 模型明确表示答不了——同样按「不给数」处理，不重试
