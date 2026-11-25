@@ -19,18 +19,19 @@ async def dispatch_event(event_type: str, tenant_id: int, payload: dict | None =
         cards = match(event_type, payload)
         if not cards:
             return out
-        from worker.main import batch_broker, broker, standard_broker
+        # taskiq 0.13：调用面 = 装饰后的 task 对象（.kiq 入队）；broker 本体无 kiq 方法
+        from worker.main import run_trigger, run_trigger_batch, run_trigger_std
 
-        brokers = {"interactive": broker, "standard": standard_broker, "batch": batch_broker}
+        tasks = {"interactive": run_trigger, "standard": run_trigger_std, "batch": run_trigger_batch}
         for card in cards:
             if await check_daily_cap(tenant_id, card["rule_id"], card["daily_cap"]):
                 continue  # 每租户每日上限（不打扰预算）
-            target = brokers.get(card.get("queue_class") or "standard", standard_broker)
-            await target.kiq(tenant_id=tenant_id, card=card)
+            task = tasks.get(card.get("queue_class") or "standard", run_trigger_std)
+            await task.kiq(tenant_id=tenant_id, card=card)
             await incr_daily(tenant_id, card["rule_id"])
             out.append(card["rule_id"])
     except Exception as exc:
         from infra.log import get_logger
 
-        get_logger("trigger.bridge").awarning("dispatch failed", event=event_type, error=str(exc))
+        await get_logger("trigger.bridge").awarning("dispatch failed", trigger_event=event_type, error=str(exc))
     return out

@@ -351,6 +351,7 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
 
 
 async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
+    from infra.snowflake import new_id
     """mail.draft：起草邮件/消息 → **草稿卡**（发送一律人工〔R50〕；AI 不出站）。
     草稿落 ai_derived（kind=mail.draft），收件人 Inbox 可见可编辑。"""
     from sqlalchemy import text as _t
@@ -370,6 +371,7 @@ async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
 
 
 async def _report_submit(ctx: ToolCallContext, args: dict) -> dict:
+    from infra.snowflake import new_id
     """report.submit：创建分析报告草稿（status=0；归档闸 ADR-031 仍要求人工确认归档 status 0→2）。"""
     from modules.crm.models import CrmWinLossReport
 

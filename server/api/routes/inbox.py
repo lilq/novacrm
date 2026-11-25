@@ -122,7 +122,7 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
     agg = {r.kind: int(r.n) for r in rows}
     items = [{"kind": k, "count": v} for k, v in agg.items() if v]
 
-    from infra.llm_gateway import LlmUnavailable, chat_completion
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
     from infra.quota import QuotaExceeded
 
     system = ("你是 NovaCRM 的日程助手。基于用户今日的工作聚合数据，输出「今日该处理什么、为什么」"
