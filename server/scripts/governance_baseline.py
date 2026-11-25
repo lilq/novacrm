@@ -32,39 +32,46 @@ BUSINESS_TABLES = (
 async def main() -> int:
     from infra.db import get_engine
 
-    engine = get_engine()
+    # A-01（CI 载体）：门禁脚本必须快速失败——默认连接超时在「库不可达」时会挂住流水线，
+    # 这里用 5s 超时 + 异常显式 FAIL（红），不做静默跳过。
+    engine = get_engine(override_connect_args={"connect_timeout": 5})
     problems: list[str] = []
-    async with engine.connect() as conn:
-        # 1. 五治理列齐全且 NOT NULL
-        for table in BUSINESS_TABLES:
-            row = (
+    try:
+        async with engine.connect() as conn:
+            # 1. 五治理列齐全且 NOT NULL
+            for table in BUSINESS_TABLES:
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT count(*) FROM information_schema.columns "
+                            "WHERE table_name = :t AND column_name = ANY(:cols) AND is_nullable = 'NO'"
+                        ),
+                        {"t": table, "cols": list(GOVERNANCE_COLUMNS)},
+                    )
+                ).scalar()
+                if row != len(GOVERNANCE_COLUMNS):
+                    problems.append(f"{table}: 治理列不齐（{row}/{len(GOVERNANCE_COLUMNS)} 为 NOT NULL）")
+
+            # 2. data_class IS NULL 行数（fail-closed：NULL 按 L4 处理并告警；I0 应为 0）
+            nulls = 0
+            for table in BUSINESS_TABLES:
+                n = (await conn.execute(text(f"SELECT count(*) FROM {table} WHERE data_class IS NULL"))).scalar()
+                nulls += n or 0
+            if nulls > 0:
+                problems.append(f"data_class IS NULL 行数 = {nulls} > 0：判定必须按 L4/taint=3 处理并触发告警（G0-5）")
+
+            # 3. 应用角色无 BYPASSRLS
+            rls = (
                 await conn.execute(
-                    text(
-                        "SELECT count(*) FROM information_schema.columns "
-                        "WHERE table_name = :t AND column_name = ANY(:cols) AND is_nullable = 'NO'"
-                    ),
-                    {"t": table, "cols": list(GOVERNANCE_COLUMNS)},
+                    text("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user")
                 )
             ).scalar()
-            if row != len(GOVERNANCE_COLUMNS):
-                problems.append(f"{table}: 治理列不齐（{row}/{len(GOVERNANCE_COLUMNS)} 为 NOT NULL）")
-
-        # 2. data_class IS NULL 行数（fail-closed：NULL 按 L4 处理并告警；I0 应为 0）
-        nulls = 0
-        for table in BUSINESS_TABLES:
-            n = (await conn.execute(text(f"SELECT count(*) FROM {table} WHERE data_class IS NULL"))).scalar()
-            nulls += n or 0
-        if nulls > 0:
-            problems.append(f"data_class IS NULL 行数 = {nulls} > 0：判定必须按 L4/taint=3 处理并触发告警（G0-5）")
-
-        # 3. 应用角色无 BYPASSRLS
-        rls = (
-            await conn.execute(
-                text("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user")
-            )
-        ).scalar()
-        if rls:
-            problems.append("应用数据库角色带 BYPASSRLS（TECH 〔T3〕禁止）")
+            if rls:
+                problems.append("应用数据库角色带 BYPASSRLS（TECH 〔T3〕禁止）")
+    except Exception as exc:
+        await engine.dispose()
+        print(f"governance_baseline: FAIL（数据库不可达或查询失败：{type(exc).__name__}: {exc}）")
+        return 1
 
     await engine.dispose()
     if problems:

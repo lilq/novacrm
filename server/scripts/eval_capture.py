@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ai.capture import ENDPOINT_ID, _parse_json, run_capture  # noqa: E402
-from infra.db import get_session_factory  # noqa: E402
+from infra.db import bind_tenant, get_session_factory  # noqa: E402
 
 
 async def main() -> int:
@@ -21,6 +21,9 @@ async def main() -> int:
     field_hits = {}
     results = []
     async with factory() as session:
+        # I7 RLS：记账行（agent_runs/llm_calls）落 tenant_id=0（评测租户），WITH CHECK 需要
+        # 事务级 GUC——不绑定则插入被策略拒（RLS 启用后 golden 必挂，A-01 门禁首次暴露）。
+        await bind_tenant(session, 0)
         for case in cases:
             try:
                 result = await run_capture(session, tenant_id=0, user_id=0, membership_id=0, raw_text=case["input"])

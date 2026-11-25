@@ -1,0 +1,79 @@
+# NovaCRM CI（A-01，实施路线 v1.2 §3.1）——Woodpecker 流水线
+#
+# 结构与仓库根 Makefile 的门禁分级一致：
+#   pipeline "gate"       → 每次 push / PR：静态机检 + 单测（红灯阻断合并）
+#   pipeline "gate-full"  → push 到 main / 每夜（CRON）：+ 治理断言 + RLS db 用例 + golden + gate E2E
+#
+# CI 主机前置（一次布置，写入运维手册）：
+#   1. 本机可构建 novacrm-postgres:pg16-jieba（deploy/postgres/，含 pg_jieba）；
+#   2. agent 可访问 Docker（pipeline 用卷挂载复用主机上的 server/.venv 缓存或直接 pip 缓存）；
+#   3. 每夜段需要开发档模型在线（llama-server :8088）与完整 compose 栈 —— 按主机能力裁剪：
+#      无模型的 runner 只跑 pipeline "gate" + gate-full 的库侧段（治理断言 + db 用例），
+#      golden 段显式 SKIP 并在报告标注「无模型 runner」，不得伪造成通过。
+#
+# G1 口径（CONTRACTS §3.5）：红线 = 0、本地可跑、不依赖平台、安全类禁 LLM judge。
+
+when:
+  - event: [push, pull_request]
+
+steps:
+  static-checks:
+    image: python:3.13-alpine
+    commands:
+      - pip install --quiet pyyaml
+      - cd server
+      - python scripts/check_architecture.py
+      - python scripts/check_contracts.py
+      - python scripts/check_manifest.py
+      - python scripts/check_undefined_names.py
+
+  unit-tests:
+    image: python:3.13-slim
+    commands:
+      - cd server
+      - pip install --quiet -r requirements.txt -r requirements-dev.txt
+      - pytest -m "not db" -q
+
+  # ── 以下仅 main / 每夜：需要库与服务 ──────────────────────────────
+  db-tests:
+    when:
+      - event: push
+        branch: main
+      - event: cron
+    image: python:3.13-slim
+    environment:
+      NOVA_DATABASE_URL: postgresql+psycopg://novacrm_app:novacrm_dev_pw@postgres:5432/novacrm
+      NOVA_VALKEY_URL: redis://127.0.0.1:1/0   # db 用例不依赖缓存；指拒连端口走降级
+      NOVA_FIELD_ENCRYPTION_KEY: dGVzdC1vbmx5LTMyLWJ5dGVzLWFhYmJjY2RkZGVlZmc=
+      NOVA_JWT_SECRET: test-only-jwt-secret-for-unit-tests-0123456789abcdef
+      NOVA_ENV: dev
+    commands:
+      - cd server
+      - pip install --quiet -r requirements.txt -r requirements-dev.txt
+      # 迁移：RLS 用例依赖已迁移的库（82/82 FORCE + tenant_isolation 策略）
+      - pip install --quiet alembic && alembic upgrade head
+      - python scripts/governance_baseline.py
+      - pytest -m db -q
+
+services:
+  postgres:
+    when:
+      - event: push
+        branch: main
+      - event: cron
+    image: novacrm-postgres:pg16-jieba
+    environment:
+      POSTGRES_USER: novacrm_owner
+      POSTGRES_PASSWORD: novacrm_dev_pw
+      POSTGRES_DB: novacrm
+
+# ── 每夜 golden（G2 简化形态；真模型 runner 才启用）────────────────
+# nightly-golden:
+#   when:
+#     - event: cron
+#   image: python:3.13-slim
+#   environment:
+#     NOVA_DATABASE_URL: postgresql+psycopg://novacrm_app:novacrm_dev_pw@postgres:5432/novacrm
+#     NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
+#   commands:
+#     - cd server && python scripts/eval_capture.py

@@ -269,7 +269,12 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
 
     v = get_valkey()
     cache_key = f"flag:{tenant_id}:{flag_key}"
-    cached = await v.get(cache_key)
+    # 缓存读写包降级（kill switch 检查在一切 AI 入口之前，Valkey 挂了不能挂入口）：
+    # 缓存只是 5s 加速，不可达时直接查库——开关判定本身必须继续成立。
+    try:
+        cached = await v.get(cache_key)
+    except Exception:
+        cached = None
     if cached is not None:
         return cached == "1"
     session_gen = provide_session()
@@ -286,5 +291,8 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     finally:
         await session_gen.aclose()
     on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 本租户级任一开启
-    await v.set(cache_key, "1" if on else "0", ex=5)
+    try:
+        await v.set(cache_key, "1" if on else "0", ex=5)
+    except Exception:
+        pass
     return on

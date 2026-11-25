@@ -38,8 +38,15 @@ services:
       # initdb 脚本挂载（角色/扩展初始化随代码演进；镜像内 COPY 仅为首次兜底）
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
       - ${NOVA_BACKUP_DIR:-./backup/data}:/backup
+    # A-01/A-07（CI 载体与 RLS 常驻用例）：宿主机回环映射——本地 make gate-full 的治理断言与
+    # pytest -m db 直连主库；只绑 127.0.0.1 不出主机，凭据走 .env 不入仓。
+    # 必须同时挂 default 网：Docker 对 internal:true 网络忽略端口发布（无 docker-proxy）；
+    # nginx 本就经 internal 网可直连主库，此改动不新增容器间暴露面。
+    ports:
+      - "127.0.0.1:5432:5432"
     networks:
       internal:
+      default:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U novacrm_owner -d novacrm"]
       interval: 5s

@@ -109,7 +109,12 @@ async def run_capture(
     idem_key = f"{SKILL_ID}:{args_hash}"
     from infra.cache import get_valkey
 
-    prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    # 缓存不可达 → 降级继续（同 nl2sql._streak 口径）：幂等键只是防重放优化，
+    # Valkey 挂掉不应让录入 500——代价是重复提交会落第二条 run，不阻断主线。
+    try:
+        prior = await get_valkey().get(f"ai:idem:{idem_key}")
+    except Exception:
+        prior = None
     if prior:
         replay = json.loads(prior)
         replay["replayed"] = True  # 同键重放：不产生第二条 run/ai_action（CONTRACTS §3.1）
@@ -195,8 +200,12 @@ async def run_capture(
         "evidence_tier": result.evidence_tier,
         "idempotency_key": idem_key,
     }
-    # 幂等键持久化 24h（CONTRACTS §3.1；记账行已随调用方 commit，重放只读此缓存）
-    await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    # 幂等键持久化 24h（CONTRACTS §3.1；记账行已随调用方 commit，重放只读此缓存）。
+    # 写失败同样降级（上面读已降级）：本条成功已成立，只损失 24h 内的重放去重。
+    try:
+        await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
+    except Exception:
+        pass
     return out
 
 
