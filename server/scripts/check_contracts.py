@@ -133,8 +133,15 @@ def main() -> int:
         from modules.trigger.engine import load_rules
 
         rules = load_rules()
-        if len(rules) != 8:
-            problems.append(f"trigger_rules: {len(rules)} 行 ≠ 8（PRD §5.7.5 的 P0 行数；新增 P1 行随阶段 D）")
+        if len(rules) < 8:
+            problems.append(f"trigger_rules: {len(rules)} 行 < 8（PRD §5.7.5 的 P0 行数）")
+        p0_events = {"crm.lead.created", "cron:lead_scan", "crm.opportunity.stage_changed",
+                     "approval.submitted", "crm.customer.created", "crm.lead.established",
+                     "bid.request.accepted", "rule.bid_window_check"}
+        have = {r["event"] for r in rules}
+        missing_p0 = p0_events - have
+        if missing_p0:
+            problems.append(f"trigger_rules: P0 事件缺失 {sorted(missing_p0)}")
         skill_ids = set(load_skills().keys())
         for r in rules:
             sid = r["skill_id"]

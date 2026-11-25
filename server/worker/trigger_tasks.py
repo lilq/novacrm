@@ -83,7 +83,19 @@ async def _fact_pack(session, rule_id: str, payload: dict) -> dict:
                                 model.deleted_at.is_(None)))).scalars().first()
 
     try:
-        if obj_type == "crm_lead" and obj_id:
+        if obj_type == "approval":
+            inst_id = payload.get("instance_id")
+            row = (await session.execute(text(
+                "SELECT t.approver_user_id, i.biz_type, i.biz_id FROM approval_task t "
+                "JOIN approval_instance i ON i.id = t.instance_id "
+                "WHERE t.instance_id = :i AND t.status = 0 ORDER BY t.seq LIMIT 1"),
+                {"i": int(inst_id or 0)})).first()
+            if row:
+                facts.update({"title": f"审批预审：{row.biz_type} #{row.biz_id}",
+                              "owner_user_id": int(row.approver_user_id),  # 卡片仅审批人可见
+                              "biz_type": row.biz_type, "biz_id": int(row.biz_id)})
+                facts["evidence"] = {"instance_id": inst_id, "biz_type": row.biz_type}
+        elif obj_type == "crm_lead" and obj_id:
             r = await _one(CrmLead, obj_id)
             if r:
                 facts.update({"title": r.project_name, "owner_user_id": r.owner_user_id,

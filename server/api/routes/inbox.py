@@ -6,6 +6,8 @@ PRD §5.0.5 P0 站内信；WS 实时推送经 infra.events，断线由 Stream 24
 
 from __future__ import annotations
 
+import json
+
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -94,3 +96,53 @@ async def mark_all_read(session: AsyncSession = Depends(provide_session), princi
     )
     await session.commit()
     return {"code": "OK", "data": {"read_all": True}}
+
+
+# ── B-R06：Inbox 摘要（「今日该处理什么、为什么」——确定性聚合 + LLM 解读排序）──
+
+@router.get("/summary")
+async def inbox_summary(principal: PrincipalContext = Depends(require_principal),
+                        session: AsyncSession = Depends(provide_session)):
+    """今日该处理什么（B-R06）：聚合待办/未读卡片/逾期 → LLM 排序与理由（受打扰预算〔E45〕：
+    每日一次摘要卡，不逐条打扰）。LLM 不可用 → 确定性聚合列表降级返回（不静默）。"""
+    from sqlalchemy import func, text as _t
+
+    uid = principal.user_id
+    agg = {}
+    rows = (await session.execute(_t(
+        "SELECT 'task_due' AS kind, count(*) AS n FROM crm_task WHERE tenant_id=:t "
+        "  AND owner_user_id=:u AND status=0 AND deleted_at IS NULL AND deadline < now() "
+        "UNION ALL SELECT 'task_today', count(*) FROM crm_task WHERE tenant_id=:t "
+        "  AND owner_user_id=:u AND status=0 AND deleted_at IS NULL AND deadline::date = now()::date "
+        "UNION ALL SELECT 'approval_pending', count(*) FROM approval_task WHERE tenant_id=:t "
+        "  AND approver_user_id=:u AND status=0 "
+        "UNION ALL SELECT 'ai_cards', count(*) FROM notification WHERE tenant_id=:t "
+        "  AND user_id=:u AND category='ai_card' AND gmt_create_time > now() - interval '3 days'"),
+        {"t": principal.tenant_id, "u": uid})).all()
+    agg = {r.kind: int(r.n) for r in rows}
+    items = [{"kind": k, "count": v} for k, v in agg.items() if v]
+
+    from infra.llm_gateway import LlmUnavailable, chat_completion
+    from infra.quota import QuotaExceeded
+
+    system = ("你是 NovaCRM 的日程助手。基于用户今日的工作聚合数据，输出「今日该处理什么、为什么」"
+              "的摘要 JSON：{\"summary\": \"2-3 句\", \"order\": [按优先级排序的 kind 列表], "
+              "\"reason\": \"排序理由（引用数字）\"}。只输出 JSON。")
+    user = f"工作聚合：{json.dumps(items, ensure_ascii=False)}"
+    try:
+        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+                                       system=system, user_content=user, temperature=0.2,
+                                       max_tokens=400, agent_id="a3_project", skill_version="v1",
+                                       state_truncated=False)
+        from infra.llm_json import parse_json_object
+
+        interp = parse_json_object(result.content) or {}
+        degraded = False
+    except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
+        interp = {"summary": f"今日待处理：任务逾期 {agg.get('task_due', 0)} 件、今日到期 "
+                             f"{agg.get('task_today', 0)} 件、待审批 {agg.get('approval_pending', 0)} 件、"
+                             f"近 3 日 AI 卡片 {agg.get('ai_cards', 0)} 张。"}
+        degraded = True
+    return {"code": "OK", "data": {"items": items, "summary": interp.get("summary"),
+                                   "order": interp.get("order"), "reason": interp.get("reason"),
+                                   "degraded": degraded}}
