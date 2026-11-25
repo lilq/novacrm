@@ -399,7 +399,9 @@ async def run_copilot(
     for it in intents:
         try:
             spec = reg.get(it["tool_id"])
-            decision = reg.decide(ctx, spec)
+            # B-W01 四源完整判定：overlay_max（租户 overlay 只降不升）进判定链；
+            # M0 无 SKILL.md（B-R08 补）→ ctx.skill_max_effect 显式 None（SKILL 源未启用）
+            decision = reg.decide(ctx, spec, overlay_max=overlay.get("max_effect"))
             reg._validate_args(spec, it.get("args") or {})  # 参数级收紧：不可执行的建议不配成为提案
         except (ToolNotFound, ToolError) as exc:
             restricted.append({"tool_id": it.get("tool_id"), "reason": f"{getattr(exc, 'code', 'TOOL.ERROR')}: {exc}"})

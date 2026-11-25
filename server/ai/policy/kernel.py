@@ -59,18 +59,60 @@ def check_global_forbidden(op: str, requested: Effect) -> Decision:
     return Decision(requested)
 
 
-def declare_effect(op: str, requested: Effect) -> Decision:
-    """工具/动作 Effect 声明入口（I0 单源；I1 GATE-1 起四源交集进本函数）。
+def _cap_source(requested: Effect, cap: Effect | str | None, source: str) -> Decision:
+    """上限源（skill / overlay）：None = 未启用该源（原样放行，不参与压档）；
+    否则按「只降不升」语义判定：声明档超过 cap → FORBIDDEN。
 
-    顺序（v1 6 步判定链的步骤 2 最小语义）：
-      1. global_forbidden 硬闸（不可覆盖）
-      2. 后续来源取最小
+    cap 语义 = 允许的效果上限：超 cap 即拒（不是把 CONFIRM_WRITE 降成 AUTO_WRITE 放行——
+    那是风险升级不是降级，fail-closed；ADR-041 修复先例同口径）。放行时 Decision.effect
+    = requested（对聚合取最小是恒等元，不改变其它源的结论）。"""
+    if cap is None:
+        return Decision(requested)
+    if not isinstance(cap, Effect):
+        cap = Effect(cap)
+    if cap is Effect.FORBIDDEN or EFFECT_ORDER[requested.value] > EFFECT_ORDER[cap.value]:
+        return Decision(Effect.FORBIDDEN, f"{source}_CAP")
+    return Decision(requested)
+
+
+def declare_effect(op: str, requested: Effect, *, rbac_ok: bool = True,
+                   skill_max: Effect | str | None = None,
+                   overlay_max: Effect | str | None = None,
+                   call_data_class: int | None = None,
+                   data_class_max: int | None = None,
+                   taint: int = 0) -> Decision:
+    """四源交集 + 两闸（B-W01，GATE-1 完整版；PRD §3.4-1 / TOOLS §4 判定链 13 步）。
+
+    四源（decisions 列表恒四元素——「四源为列表」验收；任一源独立可关断测试）：
+      1. global_forbidden 红线（不可覆盖）
+      2. rbac 功能权限（rbac_ok=False → FORBIDDEN；生产调用点由 registry.decide 注入 rbac_has 结果）
+      3. skill_max：SKILL.md 的 max_effect 上限（生产侧从 skill_loader 注入；None=未启用）
+      4. overlay_max：租户 overlay 六键的 max_effect（只降不升；None=未启用）
+    两闸（P0-7「密级与污点入 kernel」）：
+      - 密级闸：call_data_class > data_class_max → FORBIDDEN（如端点 data_class_max=3 时 L4 调用拒）
+      - 污点闸：taint ≥ 3 → AUTO_WRITE 压为 CONFIRM_WRITE（污点内容永不自动写，〔AI27/〔D24〕口径）
+    兼容：不带新参调用 = 旧行为（I0 单源语义，仅红线），存量调用点不受影响。
     """
-    decisions = [check_global_forbidden(op, requested)]
+    decisions = [
+        check_global_forbidden(op, requested),
+        Decision(Effect.FORBIDDEN, "PERM_DENIED:rbac") if not rbac_ok else Decision(requested),
+        _cap_source(requested, skill_max, "SKILL"),
+        _cap_source(requested, overlay_max, "OVERLAY"),
+    ]
     result = requested
     for d in decisions:
         result = _min_effect(result, d.effect)
+    # 污点闸：taint≥3 的内容永不自动生效（AUTO_WRITE 压为 CONFIRM_WRITE；FORBIDDEN 保持 FORBIDDEN）
+    taint_note = None
+    if taint >= 3 and result is Effect.AUTO_WRITE:
+        result = Effect.CONFIRM_WRITE
+        taint_note = "TAINT_CAP:taint>=3→CONFIRM_WRITE"
+    # 密级闸：调用携带数据的密级超过载体/端点上限 → 禁
+    if call_data_class is not None and data_class_max is not None and call_data_class > data_class_max:
+        return Decision(Effect.FORBIDDEN, f"DATA_CLASS:data_class={call_data_class}>max={data_class_max}")
     reason = next((d.reason for d in decisions if d.reason and d.effect is Effect.FORBIDDEN), None)
+    if reason is None and taint_note:
+        reason = taint_note
     return Decision(result, reason)
 
 

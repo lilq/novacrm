@@ -764,6 +764,17 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
             permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
             data_scope=principal.data_scope, realname=principal.realname,
         )
+        # B-W01：SKILL 源生产赋值——提案所属 run 的 skill（如 project.capture@v1）的 max_effect
+        # 作为执行上限（run 无 skill（M0 copilot 提案）→ 该源显式未启用）
+        try:
+            _run = (await session.execute(
+                select(AgentRun.skill).where(AgentRun.id == row.run_id))).scalar_one_or_none()
+            if _run:
+                from ai.skill_loader import get_skill
+                from ai.policy.kernel import Effect as _Eff
+                ctx.skill_max_effect = _Eff(get_skill(_run).max_effect)
+        except Exception:
+            pass  # skill 加载失败不阻塞确认执行（cap 源退化为未启用；tool 声明档仍是硬顶）
         try:
             result = await get_registry().call(ctx, tool_id, args)
         except ToolPermDenied as exc:
