@@ -230,7 +230,30 @@ class ToolRegistry:
                 await get_valkey().set(idem_key, json.dumps(result, ensure_ascii=False, default=str), ex=IDEM_TTL_SECONDS)
             except Exception:
                 pass
-        # 记账面：effect_declared（spec）vs effect_decided（decision）——v1 落日志（tool_call_log 表 I8）
+        # 记账面（B-G04 落表）：tool_call_log 一行（effect_declared vs effect_decided 两列并记 N4；
+        # input/result 只落摘要哈希——取证可对照，不落业务明文）
+        try:
+            from infra.db import tenant_session as _ts
+            from infra.snowflake import new_id as _nid
+            import hashlib as _hl
+
+            async with _ts(ctx.tenant_id) as ls:
+                await ls.execute(text(
+                    "INSERT INTO tool_call_log (id, tenant_id, run_id, tool, tool_version, "
+                    "effect_declared, effect_decided, effect_source, on_behalf, caller_tokens_digest, "
+                    "data_class_max, taint_at_call, input_digest, result_digest, verdict, created_at) "
+                    "VALUES (:id, :t, :r, :tool, 'v1', :ed, :ec, :es, :ob, :ctd, :dcm, :taint, "
+                    ":idig, :rdig, 'executed', now())"),
+                    {"id": _nid(), "t": ctx.tenant_id, "r": ctx.run_id, "tool": tool_id,
+                     "ed": spec.effect.value, "ec": decision.effect.value,
+                     "es": spec.effect_source, "ob": None,
+                     "ctd": _hl.sha256(json.dumps(sorted(ctx.caller_tokens), ensure_ascii=False).encode()).hexdigest(),
+                     "dcm": None, "taint": 0,
+                     "idig": _hl.sha256(json.dumps(args, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest(),
+                     "rdig": _hl.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True, default=str).encode()[:65536]).hexdigest()})
+                await ls.commit()
+        except Exception as exc:
+            log.awarning("tool_call_log write failed", tool=tool_id, error=str(exc))
         log.info("tool call", tool=tool_id, run=ctx.run_id, tenant=ctx.tenant_id,
                  effect_declared=spec.effect.value, effect_decided=decision.effect.value)
         return result
