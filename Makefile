@@ -16,6 +16,7 @@ gate: static-checks unit-tests
 	@echo "== gate: PASS（静态机检 + 单测；完整门禁跑 make gate-full）=="
 
 static-checks:
+	cd server && $(PY) scripts/run_redteam.py            # B-R08 红线 authz 组(离线确定性;〔E23〕规模随复核增长)
 	cd server && $(PY) scripts/check_architecture.py
 	cd server && $(PY) scripts/check_contracts.py
 	cd server && $(PY) scripts/check_manifest.py

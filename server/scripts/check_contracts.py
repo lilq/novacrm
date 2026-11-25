@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -138,6 +139,25 @@ def main() -> int:
             unknown = set(spec.tools_allow or []) - registered_ids
             if unknown:
                 problems.append(f"skill {sid}: tools_allow 引用未注册工具 {sorted(unknown)}（SKILLS §7.2）")
+            # B-R08：golden ≥20 例/skill（G1-3；仅 execution_mode=normal——observe=准备态；
+            # needs_review=true 的占位行不计入有效例数）
+            if spec.execution_mode != "normal":
+                continue
+            cases_path = Path(spec.path).parent / "eval" / "cases.jsonl"
+            if not cases_path.exists():
+                problems.append(f"skill {sid}: 缺 eval/cases.jsonl（golden ≥20）")
+            else:
+                valid = 0
+                for line in cases_path.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        if not json.loads(line).get("needs_review"):
+                            valid += 1
+                    except ValueError:
+                        problems.append(f"skill {sid}: cases.jsonl 存在非 JSON 行")
+                if valid < 20:
+                    problems.append(f"skill {sid}: golden 有效例数 {valid} < 20（占位 needs_review 不计）")
         from ai.plan_service import OP_TOOL, PLAN_OPS
 
         for op in PLAN_OPS:
