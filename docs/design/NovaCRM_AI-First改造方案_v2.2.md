@@ -1,7 +1,7 @@
 # NovaCRM AI-First 改造方案 v2.2
 
 > 版本：v2.2（2026-11-25）｜**对 v2.1.1 的评审修订版**，取代 v2.1；v2.0 / v2.1 原件保留
-> 代码基线：本地仓库 `novacrm`；正文按 HEAD `911dda1` + 2026-11-25 工作树核对，该工作树的观测改动已随 `0e78651`（I7 收尾）提交。v2.1 所称 `novacrm1124/novacrm` 实测停在 I6 提交 `b232749`
+> 代码基线：本地仓库 `novacrm` HEAD **`0e78651`**（2026-11-25 20:31；I7 主体 `911dda1` + I7 收尾 `0e78651`），工作区干净。v2.1 所称 `novacrm1124/novacrm` 实测停在 I6 提交 `b232749`
 > 关联文档：`docs/build/NovaCRM_AI-First实施路线与I7-I9衔接方案_v1.2.md`（实施文档，与本版逐条对齐，不一致对照见附录 J）
 > 依据基线：`docs/design/**`（PRD v0.35 · AI_DESIGN v0.20 · AI_KB/MEMORY/TOOLS_MCP/SKILLS/SECURITY/EVAL · TECH_DESIGN v0.18 · OPS_DESIGN v0.17 · REVIEW_FINDINGS v1.15）+ `docs/build/**`
 > 核查方式：代码断言按当前工作树逐条重核（§1）；技术时效为**搜索摘要级**核查，逐项标注证据等级；本轮没取到的数字在附录 I 末行单列，全文没有拿它们当依据（§2、附录 I）
@@ -21,7 +21,7 @@ v2.1 的方向与事实核对是扎实的：对 v2.0 的 5 处纠偏、P0-1…P0
 | **A** | **目标偏移**：它是「治理落地计划」，不是「AI 化计划」 | §5 能力表与 v2.0 **逐行相同**，AI 覆盖面相对原设计零扩张；线索评分、去重、简报、异常、预警的实现方式全是「规则算、LLM 解释」 | 治理做完，AI 仍只停在 8 个 LLM 调用点，且一半只负责「解释」 | 新增 §5.0 判定准则与深度阶梯（A1 解释 → A4 自主）；§5 按现有功能重排，新增 12 项 AI 化候选、清点 27 个待注册工具 |
 | **B** | **排期单轨**：AI 能力排在治理之后串行 | 前置块 F-0…F-6 → I8a → I8b → I9；A1/A2/A4/A6/A9 被放到 I9；**PRD 的 8 个 P0 触发器没有一个是独立任务**；「主动式 Agent」被降为 P2-3 | 最快也要两个大迭代之后，才有新的 AI 能力到用户手里 | 改**双轨**：R 轨（只读/派生层 AI）不等写路径加固，与 W 轨（写路径）并行（§7）；触发器引擎升为 P0 组件（§6.14） |
 | **C** | **冷启动死锁没解** | 自动执行需 observe 窗口 7 天或 ≥200 次（G2-1）← 需真实使用 ← 需开 flag ← 需 GATE-1 机检 ← 需 CI（缺）。v2.1 只修了首环 | `plan_service.py:48` 的 4 个 `AUTO_APPLY_OPS` **永远开不了** | 试点租户 + 影子回放计入窗口 + 高频低风险先开（§9.1；后两项涉及 GATE 语义，**需拍板**） |
-| **D** | **两份文档 22 处不一致、基线过时** | 附录 J；`备份/novacrm1124` 实为 I6 提交 | 施工方会按比设计更旧或更激进的口径干活（把 AST 白名单写回黑名单、把自造参与度重新设为出口标准） | 实施 v1.2 逐条同步；§1 按工作树重核 |
+| **D** | **两份文档 22 处不一致、基线过时** | 附录 J；`备份/novacrm1124` 实测停在 I6 提交；v2.1 写「I7 进行中 / 观测 0 接入 / 集团页面未闭环」，而 `0e78651` 之后 RLS 地基、集团页、记忆读写已实现、告警已接入 16 条 | 施工方会按比设计更旧或更激进的口径干活（把 AST 白名单写回黑名单、把自造参与度重新设为出口标准），或重复做已交付的东西 | 实施 v1.2 逐条同步；§0.2 / §1 按 HEAD `0e78651` 重核 |
 | **E** | **技术基线含过时/被替代项，且设计与代码脱节** | §2：Promtail 已 EOL、Qwen2.5-VL 已被取代、ASR 选型代码与设计相反、LiteLLM 文档有而代码无 | 直接违反「淘汰技术不能用」 | §2 逐项替换，附原因与证据等级 |
 
 **一句话**：v2.1 把「AI-first 为什么现在不成立」讲对了，但没有回答「怎么让它尽可能成立」。v2.2 的答案是——先定判定准则，把判断交给 AI、把不变式留给规则；让 AI 在**派生层**（评分/摘要/建议/草稿）先全面干活，业务写入按 GATE 分级跟上；只读能力与写路径加固并行推进。
@@ -38,15 +38,17 @@ v2.1 的方向与事实核对是扎实的：对 v2.0 的 5 处纠偏、P0-1…P0
 | 授权内核 | `kernel.py:69` `decisions` 仍为单元素列表；`skill_max_effect` 只有测试赋值；`rbac.py:23` 仍用 `startswith`；`taint` / `data_class` 在 kernel/gateway/registry **0 命中** | 四源交集 + 两闸（F-5，不变） |
 | Agent | 代码实际使用 5 个 profile（`m0_copilot` `a3_project` `a5_bid` `a7_analyst` `a8_coach`）；名册 `crm_routes.py:881–891` 仅 `a3_project` active，`a1/a2/a4/a6/a9` 只在名册里出现 | `agents.yaml` 单一事实源，名册由它生成 |
 | 触发器 | `scheduler/main.py` 7 个作业全部是规则与维护类；路由层没有「事件 → Agent×Skill」的分发入口。**PRD §5.7.5 的 8 个 P0 触发器无一落地** | 触发器引擎 + 18 行逐项对表（§6.14） |
-| 观测 | **已变化**：11-25 工作树新增 Prometheus / Alertmanager / Grafana / Loki / **Promtail（已 EOL，见 §2）** / alert-sink 六个服务与 `deploy/observability/`（未提交）；`rules/nova.yml` 生效 **16 条**告警，其余列在 `rules-pending/`；`llm_gateway.py:188/196` 已埋首字指标，但 `:326` 仍是 `first_token_ms = latency_ms  # 非流式`。**仍缺** OTel SDK / otel-collector / Langfuse / ClickHouse | 三层观测贯通；告警规则达到 OPS §4.2 清单且在 staging 触发过 |
-| CI | **仍无**（无 `.github` / `.gitlab-ci.yml` / `Makefile` / `pre-commit` / `pytest.ini`）；四个 `check_*.py` 无调用方 | CI 载体先行（P0-1，不变） |
+| 观测 | **已随 `0e78651` 提交**：Prometheus / Alertmanager / Grafana / Loki / **Promtail（已 EOL，见 §2-16）** / alert-sink 与 `deploy/observability/`；告警 16 条已接入（10 条在真实栈触发、8 条 promtool 单测覆盖，`docs/build/ALERT_DRILL_RECORD.md`），未接入的逐条列在 `rules-pending/README.yml`；`llm_gateway.py:188/196` 已埋首字指标，但 `:326` 仍是 `first_token_ms = latency_ms  # 非流式`。**仍缺** OTel 埋点 / otel-collector / Langfuse / ClickHouse；镜像未钉 digest；staging 上的触发与生产通知通道未验证 | 三层观测贯通；未接入告警随数据源逐条落地；镜像钉 minor + digest |
+| CI | **仍无**（无 `.github` / `.gitlab-ci.yml` / `Makefile` / `pre-commit` / `pytest.ini`）；五个机检脚本（`0e78651` 新增 `check_undefined_names.py`）均无 CI 调用方；单测 193 / E2E 436 全绿靠人工触发（ADR-041） | CI 载体先行（P0-1，不变） |
 | 开关 | `flags.py` 20 个 `ff_*`，无 seed | GATE 全绿后按预设开启（P0-12，不变） |
 | 评测资产 | golden **1 个**（`project.capture` 20 例，与 Skill 目录下副本 md5 相同）；红队 5 个测试文件 | 每skill golden ≥20 + 红线子集（§6.15 流水线） |
 | 代码量 | 口径沿用 v2.1（`.py` 显式 AI 清单约 7,312 / 17,996 ≈ 40.6%，**本轮未重测**） | 不追占比指标 |
 
-> 与 v2.1 §0.2 的差异：观测行（v2.1 写「0 接入 / compose 12 服务」已过时）、端点字符串次数（实测 **21 次 / 10 文件**，v2.1 记 17 / 13）、首字行号（306 → 326）；MM45 关写作业已在 `scheduler/main.py:329` 注册（v2.1 记「仅观测」，是否真关写待验证）。其余行沿用 v2.1 结论，本轮未逐条重测的在 §1 标注。
+> 与 v2.1 §0.2 的差异：观测行（v2.1 写「0 接入 / compose 12 服务」已过时）、端点字符串次数（实测 **21 次 / 10 文件**，v2.1 记 17 / 13）、首字行号（306 → 326）；MM45 关写作业已在 `scheduler/main.py:329` 注册（v2.1 记「仅观测」，是否真关写待验证）。其余行沿用 v2.1 结论，本轮未逐条重测的在 §1 标注。I7 的实际完成度见下段。
 
 ---
+
+**I7 的实际完成度**（`docs/build/BUILD_TRACEABILITY.md`「I7 核销」与 ADR-041，随 `0e78651` 提交）：**已实现**——RLS 地基（82/82 表 FORCE RLS、跨租户读写 = 0、启动断言、应用角色无 `BYPASSRLS`）、集团域与 P55–P64、客户合并 / 撞单申请 / 目标树 / 达成看板 / 考核表 / 报表 / 问数页、记忆读写（W2）。**部分实现**——APP 轨迹（仅前台采集，后台定位技术验证与真机验证未做）、观测（无 OTel 埋点与 collector）、告警（16 条已接入，其余数据源在 v1 不存在）、备份（PITR 演练通过、开发库 RTO 7 秒；异地同步 / KMS 包裹 / 主备切换演练 / `archive_timeout` 未做）。v2.1 写的「I7 进行中、观测 0 接入、集团页面未闭环」已过时；**阶段 A 只承接上列残余与本方案的前置项**。
 
 ### 0.3 五条不可动摇的原则（第五条为 v2.2 新增）
 
@@ -76,7 +78,7 @@ v2.1 的方向与事实核对是扎实的：对 v2.0 的 5 处纠偏、P0-1…P0
 
 ## 1. 现状复核（实测）
 
-> **v2.2 重核说明**：本章为 v2.1 的实测结果，其中下列各项已按 2026-11-25 工作树重核并**确认成立**——8 个 LLM 调用点、`ENDPOINT_ID` 8 处模块常量、工具注册 5 个（3 CW + 2 READ）、Plan 16 op、`decisions` 单源、`skill_max_effect` 仅测试赋值、RBAC `startswith`、判定链内 `taint` / `data_class` 0 命中、仅 1 个 `SKILL.md`、golden 1 份且重复、无 CI 载体、`iterative_scan` 无设置点、`ix_kb_chunk_vec` 无 `WITH`、rerank 占位、非流式首字、名册仅 `a3_project` active、6 条规则与 7 个调度作业。**已过时的三处**在正文用「v2.2 注」标出。**本轮未逐条重测**（沿用 v2.1）：代码行数、capture 字段回指范围、`valid_from` 未写入、撤销窗口传 `None`、NL2SQL guard 细节、`Ask.tsx` 渲染、简报五类信号。本章及附录 A–G 中出现的 bge-m3 / bge-reranker-v2-m3 / Qwen2.5-VL / faster-whisper / LiteLLM，均已被 §2 的结论取代。
+> **v2.2 重核说明**：本章为 v2.1 的实测结果，其中下列各项已按 HEAD `0e78651` 重核并**确认成立**——8 个 LLM 调用点、`ENDPOINT_ID` 8 处模块常量、工具注册 5 个（3 CW + 2 READ）、Plan 16 op、`decisions` 单源、`skill_max_effect` 仅测试赋值、RBAC `startswith`、判定链内 `taint` / `data_class` 0 命中、仅 1 个 `SKILL.md`、golden 1 份且重复、无 CI 载体、`iterative_scan` 无设置点、`ix_kb_chunk_vec` 无 `WITH`、rerank 占位、非流式首字、名册仅 `a3_project` active、6 条规则与 7 个调度作业。**已过时的三处**在正文用「v2.2 注」标出。**本轮未逐条重测**（沿用 v2.1）：代码行数、capture 字段回指范围、`valid_from` 未写入、撤销窗口传 `None`、NL2SQL guard 细节、`Ask.tsx` 渲染、简报五类信号。本章及附录 A–G 中出现的 bge-m3 / bge-reranker-v2-m3 / Qwen2.5-VL / faster-whisper / LiteLLM，均已被 §2 的结论取代。
 
 ### 1.1 已落地的 AI 能力
 
@@ -113,7 +115,7 @@ v2.1 的方向与事实核对是扎实的：对 v2.0 的 5 处纠偏、P0-1…P0
 |---|---|---|
 | rerank 交叉编码 | AI_KB §4.5〔K25〕：`bge-reranker-v2-m3@TEI`、≤40 条、300ms 超时降级、检索 P95≤800ms | `_rerank()` 占位；`tei` 服务未起 |
 | 答案合成层 | AI_DESIGN §7.3 步⑤ + PRD §5.12（P0/W2） | `kb/service.py` 无任何 LLM 调用；前端 `Ask.tsx:42` 只渲染 `hits` |
-| 三层观测 + Eval 平台 | AI_DESIGN §10、TECH §1.2、OPS §1.2、AI_EVAL 全文；排期 I7(otel)/I8(langfuse) | 0 接入；compose 缺 5 个服务 |
+| 三层观测 + Eval 平台 | AI_DESIGN §10、TECH §1.2、OPS §1.2、AI_EVAL 全文；排期 I7(otel)/I8(langfuse) | **v2.2 注：`0e78651` 已接入基础设施层**（Prometheus / Alertmanager / Grafana / Loki + `/metrics`，告警 16 条）；**工程观测层与评测平台仍 0 接入**（无 OTel 埋点与 collector、无 Langfuse / ClickHouse） |
 | 模型路由表 + 能力注册表 | AI_DESIGN §8.1（13 键）/§8.4〔AI78〕（7 约束 + `first_token_p95_ms`/`data_class_max`/`byok`/`tier`） | `model_endpoints.yaml` 生产文件 `endpoints: []`，仅 dev 档 1 条；`capabilities` 无消费者 |
 | 语义层三表 | AI_KB §10〔K12〕`semantic_metric/semantic_dim/semantic_term`，`formula_sql` 人配、AI 只读、双签变更 | 未建；`catalog.py` 的 9 视图口径是它的前身 |
 | 四源交集 + 两闸 | PRD §3.4 条款 1、TOOLS §4 判定链 13 步 | `kernel.declare_effect` 是**单元素列表**（其自身 docstring：「I0 单源；I1 GATE-1 起四源交集」，**至今未做**）；密级/污点在 `kernel/gateway/registry` 三文件内 0 命中 |
@@ -181,7 +183,7 @@ Contextual Retrieval、Late Chunking、Agentic RAG（分层检索接口）、NL2
 | 13 | 判定器（System One） | TECH 11d：AnyJev / kev / clef | 【已核实】生态属实：llama.cpp 于 2026-10-02 原生支持 `/v1/systemone`；AnyJev（Nokia Applied Research，2026-09-30 技术报告）可把任意指令模型当判定器 | **不进主路径**：线索评分默认用 LLM 快档 rubric；判定器只作降本替换位，过了 PRD〔R91〕的阈值（分流命中 +15% 且成本 ≤ 业务日均 3%）才替换。理由：生态只有一个多月的历史，证据不足以押注 | HF ggml-org 博客；github.com/nokia-applied-research/AnyJev |
 | 14 | LLM 观测 | Langfuse 自托管 + ClickHouse | 【已核实】v3 自托管**必需** Web + Postgres + Redis/Valkey + **ClickHouse** + 对象存储 | **不变**，并纠正实施 v1.1：Langfuse 与 ClickHouse **同批**，不存在「数据量上来再上」 | langfuse.com/self-hosting |
 | 15 | OTel GenAI | 快照钉扎 | 【已核实】`gen_ai.*` 仍为 Development；2026-06 迁到独立仓 `open-telemetry/semantic-conventions-genai` | **不变**（v2.1 的快照钉扎与解析容错要求成立） | github.com/open-telemetry/semantic-conventions-genai |
-| 16 | 观测栈镜像（11-25 工作树新增） | promtail 3.3.2 / prometheus v2.53.4 / alertmanager v0.27.0 / loki 3.3.2 / grafana 11.4.0，均未钉 digest | 【已核实】**Promtail 已于 2026-03-02 EOL**，官方替代为 Grafana Alloy（`alloy convert --source-format=promtail` 可迁移）；最新稳定版：Prometheus 3.16.0、Alertmanager 0.35.x、Loki 3.7.x（4.0 仍是 RC）；**Grafana 最新版本号没取到** | **替换并升级**：Promtail → Grafana Alloy；其余升到当前稳定线并按 TECH 原则 4 钉 digest。今天新增的这部分不能原样进生产 | grafana.com/docs/loki/latest/send-data/promtail；prometheus.io/download |
+| 16 | 观测栈镜像（`0e78651` 已提交） | promtail 3.3.2 / prometheus v2.53.4 / alertmanager v0.27.0 / loki 3.3.2 / grafana 11.4.0，均未钉 digest | 【已核实】**Promtail 已于 2026-03-02 EOL**，官方替代为 Grafana Alloy（`alloy convert --source-format=promtail` 可迁移）；最新稳定版：Prometheus 3.16.0、Alertmanager 0.35.x、Loki 3.7.x（4.0 仍是 RC）；**Grafana 最新版本号没取到** | **替换并升级**：Promtail → Grafana Alloy；其余升到当前稳定线并按 TECH 原则 4 钉 digest。`0e78651` 提交的这部分不能原样进生产 | grafana.com/docs/loki/latest/send-data/promtail；prometheus.io/download |
 | 17 | 安全基准 | OWASP Agentic Top 10 2026 | 【已核实】2025-12-09 发布；ASI01 Agent Goal Hijack、ASI02 Tool Misuse and Exploitation、ASI03 Agent Identity and Privilege Abuse、ASI04 Agentic Supply Chain Vulnerabilities、ASI05 Unexpected RCE and Code Attacks；ASI06–ASI10 的条目名没逐条取到 | **不变**：条目级映射仍是 I8 待办（N138） | genai.owasp.org |
 | 18 | 合规标识 | 《人工智能生成合成内容标识办法》+ 强制性国标 | 【已核实】办法与 **GB 45438-2025** 均自 **2025-09-01** 施行 / 实施；任何组织和个人不得恶意删除、篡改、伪造、隐匿标识 | **不变**（§6.9、〔R83〕口径成立） | openstd.samr.gov.cn；cac.gov.cn |
 | 19 | 记忆框架 | 不引入图库；Mem0 仅写侧候选 | 【已核实】多家 2026 年对比文章称 Zep 社区版已停止维护、Graphiti 需外接图数据库；Mem0 的图能力在付费层（来源多为厂商博客，需以各仓库 LICENSE 为准） | **不变**，且反过来支持 ADR-009「不作记忆服务」；Mem0 写侧候选默认关闭的结论不变 | mem0.ai 迁移指南；cognee.ai |
@@ -212,13 +214,13 @@ Contextual Retrieval、Late Chunking、Agentic RAG（分层检索接口）、NL2
 | P0-7 | 授权内核是单源，「四源交集 + 两闸」未落 | `kernel.declare_effect` 的 `decisions` 长度 = 1；`ctx.skill_max_effect` 生产侧 4 处构造**全未赋值**（仅测试赋值）→ SKILL 的 `max_effect` 惰性；overlay 的 `max_effect` 存了但从不进 `decide()`；`load_admission` 唯一消费者是红名单测；`kernel/gateway/registry` 内 `taint\|data_class` **0 命中** | 「AI 以用户身份、按用户权限执行」这一 PRD 原则 2 目前**只有 RBAC 一源真正生效**；AI 占比一旦上台阶，就是把写权限交给未闭合的判定链 | 先补判定链再做能力铺量：四源交集入 `declare_effect`、`call_data_class` 与 taint 两闸入 kernel、admission 接运行期。附带修 RBAC 前缀匹配 `action.startswith(a)`（`crm:["wri"]` 可通过 `crm.write` 检查） |
 | P0-8 | Plan 覆盖不足且状态机不完整 | 16 op 声明、**仅 4 可达**（`task.create`/`record.create`/`comment.create`/`record.update`）；`stage.advance`/`config.write` 映射为 `None`，执行分支 fail-closed 标 `execution_failed`（占位分支禁止假执行，做法正确）；`modified`/`stale` 全仓无赋值，accept 路由提交后**状态仍为 pending** | 「Plan 八态」对外表述失真；A2 立项、A5 提交、A6 审批类写意图无处落地 | 按 ITERATIONS I5/I6 逐项补确定性 handler；补 `modified`/`stale` 的赋值路径与 UI；`base_field_versions` 字段级 stale 需真比对 |
 | P0-9 | 工具面与设计差一个数量级 | 注册 **5** 个工具（3 CW + 2 READ，**0 AUTO_WRITE、0 FORBIDDEN**）vs 设计散见约 20 个；`tool_registry.yaml:158-165` 注释列出 10 个待声明；**`crm.lead.create` 被 `SKILL.md tools_allow` 与名册引用，但注册表里没有** | AI 无工具可用；且引用未注册工具意味着 skill 白名单形同虚设（SKILLS §7.2「未注册即发版失败」未机检） | 先补 `crm.lead.create` 注册或改 skill 引用（不一致必须机检）；按迭代逐个补 ToolSpec + 红线用例（ADR-024 已裁决 9 个施工命名工具的处置） |
-| P0-10 | 观测栈 0 接入 | `grep langfuse\|otel\|prometheus server/` 仅命中 `ai/__init__.py` 与 `check_architecture.py` 的禁 import 名单；**11-25 工作树已含 prometheus/alertmanager/grafana/loki/promtail/alert-sink（未提交），其中 Promtail 已 EOL（§2-16）**；仍无 langfuse/clickhouse/otel-collector；**worker 只有 `worker-interactive` 一档**（`worker-standard`/`worker-batch` 未起，〔D10〕三档与 ≥40% 预留实际单档） | 失败发生在中间步骤时不可归因；G2/G4 无数据 | 按 OPS §1.2 起服务（Langfuse 自托管 + ClickHouse + otel-collector + Prometheus/Loki/Grafana）并补 worker 两档；**注意 TECH〔T108–T110〕已定案不装 Tempo**，若为跨服务链路查询需要它，走 §1.4 触发条件重开而非直接加 |
+| P0-10 | 观测栈只接了基础设施层 | `server/` 内无 OTel SDK / Langfuse 依赖与埋点（`requirements.txt` 无对应包）；**`0e78651` 已提交 prometheus/alertmanager/grafana/loki/alert-sink 与 promtail（后者已 EOL，§2-16）**；仍无 langfuse/clickhouse/otel-collector，应用侧无 OTel 埋点；**worker 只有 `worker-interactive` 一档**（`worker-standard`/`worker-batch` 未起，〔D10〕三档与 ≥40% 预留实际单档） | 失败发生在中间步骤时不可归因；G2/G4 无数据 | 按 OPS §1.2 起服务（Langfuse 自托管 + ClickHouse + otel-collector + Prometheus/Loki/Grafana）并补 worker 两档；**注意 TECH〔T108–T110〕已定案不装 Tempo**，若为跨服务链路查询需要它，走 §1.4 触发条件重开而非直接加 |
 | P0-11 | Eval 资产近乎为空 | `ai/evals/golden/` 只有 1 个 `project.capture/cases.jsonl`（20 例），**与 `skills/crm/project.capture/eval/cases.jsonl` 是 md5 相同的重复副本**；红队共 **22 例**（authz 14 / citation 4 / injection 4 / prompt_leak 4）vs CONTRACTS〔E23〕要求 SKILLS 越权≥60/注入≥60、TOOLS≥80/≥80、KB≥80/投毒≥40、MEMORY≥40/≥40；`eval_capture.py` 依赖活的本地模型、不可离线跑 | 声称「红线 = 0」缺乏样本量支撑；G2 的「每 skill ≥20 例」除 capture 外全部为空 | 按〔E23〕「按专项 tag 分组、case_id 去重、**不相加**」补各专项集；把两份重复 golden 归一（Git 为权威、平台为镜像〔E28〕§5.5）；给 `eval_capture.py` 加可离线桩模式 |
 | P0-12 | 「AI 就绪预设」若照 v2.0 实施会造成越权 | 新租户默认开 AI = 绕过 GATE 分级与 `sys_feature_flag(tenant_id,flag,enabled)` 灰度白名单；PRD §9〔R61〕W1 **不开放任何 AI 读写**、〔R76〕W1 不引入生成式调用 | 直接复刻 REVIEW N8/〔AI14〕/〔R54〕修过的缺陷 | 改为**租户级预设 + 环境内 GATE 全绿为硬前置**：预设 = 一次性写入该租户 6 个 `AI_FLAGS`（与 `f2a8d6c4b9e1` 的 `AI_FLAGS` 对齐），仅当该环境 GATE-1（只读类）/GATE-2（AUTO_WRITE）机检通过才允许应用；平台级 flag 仍归平台运营后台（I8） |
 | P0-13 | **冷启动死锁：L1 永远开不了** | `plan_service.py:48` `AUTO_APPLY_OPS` 4 个 op；G2-1 要求 observe 7 天或 ≥200 次；`flags.py` 20 个开关无一开启、无 seed；无 CI → GATE-1 出不了机检证据 | AI 写永远停在「人点确认」，自动化率的分子恒为 0 | §9.1：CI 先行 → 试点租户 → 影子回放计入（需拍板）→ 高频低风险先开（需拍板） |
 | P0-14 | **现有功能没有工具化，AI 无从「代做」** | 注册 5 个工具；线索 / 客户 / 商机 / 合同 / 回款 / 发票 / 审批 / 投标 / 目标 / 考核等业务路由均未暴露为工具；`crm.lead.create` 被 `SKILL.md` 引用却未注册 | 「用 AI 实现现有业务功能」缺最基本的通道——用户说一句话，AI 什么都做不了 | **功能工具化清点**（§5.10）：READ 工具一次补齐，CW 工具随 Plan handler 补；差集由 CI 机检 |
 | P0-15 | **触发器引擎缺席：Agent 只能被动应答** | `scheduler/main.py` 7 个作业全是规则与维护类；路由层没有「事件 → Agent×Skill」的分发入口；PRD §5.7.5 标 P0 的 8 行触发器无一落地；v2.1 把「主动式」放在 P2-3 | 数字员工不会主动干活，PRD 的 P0 范围被静默降级 | 触发器引擎升为 **P0 平台组件**（§6.14）；P0 触发器 8 行进 R 轨首批 |
-| P0-16 | **技术基线含过时 / 被替代项** | §2：Promtail 已 EOL 却在今天新增的 compose 里；Qwen2.5-VL 已被取代；ASR 实现与设计相反且选了中文最弱的一档；bge-m3 的登记与代码不一致；LiteLLM 文档有、代码无 | 违反「淘汰技术不能用」；按文档施工会把过时项做进去 | §2 逐项处置，并入阶段 A（A-02、A-09）与 I8b（C-R04） |
+| P0-16 | **技术基线含过时 / 被替代项** | §2：Promtail 已 EOL 却在 `0e78651` 提交的 compose 里；Qwen2.5-VL 已被取代；ASR 实现与设计相反且选了中文最弱的一档；bge-m3 的登记与代码不一致；LiteLLM 文档有、代码无 | 违反「淘汰技术不能用」；按文档施工会把过时项做进去 | §2 逐项处置，并入阶段 A（A-02、A-09）与 I8b（C-R04） |
 
 ### 3.2 P1：影响 AI 质量与体验
 
@@ -757,7 +759,7 @@ AI_MEMORY_DESIGN 已把 v2.0 提的「记忆 2.0」逐条定案（MM4/MM5/MM6/MM
 
 | 阶段 | 迭代 | R 轨 | W 轨 | 平台轨 | 出口 |
 |---|---|---|---|---|---|
-| **A** | I7 收口（进行中） | —（A-05 流式是 R 轨的前置） | A-07 RLS 双租户夹具；A-08 开关、试点租户、`auto_write.yaml`、`ff_observe_shadow` 消费者 | A-01 CI 载体；A-02 观测补完（OTel、告警、**Promtail→Alloy**、镜像钉版）；A-03 `agents.yaml` + 名册；A-04 路由表 13 键 + 端点登记；A-05 WS 流式 + 首字真值；A-06 检索三修 + rerank 载体；A-09 依赖对齐（taskiq 0.13、ASR 定案、LiteLLM 移除） | CI 红灯能阻断；`grep ENDPOINT_ID server/` = 0；rerank 非降级；告警在 staging 触发过一次；名册与代码一致 |
+| **A** | 地基与 I7 残余（I7 主体与收尾已提交） | —（A-05 流式是 R 轨的前置） | A-07 RLS 双租户用例纳入 CI 常驻；A-08 开关、试点租户、`auto_write.yaml`、`ff_observe_shadow` 消费者 | A-01 CI 载体；A-02 观测补完（OTel 埋点与 collector、**Promtail→Alloy**、镜像钉版、未接入告警随数据源落地）；A-03 `agents.yaml` + 名册；A-04 路由表 13 键 + 端点登记；A-05 WS 流式 + 首字真值；A-06 检索三修 + rerank 载体；A-09 依赖对齐（taskiq 0.13、ASR 定案、LiteLLM 移除）；A-10 I7 残余（APP 轨迹后台定位与真机、备份异地 / KMS / 主备切换） | CI 红灯能阻断；`grep ENDPOINT_ID server/` = 0；rerank 非降级；已接入告警的触发证据随版本回归；名册与代码一致 |
 | **B** | I8a | B-R01 答案层；B-R02 触发器引擎 + P0 触发器 8 行；B-R03 线索评估；B-R04 商机评估 / 简报解读 / 跟进建议；B-R05 审批预审；B-R06 报表解读 / 周报 / 预警解读 / Inbox 摘要；B-R07 语义层三表；B-R08 生产线；B-R09 全局找记录 | B-W01 四源 + 两闸；B-W02 功能工具化第一批；B-W03 Plan 状态机与 handler；B-W04 worker 三档 + 预算硬上限 + 成本折算；B-W05 observe 接线、试点租户开 CW；B-W06 `valid_from`、撤销窗口配置、MM45 关写验证 | B-G01 MCP 客户端底座；B-G02 审计哈希链；B-G03 Langfuse + ClickHouse；B-G04 `ai_run_context` / `tool_call_log` 落表；B-G05 评测平台（G2 nightly、judge 校准） | 触发动作覆盖 ≥12/18；引用正确率 ≥0.95、拒答 ≥0.90；四源为列表且单源断言失败；试点租户 observe 开始累计 |
 | **C** | I8b | C-R01 多对象智能建档；C-R02 纪要（说话人分离 + 行动项 → 任务）；C-R03 标书多轮起草 + 合规检查；C-R04 版面解析 + VLM；C-R05 导入 / 合同 / 发票 / 资质抽取；C-R06 SMQ + 编译 + EXPLAIN；C-R07 客户 360 画像 + 版本语义 diff；C-R08 话术 / 邮件起草；C-R09 采集管道 + 竞对情报 + 合同条款初筛；C-R10 前端 AI 组件 | C-W01 **GATE-2 首批 L1 开闸**（试点租户）；C-W02 MCP 客户端试点 | C-G01 RAG 实验轨道（Contextual Retrieval / Agentic 的离线对照） | 首个 L1 skill 在试点租户开启且撤销率 ≤15%；触发动作覆盖 ≥15/18 |
 | **D** | I9 | D-01 A2 立项管道（A4 自主）；D-02 A4 情报 + A9 运营；D-03 P1 触发器 10 行；D-05 审批流自然语言配置、考核评语、分群 / 流失、归因聚合 | D-04 L1 逐 skill 扩面；D-06 多 Agent 委派 | D-07 质量承诺页 + 平台运营视图；D-08 全量验收 | 10/10 profile；触发动作覆盖 ≥16/18；§12 DoD 全绿 |
@@ -914,14 +916,14 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 | `docs/design/OPS_DESIGN.md` | §1.2 / §3.2 / §4.2 | 服务清单补 worker-standard/batch；折算系数接实现；告警规则以配置文件形态交付（「能配但没响过」不算交付） |
 | `docs/build/BUILD_ITERATIONS.md` | §11 I8 / §12 I9 | 把本方案 §7 的追加项并入两迭代范围与验收；**不新增 I10**，除非显式搬移 |
 | `docs/build/BUILD_CONTRACTS.md` | §3 | 补 Contextual Retrieval / SMQ / EXPLAIN 三节数值契约；**Eval 三层与 judge 门槛 §3.5 已存在，v2.0「增加」不成立** |
-| `docs/build/BUILD_DECISIONS.md` | 新增 ADR-041… | ADR-041 默认 AI 的租户预设与环境内 GATE 绑定（**若确需修订 ADR-005 部分条款，必须显式 supersede 并附理由**）；ADR-042 检索正确性三修；ADR-043 RAG 增强实验位与边界；ADR-044 流式通路 |
+| `docs/build/BUILD_DECISIONS.md` | 新增 ADR-042…（v2.1 原记 041–044，顺延） | ADR-042 默认 AI 的租户预设与环境内 GATE 绑定（**若确需修订 ADR-005 部分条款，必须显式 supersede 并附理由**）；ADR-043 检索正确性三修；ADR-044 RAG 增强实验位与边界；ADR-045 流式通路 |
 | `docs/build/BUILD_TRACEABILITY.md` | §9 冲突登记 | 新增两条未登记冲突（触发器 12 vs 18、切分 512–1024 vs 300–800）；**N98 状态由「已实现」改回「未实现」**（TRACEABILITY:168 与代码冲突） |
 | `docs/design/TECH_DESIGN.md` | §1 拓扑 / §1.2 / §1.5 / §6 | **模型登记更正**：bge-m3 → Qwen3-Embedding-0.6B、bge-reranker-v2-m3 → Qwen3-Reranker-0.6B（A/B 后定）、Qwen2.5-VL-7B → Qwen3-VL-8B-Instruct、PaddleOCR 3.7 + PaddleOCR-VL-1.6；**删除 LiteLLM 行与拓扑中的 litellm**；ASR 定案（FunASR）与代码对齐；taskiq 版本基线 0.13；§6 补登记 `ai_derived` 与 `trigger_rules` |
 | `docs/design/OPS_DESIGN.md` | §1.2 | **删除 `litellm` 服务**；Promtail → Grafana Alloy；观测镜像升到当前稳定线并钉 digest（与 v2.1 的 worker 两档、折算系数、告警规则一并修订） |
 | `docs/design/AI_KB_DESIGN.md` | §4.5 / §8.2 | embedding / 重排模型与 TECH 同步；200 问集同时作为换模型的 A/B 基线 |
 | `docs/design/PRD.md` | §5.7.6 | 能力需求 9 的 Qwen2.5-VL 改为 Qwen3-VL-8B |
 | `docs/design/AI_DESIGN.md` | §8.2 / §4.1 | 网关职责删除「LiteLLM 前置薄封装」；§4.1 补 `trigger_rules.yaml` 的登记形态与增量游标 |
-| `docs/build/BUILD_DECISIONS.md` | ADR-045… | ADR-045 AI 派生层的 Effect 语义与免 GATE-2 依据；ADR-046 移除 LiteLLM；ADR-047 模型登记更正；ADR-048 Promtail → Alloy 与镜像钉版；ADR-049 触发器引擎为 P0 组件；ADR-050 observe 计数口径（**仅当 §9.1 第 3、4 步拍板后**） |
+| `docs/build/BUILD_DECISIONS.md` | ADR-046… | ADR-046 AI 派生层的 Effect 语义与免 GATE-2 依据；ADR-047 移除 LiteLLM；ADR-048 模型登记更正；ADR-049 Promtail → Alloy 与镜像钉版；ADR-050 触发器引擎为 P0 组件；ADR-051 observe 计数口径（**仅当 §9.1 第 3、4 步拍板后**）。**ADR-041 已被 I7 实施记录占用，本方案提议的编号自 042 起** |
 
 ---
 
@@ -1117,7 +1119,7 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 
 | # | 修订 | 原因 |
 |---|---|---|
-| R10 | 基线改为「本地仓库 `911dda1` + 2026-11-25 工作树」，§0.2 / §1 / §3 的证据按工作树重核 | v2.1 所称 `novacrm1124` 实为 I6 提交；观测栈、首字行号、端点字符串次数、MM45 关写作业的描述都已过时 |
+| R10 | 基线改为本地仓库 HEAD `0e78651`（I7 主体与收尾均已提交），§0.2 / §1 / §3 的证据按该提交重核 | v2.1 所称 `novacrm1124` 实为 I6 提交；观测栈、首字行号、端点字符串次数、MM45 关写作业的描述都已过时；`0e78651` 之后 RLS 地基、集团页、记忆读写已实现、告警已接入 16 条 |
 | R11 | 新增 §5.0「AI 化判定准则与深度阶梯」 | v2.1 直接给能力表，没有回答「一个现有功能凭什么判给 AI / 规则 / 人」；没有这条，「能 AI 的都 AI」无法施工，「A1 解释」也会被当成 AI 化 |
 | R12 | §5 重排为「全覆盖矩阵」，新增 5.8 补全清单、5.9 保持规则清单、5.10 工具化清单 | v2.1 的表从 Agent 技能出发，没有回到现有功能逐个过一遍；12 项可 AI 化的现有功能（合同 / 发票 / 资质录入、导入、审批流配置、考核评语、Inbox 摘要、找记录…）不在表内 |
 | R13 | 线索评分、去重判断、商机健康度、异常归因四处由「规则算、LLM 解释」改为**判断归模型** | PRD 原则 11「Agent 为执行主体」与自治矩阵「评估类 = L1」；判断仍由规则做，AI 只是话术生成器 |
@@ -1133,6 +1135,8 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 | R23 | 新增 P0-13…P0-16、P1-11…P1-14 | v2.1 的问题清单没有覆盖冷启动、工具化、触发器、技术过时、派生层 |
 | R24 | §8 新增两个辅助描述量：「站上 A2 及以上的业务功能数」「派生层覆盖」；取消一切百分比参与度 / 成本降幅目标 | v2.1 已废止自造参与度公式，但实施 v1.1 又写回「≥50%」「降 20%」；AI 化进度需要可数的描述量，但不作门禁 |
 | R25 | v2.1 的 P0-1…P0-12、P1-1…P1-10、P2-1…P2-5、四条原则、度量口径、§6.2–§6.12、§10–§12、附录 A–G **全部保留** | 这些内容经本轮核对仍然成立 |
+| R26 | I7 完成度按 `BUILD_TRACEABILITY.md`「I7 核销」与 ADR-041 重述；阶段 A 由「I7 收口」改为「地基与 I7 残余」，A-07 降为 CI 常驻用例、A-10 改为 I7 残余 | 写文档期间仓库提交了 I7 收尾（观测栈、备份 / PITR、ADR-041）；再按「I7 进行中」排期会让施工方重复做已交付的东西 |
+| R27 | 本方案提议的 ADR 编号自 **042** 起（v2.1 的四条顺延为 042–045，本版新增的为 046–051） | ADR-041 已被 I7 实施记录占用 |
 
 ## 附录 I：本轮核查证据表
 
@@ -1154,7 +1158,8 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 | rerank 占位 | 代码 | `server/modules/kb/service.py:504` |
 | 8 个 LLM 调用点、端点常量 8 处（21 次 / 10 文件） | 代码 | 见 §0.2 |
 | 名册仅 `a3_project` active | 代码 | `server/api/routes/crm_routes.py:881–891` |
-| 观测：16 条告警生效、Promtail 在用 | 代码 | `deploy/observability/prometheus/rules/nova.yml`；`deploy/docker-compose.yml:282–362` |
+| 观测：16 条告警已接入（10 条真实栈触发、8 条 promtool 单测）、Promtail 在用 | 代码（仓库记录） | `deploy/observability/prometheus/rules/nova.yml`；`deploy/docker-compose.yml`（`observability` profile）；`docs/build/ALERT_DRILL_RECORD.md` |
+| I7 完成度：RLS 地基（82/82 表）、集团域与 P55–P64、记忆读写已实现；APP 轨迹 / 观测 / 告警 / 备份部分实现 | 代码（仓库记录） | `docs/build/BUILD_TRACEABILITY.md`「I7 核销」；`docs/build/BUILD_DECISIONS.md` ADR-041 |
 | Pydantic AI V2 稳定（2026-06-23）；pydantic-graph 不做持久化；Harness | 官方 | pydantic.dev/articles/pydantic-ai-v2；pydantic.dev/docs/ai/capabilities/durable_execution；issue #3790 |
 | MCP 2026-07-28 无状态核心 | 官方 | blog.modelcontextprotocol.io/posts/2026-07-28 |
 | Tasks 为扩展、官方 Python SDK v2 未实现 | 官方 + 二手 | modelcontextprotocol.io/extensions/tasks/overview；github.com/google/adk-python/issues/6826 |
@@ -1206,6 +1211,6 @@ A2 / A4 / A9 三个 profile 在 I9 补齐到完整，P1 触发器全量，L1 逐
 | J17 | `ai_eval_gate` 的地位 | ADR-008：先 `ai_eval_gate` 字段子集 + pytest，后 Langfuse；**门禁结论在 PG**（`design:485–489`） | §4.3 把「旧 `ai_eval_gate` 单表形态」列为**不实现、被替代**（`impl:197`） | 设计 / AI_EVAL §4〔E40〕 | 改为「`ai_eval_gate` 族**升级**为结论事实源；Langfuse 只留明细」 |
 | J18 | 「记忆 2.0」 | 已废止该说法，改为「补 `valid_from` 写入」（`design:434–444`） | 仍写「新方案记忆 2.0 无底座」「无时序事实」（`impl:60/75`） | 设计 | 按设计口径改写 |
 | J19 | 三步重基线图 | I8 拆 I8a/I8b | 图中「Step 3 = I8 → I8b/I9 → I9」，I8a 不出现、I9 出现两次（`impl:96–97`） | — | 重画（v1.2 §2） |
-| J20 | 代码基线标识 | `novacrm1124/novacrm` | 同（`impl:5`） | **均过时** | 实测：`备份/novacrm1124` 停在 I6 提交 `b232749`；I7 提交 `911dda1` 及 11-25 的观测改动只在本地仓库。基线改为「本地仓库 HEAD `911dda1` + 2026-11-25 工作树」 |
+| J20 | 代码基线标识 | `novacrm1124/novacrm` | 同（`impl:5`） | **均过时** | 实测：`备份/novacrm1124` 停在 I6 提交 `b232749`；I7 提交 `911dda1`、`0e78651` 只在本地仓库。基线改为「本地仓库 HEAD `0e78651`」 |
 | J21 | W0 ↔ F 块映射 | F-0…F-6 共 7 项 | 自称「W0 = 设计的 F-0…F-6」，实际 12 项，混入设计放在 I8b/I9 的答案层、MCP 客户端、审计哈希链、语义层骨架（`impl:212–223`） | 设计 | 取消 W 编号，任务一律挂 I 序列并标注对应的设计条目 |
 | J22 | 设计有、实施无的任务 | P0-7 授权内核（F-5）、P0-8 Plan 状态机、P0-9 工具面、worker 三档、`valid_from`、MM45 关写、撤销窗口配置、observe 受 flag 控制 | 均无任务行（「授权内核」只在 §4 标题出现一次） | 设计 | v1.2 逐项补任务 |
