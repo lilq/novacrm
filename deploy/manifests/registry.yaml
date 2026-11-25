@@ -36,6 +36,8 @@ packages:
   pypdfium2: {license: Apache-2.0/BSD-3, source: "I6 扫描件 PDF 光栅化（150dpi）"}
   pillow: {license: MIT-CMU, source: "I6 OCR 位图处理"}
   python-docx: {license: MIT, source: "I6 标书三分册 DOCX 合成（doc-convert 入参，〔T101〕唯一版式路径）"}
+  opentelemetry-sdk: {license: Apache-2.0, source: "B-G03 观测埋点（OTel GenAI 快照钉扎：规范迁独立仓且未打 tag，代码内记录对照快照标识；无 gen_ai.usage.cost——成本回记账层算）"}
+  opentelemetry-api: {license: Apache-2.0, source: "B-G03 OTel API（随 sdk 同批登记）"}
   mcp: {license: MIT, source: "B-G01 MCP 客户端（官方 SDK v2.x；2026-07-28 无状态核心协议；Tasks 属扩展未实现不排期；仅客户端，服务端 P2〔R61〕一期不做）"}
   sqlglot: {license: MIT, source: "I7 AI 问数 NL2SQL 安全层（单条 SELECT / 禁 DDL-DML / 函数黑名单的 AST 校验，CONTRACTS §3.4；AI_DESIGN §7.4）"}
 

@@ -64,6 +64,7 @@ class LlmResult:
     degraded: bool = False
     degraded_reason: str | None = None
     cost: float | None = None  # B-W04：本次调用折算 token（tokens×档位系数；byok=0）
+    trace_id: str | None = None  # B-G03：OTel trace id hex（llm_calls/agent_runs 同值贯穿）
     evidence_tier: str = "smoke"  # kind=dev 端点固定 smoke（ADR-011）
 
 
@@ -288,6 +289,10 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                      route_key: str | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
+    # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——每次网关调用生成一次
+    from infra.otel import new_trace_id
+
+    trace_id = new_trace_id()
     t0 = time.perf_counter()
 
     payload: dict[str, Any] = {
@@ -363,12 +368,13 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
         route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
+        trace_id=trace_id,
     )
     await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
     return LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
         tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
-        first_token_ms=first_token_ms, cost=cost,
+        first_token_ms=first_token_ms, cost=cost, trace_id=trace_id,
         evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
     )
 

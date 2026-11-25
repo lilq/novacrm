@@ -350,6 +350,14 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # B-G05 G2 nightly（golden 真模型；模型不可用=红——G3 fail-closed 的 nightly 表达）
+        eval_nightly_job,
+        "cron",
+        hour=2,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
     scheduler.add_job(  # B-G02 日锚点封段（审计哈希链按日分段；锚点独立存储）
         audit_anchor_job,
         "cron",
@@ -485,3 +493,29 @@ async def audit_anchor_job() -> dict:
     async with factory() as session:
         await bind_tenant(session, None, **{"app.system_job": 1})
         return await seal_yesterday(session)
+
+
+async def eval_nightly_job() -> dict:
+    """B-G05 G2 nightly 简化形态（真模型 runner）：golden 全集 + 红线（离线组）+ 单测。
+
+    G2 完整语义（judge 分基线对比、业务回归 ≥95% 出数）随 Woodpecker cron 接入；本作业
+    每夜跑 golden（模型不可用 = 红——G3 fail-closed〔平台/模型不可用不发布〕的 nightly 表达），
+    结果落 var/nightly_golden_<ts>.txt 供发布评审引用。"""
+    import subprocess
+    from datetime import datetime
+    from pathlib import Path
+
+    var_dir = Path(__file__).resolve().parent.parent / "var"
+    var_dir.mkdir(exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    report = var_dir / f"nightly_golden_{ts}.txt"
+    import sys
+
+    proc = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "scripts/eval_capture.py"],
+        cwd=str(Path(__file__).resolve().parent.parent),
+        capture_output=True, text=True)
+    report.write_text(proc.stdout or "")
+    ok = proc.returncode == 0 and "准确率" in (proc.stdout or "")
+    return {"ok": ok, "report": str(report), "exit": proc.returncode}

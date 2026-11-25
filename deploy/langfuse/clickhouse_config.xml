@@ -1,0 +1,29 @@
+<!-- B-G03：Langfuse v3 的 ClickHouse 配置——Keeper 单节点 + default 集群（ON CLUSTER 迁移表需要） -->
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>langfuse-clickhouse</hostname>
+                <port>9234</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+    <macros>
+        <shard>01</shard>
+        <replica>replica1</replica>
+    </macros>
+    <remote_servers>
+        <default>
+            <shard>
+                <replica>
+                    <host>langfuse-clickhouse</host>
+                    <port>9000</port>
+                </replica>
+            </shard>
+        </default>
+    </remote_servers>
+</clickhouse>
