@@ -38,6 +38,9 @@ def _make_broker(queue_name: str | None = None) -> ListQueueBroker:
 
 broker = _make_broker()               # 交互队列（默认队列名 taskiq，与存量部署一致）
 file_broker = _make_broker(FILE_QUEUE)  # 解析隔离队列（仅 file-worker 容器消费）
+# B-W04 三档（〔O10/O31〕）：worker-standard / worker-batch 容器各消费同名队列
+standard_broker = _make_broker("standard")
+batch_broker = _make_broker("batch")
 
 # 〔D44〕local_only 溢出断言的租户判定：worker 是独立进程，同样要把开关查询注入网关
 # （API 进程在 api/router.py 注入；两处组装方一致，否则 worker 侧的抽取/纪要会绕过断言）。
@@ -228,3 +231,15 @@ async def ocr_file(tenant_id: int, file_id: str) -> dict:
         lambda session: run_ocr(session, tenant_id, int(file_id)),
         tenant_id=tenant_id, what="OCR",
         on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))
+
+
+async def _run_trigger_impl(tenant_id: int, card: dict) -> dict:
+    """B-R02 触发任务实现（standard/batch 队列各注册一份同名 task）。"""
+    from worker.trigger_tasks import run_trigger_task_safe
+
+    return await run_trigger_task_safe(tenant_id, card)
+
+
+run_trigger = broker.task(_run_trigger_impl)
+run_trigger_std = standard_broker.task(_run_trigger_impl)
+run_trigger_batch = batch_broker.task(_run_trigger_impl)

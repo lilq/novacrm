@@ -350,6 +350,14 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # B-R02 巡检触发（PRD #2/#3 增量；〔R31〕只处理有变更对象）
+        trigger_scan_job,
+        "interval",
+        minutes=60,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
     scheduler.add_job(  # B-W04：配额对账（OPS §3.2 每 5 分钟）——llm_calls 事实源校正 Valkey 实时计数
         quota_reconcile_job,
         "interval",
@@ -411,3 +419,50 @@ async def quota_reconcile_job() -> dict:
             except Exception as exc:
                 await log.awarning("quota reconcile write failed", tenant=int(tid), error=str(exc))
         return {"corrected": corrected, "tenants": len(rows)}
+
+
+async def trigger_scan_job() -> dict:
+    """B-R02 巡检触发（PRD #2/#3 增量 + #16 规则信号）：只处理「上次之后有变更」的对象（〔R31〕）。
+
+    增量游标（trigger_cursor）记录上次处理点；巡检发现的变更对象逐个 dispatch cron 事件
+    （引擎匹配规则 → TaskCard 下发 → worker 执行体推理产卡）。多租户逐个处理。"""
+    from datetime import timedelta
+
+    from sqlalchemy import select as _select
+
+    from infra.db import bind_tenant, get_session_factory, tenant_session
+    from modules.identity.models import SysTenant
+    from modules.trigger.engine import cursor_advance, cursor_last_obj_id, match
+
+    from worker.main import batch_broker, standard_broker
+
+    factory = get_session_factory()
+    dispatched = 0
+    async with factory() as session:
+        tenant_ids = (await session.execute(
+            _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    for tid in tenant_ids:
+        for cursor_key, event, model, obj_type in (
+            ("lead.daily_scan", "cron:lead_scan", "CrmLead", "crm_lead"),
+            ("opp.daily_scan", "cron:opp_scan", "CrmOpportunity", "crm_opportunity"),
+        ):
+            try:
+                async with tenant_session(tid) as session:
+                    last_id = await cursor_last_obj_id(session, tid, cursor_key)
+                    tbl = model
+                    rows = (await session.execute(_t := __import__("sqlalchemy").text(
+                        f"SELECT id FROM {tbl} WHERE tenant_id = :t AND deleted_at IS NULL "
+                        f"AND id > :last ORDER BY id LIMIT 200"), {"t": tid, "last": last_id})).scalars().all()
+                    if rows:
+                        cards = match(event, {})
+                        for card in cards:
+                            card["payload"] = {"obj_type": obj_type, "ids": [int(r) for r in rows]}
+                            from worker.main import batch_broker as _bb
+
+                            target = _bb if card.get("queue_class") == "batch" else standard_broker
+                            await target.kiq(tenant_id=tid, card=card)
+                        await cursor_advance(session, tid, cursor_key, max(int(r) for r in rows), len(rows))
+                        dispatched += len(rows)
+            except Exception as exc:
+                await log.awarning("trigger scan failed", tenant=tid, cursor=cursor_key, error=str(exc))
+    return {"dispatched": dispatched}

@@ -303,6 +303,11 @@ async def submit_contract(contract_id: int, body: ApprovalSubmitBody,
     c.check_status = 1
     c.approval_instance_id = int(result["instance_id"])
     await session.commit()
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("approval.submitted", principal.tenant_id,
+                         {"obj_type": "approval", "biz_type": "contract",
+                          "instance_id": str(result["instance_id"])})  # B-R02 PRD #4
     return {"code": "OK", "data": result}
 
 
@@ -371,6 +376,11 @@ async def submit_receivables(receivables_id: int, session: AsyncSession = Depend
     r.check_status = 1
     r.approval_instance_id = int(result["instance_id"])
     await session.commit()
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("approval.submitted", principal.tenant_id,
+                         {"obj_type": "approval", "biz_type": "receivables",
+                          "instance_id": str(result["instance_id"])})  # B-R02 PRD #4
     return {"code": "OK", "data": result}
 
 

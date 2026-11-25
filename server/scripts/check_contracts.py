@@ -125,6 +125,24 @@ def main() -> int:
     except Exception as exc:
         problems.append(f"agents registry: {exc}")
 
+    # B-R02 触发器规则表断言：P0 8 行对表（PRD §5.7.5）+ strength 词表 + skill 已注册
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.skill_loader import load_skills
+        from modules.trigger.engine import load_rules
+
+        rules = load_rules()
+        if len(rules) != 8:
+            problems.append(f"trigger_rules: {len(rules)} 行 ≠ 8（PRD §5.7.5 的 P0 行数；新增 P1 行随阶段 D）")
+        skill_ids = set(load_skills().keys())
+        for r in rules:
+            sid = r["skill_id"]
+            if f"{sid}@v1" not in skill_ids and sid not in skill_ids:
+                problems.append(f"trigger_rules: {r['id']} 的 skill {sid} 未注册（skill 须先入册）")
+    except Exception as exc:
+        problems.append(f"trigger_rules 机检: {exc}")
+
     # B-W02 两条差集断言（SKILLS §7.2「未注册即发版失败」的机检）：
     #   ①每个 SKILL.md 的 tools_allow ⊆ 注册表 ids；②PLAN_OPS 16 op 每项在 OP_TOOL 有键
     #   （值 None = 显式留痕——合法，但必须有键，不允许「缺失」这种静默降级）。
