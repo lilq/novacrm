@@ -73,3 +73,28 @@ rules:
     queue_class: batch
     strength: inferred
     daily_cap: 200
+  # ── B-R06（P1 三行：规则信号 → LLM 解读；规则判定属 rules/〔R3〕，解读归 AI）──
+  - id: target.behind             # PRD #9 目标进度落后（规则引擎判定）
+    event: rule.target_behind
+    agent_id: a7_analyst
+    skill_id: insight.interpret
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 100
+  - id: receivable.overdue        # PRD #10 回款逾期（规则引擎判定）
+    event: rule.receivable_overdue
+    agent_id: a3_project
+    skill_id: insight.interpret
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 100
+  - id: qualify.expiry            # PRD #11 资质到期（行业包规则）
+    event: rule.qualify_expiry
+    agent_id: a5_bid
+    skill_id: insight.interpret
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 100

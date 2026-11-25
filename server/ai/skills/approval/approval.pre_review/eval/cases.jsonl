@@ -1,20 +1,20 @@
-{"case_id": "pre_review-001", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-002", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-003", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-004", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-005", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-006", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-007", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-008", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-009", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-010", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-011", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-012", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-013", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-014", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-015", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-016", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-017", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-018", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-019", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "pre_review-020", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
+{"case_id": "apr-001", "input": {"biz_type": "contract", "fields": {"amount": 800000, "sign_date": "2026-12-01", "opp_id": 1}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-002", "input": {"biz_type": "contract", "fields": {"amount": 0, "sign_date": "2026-12-01", "opp_id": 1}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-003", "input": {"biz_type": "contract", "fields": {"amount": 500000, "sign_date": null, "opp_id": null}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-004", "input": {"biz_type": "receivables", "fields": {"plan_id": 3, "money": 260000, "return_time": "2026-12-15"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-005", "input": {"biz_type": "receivables", "fields": {"plan_id": null, "money": 260000}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-006", "input": {"biz_type": "contract", "fields": {"amount": 1200000, "sign_date": "2026-11-01", "opp_id": 5}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-007", "input": {"biz_type": "contract", "fields": {"amount": 300, "sign_date": "2026-12-01", "opp_id": 2}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-008", "input": {"biz_type": "receivables", "fields": {"plan_id": 1, "money": 0, "return_time": "2026-12-20"}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-009", "input": {"biz_type": "contract", "fields": {"amount": 660000, "sign_date": "2027-01-10", "opp_id": 8}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-010", "input": {"biz_type": "contract", "fields": {"sign_date": "2026-12-01", "opp_id": 3}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-011", "input": {"biz_type": "receivables", "fields": {"plan_id": 2, "money": 180000, "return_time": "2026-11-30"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-012", "input": {"biz_type": "contract", "fields": {"amount": 900000, "sign_date": "2026-12-25", "opp_id": 7}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-013", "input": {"biz_type": "receivables", "fields": {"plan_id": 4, "money": 500000, "return_time": null}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-014", "input": {"biz_type": "contract", "fields": {"amount": 450000, "sign_date": "2026-10-01", "opp_id": 9}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-015", "input": {"biz_type": "receivables", "fields": {"plan_id": 5, "money": 95000, "return_time": "2026-12-05"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-016", "input": {"biz_type": "contract", "fields": {"amount": 550000, "sign_date": "2026-12-18", "opp_id": 10}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-017", "input": {"biz_type": "contract", "fields": {"amount": null, "sign_date": "2026-12-18", "opp_id": 11}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-018", "input": {"biz_type": "receivables", "fields": {"plan_id": 6, "money": 320000, "return_time": "2026-12-22"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-019", "input": {"biz_type": "contract", "fields": {"amount": 700000, "sign_date": "2026-11-20", "opp_id": 12}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-020", "input": {"biz_type": "receivables", "fields": {"plan_id": 7, "money": 240000, "return_time": "2026-12-28"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
