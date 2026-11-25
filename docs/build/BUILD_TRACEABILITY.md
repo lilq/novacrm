@@ -202,6 +202,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | A-01 | CI 载体（`make gate` + Woodpecker + pytest.ini） | **已实现（本地）** | ADR-042：`make gate` / `gate-full` / `nightly` 三级入口；静态四脚本 + check_undefined_names 有调用方；`.woodpecker.yml` 就绪待 CI 主机接入——**过渡态显式登记：接入前红线阻断由提交前人工 `make gate` 承担** |
 | A-07 | RLS 双租户用例纳入 CI 常驻 | **已实现** | `tests/test_rls_units.py` 5 例（FORCE 全量 / 跨租户读=0 / 跨租户写被拒 / 缺上下文 fail-closed / SET LOCAL 事务级）；`make gate-full` 探活后必跑；Woodpecker 库侧段常驻 |
 | A-03 | `agents.yaml` 与名册 | **已实现** | `ai/config/agents.yaml`（10 Profile，M0 入册，九字段）+ `ai/agents_registry.py` 加载器 + 名册 API 100% 由注册表生成；`check_contracts.py` 双向差集机检（代码调用 ⊆ 注册表；active ⇔ 有调用点，负向注入验证过拦截）；单测 6 例（tests/test_agents_registry.py） |
+| A-04 | 路由表 13 键与端点登记 | **已实现（dev 档）** | `ai/config/model_routes.yaml`（§8.1 键族 15 键闭集，requires 能力声明）+ `ai/routes_registry.py` 解析器（requires⊆capabilities / dev 不进 prod / local_only serving 强制，fail-closed）；**8 处调用方全部改引用路由键**（`grep ENDPOINT_ID server/` = 0，业务代码端点字面量 = 0 且进 CI）；dev 端点登记补齐〔AI78〕能力字段（streaming/structured_json/tool_calling/max_concurrency/first_token_p95_ms/data_class_max/tier/byok）；`ctx_window` 参与装配（capture/copilot 硬编码 32768 废除，预算基数 = 路由端点）；`llm_calls.route_key` 落列（迁移 a4d8e2f6b1c9），成本按路由键归因可查；单测 8 例（tests/test_routes_registry.py）；生产路由待首个 prod 端点登记后按 §8.1 主/fallback 链调整 |
 
 ## 6A. 波次错位登记（**排期偏好类**：有意后移，显式登记，不做静默下修）
 

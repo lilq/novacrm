@@ -28,7 +28,7 @@ log = get_logger("capture")
 
 SKILL_ID = "project.capture"
 SKILL_VERSION = "v1"
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # 27B 主力档（kind=dev，evidence_tier=smoke）
+ROUTE_KEY = "*.evaluate"  # A-04：结构化抽取走快档族（生产代码只引用路由键）
 
 REQUIRED_FIELDS = ("project_name", "customer_name")
 EVIDENCE_REQUIRED = ("project_name", "customer_name")
@@ -97,7 +97,9 @@ async def run_capture(
     # capture 的写动作全部走 ai_action(proposed)，effect 上限 CONFIRM_WRITE ✓
 
     # ---- G1-5 装配预算 ----
-    ok, reason = _budget_check(0, len(raw_text), 32768)
+    from ai.routes_registry import ctx_window_for
+
+    ok, reason = _budget_check(0, len(raw_text), ctx_window_for(ROUTE_KEY))  # 〔AI78〕约束 3：预算基数 = 路由端点 ctx_window
     if not ok:
         raise RuntimeError(reason)
 
@@ -126,7 +128,7 @@ async def run_capture(
     run_id = new_id()
     result = await chat_completion(
         tenant_id=tenant_id,
-        endpoint_id=ENDPOINT_ID,
+        route_key=ROUTE_KEY,
         require_serving=require_serving,
         system=system_prompt(),
         user_content=f"原始记录：\n{raw_text}\n\n请按 SKILL 规则输出 JSON。",

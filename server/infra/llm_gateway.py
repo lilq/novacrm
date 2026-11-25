@@ -117,9 +117,10 @@ async def _required_serving(tenant_id: int, explicit: str | None) -> str | None:
 async def chat_completion(
     *,
     tenant_id: int,
-    endpoint_id: str,
     system: str,
     user_content: str,
+    route_key: str | None = None,
+    endpoint_id: str | None = None,
     temperature: float = 0.2,
     max_tokens: int = 2048,
     response_json: bool = False,
@@ -130,7 +131,12 @@ async def chat_completion(
     pool_wait_s: float = 0.0,
     state_truncated: bool | None = None,
 ) -> LlmResult:
-    """统一 chat 出口：端点校验 → 调用 → llm_calls 记账。
+    """统一 chat 出口：路由/端点解析 → 校验 → 调用 → llm_calls 记账。
+
+    route_key（A-04 起生产调用唯一入口）：经 `ai/config/model_routes.yaml` 解析端点——
+    requires ⊆ capabilities、dev 不进 prod、local_only 强制 serving，全部在解析期 fail-closed；
+    endpoint_id（显式端点）仅供评测/运维脚本，业务路由禁用（设计 v2.2 P0-5 的落点）。
+    二者必须二选一。
 
     run_id 由调用方传入（一次 run 的记账归因口径）；不传则网关自生成（独立调用场景）。
 
@@ -147,16 +153,25 @@ async def chat_completion(
     保 3s 首字）；standard/batch（招标抽取/语音纪要等 worker 任务）传 >0 → 「排队中」等空位，
     等不到才抛——两档都绝不溢出云端。
     """
-    ep = None
-    for e in _load_endpoints():
-        if e["endpoint_id"] == endpoint_id:
-            ep = e
-            break
-    if ep is None:
-        raise ContractError(f"未登记的 endpoint_id: {endpoint_id}（G0-6）")
-    if ep.get("status") and ep["status"] != "active":
-        raise ContractError(f"端点 {endpoint_id} status={ep.get('status')} 不可引用")
+    if (route_key is None) == (endpoint_id is None):
+        raise ContractError("chat_completion: route_key 与 endpoint_id 必须二选一（生产调用只走路由键，A-04）")
+
     required = await _required_serving(tenant_id, require_serving)
+    if route_key is not None:
+        from ai.routes_registry import resolve_route
+
+        ep = resolve_route(route_key, serving=required)
+        endpoint_id = ep["endpoint_id"]
+    else:
+        ep = None
+        for e in _load_endpoints():
+            if e["endpoint_id"] == endpoint_id:
+                ep = e
+                break
+        if ep is None:
+            raise ContractError(f"未登记的 endpoint_id: {endpoint_id}（G0-6）")
+        if ep.get("status") and ep["status"] != "active":
+            raise ContractError(f"端点 {endpoint_id} status={ep.get('status')} 不可引用")
     if required is not None and ep.get("serving") != required:
         # 断言执行点：仅本地租户 × 非本地端点 = 合规级错误（AI_DESIGN〔AI83〕），直接拒绝
         raise ContractError(
@@ -184,7 +199,8 @@ async def chat_completion(
                                       user_content=user_content, temperature=temperature,
                                       max_tokens=max_tokens, response_json=response_json,
                                       agent_id=agent_id, skill_version=skill_version,
-                                      run_id=run_id, state_truncated=state_truncated)
+                                      run_id=run_id, state_truncated=state_truncated,
+                                      route_key=route_key)
         _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000 + slot.waited, pool)  # 首字含排队
         return result
     result = await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
@@ -192,7 +208,8 @@ async def chat_completion(
                               user_content=user_content, temperature=temperature,
                               max_tokens=max_tokens, response_json=response_json,
                               agent_id=agent_id, skill_version=skill_version,
-                              run_id=run_id, state_truncated=state_truncated)
+                              run_id=run_id, state_truncated=state_truncated,
+                              route_key=route_key)
     _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000, pool)
     return result
 
@@ -261,7 +278,8 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
 async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
                      system: str, user_content: str, temperature: float, max_tokens: int,
                      response_json: bool, agent_id: str, skill_version: str,
-                     run_id: int | None, state_truncated: bool | None = None) -> LlmResult:
+                     run_id: int | None, state_truncated: bool | None = None,
+                     route_key: str | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
     t0 = time.perf_counter()
@@ -331,6 +349,7 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
         tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
+        route_key=route_key,
     )
     return LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,

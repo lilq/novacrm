@@ -878,9 +878,10 @@ async def ai_usage(session: AsyncSession = Depends(provide_session), principal: 
 async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
     """P41 数字员工名册——100% 由 `ai/config/agents.yaml` 生成（A-03，单一事实源）。
 
-    M0 入册（此前硬编码 9 条且 M0 缺席）；endpoint 仅在 env=dev 有开发档时展示（A-04 路由表
-    落码后由 route_keys 解析，不再展示端点字面量）。"""
+    M0 入册（此前硬编码 9 条且 M0 缺席）；active 的 endpoint 由路由表解析其首个 route_key 的
+    现役端点（A-04；解析失败不阻断名册——endpoint 字段仅展示用）。"""
     from ai.agents_registry import load_agents
+    from ai.routes_registry import resolve_route
 
     data = []
     for a in load_agents():
@@ -888,9 +889,12 @@ async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
                 "skills": a["skills"], "tools": a["tools"],
                 "description": a.get("description", ""),
                 "queue_class": a["queue_class"], "max_effect": a["max_effect"]}
-        if a["status"] == "active":
-            # 展示层的端点说明：开发档为唯一现役端点（A-04 路由化后此行由路由表生成）
-            item["endpoint"] = "ep_qwen3_8b_local_dev（本地 27B 开发档）"
+        if a["status"] == "active" and a["route_keys"]:
+            try:
+                ep = resolve_route(a["route_keys"][0])
+                item["endpoint"] = f"{ep['endpoint_id']}（{ep.get('provider', '')}）"
+            except Exception:
+                pass  # 端点不可解析（如未登记）→ 不展示，不阻塞名册
         data.append(item)
     return {"code": "OK", "data": data}
 

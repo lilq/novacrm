@@ -124,6 +124,44 @@ def main() -> int:
     except Exception as exc:
         problems.append(f"agents registry: {exc}")
 
+    # A-04 路由表：键闭集 + 「requires ⊆ capabilities」+ 候选端点已登记（CI 静态断言；
+    # 运行期同口径双检在 ai.routes_registry.resolve_route）
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        import os
+
+        from ai.contracts import load_endpoints
+        from ai.routes_registry import CAPABILITIES, load_routes
+
+        routes = load_routes()
+        registered = {e["endpoint_id"]: e for e in load_endpoints()}  # dev 环境含开发档
+        for r in routes:
+            for cid in r["candidates"]:
+                ep = registered.get(cid)
+                if ep is None:
+                    problems.append(f"model_routes: {r['route_key']} 候选端点未登记 {cid}")
+                    continue
+                missing = set(r.get("requires") or []) - set(ep.get("capabilities") or [])
+                if missing:
+                    problems.append(
+                        f"model_routes: {r['route_key']} requires {sorted(missing)} ⊄ {cid}.capabilities"
+                        f"{ep.get('capabilities')}（〔AI78〕约束 1）")
+        del os
+    except Exception as exc:
+        problems.append(f"model_routes registry: {exc}")
+
+    # A-04 验收：生产代码不得直连端点常量（只允许经路由键；网关与注册表内的参数名除外）
+    banned = []
+    for py in SERVER.rglob("*.py"):
+        rel = py.relative_to(SERVER).as_posix()
+        if rel.startswith(("tests/", "migrations/", "scripts/")) or rel in ("ai/routes_registry.py", "infra/llm_gateway.py"):
+            continue
+        if "ep_qwen3_8b_local_dev" in py.read_text(encoding="utf-8", errors="replace"):
+            banned.append(rel)
+    if banned:
+        problems.append(f"模型端点字面量出现在业务代码（只允许引用路由键，A-04）：{sorted(banned)}")
+
     if problems:
         print(f"check_contracts: FAIL（{len(problems)} 处）")
         for p in problems:

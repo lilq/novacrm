@@ -11,7 +11,7 @@ from infra.memory_registry import load_keys
 from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
 
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"  # dev 档；I8 路由表 memory.extract 快档接管端点选择
+ROUTE_KEY = "*.evaluate"  # A-04：记忆候选抽取快档（生产代码只引用路由键）
 AUTHOR_AGENT = "a8_coach"
 SKILL_VERSION = "v1"
 MAX_TEXT_CHARS = 4000  # 喂给抽取器的成员输入上限（接口层同值校验，超出 422 而非静默裁剪）
@@ -52,7 +52,7 @@ async def extract_candidates(*, tenant_id: int, run_id: int, text: str, anchors:
     anchor_lines = [f"{a.get('type')}:{a.get('id')}" for a in anchors if a.get("id") is not None]
     user = (f"成员输入（唯一的事实来源）：\n{text[:MAX_TEXT_CHARS]}\n\n"
             f"可锚定对象：{', '.join(anchor_lines) or '（无）'}")
-    result = await chat_completion(tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, system=system_prompt(),
+    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
                                   user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                   agent_id=AUTHOR_AGENT, skill_version=SKILL_VERSION, run_id=run_id,
                                   require_serving=require_serving,

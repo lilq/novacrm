@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ai.capture import ENDPOINT_ID, _parse_json, run_capture  # noqa: E402
+from ai.capture import ROUTE_KEY, _parse_json, run_capture  # noqa: E402
 from infra.db import bind_tenant, get_session_factory  # noqa: E402
 
 

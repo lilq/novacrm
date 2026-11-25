@@ -22,7 +22,7 @@ from modules.crm.models import CrmActivity, CrmOpportunity, CrmWinLossReport
 
 log = logging.getLogger("nova.crm.win_loss_draft")
 
-ENDPOINT_ID = "ep_qwen3_8b_local_dev"
+ROUTE_KEY = "doc.long"  # A-04：赢输单报告起草（生产代码只引用路由键）
 POOL_WAIT_S = 600
 
 DIMENSIONS = {
@@ -130,7 +130,7 @@ async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: i
     dims = "\n".join(f"- {k}: {label}" for k, label in DIMENSIONS[rtype])
     label = "中标" if rtype == 1 else "失标"
     result = await chat_completion(
-        tenant_id=tenant_id, endpoint_id=ENDPOINT_ID, agent_id="a5_bid", skill_version="v1",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
         system=("你是投标复盘分析师：只输出 JSON，只基于给定事实起草，素材没有的维度写"
                 "「（素材缺失，请人工补充）」，禁止编造报价数字与竞对信息。"),
         user_content=(f"以下是一段{label}复盘的事实素材：\n\n{material}\n\n"
