@@ -15,3 +15,18 @@ os.environ.setdefault("NOVA_JWT_SECRET", "test-only-jwt-secret-for-unit-tests-01
 os.environ.setdefault("NOVA_ENV", "dev")
 # 单测不依赖外部 valkey：指到必然拒连的端口，验证「缓存不可用→降级继续」路径且测试不卡网
 os.environ.setdefault("NOVA_VALKEY_URL", "redis://127.0.0.1:1/0")
+
+
+# ── A-07/A-08 共享夹具：活数据库（db 标记用例；连不上即 ERROR 红，不做静默 skip）──
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture()
+async def db_ready():
+    from infra.db import dispose_engine, get_engine
+
+    engine = get_engine()
+    async with engine.connect() as conn:
+        await conn.execute(__import__("sqlalchemy").text("SELECT 1"))
+    yield engine
+    await dispose_engine()

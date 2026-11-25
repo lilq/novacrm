@@ -44,8 +44,36 @@ PLAN_OPS = (
     "bid_request.submit", "report.submit", "collision.apply",
     "config.write", "bid_doc.finalize",
 )
-# G2-4：AUTO_WRITE 白名单只含低风险动作（建任务、写跟进）；其余写恒 CONFIRM_WRITE 走 Plan
-AUTO_APPLY_OPS = {"record.create", "comment.create", "task.create", "task.recordOutcome"}
+def _load_auto_write_config() -> tuple[frozenset[str], frozenset[str]]:
+    """A-08：AUTO_WRITE 白名单的唯一载体 = `ai/config/auto_write.yaml`（此前硬编码于本模块，
+    P0-12 指出的问题）。fail-closed：文件缺失/损坏 = 空白名单 = 全人工确认；试点租户名单为空
+    = AUTO_WRITE 全局停用（非试点租户 L1 = 0）。"""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).resolve().parent / "config" / "auto_write.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        ops = frozenset(data.get("auto_apply_ops") or [])
+        pilots = frozenset(str(t) for t in (data.get("pilot_tenants") or []))
+        return ops, pilots
+    except FileNotFoundError:
+        log.warning("auto_write.yaml missing——AUTO_WRITE 全停（全人工确认）")
+        return frozenset(), frozenset()
+    except Exception as exc:
+        log.error("auto_write.yaml 损坏——AUTO_WRITE 全停", error=str(exc))
+        return frozenset(), frozenset()
+
+
+AUTO_APPLY_OPS, PILOT_TENANTS = _load_auto_write_config()
+
+
+def is_pilot_tenant(tenant_id: int | str | None) -> bool:
+    """试点租户判定（A-08）：非试点租户的 AUTO_WRITE 全局停用——GATE-2 开闸只作用于名单内。"""
+    if not PILOT_TENANTS:
+        return False
+    return str(tenant_id) in PILOT_TENANTS
 # op → I4 工具映射（I4 三工具已注册；其余 op 的确定性 handler 随业务面迭代补）
 OP_TOOL = {
     "task.create": "crm.task.create",
@@ -283,6 +311,21 @@ async def record_observed(session: AsyncSession, *, tenant_id: int, run_id: int 
     ))
 
 
+async def observe_shadow_enabled(session: AsyncSession, tenant_id: int) -> bool:
+    """P1-10 收口：`ff_observe_shadow` 的消费者——observe 影子记录**默认开**（G2-1 的数据源，
+    零副作用，不因租户没开开关而断）；显式写入 enabled=false 行（平台级或本租户级）才关。
+    注意与 is_flag_on 的「任一层开启即 on」语义相反：关闭是显式动作。
+    （原生 SQL 查 sys_feature_flag：ai/ 禁 import modules 的方向禁令，check_architecture G0-2。）"""
+    rows = (await session.execute(sql_text(
+        "SELECT enabled FROM sys_feature_flag "
+        "WHERE flag_key = 'ff_observe_shadow' AND (tenant_id IS NULL OR tenant_id = :t)"),
+        {"t": tenant_id})).all()
+    for (enabled,) in rows:
+        if not enabled:
+            return False
+    return True
+
+
 # ---------------------------------------------------------------- Plan 生命周期
 
 def _field_versions_from_target(target: dict | None) -> dict:
@@ -477,6 +520,9 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     未命中返回 None（调用方回落产 Plan 提案）。
     """
     if not ff_auto_write or op not in AUTO_APPLY_OPS:
+        return None
+    if not is_pilot_tenant(tenant_id):
+        # A-08 验收「非试点租户 L1 开启 = 0」：白名单租户外一律回落 Plan 提案
         return None
     if overlay.get("disable"):
         return None
