@@ -249,6 +249,11 @@ async def accept_request(request_id: int, body: AcceptBody,
     except bid.BidError as exc:
         raise _bid_err(exc) from exc
     await session.commit()
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("bid.request.accepted", principal.tenant_id,
+                         {"obj_type": "bid_request", "obj_id": int(req.id),
+                          "opp_id": int(req.opp_id or 0)})  # B-R02 PRD #14
     return {"code": "OK", "data": _dto_req(req)}
 
 

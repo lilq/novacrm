@@ -18,7 +18,8 @@ from .models import Notification
 log = get_logger("notification")
 
 # category 词表（封闭枚举，防各处自造）
-CATEGORIES = ("task_assigned", "task_completed", "pool_recalled", "pool_claimed", "system")
+CATEGORIES = ("task_assigned", "task_completed", "pool_recalled", "pool_claimed", "system",
+              "ai_card")  # B-R02：触发器评估卡片（派生层产出+建议卡，永不直接写业务字段）
 
 
 async def notify(

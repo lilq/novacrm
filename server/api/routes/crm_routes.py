@@ -115,6 +115,11 @@ async def list_leads(
 @router.post("/leads", status_code=201)
 async def create_lead(body: LeadCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     lead = await crm.create_lead(session, principal.tenant_id, actor_of(principal), body.model_dump())
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("crm.lead.created", principal.tenant_id,
+                         {"obj_type": "crm_lead", "obj_id": int(lead.id),
+                          "owner_user_id": lead.owner_user_id})  # B-R02 PRD #1
     await session.commit()
     return {"code": "OK", "data": _lead_dto(lead)}
 
@@ -139,6 +144,12 @@ async def establish(lead_id: int, body: EstablishBody, session: AsyncSession = D
     except crm.ValidationError as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     await session.commit()
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("crm.lead.established", principal.tenant_id,
+                         {"obj_type": "crm_lead", "obj_id": int(lead_id),
+                          "customer_id": int(customer.id), "opportunity_id": int(opp.id),
+                          "owner_user_id": lead.owner_user_id})  # B-R02 PRD #13
     return {
         "code": "OK",
         "data": {
@@ -375,6 +386,11 @@ async def create_customer(body: CustomerCreate, session: AsyncSession = Depends(
     """直接建客户（老客户建档，不经线索立项；同租户查重）。"""
     try:
         cust = await crm.create_customer(session, principal.tenant_id, actor_of(principal), body.model_dump())
+        from ..trigger_bridge import dispatch_event
+
+        await dispatch_event("crm.customer.created", principal.tenant_id,
+                             {"obj_type": "crm_customer", "obj_id": int(cust.id),
+                              "owner_user_id": cust.owner_user_id})  # B-R02 PRD #8
     except crm.ValidationError as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     await session.commit()

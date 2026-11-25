@@ -1,0 +1,75 @@
+# C-08 触发器规则表（B-R02，PRD §5.7.5 的 8 行 P0；设计 v2.2 §6.14）
+#
+# 口径：
+#   - 事件入口是**确定性路由**（按本表下发 TaskCard，不过 LLM〔AI1〕）；只有自由文本入口才走意图分类
+#   - strength：规则与定时产生的任务 = inferred——只允许 READ、派生层写入与建议卡，
+#     **永不自动写业务数据**（G1-2；engine 硬闸）；用户动作产生的 = explicit
+#   - 产出 = 派生层（ai_derived）+ Inbox 卡片；同一对象同时最多一张待决卡片
+#   - 预算：巡检类归 platform_scheduled 成本池、不计租户配额；daily_cap 每租户每日上限
+#   - CI 断言（check_contracts）：行数与 PRD §5.7.5 P0 行一致（8 行）
+contract_version: 1
+rules:
+  - id: lead.created              # PRD #1 线索新建
+    event: crm.lead.created
+    agent_id: a1_lead
+    skill_id: lead.evaluate
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 500
+  - id: lead.daily_scan           # PRD #2 线索每日巡检（增量游标）
+    event: cron:lead_scan
+    agent_id: a1_lead
+    skill_id: lead.evaluate
+    filter: {incremental: true, cursor_key: lead.daily_scan}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 2000
+  - id: opp.opened_or_scan        # PRD #3 商机开启/巡检/任务完成/审批决定后
+    event: crm.opportunity.stage_changed
+    agent_id: a3_project
+    skill_id: opp.evaluate
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 500
+  - id: approval.submitted        # PRD #4 单据提交审批（预审仅审批人可见）
+    event: approval.submitted
+    agent_id: a6_approval
+    skill_id: approval.pre_review
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 300
+  - id: customer.created          # PRD #8 新建客户
+    event: crm.customer.created
+    agent_id: a4_intel
+    skill_id: customer.profile
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 300
+  - id: lead.established          # PRD #13 立项 Plan 确认
+    event: crm.lead.established
+    agent_id: a2_establish
+    skill_id: lead.establish.followup
+    filter: {}
+    queue_class: standard
+    strength: explicit
+    daily_cap: 200
+  - id: bid.accepted_or_uploaded  # PRD #14 投标申请受理/招标文件上传
+    event: bid.request.accepted
+    agent_id: a5_bid
+    skill_id: bid.parse_checklist
+    filter: {}
+    queue_class: standard
+    strength: explicit
+    daily_cap: 200
+  - id: opp.window_overdue        # PRD #16 有效项目超窗（规则引擎判定）
+    event: rule.bid_window_check
+    agent_id: a3_project
+    skill_id: opp.window_advice
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 200
