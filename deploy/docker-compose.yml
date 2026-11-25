@@ -19,10 +19,25 @@ services:
       POSTGRES_USER: novacrm_owner
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novacrm_dev_pw}
       TZ: Asia/Shanghai
+    # I7 备份（OPS §5）：WAL 连续归档 + 流复制。归档目录 /backup/wal 与全量备份共用备份目录（不入库）。
+    # 归档失败不影响主库运行，但会中断时间点恢复窗口——由 verify-latest.sh / 演练发现。
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /backup/wal/%f && cp %p /backup/wal/%f
+      - -c
+      - max_wal_senders=5
+      - -c
+      - max_replication_slots=5
     volumes:
       - pgdata:/var/lib/postgresql/data
       # initdb 脚本挂载（角色/扩展初始化随代码演进；镜像内 COPY 仅为首次兜底）
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ${NOVA_BACKUP_DIR:-./backup/data}:/backup
     networks:
       internal:
     healthcheck:
@@ -275,6 +290,134 @@ services:
       internal:
     restart: unless-stopped
 
+  # S07 postgres-standby（I7 备份；OPS §5「每日全量从热备拉取」）：流复制热备，全量备份的来源，不承载业务读。
+  # 首次启动时用 pg_basebackup 从主库做基线；之后按复制槽 standby1 持续追平。
+  postgres-standby:
+    image: novacrm-postgres:pg16-jieba
+    container_name: novacrm-postgres-standby
+    environment:
+      TZ: Asia/Shanghai
+      NOVA_REPLICATION_PASSWORD: ${NOVA_REPLICATION_PASSWORD:?请在 .env 设置 NOVA_REPLICATION_PASSWORD}
+    entrypoint: ["/bin/bash", "-euo", "pipefail", "-c"]
+    command:
+      - |
+        # 注意：本段里的 $$ 是 compose 转义——容器内 shell 看到的是单个 $（compose 会先吃掉未转义的 $VAR）
+        PGDATA="$${PGDATA:-/var/lib/postgresql/data}"   # 镜像默认不导出 PGDATA（只在入口脚本内部有默认值）
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          echo "standby: 首次启动，从主库做基线…"
+          export PGPASSWORD="$$NOVA_REPLICATION_PASSWORD"
+          gosu postgres pg_basebackup -h postgres-primary -p 5432 -U replicator -D "$$PGDATA" -X stream -R -S standby1 -P
+          # 显式写入连接串（含口令），不依赖 -R 是否回写口令
+          printf "primary_conninfo = 'host=postgres-primary port=5432 user=replicator password=%s application_name=standby1 sslmode=prefer'\\n" "$$NOVA_REPLICATION_PASSWORD" >> "$$PGDATA/postgresql.auto.conf"
+        fi
+        exec docker-entrypoint.sh postgres -c hot_standby=on
+    volumes:
+      - ${NOVA_BACKUP_DIR:-./backup/data}:/backup   # pg_basebackup 在热备容器内执行、直接写入备份目录
+      - pgstandbydata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novacrm_owner -d novacrm"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    profiles: ["backup"]
+
+  # ── 观测栈（I7；OPS §4.3）。独立 profile，变量插值读仓库根目录的 .env：
+  #   docker compose --env-file .env -f deploy/docker-compose.yml --profile observability up -d
+  # 端口只绑 127.0.0.1；组件之间走 internal 网络（抓取 api:8000/metrics、推送 Loki、通知 Alertmanager）。
+  # 镜像版本固定；规则文件只加载 rules/ 目录（rules-pending/ 不加载，见其 README）。
+  prometheus:
+    image: prom/prometheus:v2.53.4
+    container_name: novacrm-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=45d   # 可用率按 30 天滚动计算：保留期必须 > 30 天（默认 15d 不够）
+
+      - --web.enable-lifecycle            # 允许 POST /-/reload（规则文件变更后免重启重载）    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/rules:/etc/prometheus/rules:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [internal, default]
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: novacrm-alertmanager
+    # 配置文件不支持环境变量：启动时用 sed 把通知地址写进去（生产在 .env 里指向运维群/短信网关）
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - sed "s|__WEBHOOK_URL__|$${NOVA_ALERT_WEBHOOK_URL}|" /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml && exec alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+    environment:
+      NOVA_ALERT_WEBHOOK_URL: ${NOVA_ALERT_WEBHOOK_URL:-http://alert-sink:8080/hook}
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - amdata:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    networks: [internal, default]
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: novacrm-grafana
+    environment:
+      # 管理员口令只从 .env 读（.env 不入库）；未设置时拒绝启动，避免用默认口令
+      GF_SECURITY_ADMIN_PASSWORD: ${NOVA_GRAFANA_ADMIN_PASSWORD:?请在 .env 设置 NOVA_GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [internal, default]
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: novacrm-loki
+    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    volumes:
+      - ./observability/loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - lokidata:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    networks: [internal, default]
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: novacrm-promtail
+    command: ["-config.file=/etc/promtail/promtail-config.yaml"]
+    volumes:
+      - ./observability/promtail/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
+      # 只读挂日志目录（不挂 docker 套接字：那等于开放容器管理接口）。stream 标签 = 容器 ID 前 12 位
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    networks: [internal]
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  # 告警通知接收桩（仅演练/开发用）：把收到的每个 webhook 请求行打进自己的日志，用于「触发过一次」取证。
+  alert-sink:
+    image: novacrm-api:i0
+    container_name: novacrm-alert-sink
+    # 覆盖镜像的入口脚本（它会先跑迁移连库）；接收桩只是一个独立的 HTTP 服务
+    entrypoint: ["python", "-u", "/opt/sink/sink.py", "8080"]
+    volumes:
+      - ./observability/alert-sink/sink.py:/opt/sink/sink.py:ro
+    networks: [internal]
+    restart: unless-stopped
+    profiles: ["observability"]
+
 networks:
   internal:
     internal: true
@@ -294,3 +437,8 @@ volumes:
   seaweeddata:
   clamavdata:
   uploaddata:
+  pgstandbydata:
+  promdata:
+  amdata:
+  grafanadata:
+  lokidata:

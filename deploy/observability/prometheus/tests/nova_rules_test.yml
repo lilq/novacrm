@@ -1,0 +1,193 @@
+# promtool 规则单元测试（I7 观测）：验证表达式、持续时间与标签。
+#
+# 用途边界：这里覆盖的是**不便在真实栈上制造**的条件（API 5xx、接口时延超标、抓取失败、30 天可用率）。
+# 能在真实栈上触发的规则（Agent 失败、规则作业失败、用量环比、截断占比、止血、隔离文件等）不靠本文件，
+# 以 ALERT_DRILL_RECORD.md 里的真实触发证据为准。
+#
+rule_files:
+- ../rules/nova.yml
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: nova_http_requests_total{method="GET",route="/api/v1/leads",code="200"}
+    values: 0+30x20
+  - series: nova_http_requests_total{method="GET",route="/api/v1/boom",code="500"}
+    values: 0+0x3 0+3x17
+  alert_rule_test:
+  - eval_time: 3m
+    alertname: NovaApiErrorRateHigh
+    exp_alerts: []
+  - eval_time: 8m
+    alertname: NovaApiErrorRateHigh
+    exp_alerts:
+    - exp_labels:
+        severity: P0
+        area: api
+      exp_annotations:
+        summary: API 错误率 > 5%（5 分钟窗口）
+        description: 近 5 分钟 5xx 占比 7.407%。P0：短信/电话（一期站内 + 运维群）。
+        runbook: OPS §4.2；先看 nova_http_requests_total 按 route/code 的分布定位接口，再查 api 日志（Loki job=dockerlogs）
+- interval: 1m
+  input_series:
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="0.05"}
+    values: 0+0x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="0.1"}
+    values: 0+0x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="0.25"}
+    values: 0+0x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="0.5"}
+    values: 0+0x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="0.8"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="1"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="2.5"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="5"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="10"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="list",le="+Inf"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_sum{route_class="list"}
+    values: 0+24x20
+  - series: nova_http_request_duration_seconds_count{route_class="list"}
+    values: 0+30x20
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: NovaApiListP95High
+    exp_alerts: []
+  - eval_time: 14m
+    alertname: NovaApiListP95High
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: api
+      exp_annotations:
+        summary: 列表接口 P95 > 500ms 持续 10 分钟
+        description: 当前 P95 785ms（SLO：列表 <500ms，OPS §4.1）。
+        runbook: 查慢查询与索引；对照 nova_outbox_* / 数据库负载
+- interval: 1m
+  input_series:
+  - series: nova_http_request_duration_seconds_bucket{route_class="detail",le="0.8"}
+    values: 0+0x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="detail",le="1"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="detail",le="2.5"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="detail",le="10"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_bucket{route_class="detail",le="+Inf"}
+    values: 0+30x20
+  - series: nova_http_request_duration_seconds_count{route_class="detail"}
+    values: 0+30x20
+  alert_rule_test:
+  - eval_time: 14m
+    alertname: NovaApiDetailP95High
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: api
+      exp_annotations:
+        summary: 详情接口 P95 > 800ms 持续 10 分钟
+        description: 当前 P95 990ms（SLO：详情 <800ms）。
+        runbook: 查慢查询与关联加载次数
+- interval: 1m
+  input_series:
+  - series: nova_llm_first_token_seconds_bucket{pool="interactive",le="3"}
+    values: 0+0x20
+  - series: nova_llm_first_token_seconds_bucket{pool="interactive",le="5"}
+    values: 0+10x20
+  - series: nova_llm_first_token_seconds_bucket{pool="interactive",le="30"}
+    values: 0+10x20
+  - series: nova_llm_first_token_seconds_bucket{pool="interactive",le="+Inf"}
+    values: 0+10x20
+  - series: nova_llm_first_token_seconds_count{pool="interactive"}
+    values: 0+10x20
+  alert_rule_test:
+  - eval_time: 14m
+    alertname: NovaLlmFirstTokenP95High
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: ai
+      exp_annotations:
+        summary: interactive 首字 P95 > 3s（10 分钟窗口，含排队）
+        description: 当前 P95 4.9s；TECH §7 承诺 ≤3s。会话无响应在用户侧等同于宕机，优先处理。
+        runbook: 扩 worker / 把 batch 降并发；核对本池并发上限（max_concurrency）
+- interval: 1m
+  input_series:
+  - series: nova_llm_pool_wait_seconds_bucket{pool="queued",outcome="acquired",le="2"}
+    values: 0+0x20
+  - series: nova_llm_pool_wait_seconds_bucket{pool="queued",outcome="acquired",le="3"}
+    values: 0+10x20
+  - series: nova_llm_pool_wait_seconds_bucket{pool="queued",outcome="acquired",le="30"}
+    values: 0+10x20
+  - series: nova_llm_pool_wait_seconds_bucket{pool="queued",outcome="acquired",le="+Inf"}
+    values: 0+10x20
+  - series: nova_llm_pool_wait_seconds_count{pool="queued",outcome="acquired"}
+    values: 0+10x20
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: NovaLlmQueueWaitP95High
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: ai
+      exp_annotations:
+        summary: 模型调用池排队等待 P95 > 2s
+        description: 当前 P95 2.95s；还没开跑就超首字预算。优先于 API 错误率处理。
+        runbook: 处置 = 扩 worker 或把 batch 降并发（OPS §4.2〔O10〕）。本指标只覆盖 API 进程内的调用；worker 内的排队见 agent_runs 账本
+- interval: 1h
+  input_series:
+  - series: nova_http_requests_total{method="GET",route="/api/v1/leads",code="200"}
+    values: 0+994x740
+  - series: nova_http_requests_total{method="GET",route="/api/v1/x",code="503"}
+    values: 0+6x740
+  alert_rule_test:
+  - eval_time: 730h
+    alertname: NovaAvailability30dLow
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: api
+      exp_annotations:
+        summary: 可用率滚动 30 天 < 99.5%
+        description: SLI = 非 5xx 请求占比，当前 99.4%；年度预算 ≈43.8h。
+        runbook: 叠加外网拨测复核；统计误差预算消耗（OPS §7）
+- interval: 1m
+  input_series:
+  - series: up{job="nova-api",instance="api:8000"}
+    values: 1x5 0x10
+  - series: nova_metrics_db_up
+    values: 1x5 0x10
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: NovaApiScrapeFailed
+    exp_alerts: []
+  - eval_time: 10m
+    alertname: NovaApiScrapeFailed
+    exp_alerts:
+    - exp_labels:
+        severity: P0
+        area: observability
+        job: nova-api
+        instance: api:8000
+      exp_annotations:
+        summary: API 指标抓取失败（实例不可达或 /metrics 报错）
+        description: 抓取失败期间所有 API 类规则失效——先于其它告警处理。
+        runbook: docker inspect novacrm-api 健康；容器内访问 127.0.0.1:8000/metrics
+  - eval_time: 8m
+    alertname: NovaMetricsDbDown
+    exp_alerts: []
+  - eval_time: 11m
+    alertname: NovaMetricsDbDown
+    exp_alerts:
+    - exp_labels:
+        severity: P1
+        area: observability
+      exp_annotations:
+        summary: 指标快照取数失败（数据库聚合函数）
+        description: AI / 作业 / 治理类规则在此期间拿不到数据；查 api 日志中的 metrics db snapshot failed。
+        runbook: 核对 fn_metrics_snapshot() 的权限与迁移版本

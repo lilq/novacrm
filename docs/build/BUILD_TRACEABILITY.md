@@ -179,6 +179,22 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | I4 工具层 | ToolSpec v2 注册生效（三工具 CONFIRM_WRITE）/ api 组装层 handler 注入 / rbac 权限源（SysRole.permissions 首次被评估）/ M0 意图路由（LLM+关键词兜底+clarify）/ 结果验收（citations 非空+grounding 100%/20%+打回一次标 failed）/ 运行期契约（超时 30s、429 退避 ≤3、PERM_DENIED 不重试、连 5 败拉黑、>50k 落盘、幂等 24h）/ agent_runs.tool_calls 双记可回放 / ff_tools 门控 | **已实现（I4 基础版，ADR-034）** | M0 无 SKILL.md（提示词在代码，待补）；tool_call_log 表/AUTO_WRITE/observe/撤销随 I5–I8 |
 | 测试资产 | 单测 61（+8 KB、+12 工具契约）/红线 45（+6 KB 越权、+4 工具红线）/E2E 126（kb 33 + copilot 18）/CI 3 脚本 + RetryingClient 退避 | 全绿（2026-11-22 I4 时点） | 入口粗筛 429 契约修复：nginx limit_req 拒改 429+JSON（原 503+HTML 违反错误契约）；valkey 客户端补 socket 超时（未监听端口黑洞 ~5s 卡降级分支） |
 
+**I7 核销（2026-11-25 追记；与上文「计划」列并存）**——细节见 BUILD_DECISIONS ADR-041。
+
+| 行 | 能力 | 状态 | 备注 |
+|---|---|---|---|
+| §3 表 / RLS 地基 | 租户表 ENABLE+FORCE 行级安全（82/82）、事务内绑定租户、启动断言、专用角色 | **已实现** | 应用角色无 BYPASSRLS；跨租户读写 = 0；迁移降级演练通过 |
+| §3 表 / 集团域 | sys_tenant(type=2) / sys_tenant_relation / sys_group_role / sys_group_member_scope / collision_request | **已实现** | owner-definer 安全视图、跨租户写一律走 SECURITY DEFINER 函数、管辖默认空 |
+| §2 页面 P55–P63 | 集团工作台 / 审批待办 / 视图报表 / 子公司浏览 / 集团目标 / 撞单仲裁 / 成员与管辖 / 审批组策略 / 跨租户审计 | **已实现** | 集团审批含只读投影与数据库内裁决校验；撞单裁决人工作出 |
+| §2 页面 P64 | 集团 AI 治理（只汇总） | **已实现** | 仅聚合数（AI 用量 + 开关状态），不下钻明细、不读记忆 |
+| §2 页面 P10/P14/P22–P25/P35/P36 | 客户合并 / 撞单申请 / 外勤轨迹 / 目标树 / 达成看板 / 考核表 / 报表中心 / AI 问数 | **已实现** | PC 浏览器逐页实测；问数走只读安全层（sqlglot AST + 强制 LIMIT 1000） |
+| §2.4 APP 端 | 外勤轨迹 + 经理轨迹看板 | **部分实现** | 轨迹页已写并通过类型检查；**仅前台采集**（后台定位的技术验证未做，按 ITERATIONS §1.1 降级登记）；**未做真机验证** |
+| §3 表 / 记忆 | agent_memory + 键注册表 + 抽取 worker + memory.search + TTL / 合并 / MM45 作业 + 面板 | **已实现（W2）** | 只追加 + 失效、user scope 限制性策略在数据库层强制；Mem0 / Graphiti 不做；按 run 批量回滚属 W3 |
+| §13 观测 | /metrics（进程内 + 跨租户聚合快照）、Prometheus / Alertmanager / Grafana / Loki | **部分实现** | 见 `deploy/observability/`；**otel-collector 未部署**（应用侧无 OTel 埋点，不部署空壳） |
+| §13 告警规则 | OPS §4.2 共 36 条 | **部分实现：16 条已接入** | 10 条在真实栈触发、8 条 promtool 单测覆盖（`docs/build/ALERT_DRILL_RECORD.md`）；**其余 26 条数据源在 v1 不存在**，逐条登记于 `rules-pending/README.yml`——ITERATIONS 写的「30+ 条」未达成 |
+| §13 备份与恢复 | 热备 + WAL 归档 + AES-256-GCM + 每日解密校验 + PITR 演练 | **部分实现** | 演练通过，RTO 7 秒（72 MB 开发库，`docs/build/BACKUP_DRILL_RECORD.md`）；**异地同步 / KMS 包裹 / 主备切换演练 / archive_timeout 未做** |
+| 测试资产 | 单测 193 / E2E 436（十套件；I7 套件含其后新增的 2 例共 205）/ CI 四脚本 | 全绿（2026-11-25） | 提交点与其后改动各跑过一次全量 436/436；最后新增的 2 例只单组验证，详见 ADR-041 验证段 |
+
 ## 6A. 波次错位登记（**排期偏好类**：有意后移，显式登记，不做静默下修）
 
 > 适用判据：晚做**不改变业务正确性**、只缩短承诺窗口（MFA、哈希链、OpenBao、集团开通、三维限流细化……）。**前置条件类不在本表，见 §6B**。第十八轮之所以要把两类拆开：v0.2 把两者混在一张"错位"表里，使 `AI_TOOLS_MCP_DESIGN` 原文"缺任一不接触写操作"这类硬约束被登记语言洗成了"排期差异"，从而在 I1 就开了 AI 写。
@@ -404,6 +420,7 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 
 ## 变更记录
 
+- v0.4（2026-11-25）——I7 核销：§5.5 追加 I7 各行实施状态（RLS / 集团域 / 集团审批 / 业务功能 / 记忆 / Web 18 页已实现；APP 轨迹、观测、告警、备份为**部分实现**，缺口逐条列出）。
 - v0.3（2026-11-18）——第十八轮：**①新增五张矩阵**：§10 契约与 GATE、§11 Skill（此前整块缺席，`ai_skill`/S1–S38 只在 I8 批量里出现一句）、§12 工具与运行契约（ToolSpec 字段与 D1–D48 覆盖情况）、§13 观测/告警/SLO（OPS §4.2 的 30+ 条阈值与 §5/§7 此前在 build **一行都没有**）、§14 存量迁移（TECH §10 整章此前 0 落点），另加 §15 待澄清 7 项。**②§6 拆为 §6A 排期偏好 / §6B 前置条件**：把 TOOLS「缺任一不接触写操作」、MEMORY「W1 仅地基」、PRD〔R84/R85〕的 observe 与〔R16〕的人工把关点从"错位"里拿出来，改登记为 GATE（14 条 P-1…P-14），并把 egress-proxy、主体令牌闭包、admission、Skill lint、端点登记、两条 CI 脚本、global_forbidden、local_only、observe 的落点从 I8 移到 I0/I1/I5。**③§1 页数基线更正**：PRD v0.35 现行可直达入口是 **65**（〔R76〕的 62 已被〔R68〕61→62、〔R88〕62→65 覆盖），v0.2 的"62 = 可直达"是过期口径；补 P01–P70 的"首次可用唯一计数"加总口径（I1 4 / I8 8）。**④§2 修两类矩阵错误**：P51/P53/P54 同时出现在"一一对应"与"合并明细"两张互斥表里（从 §2.1 移除）；**P43 在三张表里都没有行**（违反本文件"能力不得从矩阵消失"），补行并说明漏登记的后果。**⑤§3 表矩阵**：§3 引言"build 名 = 简化名"在 ADR-017 后已失效，改为"与权威名一致、语义与建表分列"；`agent_memory` 行改为 TECH §6 指向 MEMORY §4 + 地基前移 I0/I1；治理注册表行拆出 `ai_skill` lint（I1）、`ai_model_endpoint`（I0）、`ai_principal`（I1）的语义时点；安全行拆出 `ai_source_admission`（I1）与 `ai_observed_action`（I5），不再并句"其余随 I8"。**⑥§5 服务矩阵**：补 Next.js 同 Caddy 的"未登记即不可引入"、`core` profile 含 egress-proxy、OPS 副本数是约束、不部署 ollama/langfuse-gateway 与抽取栈默认不装清单。**⑦§7 评测矩阵**从 7 行扩到 16 行：G1 触发面〔E50〕+overlay、G2 连续 2 夜阻断、G3 fail-closed 与高危漏洞门槛、G4 撤销率 ≤15% 与**按租户白名单（删去 build 自造的"5% 流量"）**、红线规模补 MEMORY ≥40 与〔E23〕"不相加"、KB 0.95、judge κ 与"安全类禁 judge"、判定器不用作红线、指标公式、采样 0.1 与水位 70%。**⑧§8 简化登记**补 6 行（YAML 承载契约、6 步链 ≠ 前置可缺、`reviewed→auto_derived` 的降权风险、自治四态映射废止 suggest 词表、rerank 载体更正、表名规则）。**⑨§9 矛盾登记**从 8 条扩到 20 条：新增工具名两套（`sql.read`/`sql.ro_query`）、TOOL 泛称、Plan op 16 vs 14、标识豁免 S25 vs S33、`call_data_class` 区号错位、k=5 vs k=8、红线例数、`kb_source/kb_doc` 旧名、Langfuse v4、SG 区间、PRD 页数口径、MEMORY 第三档波次——**其中 4 处笔误级（区号错位 / 旧表名 / Langfuse v4 / SG 区间）本轮已在 design 侧就地更正**，其余仅登记。
 - v0.2（2026-11-18）：第十七轮。**①表矩阵改权威名**（ADR-017）：身份/审计/开关三行不再谎称「同名」，统一 `sys_user/sys_tenant/sys_membership/sys_role/sys_membership_role/sys_dept/sys_audit_log/sys_feature_flag`；集团域由虚构的 `group_account/group_scope` 改为 TECH 的 `sys_tenant(type=2)+sys_tenant_relation+sys_group_role+sys_group_member_scope`；补 `crm_bid_request/crm_bid_doc_section/crm_bid_ledger/crm_visit/crm_location_track/crm_lead_log`；`sys_file/kb_space` 前移 I3；`ai_run`→`agent_runs`。**②新增 §2.4 APP 端矩阵**（ADR-016）。**③波次错位补登**：AI 治理地基（PRD W1）、集团开通链路（PRD W1）、双端 P0（PRD W1）、SECURITY W2 项，并把 SECURITY W1 的响应头+CORS/防枚举/内部服务认证补进第 1 行（ADR-020）。**④设计侧缺口补 3 项**：成员-部门关系未定义、`crm_tender_notice`/`crm_intel_item` 只被引用未定义、审计列名口径。**⑤简化登记更新**：`agent_runs` 合并、`ai_action` 迁移、表名规则。
 - v0.1（2026-11-18）：第十六轮补建。建立页面/表/Agent+触发器/服务/波次错位/评测/简化映射/矛盾登记八大矩阵；表矩阵与 TECH §3–§6 全量对齐（v0.2 施工文档缺失的 lead 族、公海、商务、绩效、采集、通知、撞单、自定义字段、套餐、治理注册表全部补入）。

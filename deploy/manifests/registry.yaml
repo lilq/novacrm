@@ -51,6 +51,15 @@ images:
   debian:12-slim: {license: 各包按 Debian 社会契约, source: egress-proxy 基座（Smokescreen 静态二进制）}
   alpine:3.20: {license: 各包按 Alpine GPL 例外, source: dnsmasq 内网 resolver}
   stripe/smokescreen:v0.1.0: {license: MIT, source: OPS §1.2 出站代理；release sha256 校验 4e1e4474…b5c8}
+  # ── I7 观测栈（OPS §4.3；compose profile observability，版本钉死）──
+  prom/prometheus:v2.53.4: {license: Apache-2.0, source: "I7 指标与告警规则求值（OPS §4.2/§4.3）；独立进程不链接"}
+  prom/alertmanager:v0.27.0: {license: Apache-2.0, source: "I7 告警分组 / 抑制 / 路由到通知通道（OPS §4.2 路由列）；独立进程不链接"}
+  grafana/grafana:11.4.0:
+    {license: AGPL-3.0, source: "I7 运营 / 租户 / AI 三视图仪表盘（OPS §4.3）；独立进程不链接、不修改其源码（文件置备）"}
+  grafana/loki:3.3.2:
+    {license: AGPL-3.0, source: "I7 日志聚合（OPS §4.3）；独立进程不链接"}
+  grafana/promtail:3.3.2:
+    {license: AGPL-3.0, source: "I7 docker json-file 日志采集（只读挂载日志目录，不挂 docker 套接字）；独立进程不链接"}
 
 # 权重登记（TECH 原则 12：禁裸名，须 owner/repo@revision + sha256 + base_license + license_evidence）
 # I0 无模型权重（AI 未上线）；I1 登记云 LLM（商业例外表），I6 起登记本地权重。

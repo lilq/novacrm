@@ -42,3 +42,7 @@ deploy/egress/smokescreen
 
 # Migration tooling
 tools/migration/output/
+
+# I7 备份：归档 WAL / 全量备份 / 密钥（运行时数据与机密，不入库）
+deploy/backup/data/
+deploy/backup/keys/

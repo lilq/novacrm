@@ -1,0 +1,11 @@
+# Grafana 仪表盘自动配置：从 /var/lib/grafana/dashboards 加载 JSON。
+apiVersion: 1
+providers:
+  - name: nova
+    orgId: 1
+    folder: NovaCRM
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

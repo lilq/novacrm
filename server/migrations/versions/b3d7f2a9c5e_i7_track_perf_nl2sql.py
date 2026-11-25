@@ -68,7 +68,7 @@ TRACK_FN = r"""
 CREATE OR REPLACE FUNCTION fn_track_partition_manage(p_keep_days int, p_ahead_days int)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE
-  d date; part text; created int := 0; dropped int := 0; r record; cutoff date;
+  d date; part text; created int := 0; dropped int := 0; skipped int := 0; r record; cutoff date;
 BEGIN
   p_keep_days := greatest(coalesce(p_keep_days, 90), 7);
   p_ahead_days := least(greatest(coalesce(p_ahead_days, 14), 1), 60);
@@ -97,13 +97,20 @@ BEGIN
     WHERE i.inhparent = 'crm_location_track'::regclass AND c.relname ~ '_p[0-9]{8}$'
   LOOP
     IF to_date(r.ymd, 'YYYYMMDD') + 1 <= cutoff THEN
-      EXECUTE format('DROP TABLE public.%I', r.name);
-      dropped := dropped + 1;
+      -- 逐个分区容错：预建未来分区与删除在同一个事务里，任何一个分区删不掉（例如他人手工建的不归本函数
+      -- 属主所有）若让整个函数中止，预建也会一起回滚——第二天的轨迹就落不进日分区。删不掉的计入 skipped 并继续。
+      BEGIN
+        EXECUTE format('DROP TABLE public.%I', r.name);
+        dropped := dropped + 1;
+      EXCEPTION WHEN OTHERS THEN
+        skipped := skipped + 1;
+      END;
     END IF;
   END LOOP;
   -- 落进默认分区的超期行（设备时间异常导致）按行清理，量极小
   DELETE FROM crm_location_track_default WHERE track_date < cutoff;
-  RETURN format('created=%s dropped=%s', created, dropped);
+  RETURN format('created=%s dropped=%s', created, dropped)
+         || CASE WHEN skipped > 0 THEN format(' skipped=%s', skipped) ELSE '' END;
 END $$;
 """
 

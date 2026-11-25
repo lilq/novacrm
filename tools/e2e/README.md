@@ -11,20 +11,28 @@ python ../tools/e2e/e2e_test.py        # 主链路（注册/线索/立项/跟进
 python ../tools/e2e/pool_e2e_test.py   # 公海（flag 门控/自动回收/领取/冷却/R13 豁免）14 例
 python ../tools/e2e/notify_e2e_test.py # 通知中心 + WS 实时推送 + 商机阶段校验 9 例
 python ../tools/e2e/brief_e2e_test.py  # 每日简报四类聚合 + 一键记录 10 例
-python ../tools/e2e/gate_e2e_test.py   # 商机阶段准入闸门 + 分析报告归档终态闸 12 例
-python ../tools/e2e/kb_e2e_test.py     # 知识库 33 例：检索/拒答/隔离 + 批次2（待审 maker-checker/
+python ../tools/e2e/gate_e2e_test.py   # 商机阶段准入闸门 + 分析报告归档终态闸 13 例
+python ../tools/e2e/kb_e2e_test.py     # 知识库 36 例：检索/拒答/隔离 + 批次2（待审 maker-checker/
                                        # 版本 supersede/失效/obj_principals 越权/缓存/429 上限/反馈）
-python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 23 例：ff_tools 门控/提案→确认→落库/幂等重放/
+python ../tools/e2e/copilot_e2e_test.py # I4 Copilot 24 例：ff_tools 门控/提案→确认→落库/幂等重放/
                                         # 越权 403 不重试/止血 503/agent_runs.tool_calls 可回放/clarify 不瞎猜
 python ../tools/e2e/i5_e2e_test.py     # I5 35 例：GATE-2 机检（开 AUTO_WRITE/配 L1 双口径 + 留痕审计）/
                                        # overlay 六键/审批链/Plan 单轨 maker-checker/auto_applied 撤销/导入
-python ../tools/e2e/i6_e2e_test.py     # I6 40 例：上传闸门 0 通过（伪装/zip-bomb/PDF-JS/超限）+ permissive
+python ../tools/e2e/i6_e2e_test.py     # I6 62 例：上传闸门 0 通过（伪装/zip-bomb/PDF-JS/超限）+ permissive
                                        # pending 口径/投标全链〔T22〕〔R22〕/报价审定制〔T54〕+〔R15〕/
                                        # 〔R43〕资质过滤/60-30 预警/local_only 云调用=0/语音挂起不外发/
                                        # 招标抽取五要素+citations（ff_asr 门控 + file_id 字符串契约）
+python ../tools/e2e/i7_e2e_test.py     # I7 205 例：RLS（跨租户读写=0/上下文缺失返回空/BYPASSRLS 不在应用角色）
+                                       # /集团域（开通-邀请-加入/安全视图/撞单查重与裁决/管辖默认空/审计逐次留痕）
+                                       # /集团目标分解/集团审批（只读投影+裁决校验+越权回归）/审批组策略
+                                       # （指定人员、部门负责人节点解析）/记忆（校验 a–g/激活门/多锚点全部可读/
+                                       # user scope 数据库层隔离/TTL/MM45）/客户合并/轨迹（50m 精度/分区维护）/
+                                       # 目标树 Σ下级≥上级/考核/报表/AI 问数安全层/集团 AI 治理只汇总
 ```
 
-全套共 210 例（30+14+9+10+13+36+23+35+40）。所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）
+全套共 **438 例**（30+14+9+10+13+36+24+35+62+205）。
+
+所有套件使用 `e2e_common.RetryingClient`：仅对入口粗筛 429（COMMON.RATE_LIMITED）
 指数退避 ≤3 次（TOOLS §4 契约）；业务级 429（如 KB.RATE_LIMIT 检索上限）不重试，交给断言。
 
 ## 说明

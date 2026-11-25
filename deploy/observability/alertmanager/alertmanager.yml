@@ -1,0 +1,26 @@
+# Alertmanager（I7 观测栈）。路由按级别：P0 立即、不聚合等待；P1 即时；P2 低频重复。
+# 一期的通知载体是 webhook（运维群机器人 / 短信网关适配器）：生产把 NOVA_ALERT_WEBHOOK_URL 指向实际通道；
+# 开发档默认指向 compose 里的告警接收桩（alert-sink），用于「触发过一次」的演练取证。
+global:
+  resolve_timeout: 5m
+route:
+  receiver: ops-webhook
+  group_by: [alertname]
+  group_wait: 15s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity = "P0"']
+      receiver: ops-webhook
+      group_wait: 0s
+      repeat_interval: 1h
+    - matchers: ['severity = "P2"']
+      receiver: ops-webhook
+      group_wait: 1m
+      repeat_interval: 12h
+receivers:
+  - name: ops-webhook
+    webhook_configs:
+      - url: __WEBHOOK_URL__     # 启动时由 sed 替换为环境变量 NOVA_ALERT_WEBHOOK_URL（配置文件本身不支持环境变量）
+        send_resolved: true
+        max_alerts: 50

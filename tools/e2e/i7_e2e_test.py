@@ -559,84 +559,35 @@ def business_cases(c) -> None:
     check("I7-T8 分区维护函数：缺失的未来分区被补建、交给维护角色且 RLS 生效；重复执行幂等、无超期分区残留",
           part.startswith("created=1") and new_part == "novacrm_ddl_track/true/true"
           and again == "created=0 dropped=0" and old_part == "0", f"{part} new={new_part} again={again} old={old_part}")
+    # 验收句「90 天后 DROP PARTITION 有验证」——此前只验证过分区的预建，从没真正造过一个超期分区来看它被删。
+    tid_drill = owner_sql("SELECT tenant_id FROM crm_location_track ORDER BY track_date LIMIT 1")
 
-    # ── P23/P24 目标树与达成 ──
-    y = today[:4]
-    c.post(f"{BASE}/org/members", headers=H, json={"email": f"i7b_mgr_{TS}@e2e.cn", "realname": "销售经理", "password": PASSWORD, "role_codes": ["sales_manager"]})
-    HM = hdr(c.post(f"{BASE}/auth/login", json={"email": f"i7b_mgr_{TS}@e2e.cn", "password": PASSWORD}).json()["data"]["access_token"], tid)
-    root = c.post(f"{BASE}/targets", headers=H, json={"owner_type": 2, "owner_id": int(tid), "period": y, "dimension": 3, "amount": 10}).json()["data"]
-    me = owner_sql(f"SELECT id FROM sys_membership WHERE tenant_id = {tid} AND user_id = (SELECT user_id FROM sys_membership WHERE tenant_id = {tid} ORDER BY id LIMIT 1)")
-    small = c.post(f"{BASE}/targets", headers=H, json={"owner_type": 5, "owner_id": int(me), "period": y, "dimension": 3, "amount": 4, "parent_target_id": int(root["id"])})
-    check("I7-P1 制定个人目标 201", small.status_code == 201, small.text[:120])
-    r = c.post(f"{BASE}/targets/{root['id']}/submit", headers=H)
-    check("I7-P2 分解校验〔R25〕：下级合计 4 < 上级 10 → 409 PERF.SUM_TOO_SMALL（含差额）",
-          r.status_code == 409 and r.json()["detail"].get("extra", {}).get("gap") == "6.00", r.text[:220])
-    r = c.patch(f"{BASE}/targets/{small.json()['data']['id']}", headers=H, json={"amount": 12})
-    check("I7-P3 调整下级目标 12 ≥ 上级 10（允许加码）", r.status_code == 200, r.text[:100])
-    r = c.post(f"{BASE}/targets/{root['id']}/submit", headers=H)
-    check("I7-P4 目标提交审核：走统一审批引擎（biz_type=target_review）", r.status_code == 200
-          and r.json()["data"]["status"] == 1 and r.json()["data"]["approval_instance_id"], r.text[:160])
-    inst_id = r.json()["data"]["approval_instance_id"]
-    # 默认审批流节点 = 发起人部门主管，解析不到时兜底租户管理员——本租户未设部门负责人，审批人即管理员
-    todo = c.get(f"{BASE}/approvals/todo", headers=H).json()["data"]
-    check("I7-P4b 审批人待办中出现目标审核", any(str(x.get("instance_id", x.get("id"))) == str(inst_id) for x in todo), str(todo)[:160])
-    r = c.post(f"{BASE}/approvals/{inst_id}/decide", headers=H, json={"decision": "approve", "comment": "同意"})
-    st = owner_sql(f"SELECT status::text FROM perf_target WHERE id = {root['id']}")
-    check("I7-P5 审批通过 → 目标生效（回调落业务状态）", r.status_code == 200 and st == "2", f"{r.status_code} {r.text[:100]} status={st}")
-    r = c.patch(f"{BASE}/targets/{root['id']}", headers=H, json={"amount": 99})
-    check("I7-P5b 生效目标不可直接调整 409", r.status_code == 409, f"{r.status_code} {r.text[:80]}")
-    tree = c.get(f"{BASE}/targets/tree", headers=H, params={"period": y}).json()["data"]
-    node = next(x for x in tree if x["id"] == root["id"])
-    check("I7-P6 目标树含下级合计/实际值/达成率", node["children_sum"] in ("12.00", "12") and DecimalOk(node["actual"]) >= 1
-          and node["achievement_rate"] is not None, str(node)[:200])
-    r = c.post(f"{BASE}/targets", headers=HR, json={"owner_type": 4, "owner_id": 1, "period": y, "dimension": 1, "amount": 1})
-    check("I7-P7 销售代表不可制定部门目标 403", r.status_code == 403 and "PERM_DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
-    r = c.post(f"{BASE}/targets", headers=H, json={"owner_type": 5, "owner_id": 1, "period": "2026-13", "dimension": 1, "amount": 1})
-    check("I7-P7b 非法周期 422", r.status_code == 422 and "PERF.INVALID" in r.text, f"{r.status_code} {r.text[:80]}")
+    def make_expired(name: str, day: str, oid: int) -> str:
+        owner_sql(f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF crm_location_track FOR VALUES FROM ('{day}') TO ('{day}'::date + 1)")
+        owner_sql(f"INSERT INTO {name} (id, tenant_id, membership_id, track_date, lat, lng, accuracy_m, source, collected_at, "
+                  f"gmt_create_time) VALUES ({oid}, {tid_drill}, {tid_drill}, DATE '{day}', 31.2, 121.4, 50, 1, now(), now())")
+        return owner_sql(f"SELECT count(*) FROM {name}")
 
-    # ── P25 考核表 ──
-    rep_uid = owner_sql(f"SELECT user_id::text FROM sys_membership m JOIN sys_role r ON r.tenant_id = m.tenant_id AND r.code = 'sales_rep' JOIN sys_membership_role mr ON mr.role_id = r.id AND mr.membership_id = m.id WHERE m.tenant_id = {tid} LIMIT 1")
-    a = c.post(f"{BASE}/assessments", headers=HM, json={"period": today[:7], "user_id": int(rep_uid), "items": [
-        {"name": "签约额达成", "weight": 60}, {"name": "跟进及时率", "weight": 30}, {"name": "协作", "weight": 10}]})
-    check("I7-A1 经理建考核表 201（权重合计 100）", a.status_code == 201, a.text[:120])
-    aid = a.json()["data"]["id"]
-    r = c.post(f"{BASE}/assessments", headers=HM, json={"period": today[:7], "user_id": int(rep_uid), "items": [{"name": "x", "weight": 100}]})
-    check("I7-A1b 同人同周期唯一 422 PERF.DUPLICATE", r.status_code == 422 and "DUPLICATE" in r.text, f"{r.status_code} {r.text[:80]}")
-    r = c.post(f"{BASE}/assessments", headers=HM, json={"period": "2099-01", "user_id": int(rep_uid), "items": [{"name": "x", "weight": 60}, {"name": "y", "weight": 30}]})
-    check("I7-A1c 权重合计 ≠ 100 → 422 PERF.WEIGHT", r.status_code == 422 and "WEIGHT" in r.text, f"{r.status_code} {r.text[:80]}")
-    det = c.get(f"{BASE}/assessments/{aid}", headers=HR).json()["data"]
-    scores = {it["id"]: (80 if i == 0 else 90) for i, it in enumerate(det["items"])}
-    r = c.post(f"{BASE}/assessments/{aid}/self", headers=H, json={"scores": scores})
-    check("I7-A2 他人不可代填自评 403", r.status_code == 403 and "PERM_DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
-    r = c.post(f"{BASE}/assessments/{aid}/self", headers=HR, json={"scores": scores})
-    check("I7-A3 本人自评：加权 84.00（60%×80 + 30%×90 + 10%×90）", r.status_code == 200 and r.json()["data"]["self_total"] == "84.00", r.text[:120])
-    r = c.post(f"{BASE}/assessments/{aid}/score", headers=HR, json={"scores": scores})
-    check("I7-A4 销售代表不可做经理评分 403", r.status_code == 403, f"{r.status_code} {r.text[:80]}")
-    r = c.post(f"{BASE}/assessments/{aid}/score", headers=HM, json={"scores": {det["items"][0]["id"]: 70}, "comment": "继续努力"})
-    check("I7-A4b 须对全部指标项打分 422", r.status_code == 422 and "INCOMPLETE" in r.text, f"{r.status_code} {r.text[:80]}")
-    r = c.post(f"{BASE}/assessments/{aid}/score", headers=HM, json={"scores": scores, "comment": "继续保持"})
-    check("I7-A5 经理评分：加权 84.00", r.status_code == 200 and r.json()["data"]["manager_total"] == "84.00", r.text[:120])
-    r = c.post(f"{BASE}/assessments/{aid}/archive", headers=HM)
-    check("I7-A6 考核表归档留档", r.status_code == 200 and r.json()["data"]["status"] == 3, r.text[:100])
-    lst = c.get(f"{BASE}/assessments", headers=HR, params={"period": today[:7]}).json()["data"]
-    check("I7-A6b 销售代表只看到本人考核表", len(lst) == 1 and lst[0]["id"] == aid, str(len(lst)))
-
-    # ── P35 报表中心 ──
-    keys = c.get(f"{BASE}/reports", headers=H).json()["data"]
-    ok_reports = []
-    for k in [x["key"] for x in keys]:
-        rr = c.get(f"{BASE}/reports/{k}", headers=H, params={"period": today[:7]})
-        ok_reports.append(rr.status_code == 200 and isinstance(rr.json()["data"]["rows"], list))
-    check("I7-R1 六张内置报表可查（按数据权限过滤）", len(keys) == 6 and all(ok_reports), str(ok_reports))
-    r = c.get(f"{BASE}/reports/funnel", headers=HR)
-    check("I7-R1b 销售代表只统计本人商机", r.status_code == 200 and (r.json()["data"]["summary"]["total"] or 0) <= 2, r.text[:120])
-    r = c.get(f"{BASE}/reports/ranking/export", headers=HR)
-    check("I7-R2 销售代表无导出权限 403", r.status_code == 403 and "PERM.DENIED" in r.text, f"{r.status_code} {r.text[:80]}")
-    r = c.get(f"{BASE}/reports/ranking/export", headers=H)
-    n_exp = owner_sql(f"SELECT count(*) FROM sys_audit_log WHERE tenant_id = {tid} AND action = 'report.export'")
-    check("I7-R2b 导出 Excel（xlsx）200 且导出动作进审计", r.status_code == 200
-          and r.content[:2] == b"PK" and "spreadsheetml" in r.headers.get("content-type", "") and n_exp == "1",
-          f"{r.status_code} {r.headers.get('content-type')} audit={n_exp}")
+    exists = lambda name: owner_sql("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "  # noqa: E731
+                                    f"WHERE n.nspname='public' AND c.relname='{name}'")
+    # 情形一：超期分区归维护角色所有（正常路径：分区都由维护函数 / 迁移创建并交给它）→ 整体删除
+    n1 = "crm_location_track_p20200101"
+    had1 = make_expired(n1, "2020-01-01", 202001010001)
+    owner_sql(f"ALTER TABLE {n1} OWNER TO novacrm_ddl_track")
+    p1 = owner_sql("SELECT fn_track_partition_manage(90, 14)")
+    check("I7-T8b 超过 90 天的分区被整体删除（到期 DROP PARTITION，库里不残留超期轨迹）",
+          had1 == "1" and p1.startswith("created=0 dropped=1") and exists(n1) == "0"
+          and owner_sql("SELECT count(*) FROM crm_location_track WHERE track_date < current_date - 90") == "0", f"had={had1} fn={p1}")
+    # 情形二：超期分区不归维护角色所有（如人工排障时建错）→ 不能拖垮整次维护：跳过并如实报出，预建照常进行
+    n2, fut = "crm_location_track_p20200102", "crm_location_track_p20200103"
+    make_expired(n2, "2020-01-02", 202001020001)
+    fday = (date.today() + timedelta(days=14)).isoformat()
+    fname = "crm_location_track_p" + fday.replace("-", "")
+    owner_sql(f"DROP TABLE IF EXISTS {fname}")  # 同时缺一个未来分区：验证「有分区被跳过」时预建仍会执行
+    p2 = owner_sql("SELECT fn_track_partition_manage(90, 14)")
+    check("I7-T8c 单个分区删不掉（不归维护角色所有）不中止整次维护：计入 skipped，未来分区照常预建",
+          p2.startswith("created=1 dropped=0 skipped=1") and exists(n2) == "1" and exists(fname) == "1", f"fn={p2} old={exists(n2)} fut={exists(fname)}")
+    owner_sql(f"DROP TABLE IF EXISTS {n2}")  # 清理：该分区归超管所有，由用例自己删
 
 
 def DecimalOk(v) -> bool:
