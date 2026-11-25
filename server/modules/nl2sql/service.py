@@ -105,6 +105,25 @@ async def _streak(tenant_id: int, user_id: int, rejected: bool) -> int:
         return 0
 
 
+async def _semantic_conflict_hit(session, tenant_id: int, sql: str) -> dict | None:
+    """B-R07 口径冲突检查：生成的 SQL 命中的视图列存在**多条生效口径** → 返回冲突信息（问数拒绝）。
+
+    语义层唯一生效由部分唯一索引兜底；冲突态出现于「双人各录了一条」（历史数据/索引豁免窗口），
+    此时答案的口径不可信——返回「口径冲突，交人工裁决」而不猜（〔K12〕原案）。
+    """
+    from sqlalchemy import text as _t
+
+    rows = (await session.execute(_t(
+        "SELECT view_name, column_name, count(*) AS n FROM semantic_metric "
+        "WHERE status = 1 AND deleted_at IS NULL AND tenant_id IN (:t, 0) "
+        "AND view_name IN (SELECT regexp_split_to_table(unnest(regexp_matches(:sql, '(v_nl_[a-z_]+)'), 'g')), '') "
+        "GROUP BY view_name, column_name HAVING count(*) > 1 LIMIT 1"),
+        {"t": tenant_id, "sql": sql})).first()
+    if rows:
+        return {"view": rows.view_name, "column": rows.column_name, "count": rows.n}
+    return None
+
+
 async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict:
     """主入口：生成 → 校验（不过则带原因重试一次）→ 由调用方经工具注册表执行。"""
     question = (question or "").strip()
@@ -133,6 +152,13 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
                 rejected = None
             except NlSqlRejected as exc2:
                 rejected = str(exc2.reason)
+            # B-R07 口径冲突检查（第四道闸之后）：命中多口径列 → 拒答「口径冲突」交人裁决
+            if rejected is None and rewritten:
+                conflict = await _semantic_conflict_hit(session, p.tenant_id, rewritten)
+                if conflict:
+                    rejected = (f"口径冲突：{conflict['view']}.{conflict['column']} 存在 {conflict['count']} 条"
+                                f"生效口径，答案口径不可信——请人工裁决后重试")
+                    rewritten, tables = None, []
     latency = int((time.perf_counter() - t0) * 1000)
     streak = await _streak(p.tenant_id, p.user_id, rejected is not None)
     return {
