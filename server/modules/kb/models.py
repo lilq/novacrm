@@ -110,6 +110,8 @@ class KbSearchLog(Base):
     rerank_degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dropped_unauth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # A-06〔K33〕：embed_profile 检索侧谓词剔除的跨档候选数（多 profile 上线后 >0 即告警）
+    dropped_cross_profile: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 

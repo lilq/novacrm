@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+from pathlib import Path
 import time
 from datetime import datetime, timezone
 
+import httpx
 from sqlalchemy import insert, select, text as sql_text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,7 +51,7 @@ SPACES = {
 REVIEW_REQUIRED_SPACES = {"competitor", "policy"}
 
 TOP_K = 8
-TAU = 0.35  # 向量 top1 余弦拒答阈值（KB §6.1，作用于原始相似度）
+REFUSE_COSINE_TAU = 0.35  # 向量 top1 余弦拒答阈值（AI_DESIGN §7.3 步⑥ / CONTRACTS §3.4；A-06 由 TAU 改名：KB §6.1 的 0.35 是 external 来源权重，同名同值不同义）
 CANDIDATE_POOL = 40  # min(200, 5k)（KB §5.1）
 CACHE_TTL = 300  # 检索缓存 5 分钟（KB §6.3）
 SEARCH_LIMIT_PER_MIN = 6  # 「单 run 检索 ≤6」的 v1 窗口等价（ADR-033）
@@ -497,14 +500,42 @@ def _recency_days(created: datetime | None) -> float:
     return max(0.0, (datetime.now(timezone.utc) - created).total_seconds() / 86400)
 
 
-async def _rerank(candidates: list[dict]) -> tuple[list[dict], bool]:
-    """重排占位：开发档无 TEI bge-reranker，按 RRF 序透传并显式记降级（不静默，落 kb_search_log）。
-    生产换 rerank 模型时只替换本函数，融合权重接口不变。"""
+RERANK_TIMEOUT_S = 0.3  # 〔K25〕：300ms 超时降级（rerank 只对候选 ≤40 条，P95 ≤800ms 的组成部分）
+
+
+async def _rerank(candidates: list[dict], query: str = "") -> tuple[list[dict], bool]:
+    """交叉编码重排（A-06）：Qwen3-Reranker-0.6B（§2-8 模型定案），载体 = llama.cpp rerank 端点
+    （GPU f16；TEI cpu 在 AMD/WSL 实证 MKL 崩溃、Infinity latest 的 transformers 不识 qwen3，
+    llama-server --rerank 与主模型同载体形态）。超时/不可达 → 按 RRF 序透传并显式记降级
+    （rerank_degraded=true 落 kb_search_log，不伪造为 false——ADR-033 口径）。"""
+    if not candidates:
+        return candidates, False
     ranked = sorted(candidates, key=lambda c: -c["rrf"])
-    degraded = True
+    base_url = (os.environ.get("NOVA_RERANK_URL") or "http://172.30.0.1:8090").rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=RERANK_TIMEOUT_S) as client:
+            resp = await client.post(f"{base_url}/v1/rerank", json={
+                "model": "qwen3-reranker-0.6b",
+                "query": query,
+                "documents": [(c["row"]["text"] or "")[:1600] for c in ranked],
+            })
+        if resp.status_code != 200:
+            return _degraded_rerank(ranked)
+        results = resp.json().get("results", [])
+        if len(results) != len(ranked):
+            return _degraded_rerank(ranked)
+        for c, item in zip(ranked, results):  # results[].index 与请求顺序一致（实测）
+            c["rerank_norm"] = float(item.get("relevance_score", 0.0))
+        return sorted(ranked, key=lambda c: -c["rerank_norm"]), False
+    except (httpx.TimeoutException, httpx.HTTPError, ValueError):
+        return _degraded_rerank(ranked)
+
+
+def _degraded_rerank(ranked: list[dict]) -> tuple[list[dict], bool]:
+    """降级重排：RRF 名次归一占位（真值不可得时不伪造，rerank_degraded=true 显式留痕）。"""
     for rank, c in enumerate(ranked):
-        c["rerank_norm"] = 1.0 - rank / max(1, len(ranked))  # 名次归一作为 rerank 分占位
-    return ranked, degraded
+        c["rerank_norm"] = 1.0 - rank / max(1, len(ranked))
+    return ranked, True
 
 
 async def search(
@@ -541,7 +572,8 @@ async def search(
         await _log_search(session, tenant_id, user_id, query, qhash, payload,
                           vector_enabled=payload["vector_enabled"], latency=payload["latency_ms"],
                           cache_hit=True, rerank_degraded=bool(payload.get("rerank_degraded")),
-                          dropped_unauth=0)
+                          dropped_unauth=0,
+                          dropped_cross_profile=int(payload.get("dropped_cross_profile", 0)))
         return payload
 
     vector_enabled = False
@@ -553,7 +585,8 @@ async def search(
         await log.awarning("vector path unavailable, keyword-only", error=str(exc))
 
     cond = ("AND d.space_key = :space" if space_key else "")
-    params: dict = {"t": tenant_id, "q": query, "k": CANDIDATE_POOL, "tokens": tokens}
+    params: dict = {"t": tenant_id, "q": query, "k": CANDIDATE_POOL, "tokens": tokens,
+                    "profile": embed_profile()}
     if space_key:
         params["space"] = space_key
     # 权限过滤在召回 SQL 内（〔K1〕）；只命中当前版本（旧版「可查不可检」）；
@@ -562,7 +595,8 @@ async def search(
               "AND d.state = 'active' AND c.doc_version = d.doc_version "
               "AND (d.valid_from IS NULL OR d.valid_from <= now()) "
               "AND (d.valid_to IS NULL OR d.valid_to >= now()) "
-              "AND c.obj_principals && CAST(:tokens AS text[])")
+              "AND c.obj_principals && CAST(:tokens AS text[]) "
+              "AND c.embed_profile = :profile")  # 〔K33〕检索侧同 profile 谓词（A-06；跨档命中丢弃并计数）
     base_cols = ("c.id AS chunk_id, c.doc_id, c.doc_version, c.seq, c.text, c.heading_path, c.block_kind, "
                  "c.source_trust, d.title, d.space_key, d.gmt_create_time")
 
@@ -582,16 +616,36 @@ async def search(
         await session.rollback()
 
     # 路 2：向量（HNSW 余弦；embedding <=> :qv 为余弦距离 = 1 - 余弦相似度）
+    # 会话级兜底（A-06 / N98）：库级 hnsw.iterative_scan 由迁移 b6f1c8a3e5d2 显式化，
+    # 这里 SET LOCAL 再保险——连接池复用的会话在库级设置生效前的窗口也不退化为先扫后滤。
+    if qvec is not None:
+        await session.execute(sql_text(
+            "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), "
+            "set_config('hnsw.max_scan_tuples', '20000', true), set_config('hnsw.ef_search', '100', true)"))
     vec_rows: list = []
     if qvec is not None:
         vec_sql = sql_text(f"""
-            SELECT {base_cols}, 1 - (c.embedding <=> CAST(:qv AS vector)) AS score
+            SELECT {base_cols}, 1 - (c.embedding <=> CAST(:qv AS vector)) AS score,
+                   (c.embedding <=> CAST(:qv AS vector)) AS _dist
             FROM kb_chunk c JOIN kb_document d ON d.id = c.doc_id AND d.tenant_id = c.tenant_id
             WHERE {guards} {cond}
             ORDER BY c.embedding <=> CAST(:qv AS vector) LIMIT :k
         """)
         params_v = dict(params, qv="[" + ",".join(f"{x:.6f}" for x in qvec) + "]")
         vec_rows = (await session.execute(vec_sql, params_v)).mappings().all()
+        # 〔K33〕跨档丢弃计数：召回不满 pool 时才伴随计数（单 profile 常态为 0，多 profile 后 >0 即混检风险信号）
+        dropped_cross_profile = 0
+        if len(vec_rows) < CANDIDATE_POOL and vec_rows:
+            worst = float(vec_rows[-1]["_dist"]) if "_dist" in dict(vec_rows[-1]) else None
+            guards_cross = guards.replace("AND c.embed_profile = :profile", "AND c.embed_profile <> :profile")
+            cross_sql = sql_text(f"""
+                SELECT count(*) FROM kb_chunk c JOIN kb_document d ON d.id = c.doc_id AND d.tenant_id = c.tenant_id
+                WHERE {guards_cross} {cond} AND c.embedding <=> CAST(:qv AS vector) <= :worst
+            """)
+            dropped_cross_profile = int((await session.execute(
+                cross_sql, dict(params_v, worst=worst if worst is not None else 2.0))).scalar_one() or 0)
+    else:
+        dropped_cross_profile = 0
 
     # 路 3：元数据精确直查（文档标题精确命中——「问某文档」场景直达，KB §5.1）
     meta_rows = (await session.execute(sql_text(f"""
@@ -629,7 +683,7 @@ async def search(
             tot = int(r["up"]) + int(r["down"])
             adoption[r["chunk_id"]] = (int(r["up"]) / tot) if tot else 0.0
 
-    ranked, rerank_degraded = await _rerank(candidates)
+    ranked, rerank_degraded = await _rerank(candidates, query)
 
     # 融合打分（KB §6.1 权重）
     for c in ranked:
@@ -642,7 +696,7 @@ async def search(
 
     # τ 拒答（作用于 RRF 前的向量原始相似度）：top1 < 0.35 且关键词/元数据路无命中
     top_vec = vec_rows[0]["score"] if vec_rows else 0.0
-    tau_fail = vector_enabled and top_vec < TAU and not kw_rows and not meta_rows
+    tau_fail = vector_enabled and top_vec < REFUSE_COSINE_TAU and not kw_rows and not meta_rows
     top = [] if tau_fail else sorted(ranked, key=lambda c: -c["fused"])[:k]
     refused = tau_fail or not top
 
@@ -653,7 +707,8 @@ async def search(
             r["chunk_id"] for r in (await session.execute(sql_text(
                 "SELECT c.id AS chunk_id FROM kb_chunk c JOIN kb_document d ON d.id = c.doc_id AND d.tenant_id = c.tenant_id "
                 f"WHERE c.tenant_id = :t AND c.id = ANY(:ids) AND {guards}"
-            ), {"t": tenant_id, "ids": [c["row"]["chunk_id"] for c in top], "tokens": tokens})).mappings().all()
+            ), {"t": tenant_id, "ids": [c["row"]["chunk_id"] for c in top], "tokens": tokens,
+                "profile": embed_profile()})).mappings().all()
         }
         before = len(top)
         top = [c for c in top if c["row"]["chunk_id"] in ok_ids]
@@ -681,16 +736,18 @@ async def search(
     refuse_reason = None
     if refused:
         if vector_enabled:
-            refuse_reason = f"知识库中没有与「{query[:30]}」相关的内容（top1 相似度 {top_vec:.2f} < 阈值 {TAU}）"
+            refuse_reason = f"知识库中没有与「{query[:30]}」相关的内容（top1 相似度 {top_vec:.2f} < 阈值 {REFUSE_COSINE_TAU}）"
         else:
             refuse_reason = f"知识库中没有与「{query[:30]}」相关的内容（关键词无命中；向量路暂不可用）"
     payload = {"refused": refused, "refuse_reason": refuse_reason, "hits": hits,
                "top_cosine": round(float(top_vec), 4) if vector_enabled else None,
                "vector_enabled": vector_enabled, "latency_ms": latency,
-               "rerank_degraded": rerank_degraded, "cache_hit": False}
+               "rerank_degraded": rerank_degraded, "cache_hit": False,
+               "dropped_cross_profile": dropped_cross_profile}
     await _log_search(session, tenant_id, user_id, query, qhash, payload,
                       vector_enabled=vector_enabled, latency=latency, cache_hit=False,
-                      rerank_degraded=rerank_degraded, dropped_unauth=dropped_unauth)
+                      rerank_degraded=rerank_degraded, dropped_unauth=dropped_unauth,
+                      dropped_cross_profile=dropped_cross_profile)
     try:
         cache_payload = {kk: vv for kk, vv in payload.items() if kk not in ("cache_hit", "latency_ms")}
         await get_valkey().set(cache_key, json.dumps(cache_payload), ex=CACHE_TTL)
@@ -702,6 +759,7 @@ async def search(
 async def _log_search(
     session: AsyncSession, tenant_id: int, user_id: int, query: str, qhash: str, payload: dict,
     *, vector_enabled: bool, latency: int, cache_hit: bool, rerank_degraded: bool, dropped_unauth: int,
+    dropped_cross_profile: int = 0,
 ) -> None:
     await session.execute(insert(KbSearchLog).values(
         id=new_id(), tenant_id=tenant_id, user_id=user_id, query=query, query_hash=qhash,
@@ -709,5 +767,6 @@ async def _log_search(
         refused=payload["refused"], refuse_reason=payload["refuse_reason"],
         vector_enabled=vector_enabled, latency_ms=latency,
         rerank_degraded=rerank_degraded, cache_hit=cache_hit, dropped_unauth=dropped_unauth,
+        dropped_cross_profile=dropped_cross_profile,
     ))
     await session.commit()

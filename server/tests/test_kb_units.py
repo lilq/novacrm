@@ -4,12 +4,14 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from datetime import datetime, timedelta, timezone
 
 from modules.kb.service import (
     CANDIDATE_POOL,
     SOURCE_TRUST_WEIGHT,
-    TAU,
+    REFUSE_COSINE_TAU,
     TOP_K,
     _fuse_score,
     _recency_days,
@@ -22,7 +24,7 @@ from modules.kb.chunker import split_chunks
 def test_contract_numbers():
     # KB §5.1/§6.1 契约值不得漂移
     assert TOP_K == 8
-    assert TAU == 0.35
+    assert REFUSE_COSINE_TAU == 0.35
     assert CANDIDATE_POOL == 40  # min(200, 5k)
 
 
@@ -116,3 +118,73 @@ def test_chunker_no_punctuation_hard_split():
     doc = "# H\n\n" + "x" * 2000 + "\n"
     sizes = [len(b.text) for b in split_chunks(doc)]
     assert sizes and all(s <= 800 for s in sizes), f"超限块：{sizes}"
+
+
+# ── A-06 检索三修单测 ──────────────────────────────────────────────
+
+def test_tau_renamed_with_authoritative_source():
+    """τ 出处修正：REFUSE_COSINE_TAU（AI_DESIGN §7.3/CONTRACTS §3.4）——KB §6.1 的 0.35 是
+    external 来源权重，同名同值不同义的定时炸弹（附录 B）就此拆除。"""
+    import modules.kb.service as svc
+    assert svc.REFUSE_COSINE_TAU == 0.35
+    assert not hasattr(svc, "TAU"), "旧名 TAU 应已移除（避免双名并存）"
+
+
+def test_search_guards_include_embed_profile():
+    """〔K33〕检索侧谓词：召回 SQL 的 guards 必须含 embed_profile 等值过滤。"""
+    import inspect
+
+    import modules.kb.service as svc
+    src = inspect.getsource(svc.search)
+    assert "c.embed_profile = :profile" in src, "检索 guards 缺同 profile 谓词"
+
+
+@pytest.mark.asyncio
+async def test_rerank_degrades_when_tei_absent(monkeypatch):
+    """TEI 不可达 → 显式降级（degraded=True、RRF 序透传）——不得伪造 rerank_degraded=false。"""
+    import httpx
+    import modules.kb.service as svc
+
+    monkeypatch.setenv("NOVA_RERANK_URL", "http://127.0.0.1:1")  # 必然拒连
+    cands = [{"rrf": 0.5, "row": {"text": "甲"}}, {"rrf": 0.9, "row": {"text": "乙"}},
+             {"rrf": 0.7, "row": {"text": "丙"}}]
+    ranked, degraded = await svc._rerank(list(cands), query="q")
+    assert degraded is True
+    assert [c["row"]["text"] for c in ranked] == ["乙", "丙", "甲"], "降级路径应保持 RRF 序"
+
+
+@pytest.mark.asyncio
+async def test_rerank_orders_by_tei_scores(monkeypatch):
+    """TEI 可用 → 按 rerank 分重排且 degraded=False（300ms 超时桩直接返回分数）。"""
+    import modules.kb.service as svc
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            # llama.cpp /v1/rerank 契约：results[].index 按请求顺序、relevance_score 0-1
+            return {"results": [{"index": 0, "relevance_score": 0.2},
+                                {"index": 1, "relevance_score": 0.9},
+                                {"index": 2, "relevance_score": 0.5}]}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **k):
+            return FakeResp()
+
+    import httpx as _hx
+    monkeypatch.setattr(_hx, "AsyncClient", FakeClient)
+    cands = [{"rrf": 0.5, "row": {"text": "甲"}}, {"rrf": 0.9, "row": {"text": "乙"}},
+             {"rrf": 0.7, "row": {"text": "丙"}}]
+    ranked, degraded = await svc._rerank(list(cands), query="q")
+    assert degraded is False
+    # 分数按请求顺序（ranked = RRF 序 [乙,丙,甲]）对应：乙=0.2、丙=0.9、甲=0.5 → 排序 [丙,甲,乙]
+    assert [c["row"]["text"] for c in ranked] == ["丙", "甲", "乙"], "应按 rerank 分数降序"
