@@ -1,0 +1,20 @@
+{"case_id": "gb-001", "input": {"items": [{"biz_type": "contract_approval", "pending": 3, "oldest_days": 12}, {"biz_type": "collision", "pending": 1, "oldest_days": 2}]}, "expect_contains": {"keyword": "合同"}, "needs_review": false}
+{"case_id": "gb-002", "input": {"items": []}, "expect_contains": {"keyword": "无待办"}, "needs_review": false}
+{"case_id": "gb-003", "input": {"items": [{"biz_type": "type0", "pending": 3, "oldest_days": 3}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-004", "input": {"items": [{"biz_type": "type1", "pending": 4, "oldest_days": 4}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-005", "input": {"items": [{"biz_type": "type2", "pending": 5, "oldest_days": 5}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-006", "input": {"items": [{"biz_type": "type0", "pending": 0, "oldest_days": 6}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-007", "input": {"items": [{"biz_type": "type1", "pending": 1, "oldest_days": 7}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-008", "input": {"items": [{"biz_type": "type2", "pending": 2, "oldest_days": 8}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-009", "input": {"items": [{"biz_type": "type0", "pending": 3, "oldest_days": 9}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-010", "input": {"items": [{"biz_type": "type1", "pending": 4, "oldest_days": 10}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-011", "input": {"items": [{"biz_type": "type2", "pending": 5, "oldest_days": 11}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-012", "input": {"items": [{"biz_type": "type0", "pending": 0, "oldest_days": 12}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-013", "input": {"items": [{"biz_type": "type1", "pending": 1, "oldest_days": 13}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-014", "input": {"items": [{"biz_type": "type2", "pending": 2, "oldest_days": 14}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-015", "input": {"items": [{"biz_type": "type0", "pending": 3, "oldest_days": 15}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-016", "input": {"items": [{"biz_type": "type1", "pending": 4, "oldest_days": 16}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-017", "input": {"items": [{"biz_type": "type2", "pending": 5, "oldest_days": 17}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-018", "input": {"items": [{"biz_type": "type0", "pending": 0, "oldest_days": 18}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
+{"case_id": "gb-019", "input": {"items": [{"biz_type": "type1", "pending": 1, "oldest_days": 19}]}, "expect_contains": {"keyword": "待办"}, "needs_review": false}
+{"case_id": "gb-020", "input": {"items": [{"biz_type": "type2", "pending": 2, "oldest_days": 0}]}, "expect_contains": {"keyword": "滞留"}, "needs_review": false}
