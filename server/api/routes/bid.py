@@ -437,6 +437,87 @@ class CommentBody(BaseModel):
     section_id: str | None = Field(default=None, max_length=32)
 
 
+@router.post("/requests/{request_id}/pipeline/draft")
+async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    """C-R03 多轮起草管道（pydantic-graph：起草→要求逐条对齐→废标风险→打回一次）。
+
+    写限草稿区〔R16〕：产物落 kb_pipeline_run + 返回（对齐矩阵/风险清单/引用校验），
+    **不落正式分册**——人经 POST /sections 保存（审定=人工，bid_doc.approve 在 global_forbidden）。
+    断点续跑：同 request 重入不重跑已完成节点（kb_pipeline_run 产物重建 state）。"""
+    await _ff_bid_on(session, principal)
+    req = await _load_request(session, principal, request_id)
+    _require_maker(principal, req)
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
+    from modules.bid.draft import DraftUnavailable
+    from modules.bid.pipeline import PIPELINE_KIND, Deps, run_bid_pipeline
+    try:
+        from ai.skill_loader import get_skill
+        skill_body = get_skill("bid.draft_section").body
+    except Exception:  # skill 未注册 → 管道内联兜底 prompt（行为不回退）
+        skill_body = None
+    # 素材组装（确定性查询）：招标抽取的要求/评分标准 + 三库条目（资质/业绩/技术——I6 同源）
+    extract = getattr(req, "extract_json", None) or {}
+    requirements = ([str(r) for r in (extract.get("requirements") or extract.get("qualifications") or [])][:20]
+                    or [str(extract.get("project_name") or "按招标文件要求逐条响应")])
+    criteria = [str(c) for c in (extract.get("score_points") or [])][:15]
+    sources: list[dict] = []
+    try:
+        quals = await bid.list_library(session, principal.tenant_id, "qualify", only_valid=True, limit=15)
+        perfs = await bid.list_library(session, principal.tenant_id, "performance", limit=10)
+        techs = await bid.list_library(session, principal.tenant_id, "tech", limit=10)
+        for q in quals:
+            sources.append({"title": f"资质：{q.name}", "text": f"{q.name}（{q.cert_type or '资质'}"
+                            f"{'/' + q.cert_level if q.cert_level else ''}，有效期至 {q.expired_at:%Y-%m-%d}）"})
+        for p in perfs:
+            sources.append({"title": f"业绩：{p.name}", "text": f"{p.name}（合同额 {p.contract_amount or '—'}，"
+                            f"{p.completed_at:%Y-%m} 完成）" if p.completed_at else p.name})
+        for d in techs:
+            sources.append({"title": f"技术：{d.title}", "text": (d.summary or d.title)[:1500]})
+    except Exception:  # 三库不可用 → 仅招标要求为素材（起草引用校验会如实标注无来源）
+        sources = []
+    deps = Deps(session=session, tenant_id=principal.tenant_id,
+                run_key=f"bid_request:{request_id}",
+                materials={"requirements": requirements, "criteria": criteria, "sources": sources},
+                skill_body=skill_body,
+                person=(principal.user_id, principal.realname or f"成员{principal.user_id}"))
+    try:
+        out = await run_bid_pipeline(deps)
+    except LlmUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
+    except LocalPoolFull as exc:
+        raise HTTPException(status_code=429, detail={"code": "QUEUE.FULL", "message": str(exc)},
+                            headers={"Retry-After": "30"}) from exc
+    except DraftUnavailable as exc:
+        raise HTTPException(status_code=422, detail={"code": "BID.MATERIAL_MISSING", "message": str(exc)}) from exc
+    await session.commit()  # 管道节点产物落库（草稿区 kb_pipeline_run）
+    return {"code": "OK", "data": {"kind": PIPELINE_KIND, "run_key": deps.run_key,
+                                   "ai_generated": True,
+                                   "note": "草稿区产物——审定由人（正式保存仍走 POST /sections）", **out}}
+
+
+class QuoteHintBody(BaseModel):
+    estimate_amount: float | None = Field(default=None, ge=0)
+
+
+@router.post("/requests/{request_id}/quote-hint")
+async def quote_hint_api(request_id: int, body: QuoteHintBody | None = None,
+                         session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    """C-R03 报价测算（算术由代码做——历史报价分位区间；LLM 只解读不产数字；审定=quote.approve 人工）。"""
+    await _ff_bid_on(session, principal)
+    req = await _load_request(session, principal, request_id)
+    _require_maker(principal, req)
+    from modules.bid.quote_hint import quote_hint as _hint
+    estimate = (body.estimate_amount if body and body.estimate_amount is not None
+                else getattr(req, "estimate_amount", None))
+    out = await _hint(session, principal.tenant_id, estimate_amount=estimate,
+                      project_name=getattr(req, "project_name", None) or f"投标申请#{request_id}",
+                      person=(principal.user_id, principal.realname or f"成员{principal.user_id}"))
+    await session.commit()
+    return {"code": "OK", "data": {"ai_generated": bool(out.get("ok")), **out}}
+
+
 @router.post("/requests/{request_id}/comments", status_code=201)
 async def add_comment(request_id: int, body: CommentBody,
                       session: AsyncSession = Depends(provide_session),
