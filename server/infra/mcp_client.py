@@ -54,7 +54,10 @@ async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int)
 
 async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                     tool_name: str, arguments: dict, timeout_s: float = 30.0) -> dict:
-    """受治理的 MCP 工具调用：两段闸 → 指纹复核（漂移即隔离并拒） → Streamable HTTP 调用。"""
+    """受治理的 MCP 工具调用：两段闸 → 指纹复核（漂移即隔离并拒） → Streamable HTTP 调用。
+
+    C-W02 适配 mcp 2.3.0：句柄为 2 元组（旧版 3 元组的第三位已并入）、timeout 参数移除——
+    整体调用以 asyncio.wait_for 兜底（依赖漂移属〔E50〕模型/依赖侧变更面，G1 用例锁回归）。"""
     srv = await _granted_server(session, tenant_id, server_id)
     if srv["transport"] != "streamable_http":
         raise McpError(f"仅 streamable_http 合法（〔D33〕禁 stdio；发现 {srv['transport']}）")
@@ -63,20 +66,29 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
     from mcp import ClientSession
 
     # 出站走 Smokescreen（compose egress 白名单内网段——容器网络层面强制，代码不旁路）
-    async with streamable_http_client(srv["endpoint_url"], timeout=timeout_s) as (read, write, _):
-        async with ClientSession(read, write) as cs:
-            await cs.initialize()
-            tools = (await cs.list_tools()).tools
-            current_fp = fingerprint([{"name": t.name, "description": t.description or "",
-                                       "inputSchema": getattr(t, "inputSchema", {}) or {}} for t in tools])
-            if current_fp != srv["fingerprint_sha256"]:
-                await session.execute(text(
-                    "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
-                    "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
-                await log.awarning("mcp fingerprint drift → quarantined", server=server_id)
-                raise McpError("MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）")
-            if tool_name not in {t.name for t in tools}:
-                raise McpError(f"工具 {tool_name} 不在该 server 的 tools 面（预审范围外调用拒）")
-            result = await cs.call_tool(tool_name, arguments)
-    return {"content": [getattr(c, "text", None) or getattr(c, "data", None) for c in result.content],
-            "is_error": bool(result.isError)}
+
+    async def _once() -> dict:
+        streams = streamable_http_client(srv["endpoint_url"])
+        # 2.x 返回 TransportStreams 双元组；兼容旧版三元组（第三方位忽略）
+        async with streams as handles:
+            read, write = handles[0], handles[1]
+            async with ClientSession(read, write) as cs:
+                await cs.initialize()
+                tools = (await cs.list_tools()).tools
+                current_fp = fingerprint([{"name": t.name, "description": t.description or "",
+                                           "inputSchema": getattr(t, "inputSchema", {}) or {}} for t in tools])
+                if current_fp != srv["fingerprint_sha256"]:
+                    await session.execute(text(
+                        "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
+                        "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
+                    await log.awarning("mcp fingerprint drift → quarantined", server=server_id)
+                    raise McpError("MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）")
+                if tool_name not in {t.name for t in tools}:
+                    raise McpError(f"工具 {tool_name} 不在该 server 的 tools 面（预审范围外调用拒）")
+                result = await cs.call_tool(tool_name, arguments)
+        return {"content": [getattr(c, "text", None) or getattr(c, "data", None) for c in result.content],
+                "is_error": bool(getattr(result, "is_error", False))}
+
+    import asyncio
+
+    return await asyncio.wait_for(_once(), timeout=timeout_s)

@@ -16,8 +16,8 @@ def test_registry_has_ten_profiles_with_m0():
 
 
 def test_active_matches_code_reality():
-    """active ⇔ 代码真实调用点：5 个（m0/a3/a5/a7/a8）；planned 不得宣称在线。"""
-    assert active_agent_ids() == {"m0_copilot", "a3_project", "a5_bid", "a7_analyst", "a8_coach"}
+    """active ⇔ 代码真实调用点：6 个（m0/a3/a5/a7/a8 + a4_intel——C-R09 采集管道/C-W02 MCP 试点起有调用点）；planned 不得宣称在线。"""
+    assert active_agent_ids() == {"m0_copilot", "a3_project", "a5_bid", "a7_analyst", "a8_coach", "a4_intel"}
 
 
 def test_m0_cannot_hold_write_tools():
