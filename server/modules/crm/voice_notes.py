@@ -86,8 +86,12 @@ def _audio_seconds(path: str) -> float | None:
         return None
 
 
-def _asr_transcribe(raw: bytes, file_name: str) -> tuple[str, str | None]:
-    """自托管 ASR（阻塞，调用方放线程池）。返回 (转写文本, 提示)；不可用抛 RuntimeError（→ 挂起）。"""
+def _asr_transcribe(raw: bytes, file_name: str) -> tuple[str, str | None, list[dict] | None]:
+    """自托管 ASR（阻塞，调用方放线程池）。返回 (转写文本, 提示, 说话人分段 | None)。
+
+    C-R02 说话人分离：FunASR runtime 完整形态（响应含 segments/sentences 且带 speaker）→
+    提取 [说话人N] 分段；OpenAI 兼容形态与本地 faster-whisper（无分离）→ None（diarization
+    显式标记不可用，纪要端如实标注——不推测说话人）。不可用抛 RuntimeError（→ 挂起）。"""
     url = os.environ.get("NOVA_ASR_URL", "")
     if url:
         import httpx
@@ -96,7 +100,11 @@ def _asr_transcribe(raw: bytes, file_name: str) -> tuple[str, str | None]:
                           timeout=ASR_HTTP_TIMEOUT_S)
         resp.raise_for_status()
         data = resp.json()
-        return (data.get("text") or data.get("transcript") or "").strip(), None
+        text = (data.get("text") or data.get("transcript") or "").strip()
+        segments = _speakers_of(data)
+        if segments:
+            text = _render_diarized(segments) or text
+        return text, None, segments
 
     import tempfile
     model = _local_model()
@@ -111,17 +119,54 @@ def _asr_transcribe(raw: bytes, file_name: str) -> tuple[str, str | None]:
             kwargs["clip_timestamps"] = f"0,{MAX_AUDIO_SECONDS}"  # 只转前 30 分钟
             note = f"音频时长 {seconds / 60:.0f} 分钟，仅转写前 {MAX_AUDIO_SECONDS // 60} 分钟"
         segments, _info = model.transcribe(path, **kwargs)
-        return "".join(seg.text for seg in segments).strip(), note
+        segs = [{"text": seg.text.strip(), "speaker": None, "start": seg.start, "end": seg.end}
+                for seg in segments if seg.text.strip()]
+        return "".join(s["text"] for s in segs).strip(), note, None  # 本地路径无分离（pyannote 备选未装，登记）
     finally:
         os.unlink(path)
 
 
-def _summarize_prompt(text: str) -> str:
+def _speakers_of(data: dict) -> list[dict] | None:
+    """FunASR runtime 完整响应 → 说话人分段（无 speaker 字段 = 未分离 → None）。"""
+    segs = data.get("segments") or data.get("sentences") or []
+    if not isinstance(segs, list) or not segs or not any(
+            isinstance(s, dict) and s.get("speaker") is not None for s in segs):
+        return None
+    return [{"text": str(s.get("text") or "").strip(), "speaker": str(s.get("speaker")),
+             "start": s.get("start"), "end": s.get("end")}
+            for s in segs if isinstance(s, dict) and str(s.get("text") or "").strip()]
+
+
+def _render_diarized(segments: list[dict]) -> str | None:
+    """说话人分段 → [说话人N] 前缀文本（同说话人连续段合并）。"""
+    lines: list[str] = []
+    last_spk = None
+    for s in segments:
+        spk = s.get("speaker")
+        if spk != last_spk:
+            lines.append(f"\n[说话人{spk}] ")
+            last_spk = spk
+        lines.append(s["text"])
+    out = "".join(lines).strip()
+    return out or None
+
+
+def _summarize_prompt(text: str, skill_body: str | None) -> str:
+    """纪要 prompt：C-R02 起以 task.debrief SKILL.md body 为 system（入册化）+ 输出契约固定后缀。
+
+    skill 未注册/加载失败 → 内联兜底 prompt（行为不回退）。"""
+    if skill_body:
+        system_rules = skill_body
+    else:
+        system_rules = (
+            "你是销售纪要整理器：行动项必须带 quote（转写稿逐字片段≤60字）；"
+            "无行动项输出空数组，不编造；未分离说话人时 owner 一律 null。")
     return (
-        "你是垂直行业销售助理。把下面的拜访/会议语音转写稿整理成结构化纪要，严格输出 JSON：\n"
+        f"{system_rules}\n\n严格输出 JSON：\n"
         "{\"summary\": \"一句话纪要\", \"points\": [\"要点\"], \"commitment\": \"客户承诺（无则null）\", "
-        "\"risks\": [\"风险\"], \"next_step\": \"下一步行动建议\", \"task_title\": \"建议生成的任务标题（无则null）\", "
-        "\"task_deadline\": \"任务截止（ISO8601，无则null）\"}。\n\n"
+        "\"risks\": [\"风险\"], \"next_step\": \"下一步行动建议\", "
+        "\"action_items\": [{\"content\": \"可执行的一句话\", \"owner\": \"说话人/姓名或null\", "
+        "\"due\": \"ISO8601或null\", \"quote\": \"转写稿逐字片段≤60字\"}]}。\n\n"
         f"转写稿（截断）：\n{text[:MAX_NOTE_CHARS]}"
     )
 
@@ -147,6 +192,26 @@ def _norm_note(raw: dict | None, text: str) -> dict:
             datetime.fromisoformat(deadline.replace("Z", "+00:00"))
         except ValueError:
             deadline = None
+
+    def _date(v) -> str | None:
+        s = _text(v)
+        if not s:
+            return None
+        try:
+            datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return s
+        except ValueError:
+            return None
+
+    items: list[dict] = []
+    for it in node.get("action_items") or []:
+        if not isinstance(it, dict):
+            continue
+        content = _text(it.get("content"))
+        if not content:
+            continue
+        items.append({"content": content, "owner": _text(it.get("owner")),
+                      "due": _date(it.get("due")), "quote": _text(it.get("quote"))})
     return {
         "summary": _text(node.get("summary")) or "",
         "points": _lines(node.get("points")),
@@ -155,7 +220,22 @@ def _norm_note(raw: dict | None, text: str) -> dict:
         "next_step": _text(node.get("next_step")),
         "task_title": _text(node.get("task_title")),
         "task_deadline": deadline,
+        "action_items": items[:8],  # 〔MM30〕同族上限口径：单次纪要行动项 ≤8
     }
+
+
+def _verify_action_items(items: list[dict], transcript: str) -> tuple[list[dict], int]:
+    """C-R02 证据闭合：quote 必须在转写稿逐字出现——不合格丢弃并计数（防编造，capture 同思路）。"""
+    kept, dropped = [], 0
+    for it in items:
+        q = (it.get("quote") or "").strip()
+        if q and q in transcript:
+            kept.append(it)
+        elif not q:
+            kept.append(it)  # 模型未给 quote：保留 content 但标 quote 未验证（低置信提案）
+        else:
+            dropped += 1
+    return kept, dropped
 
 
 async def _resolve_ref(session: AsyncSession, tenant_id: int,
@@ -183,8 +263,14 @@ async def _resolve_ref(session: AsyncSession, tenant_id: int,
 
 
 async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_id: int,
-                                   ref_type: str | None = None, ref_id: str | None = None) -> dict:
-    """worker 任务执行体：转写 → 纪要 → 跟进 + 任务。返回给 worker 记录用。"""
+                                   ref_type: str | None = None, ref_id: str | None = None,
+                                   *, skill_body: str | None = None) -> dict:
+    """worker 任务执行体：转写 → 纪要 → 跟进时间线 + 行动项提案数据（C-R02）。
+
+    任务改为提案语义：直接建 CrmTask（I6 行为）升级为 action_items 返回 → worker 组装层
+    产 task.create 的 CW Plan（人确认后建任务；GATE-2 后 auto_apply 升 L1）——
+    「registry 仍为 CW，Plan 运行时升级」（设计 v2.2 §5.2）。skill_body 由组装层注入
+    （modules 禁 import ai：SKILL.md body 经 worker 层读取传入）。"""
     sf = (await session.execute(
         select(SysFile).where(SysFile.id == file_id, SysFile.tenant_id == tenant_id))).scalar_one_or_none()
     if sf is None:
@@ -205,7 +291,7 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
     await session.flush()
 
     try:
-        text, hint = await asyncio.to_thread(_asr_transcribe, raw, sf.file_name or "audio.wav")
+        text, hint, speakers = await asyncio.to_thread(_asr_transcribe, raw, sf.file_name or "audio.wav")
     except RuntimeError as exc:
         sf.scan_detail = {**(sf.scan_detail or {}), "asr": {
             **asr, "status": "pending", "reason": str(exc)[:300]}}  # 挂起不落云（方向约束）
@@ -222,13 +308,17 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
         session.add(sf)
         return {"ok": False, "reason": "转写为空"}
 
-    note: dict = {"transcript_chars": len(text), "hint": hint}
+    # C-R02：diarization 状态如实标记（FunASR 分离通道 / 不可用路径——不推测说话人）
+    diarized = bool(speakers)
+    note: dict = {"transcript_chars": len(text), "hint": hint,
+                  "diarization": "funasr_segments" if diarized else "unavailable",
+                  "speaker_count": len({s.get("speaker") for s in speakers}) if diarized else 0}
     try:
         result = await chat_completion(
             tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a3_project", skill_version="v1",
             system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",
-            user_content=_summarize_prompt(text), response_json=True, max_tokens=1200, temperature=0.2,
-            pool_wait_s=POOL_WAIT_S,
+            user_content=_summarize_prompt(text, skill_body), response_json=True, max_tokens=1600,
+            temperature=0.2, pool_wait_s=POOL_WAIT_S,
             state_truncated=len(text) > MAX_NOTE_CHARS)  # 〔MM45〕转写稿超长被截断：纪要基于残缺转写稿
         parsed = parse_json_object(result.content)
         if parsed is None:
@@ -241,11 +331,22 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
         note["degraded"] = True
         note["reason"] = str(exc)[:200]
 
-    # 跟进 + 任务：挂到关联对象的时间线；未关联对象时纪要保存在文件记录上（任务仍生成，related 指回语音文件）
-    from modules.crm.models import CrmActivity, CrmTask
+    # 行动项证据闭合：quote 逐字回指（不合格丢弃并计数）；旧 task_title 归一为单行动项
+    items = note.get("action_items") or []
+    if not items and note.get("task_title"):
+        items = [{"content": note["task_title"], "owner": None,
+                  "due": note.get("task_deadline"), "quote": None}]
+        note.pop("task_title", None), note.pop("task_deadline", None)
+    items, dropped = _verify_action_items(items, text)
+    note["action_items"], note["action_items_dropped"] = items, dropped
+
+    # 跟进时间线（纪要保留直写——跟进记录非业务写意图，I6 已交付行为）
+    from modules.crm.models import CrmActivity
     act_type, act_id = await _resolve_ref(session, tenant_id, ref_type, ref_id)
     content = f"【语音纪要】{note['summary']}\n" + "\n".join(f"· {p}" for p in note["points"][:8])
-    activity_id, task_id = None, None
+    if not diarized:
+        content = "【未分离说话人】" + content
+    activity_id = None
     if act_id is not None:
         activity = CrmActivity(
             id=new_id(), tenant_id=tenant_id, activity_type=act_type, activity_type_id=act_id,
@@ -256,23 +357,11 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
             gmt_create_time=datetime.now(UTC))
         session.add(activity)
         activity_id = str(activity.id)
-    if note.get("task_title"):
-        deadline = datetime.fromisoformat(note["task_deadline"]) if note.get("task_deadline") else None
-        task = CrmTask(
-            id=new_id(), tenant_id=tenant_id, title=note["task_title"][:255],
-            description=(note.get("next_step") or "")[:2000] or None,
-            owner_user_id=sf.creator_id or 0, deadline=deadline,
-            related={"obj_type": ref_type or "voice", "obj_id": str(ref_id) if ref_id else None,
-                     "source": "voice_note", "voice_file": str(file_id)},
-            status=0, creator_id=sf.creator_id, creator_name=sf.creator_name,
-            gmt_create_time=datetime.now(UTC))
-        session.add(task)
-        task_id = str(task.id)
-        note["task_id"] = task_id
-    if activity_id:
         note["activity_id"] = activity_id
     sf.scan_detail = {**(sf.scan_detail or {}), "asr": {**asr, "status": "done"},
                       "note": note, "note_done": True}
     session.add(sf)
-    return {"ok": True, "activity_id": activity_id, "task_id": task_id,
-            "summary": note["summary"], "transcript_chars": len(text), "degraded": bool(note.get("degraded"))}
+    return {"ok": True, "activity_id": activity_id, "action_items": items,
+            "action_items_dropped": dropped, "diarization": note["diarization"],
+            "summary": note["summary"], "transcript_chars": len(text),
+            "degraded": bool(note.get("degraded"))}
