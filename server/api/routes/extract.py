@@ -18,7 +18,7 @@ from infra.db import provide_session
 from infra.llm_gateway import LlmUnavailable
 from infra.snowflake import new_id
 from modules.extract.extract import map_columns, run_extract
-from modules.identity.models import SysFile
+from modules.kb.models import SysFile
 from modules.identity.service import PrincipalContext, is_flag_on
 from sqlalchemy import select
 
