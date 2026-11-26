@@ -68,7 +68,12 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
     # 出站走 Smokescreen（compose egress 白名单内网段——容器网络层面强制，代码不旁路）
 
     async def _once() -> dict:
-        streams = streamable_http_client(srv["endpoint_url"])
+        import httpx as _httpx
+
+        # trust_env=False（B-R03 同口径：GATE-0 出站显式配置——容器 HTTP_PROXY 是隐式旁路，
+        # 拾取它会导致内网 MCP 源连接被代理拒绝；出站管控由 Smokescreen 网络层强制，代码不旁路）
+        client = _httpx.AsyncClient(trust_env=False, timeout=timeout_s)
+        streams = streamable_http_client(srv["endpoint_url"], http_client=client)
         # 2.x 返回 TransportStreams 双元组；兼容旧版三元组（第三方位忽略）
         async with streams as handles:
             read, write = handles[0], handles[1]
