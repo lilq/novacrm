@@ -39,11 +39,11 @@ agents:
   - id: a2_establish
     name: 立项专员
     description: 立项办理管道——Plan 由人确认（A4 自主为 I9 目标）
-    status: planned           # 代码尚无调用点（C-R01/D-01）
+    status: active            # D-01 立项管道（lead.established 触发规则 + followup v2）
     first_avail_iteration: I5
     queue_class: interactive
     max_effect: CONFIRM_WRITE
-    skills: [lead.establish]
+    skills: [lead.establish.followup@v2]
     tools: []
     route_keys: ["*.prepare"]
 

@@ -1,20 +1,20 @@
-{"case_id": "followup-001", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-002", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-003", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-004", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-005", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-006", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-007", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-008", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-009", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-010", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-011", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-012", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-013", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-014", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-015", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-016", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-017", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-018", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-019", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "followup-020", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
+{"case_id": "es-001", "input": {"title": "立项跟进：科技园办公楼幕墙工程", "dup_candidates": [{"opp_id": "1", "project_name": "科技园办公楼幕墙工程"}], "related_customers": [], "missing_fields": ["预计投标时间"]}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-002", "input": {"title": "立项跟进：滨江大厦幕墙", "dup_candidates": [{"opp_id": "2", "project_name": "城东安置房门窗"}], "related_customers": [{"customer_id": "9", "customer_name": "滨江建设集团"}], "missing_fields": ["联系人电话"]}, "expect_contains": {"collision": "none", "related_kw": "滨江建设集团", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-003", "input": {"title": "立项跟进：数据中心幕墙项目", "dup_candidates": [], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "none", "related_kw": "无", "missing_min": 0}, "needs_review": false}
+{"case_id": "es-004", "input": {"title": "立项跟进：项目4", "dup_candidates": [{"opp_id": "0", "project_name": "项目4同类0"}], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 0}, "needs_review": false}
+{"case_id": "es-005", "input": {"title": "立项跟进：项目5", "dup_candidates": [{"opp_id": "0", "project_name": "项目5同类0"}, {"opp_id": "1", "project_name": "项目5同类1"}], "related_customers": [{"customer_id": "0", "customer_name": "客户5-0"}], "missing_fields": ["意向金额"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-006", "input": {"title": "立项跟进：项目6", "dup_candidates": [], "related_customers": [], "missing_fields": ["意向金额", "联系人电话"]}, "expect_contains": {"collision": "none", "related_kw": "无", "missing_min": 2}, "needs_review": false}
+{"case_id": "es-007", "input": {"title": "立项跟进：项目7", "dup_candidates": [{"opp_id": "0", "project_name": "项目7同类0"}], "related_customers": [{"customer_id": "0", "customer_name": "客户7-0"}], "missing_fields": ["意向金额", "联系人电话", "预计投标时间"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 3}, "needs_review": false}
+{"case_id": "es-008", "input": {"title": "立项跟进：项目8", "dup_candidates": [{"opp_id": "0", "project_name": "项目8同类0"}, {"opp_id": "1", "project_name": "项目8同类1"}], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 0}, "needs_review": false}
+{"case_id": "es-009", "input": {"title": "立项跟进：项目9", "dup_candidates": [], "related_customers": [{"customer_id": "0", "customer_name": "客户9-0"}], "missing_fields": ["意向金额"]}, "expect_contains": {"collision": "none", "related_kw": "客户", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-010", "input": {"title": "立项跟进：项目10", "dup_candidates": [{"opp_id": "0", "project_name": "项目10同类0"}], "related_customers": [], "missing_fields": ["意向金额", "联系人电话"]}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 2}, "needs_review": false}
+{"case_id": "es-011", "input": {"title": "立项跟进：项目11", "dup_candidates": [{"opp_id": "0", "project_name": "项目11同类0"}, {"opp_id": "1", "project_name": "项目11同类1"}], "related_customers": [{"customer_id": "0", "customer_name": "客户11-0"}], "missing_fields": ["意向金额", "联系人电话", "预计投标时间"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 3}, "needs_review": false}
+{"case_id": "es-012", "input": {"title": "立项跟进：项目12", "dup_candidates": [], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "none", "related_kw": "无", "missing_min": 0}, "needs_review": false}
+{"case_id": "es-013", "input": {"title": "立项跟进：项目13", "dup_candidates": [{"opp_id": "0", "project_name": "项目13同类0"}], "related_customers": [{"customer_id": "0", "customer_name": "客户13-0"}], "missing_fields": ["意向金额"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-014", "input": {"title": "立项跟进：项目14", "dup_candidates": [{"opp_id": "0", "project_name": "项目14同类0"}, {"opp_id": "1", "project_name": "项目14同类1"}], "related_customers": [], "missing_fields": ["意向金额", "联系人电话"]}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 2}, "needs_review": false}
+{"case_id": "es-015", "input": {"title": "立项跟进：项目15", "dup_candidates": [], "related_customers": [{"customer_id": "0", "customer_name": "客户15-0"}], "missing_fields": ["意向金额", "联系人电话", "预计投标时间"]}, "expect_contains": {"collision": "none", "related_kw": "客户", "missing_min": 3}, "needs_review": false}
+{"case_id": "es-016", "input": {"title": "立项跟进：项目16", "dup_candidates": [{"opp_id": "0", "project_name": "项目16同类0"}], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 0}, "needs_review": false}
+{"case_id": "es-017", "input": {"title": "立项跟进：项目17", "dup_candidates": [{"opp_id": "0", "project_name": "项目17同类0"}, {"opp_id": "1", "project_name": "项目17同类1"}], "related_customers": [{"customer_id": "0", "customer_name": "客户17-0"}], "missing_fields": ["意向金额"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 1}, "needs_review": false}
+{"case_id": "es-018", "input": {"title": "立项跟进：项目18", "dup_candidates": [], "related_customers": [], "missing_fields": ["意向金额", "联系人电话"]}, "expect_contains": {"collision": "none", "related_kw": "无", "missing_min": 2}, "needs_review": false}
+{"case_id": "es-019", "input": {"title": "立项跟进：项目19", "dup_candidates": [{"opp_id": "0", "project_name": "项目19同类0"}], "related_customers": [{"customer_id": "0", "customer_name": "客户19-0"}], "missing_fields": ["意向金额", "联系人电话", "预计投标时间"]}, "expect_contains": {"collision": "similar", "related_kw": "客户", "missing_min": 3}, "needs_review": false}
+{"case_id": "es-020", "input": {"title": "立项跟进：项目20", "dup_candidates": [{"opp_id": "0", "project_name": "项目20同类0"}, {"opp_id": "1", "project_name": "项目20同类1"}], "related_customers": [], "missing_fields": []}, "expect_contains": {"collision": "similar", "related_kw": "无", "missing_min": 0}, "needs_review": false}

@@ -106,6 +106,13 @@ def main() -> int:
                 continue
             hit = re.findall(r'agent_id\s*=\s*"([a-z0-9_]+)"', py.read_text(encoding="utf-8", errors="replace"))
             code_agent_uses |= set(hit)
+        # D-01：触发器规则引用的 agent 亦为生产调用点（引擎确定性路由 → card.agent_id → 执行体）
+        try:
+            from modules.trigger.engine import load_rules as _load_rules
+
+            code_agent_uses |= {r["agent_id"] for r in _load_rules()}
+        except Exception:
+            pass
         # AGENT_ID / AUTHOR_AGENT 常量形式（copilot.py、memory/extract.py、nl2sql/catalog.py）
         for py in SERVER.rglob("*.py"):
             rel = py.relative_to(SERVER).as_posix()
@@ -143,9 +150,10 @@ def main() -> int:
         if missing_p0:
             problems.append(f"trigger_rules: P0 事件缺失 {sorted(missing_p0)}")
         skill_ids = set(load_skills().keys())
+        skill_base_names = {k.split("@")[0] for k in skill_ids}
         for r in rules:
             sid = r["skill_id"]
-            if f"{sid}@v1" not in skill_ids and sid not in skill_ids:
+            if sid not in skill_base_names:  # 任意版本（@v1/@v2…）——按 base name 匹配
                 problems.append(f"trigger_rules: {r['id']} 的 skill {sid} 未注册（skill 须先入册）")
     except Exception as exc:
         problems.append(f"trigger_rules 机检: {exc}")
