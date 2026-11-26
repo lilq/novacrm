@@ -6,6 +6,7 @@ import { api } from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
 import { useWsEvents } from "@/hooks/useWsEvents";
 import { CmdK } from "@/pages/CmdK";
+import AiQuality from "@/pages/AiQuality";
 
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
@@ -215,6 +216,7 @@ export default function App() {
       <Route path="/kb-review" element={<RequireAuth><PendingReview /></RequireAuth>} />
       <Route path="/kb-provenance" element={<RequireAuth><Provenance /></RequireAuth>} />
       <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+          <Route path="/ai-quality" element={<RequireAuth><AiQuality /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
       <Route path="/lead-import" element={<RequireAuth><LeadImport /></RequireAuth>} />

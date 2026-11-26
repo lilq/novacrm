@@ -1,0 +1,70 @@
+/** P46 AI 质量承诺页（D-07；AI_EVAL §7.8）：对租户只出脱敏聚合——采纳率/撤销率/可用性，
+ * 不暴露 judge 分、评测用例与 trace 明细。指标全部来自事实表聚合（真实可查）。 */
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/client";
+import { PageHead, Panel, TD, TH } from "./i7ui";
+
+interface Report {
+  period: string;
+  availability: { run_total: number; ok_rate: number | null; degraded_rate: number | null };
+  first_token_avg_ms: number;
+  adoption: { feedback_total: number; adoption_rate: number | null; override_rate: number | null };
+  automation: { applied_plans: number; undo_count: number; undo_rate: number | null };
+  derived_coverage: { kinds: number };
+  cost_units: number;
+  note: string;
+}
+
+const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+
+export default function AiQuality() {
+  const rep = useQuery({ queryKey: ["quality-report"], queryFn: () => api.get<Report>("/ai/quality/report") });
+  const d = rep.data?.data;
+  const rows: [string, string, string][] = [
+    ["可用性（运行成功率）", pct(d?.availability.ok_rate), "SLA：interactive 首字 ≤3s〔R55〕"],
+    ["降级率", pct(d?.availability.degraded_rate), "降级显式标记（不静默——ADR-033）"],
+    ["采纳率（👍 / 全部反馈）", pct(d?.adoption.adoption_rate), `反馈样本 ${d?.adoption.feedback_total ?? 0} 条`],
+    ["推翻率（👎）", pct(d?.adoption.override_rate), "推翻样本进 Annotation Queue 复核"],
+    ["撤销率（自动动作）", pct(d?.automation.undo_rate), `门禁 ≤15%（GATE-2 G2-5）；自动动作 ${d?.automation.applied_plans ?? 0} 次`],
+    ["平均首字时延", d ? `${d.first_token_avg_ms} ms` : "—", "目标 P95 ≤3s"],
+    ["派生层能力种类", d ? String(d.derived_coverage.kinds) : "—", "画像/评估/解读等派生层 kind 数"],
+  ];
+  return (
+    <div className="space-y-4">
+      <PageHead page="P46" title="AI 质量承诺" desc="脱敏聚合指标——不含 judge 分、评测用例与 trace 明细（AI_EVAL §7.8）" />
+      {d && (
+        <div className="text-xs text-gray-400">
+          统计周期：{d.period} · 成本计量（折算单位）：{d.cost_units.toLocaleString()} · {d.note}
+        </div>
+      )}
+      <Panel title="质量指标（事实表聚合，真实可查）">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className={TH}>指标</th>
+              <th className={TH}>当前值</th>
+              <th className={TH}>口径与门禁</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([k, v, note]) => (
+              <tr key={k}>
+                <td className={TD}>{k}</td>
+                <td className={TD + " font-medium"}>{v}</td>
+                <td className={TD + " text-gray-400 text-xs"}>{note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="承诺边界">
+        <ul className="text-xs text-gray-600 space-y-1 list-disc pl-4">
+          <li>AI 产出均为建议/派生层——业务写入按 Effect 分级，写操作可撤销（72h 窗口）。</li>
+          <li>所有 AI 生成内容带显式标识（不可自助关闭）+ 元数据隐式三要素。</li>
+          <li>确定性规则（鉴权/账龄/状态机/公海回收）不经 LLM——AI 关停照常运行。</li>
+          <li>评测红线 = 0 才发布；本页不展示 judge 分与评测用例内容（§7.8）。</li>
+        </ul>
+      </Panel>
+    </div>
+  );
+}
