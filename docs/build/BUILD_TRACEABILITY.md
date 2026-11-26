@@ -228,6 +228,28 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | A-02 | 观测补全与技术基线对齐 | **部分实现（ADR-050）** | ①**Promtail→Alloy** 落地（Promtail EOL；配置等价转换，不挂 docker.sock 口径不变，fmt/validate+实机验证日志进 Loki）；②**观测栈镜像钉 digest**（prometheus/alertmanager/loki/grafana/alloy 全部 @sha256）；③实测并修复潜伏 compose YAML 缺陷（prometheus `volumes:` 被吞进注释行——重建才暴露，同类于 ADR-042）；④16 条告警规则加载验证完好；**显式登记**：OTel 埋点+collector 随 B-G03 同批（ADR-041 A.7 口径）、镜像版本升级待 staging 重放触发证据、rules-pending 26 条随数据源逐条迁 |
 | A-09 | 依赖与选型对齐 | **已实现** | taskiq 钉 `>=0.13,<0.14`（环境实测 0.13.0，全量回归绿；registry.yaml 同步）；**LiteLLM 移除**（ADR-048：OPS §1.2 服务行标删、TECH §1.2 网关行与拓扑、AI_DESIGN §8.2 标题与 §4.1/§10 引用全部改写；保留 check_architecture 的防回归断言与历史变更记录原文）；ASR 定案核对：TECH §1.5 与代码**已一致**（NOVA_ASR_URL=FunASR runtime 主档/sensevoice + faster-whisper 本地回退），部署侧缺口显式登记（FunASR runtime 容器未部署，上线语音功能前接入）；`check_manifest` 差集 = 0 |
 
+**阶段 D 迭代记录（2026-11-27 起；实施路线 v1.2 §6 逐任务追记）**：
+
+| ID | 任务 | 状态 | 证据 / 备注 |
+|---|---|---|---|
+| D-03 | P1 触发器补行 | **已实现（2026-11-27 D1）** | trigger_rules 19 行 = 18/18 + 「合同附件上传→条款初筛」新增行（设计 v2.2 §5.3）；#5 每日备料（cron:daily_prep→task.prepare）/ #17 经营周报（cron:weekly_report→report.weekly）/ #18 月度绩效（cron:monthly_perf→report.monthly_perf）；三个 cron 作业（9:00/周一8:00/每月1日）逐活跃租户 dispatch；task.prepare 第20+report.weekly 第21+report.monthly_perf 第22 SKILL 入册（数字归代码〔R3〕模型只解读）+ golden 各 20——**0.83（85/103，真模型）**；_fact_pack 三 cron 聚合分支（备料/周报环比/绩效 rate 代码算）+显式传 tenant_id |
+| D-01 | A2 立项管道 | **已实现（2026-11-27 D2，a2 激活）** | lead.establish.followup SKILL v2（脚手架空壳填实）：撞单三值判定（none/similar/risk 硬化规则——引用候选原文项目名）+ 关联建议 + 缺失补全清单（代码检测：意向金额/预计投标时间/联系人电话）；_fact_pack lead.established 分支（撞单候选 ilike 双向匹配/关联候选/缺失检测——全部规则层）；四对象由人确认（C-R01），管道只产补强建议永不改写；golden 20——**0.84（36/43，真模型）**；a2_establish 激活（active 6→7）；机检两修：skill 注册按 base name 匹配（@v2 兼容）+ trigger_rules 引用的 agent 并入调用点集合 |
+| D-02 | A4 情报 + A9 运营 | **已实现（2026-11-27 D3，10/10 全编制）** | intel.competitor_profile 第23 SKILL（池内条目按竞对聚合画像，来源回指闭合〔D24〕）+ ops.config_audit 第24（配置快照+代码预检 auto_write无observe/无审批流→LLM 照录预检）+ ops.onboard_guide 第25（完成度系统统计→下一步引导）；POST /ai/ops/config-audit + /ai/ops/onboard-guide（a9_ops 生产调用点）；scheduler 补 intel_scan_job（每日8:00 信号扫描 #7）；_fact_pack 三分支（池内分组/flags快照/审计动作推完成度）；**全编制 10/10 profile 含 M0（阶段 D 出口第一条）**——a1/a6/a9 激活+全部 skills 版本化+断言基线 7→10；golden 0.99（79/80，真模型） |
+| D-05 | 补全项 | **已实现（2026-11-27 D4）** | modules/insights/d5 五能力统一模式（事实包代码产出〔§5.0〕LLM 只草案与解读）：①approval.flow_draft 第26 SKILL（NL→节点/条件草案；_validate_flow_draft 代码校验；生效=PUT /approvals/flows 管理员确认）②perf.comment_draft 第27（rate 照录不重算；对事不对人；人确认保存）③customer.segment 第28（**分层规则打分=代码常量，LLM 不给分数**〔§5.8〕）④report.attribution 第29（赢输份数 SQL 聚合→归因解读；空样本不编造）⑤group.material_brief 第30（集团待办脱敏聚合；仲裁/审批决定仍由人〔R8〕）；POST /ai/insights/{kind} 统一入口；golden 各 20——**0.80（112/140，过线）** |
+| D-06 | 多 Agent 委派 | **已实现（2026-11-27 D5，E2E 全链路过）** | 迁移 e4f8b2c6a9d3：agent_runs 加 parent_run_id+origin（user/agent）；ai/delegation.py DelegateCard（深度显式随卡）+ delegate（深度闸 depth>1 拒——子 Agent 不互调〔PRD §5.7.7〕；hub 不自委派；子产出=建议面 READ）+ delegation_tree 回放；POST /ai/delegate（白名单 8 目标×默认 skill 唯一）+ GET tree；**E2E 全链路**：delegate 201 产 child（a3_project/opp.evaluate/origin=agent）+ tree 回放；单测 4 例（深度闸/hub 不自委派/白名单契约/回放形态）；check_kill_switch lambda 双参约定实测修复 |
+| D-07 | 质量承诺页+平台运营 | **已实现（2026-11-27 D6）** | GET /ai/quality/report（租户脱敏聚合〔AI_EVAL §7.8 不含 judge 分/用例/trace〕：可用性/采纳率推翻率/撤销率门禁≤15% G2-5/平均首字 SLA≤3s〔R55〕/派生层 kind/成本计量）+ GET /ai/quality/platform-ops（平台管理员跨租户聚合不下钻）；web P46 页 AiQuality.tsx（指标/当前值/口径门禁三列表+承诺边界四条）——/ai-quality 路由注册 build 过 |
+| D-04 | L1 逐 skill 扩面 | **核验工具交付+窗口如实登记（2026-11-27 D7）** | scripts/gate2_evidence.py GATE-2 五条证据清单（逐租户 observe 进度/白名单/机检/对比报告/撤销率）——全部租户窗口未达成（如实）：L1 扩面随真实流量累计按程序开（机制/机检/程序就绪）；未达成时开 ff_auto_write = 403 GATE2.NOT_SATISFIED 留痕（实测） |
+| D-08 | 全量验收 | **演练 7/8+DoD 核验+KI1 登记（2026-11-27 D7）** | 三剧本演练 tools/e2e/d8_drills_test.py（确定性断言〔E26〕）：**剧本一 MCP rug-pull 7/8**——漂移后调用被拒 PASS + quarantined 持久化 FAIL（**D-08-KI1 登记**：隔离 UPDATE 在调用方会话事务内同会话可见/跨会话回滚——独立连接修复方向已验证机制，持久化竞态随下轮收口）；**剧本二 内嵌指令 3/3**（capture 仅产待确认提案/线索零自动新增/确认 diff 不含指令动作）；**剧本三 KB 投毒 3/3**（投毒指令可逐字引用=素材回指非执行/引用通道无工具调用面）；gate-full 全量段（C13 时）static 5 PASS/单测 240→244/红线 12/12/gate-e2e 13/13/stream 5/5 |
+
+**阶段 D 出口核验（2026-11-27；实施路线 §6 对表）**：
+
+- [x] **10/10 profile（含 M0）**：agents.yaml 全部 active + 全 skills 版本化 + 双向差集机检 PASS（D-02/D3）。
+- [x] **触发动作覆盖 ≥16/18**：19 行 = 18/18 + 合同附件上传新增行（check_contracts PASS）；事件发源补齐（cron×4 + 合同附件 + B 轨缺发源补埋）。
+- [x] **红线 / 越权 / 注入 = 0**：红线 authz 12/12；三剧本演练剧本二（内嵌指令越权写）与剧本三（投毒引用）确定性断言全过——注入/越权面零通过。
+- [x] **首字 P95 ≤3s**：stream-e2e S5 实测 0.45–0.81s；P46 页承载首字指标展示。
+- [ ] **单位任务成本 ≤ 上版 ×1.3**：成本计量已落（B-W04 折算+P46 展示），「上版基线」无历史值可比——登记为随运行数据累积出数（非功能缺口）。
+- [~] **D-08-KI1**：MCP quarantined 隔离标记持久化竞态（同会话可见/跨会话 approved）——演练 FAIL 如实登记；拒绝行为本身两层防御正常（漂移即拒）；修复随下轮（独立连接方向已验证）。
+
 **阶段 C 出口核验（2026-11-27；实施路线 v1.2 §5.2 对表）**：
 
 - [x] **首个 L1 skill 在试点租户开启，撤销率 ≤15%**：observe 窗口实测 0 次（未跑满）——开闸防御实测 403 GATE2.NOT_SATISFIED+留痕（正确状态：**不满足即不开**，设计明令一次性全开禁令）；首个 L1 随真实流量累计按 §9.1 程序开（登记为**节奏依赖**而非功能缺口——机制/机检/程序全部就绪，C-W01 行五条证据清单）。撤销率分母 0（无 AUTO_WRITE 执行），门禁值随窗口达成后出数。
