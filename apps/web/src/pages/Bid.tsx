@@ -4,6 +4,7 @@
  * 递交=发起人；报价审定属 global_forbidden〔R16〕——本页无任何 AI 写入报价路径。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AiBadge, CitationChips, DegradedNotice } from "./aiui";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
 
@@ -109,6 +110,8 @@ export default function Bid() {
     select: (r) => r.data?.reports ?? [],
   });
   const versions = (d?.sections?.[String(secType)] ?? []) as SectionVer[];
+  // C-R07 语义 diff 的旧版基准：当前分册最新正式版内容（无则空串）
+  const secOldText = versions[0]?.content ?? "";
 
   const doAssign = () => {
     if (!d) return;
@@ -138,6 +141,30 @@ export default function Bid() {
     mutationFn: () => api.post<{ content: string; warnings?: string[]; citations?: unknown[] }>(`/bid/requests/${d!.id}/sections/draft`, { section_type: secType }),
     onSuccess: (r) => { setSecDraft(r.data.content); notify("ok", "AI 草稿已生成（带引用）——请审核编辑后保存，才会成为正式版本"); },
     onError: (e) => onErr(e, "起草失败"),
+  });
+
+  // C-R03 多轮起草管道（pydantic-graph：起草→要求逐条对齐→废标风险→打回一次）——草稿区产物
+  const runPipeline = useMutation({
+    mutationFn: () => api.post<{ sections: Record<string, { title: string; content: string; citations: { quote: string; source: string }[] }>;
+                                align_matrix: { requirement: string; status: string; evidence: string }[];
+                                risk_list: { item: string; severity: string }[]; rewritten: boolean }>(
+      `/bid/requests/${d!.id}/pipeline/draft`),
+    onError: (e) => onErr(e, "管道起草失败"),
+  });
+
+  // C-R07 版本语义差异（结构化 diff + 影响归纳）
+  const runDiff = useMutation({
+    mutationFn: () => api.post<{ diff: { stats: { added: number; removed: number; changed: number } }; impacts: { point: string; severity: string }[] }>(
+      `/bid/sections/semantic-diff`, { old_text: secOldText, new_text: secDraft || secOldText }),
+    onError: (e) => onErr(e, "语义对比失败"),
+  });
+
+  // C-R03 报价测算（算术由代码做：历史报价分位区间；审定仍由人）
+  const runQuoteHint = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; band?: [number, number]; band_basis?: string; suggestion?: string;
+                                 stats?: { history_count: number; p25?: number; p50?: number }; reason?: string }>(
+      `/bid/requests/${d!.id}/quote-hint`),
+    onError: (e) => onErr(e, "报价测算失败"),
   });
 
   const draftReport = useMutation({
@@ -276,8 +303,31 @@ export default function Bid() {
                     {Object.entries(SECTION_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                   {d.can_edit && (
+                    <>
                     <button className="border rounded px-2 py-1 hover:bg-gray-50 disabled:opacity-50" disabled={draftSection.isPending}
                       onClick={() => draftSection.mutate()}>AI 起草{draftSection.isPending ? "…" : "（带引用）"}</button>
+                      <button
+                        onClick={() => runPipeline.mutate()}
+                        disabled={runPipeline.isPending}
+                        className="px-3 py-1.5 border rounded text-sm hover:bg-indigo-50 text-indigo-700"
+                        title="C-R03：起草→要求逐条对齐→废标风险→打回一次（草稿区）">
+                        ✦ 多轮管道{runPipeline.isPending ? "…" : "（对齐+风险）"}
+                      </button>
+                      <button
+                        onClick={() => runDiff.mutate()}
+                        disabled={runDiff.isPending}
+                        className="px-3 py-1.5 border rounded text-sm hover:bg-gray-50 text-gray-700"
+                        title="C-R07：当前编辑 vs 最新正式版 的语义差异与影响归纳">
+                        语义对比{runDiff.isPending ? "…" : ""}
+                      </button>
+                      <button
+                        onClick={() => runQuoteHint.mutate()}
+                        disabled={runQuoteHint.isPending}
+                        className="px-3 py-1.5 border rounded text-sm hover:bg-amber-50 text-amber-700"
+                        title="C-R03：历史报价分位区间（算术由代码做）——审定仍由人">
+                        报价测算{runQuoteHint.isPending ? "…" : ""}
+                      </button>
+                    </>
                   )}
                   <span className="text-gray-400">负责人保存即审定；投标人员保存为草稿</span>
                 </div>
@@ -292,6 +342,68 @@ export default function Bid() {
                     {draftSection.data.data.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
                   </div>
                 ) : null}
+                {((draftSection.data?.data?.citations ?? []) as { quote?: string; source?: string }[]).length > 0 && (
+                  <CitationChips citations={(draftSection.data!.data!.citations ?? []) as { quote?: string; source?: string }[]} />
+                )}
+                {runPipeline.data?.data && (
+                  <div data-testid="pipeline-result" className="mt-3 space-y-2 text-xs">
+                    <div className="flex items-center gap-2"><AiBadge /><span className="text-gray-400">多轮管道产物（草稿区〔R16〕——审定仍由人）</span>
+                      {runPipeline.data.data.rewritten && <span className="text-amber-600">已打回修补一轮</span>}</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {Object.entries(runPipeline.data.data.sections).map(([k, s]) => (
+                        <div key={k} className="border rounded p-2">
+                          <div className="font-medium text-gray-700">{s.title}</div>
+                          <div className="text-gray-500 mt-1">{s.content.slice(0, 120)}…</div>
+                          <CitationChips citations={s.citations ?? []} />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border rounded p-2">
+                      <div className="font-medium text-gray-700 mb-1">要求逐条对齐</div>
+                      {runPipeline.data.data.align_matrix.map((m, i) => (
+                        <div key={i} className="flex gap-2 items-start">
+                          <span className={m.status === "covered" ? "text-green-600" : m.status === "partial" ? "text-amber-600" : "text-red-500"}>
+                            {m.status === "covered" ? "✓" : m.status === "partial" ? "◐" : "✕"}
+                          </span>
+                          <span className="text-gray-600">{m.requirement}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border rounded p-2">
+                      <div className="font-medium text-gray-700 mb-1">废标风险清单</div>
+                      {runPipeline.data.data.risk_list.map((r, i) => (
+                        <div key={i} className={r.severity === "hard" ? "text-red-600" : "text-amber-600"}>· [{r.severity}] {r.item}</div>
+                      ))}
+                      {!runPipeline.data.data.risk_list.length && <div className="text-gray-400">未发现废标风险项</div>}
+                    </div>
+                  </div>
+                )}
+                {runDiff.data?.data && (
+                  <div data-testid="semantic-diff-result" className="mt-3 rounded border p-2 text-xs space-y-1">
+                    <div className="flex items-center gap-2"><span className="font-medium text-gray-700">语义对比（C-R07）</span>
+                      <span className="text-gray-400">+{runDiff.data.data.diff.stats.added} / -{runDiff.data.data.diff.stats.removed} / ~{runDiff.data.data.diff.stats.changed}</span></div>
+                    {runDiff.data.data.impacts.map((im, i) => (
+                      <div key={i} className={im.severity === "hard" ? "text-red-600" : im.severity === "soft" ? "text-amber-600" : "text-gray-500"}>
+                        · [{im.severity}] {im.point}
+                      </div>
+                    ))}
+                    {!runDiff.data.data.impacts.length && <div className="text-gray-400">无显著影响项</div>}
+                  </div>
+                )}
+                {runQuoteHint.data?.data && (
+                  <div data-testid="quote-hint-result" className="mt-3 rounded border border-amber-200 bg-amber-50 p-2 text-xs space-y-1">
+                    {runQuoteHint.data.data.ok ? (
+                      <>
+                        <div className="flex items-center gap-2"><AiBadge /><span className="font-medium text-amber-800">报价测算（算术由代码做——审定由报价审定人）</span></div>
+                        <div className="text-gray-700">候选区间：¥{runQuoteHint.data.data.band?.[0]?.toLocaleString()} – ¥{runQuoteHint.data.data.band?.[1]?.toLocaleString()}
+                          <span className="text-gray-400">（{runQuoteHint.data.data.band_basis}；样本 {runQuoteHint.data.data.stats?.history_count} 条）</span></div>
+                        {runQuoteHint.data.data.suggestion && <div className="text-gray-600">策略建议：{runQuoteHint.data.data.suggestion}</div>}
+                      </>
+                    ) : (
+                      <DegradedNotice reason={runQuoteHint.data.data.reason} />
+                    )}
+                  </div>
+                )}
               </div>
               <div className="space-y-2">
                 <div className="text-xs text-gray-400">{SECTION_NAMES[secType]}版本链（勾选两版对比 P29）</div>

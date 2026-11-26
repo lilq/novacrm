@@ -5,6 +5,7 @@ import { useAuthStore } from "@/stores/auth";
 import { api } from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
 import { useWsEvents } from "@/hooks/useWsEvents";
+import { CmdK } from "@/pages/CmdK";
 
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
@@ -115,8 +116,10 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { tenants, tenantId, switchTenant, realname, logout } = useAuthStore();
   const navigate = useNavigate();
   useWsEvents(); // WS 实时事件：notification 到达即刷新 Inbox 未读（断线 5s 重连 + last_event_id 补发）
+  // C-R10：⌘K 全局搜索（P02 统一入口——跨对象 + KB，行级权限内结果）
   return (
     <div className="flex h-screen">
+      <CmdK />
       <aside className="w-52 shrink-0 bg-gray-900 text-gray-100 flex flex-col">
         <div className="px-4 py-4 text-lg font-semibold border-b border-gray-700">{i18n.t("app.name")}</div>
         <nav className="flex-1 py-2 overflow-y-auto min-h-0">

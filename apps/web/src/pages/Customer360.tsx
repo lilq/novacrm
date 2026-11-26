@@ -8,6 +8,60 @@ import { api } from "@/api/client";
 import { fmtTime, fmtDate } from "@/i18n";
 import { Modal } from "./Customers";
 import { MemoryPanel } from "./MemoryPanel";
+import { AiBadge, DegradedNotice, SourcePanel } from "./aiui";
+
+/** C-R07 客户 360 AI 画像卡：确定性事实包 → LLM 摘要（可重算；AI 标识 + 引用键）。 */
+function AiProfileCard({ customerId }: { customerId: string }) {
+  const [open, setOpen] = useState(false);
+  type Profile = { summary: string; risks: { point: string; evidence_key: string | null }[]; next_step: string;
+                   factpack: Record<string, unknown>; ai_generated: boolean };
+  const gen = useMutation({
+    mutationFn: () => api.post<Profile>(`/customers/${customerId}/ai-profile`),
+  });
+  if (!open) {
+    return (
+      <button onClick={() => { setOpen(true); gen.mutate(); }} className="text-xs text-indigo-600 hover:underline">
+        ✦ 生成 AI 画像（C-R07）
+      </button>
+    );
+  }
+  const d = gen.data?.data;
+  const rows = d ? Object.entries(d.factpack).map(([k, v]) => ({
+    label: k, value: typeof v === "object" ? JSON.stringify(v) : String(v),
+  })) : [];
+  return (
+    <div data-testid="ai-profile-card" className="rounded border border-indigo-100 bg-indigo-50/40 p-3 text-sm space-y-2">
+      <div className="flex items-center gap-2">
+        <AiBadge />
+        <span className="text-xs text-gray-400">判断由模型、事实数字为系统聚合 · 可重算</span>
+        <button onClick={() => gen.mutate()} disabled={gen.isPending} className="ml-auto text-xs text-indigo-600 hover:underline">
+          {gen.isPending ? "生成中…" : "重新生成"}
+        </button>
+        <button onClick={() => setOpen(false)} className="text-xs text-gray-400">收起</button>
+      </div>
+      {gen.isPending && <div className="text-xs text-gray-400">AI 画像生成中…</div>}
+      {gen.error instanceof Error && <DegradedNotice reason={gen.error.message} fallbackNote="稍后重试；画像不影响任何人工录入数据" />}
+      {d && (
+        <>
+          <div className="text-gray-800">{d.summary}</div>
+          {d.risks?.length > 0 && (
+            <ul className="space-y-1 text-xs">
+              {d.risks.map((r, i) => (
+                <li key={i} className="flex items-start gap-1.5">
+                  <span className="text-amber-600">⚠</span>
+                  <span className="text-gray-700">{r.point}</span>
+                  {r.evidence_key && <span className="text-gray-400">（依据：{r.evidence_key}）</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {d.next_step && <div className="text-xs text-gray-600">下一步建议：{d.next_step}</div>}
+          <SourcePanel rows={rows.slice(0, 8)} />
+        </>
+      )}
+    </div>
+  );
+}
 
 interface Customer360Data {
   customer: { id: number; customer_name: string; customer_code: string; social_credit_code: string | null; owner_user_id: number | null; mobile_mask: string | null; address: string | null; last_time: string | null };
@@ -139,6 +193,7 @@ export default function Customer360() {
       )}
 
       {/* I7：「AI 记住的」——锚定到该客户的偏好/承诺（历史参考，不参与授权判断） */}
+      {id && <AiProfileCard customerId={id} />}
       {id && <MemoryPanel anchorType="customer" anchorId={id} />}
     </div>
   );

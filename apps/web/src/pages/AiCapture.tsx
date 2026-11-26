@@ -40,6 +40,7 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   const [result, setResult] = useState<CaptureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // OCR/转写进行中提示
+  const [establish, setEstablish] = useState(true); // C-R01：默认确认即立项（四对象落库）
 
   const capture = useMutation({
     mutationFn: () => api.post<CaptureResult>("/ai/capture", { raw_text: raw }),
@@ -49,12 +50,17 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
     },
     onError: (e) => setError(errMsg(e, "解析失败")),
   });
+  // C-R01 多对象智能建档：确认即立项——同一事务生成 客户+联系人+商机 三对象并回填链路
   const confirm = useMutation({
-    mutationFn: (confirm: boolean) => api.post(`/ai/actions/${result!.action_id}/confirm`, { confirm }),
-    onSuccess: () => {
+    mutationFn: (opts: { confirm: boolean; establish?: boolean }) =>
+      api.post<{ customer_id?: string; opportunity_id?: string; establish_error?: string }>(
+        `/ai/actions/${result!.action_id}/confirm`, { confirm: opts.confirm, establish: opts.establish ?? false }),
+    onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ["leads"] });
       qc.invalidateQueries({ queryKey: ["ai-runs"] });
-      onClose();
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      if (d.data?.establish_error) setError(`线索已保存，但立项失败：${d.data.establish_error}`);
+      else onClose();
     },
     onError: (e) => setError(e instanceof Error ? e.message : "操作失败"),
   });
@@ -198,17 +204,24 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
               })}
             </div>
             {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
-            <div className="text-xs text-gray-500">确认后将自动创建线索（含联系人与意向金额），跟进内容写入时间线。</div>
+            <label data-testid="establish-option" className="flex items-start gap-2 text-xs text-gray-600 bg-blue-50 border border-blue-100 rounded px-3 py-2 cursor-pointer">
+              <input type="checkbox" checked={establish} onChange={(e) => setEstablish(e.target.checked)} className="mt-0.5" />
+              <span>
+                <b>确认即立项</b>：同步创建 客户 + 联系人 + 商机 三对象（同一事务；立项校验失败不吞线索成果）。
+                不勾选则仅创建线索，后续可在线索详情手动立项。
+              </span>
+            </label>
+            <div className="text-xs text-gray-500">确认后将创建线索（含联系人与意向金额），跟进内容写入时间线。</div>
             <div className="flex justify-end gap-2">
-              <button onClick={() => confirm.mutate(false)} disabled={confirm.isPending} className="px-4 py-1.5 text-sm border rounded">
+              <button onClick={() => confirm.mutate({ confirm: false })} disabled={confirm.isPending} className="px-4 py-1.5 text-sm border rounded">
                 拒绝采纳
               </button>
               <button
-                onClick={() => confirm.mutate(true)}
+                onClick={() => confirm.mutate({ confirm: true, establish })}
                 disabled={confirm.isPending}
                 className="px-4 py-1.5 text-sm bg-green-600 text-white rounded disabled:opacity-50"
               >
-                {confirm.isPending ? "写入中…" : "✅ 确认采纳（创建线索）"}
+                {confirm.isPending ? "写入中…" : establish ? "✅ 确认并立项（四对象）" : "✅ 确认采纳（创建线索）"}
               </button>
             </div>
           </>

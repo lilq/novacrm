@@ -4,6 +4,28 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate, fmtTime } from "@/i18n";
+import { AiBadge, DegradedNotice } from "./aiui";
+
+/** C-R10：B-R06「今日该处理什么」AI 摘要卡（受打扰预算〔E45〕——每日一次摘要，不逐条打扰）。 */
+function InboxSummary() {
+  const s = useQuery({
+    queryKey: ["inbox-summary"],
+    queryFn: () => api.get<{ items: { kind: string; count: number }[]; summary: string | null;
+                              order?: string[]; reason?: string | null; degraded: boolean }>("/inbox/summary"),
+    staleTime: 5 * 60 * 1000, // 打扰预算：摘要 5 分钟内不重复拉取（后端每日语义由缓存承载）
+  });
+  const d = s.data?.data;
+  if (!d) return null;
+  return (
+    <div data-testid="inbox-summary" className="rounded border border-indigo-100 bg-indigo-50/40 p-3 text-sm space-y-1">
+      <div className="flex items-center gap-2"><AiBadge />
+        <span className="text-xs text-gray-400">今日该处理什么（每日本摘要，不逐条打扰）</span></div>
+      {d.degraded && <DegradedNotice fallbackNote="AI 摘要暂不可用——以下为确定性聚合结果" />}
+      <div className="text-gray-800">{d.summary ?? "暂无待处理事项"}</div>
+      {d.reason && <div className="text-xs text-gray-500">排序理由：{d.reason}</div>}
+    </div>
+  );
+}
 
 interface Todo { id: number; title: string; deadline: string | null; status: number; overdue: boolean }
 interface Msg { id: number; category: string; title: string; content: string | null; read: boolean; time: string }
@@ -42,6 +64,7 @@ export default function Inbox() {
 
   return (
     <div className="space-y-4 max-w-3xl">
+      <InboxSummary />
       <h2 className="text-lg font-semibold">{t("inbox.title")}</h2>
       <div className="flex gap-2">
         <button onClick={() => setTab("todos")} className={`px-3 py-1.5 text-sm rounded ${tab === "todos" ? "bg-blue-600 text-white" : "bg-white border"}`}>

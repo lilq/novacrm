@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { Badge, BTN, CARD, INPUT, Notice, PageHead, TD, TH, errMsg, money, useMsg, type Tone } from "./i7ui";
+import { AiBadge, SourcePanel } from "./aiui";
 
 interface AskResult {
   run_id: string;
@@ -26,6 +27,10 @@ interface AskResult {
   reason?: string | null;
   suggest_reports?: boolean;
   hint?: string;
+  // C-R06 审计三件（SMQ + 编译/改写 SQL + guard 判定）与 EXPLAIN 预检
+  smq_raw?: string | null;
+  guard?: { verdict: string; reason: string | null };
+  explain?: { est_rows?: number; total_cost?: number };
 }
 interface History { question: string; sql: string | null; status: string; row_count: number | null; time: string }
 
@@ -47,6 +52,13 @@ export default function AskData() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["ask-history"] }),
   });
   const d = ask.data?.data;
+  const sourceRows = d ? [
+    { label: "SMQ 语义查询（模型输出）", value: d.smq_raw ?? "（SMQ 路径未命中——直出 SQL 回退）" },
+    { label: "编译/改写后 SQL（guard 通过）", value: d.sql ?? "—", ok: d.status === "ok" },
+    { label: "guard 判定", value: d.guard ? `${d.guard.verdict}${d.guard.reason ? "：" + d.guard.reason : ""}` : "—", ok: d.guard?.verdict === "pass" },
+    { label: "EXPLAIN 预检", value: d.explain?.est_rows != null ? `估算 ${d.explain.est_rows} 行 / 成本 ${d.explain.total_cost ?? "-"}` : "—", ok: true },
+    { label: "数据范围", value: d.source?.filters ?? "租户内 · 只读安全视图", ok: true },
+  ] : [];
 
   const cell = (col: string, v: unknown) => {
     if (v === null || v === undefined) return "-";
@@ -72,6 +84,7 @@ export default function AskData() {
           <div className="flex items-center justify-between px-4 py-3 border-b text-sm">
             <div className="flex items-center gap-2">
               <Badge tone={STATUS[d.status]?.[1] ?? "gray"}>{STATUS[d.status]?.[0] ?? d.status}</Badge>
+              <AiBadge /> {/* C-R10：AI 生成内容显式标识（不可自助关闭） */}
               <span className="text-gray-500">{d.question}</span>
               <span className="text-xs text-gray-400">{d.latency_ms} ms</span>
             </div>
@@ -92,6 +105,7 @@ export default function AskData() {
               </div>
               <div className="px-4 py-2 text-xs text-gray-500 border-t bg-gray-50">
                 共 {d.row_count} 行{d.truncated ? `（已达 ${d.limit} 行上限，结果被截断，请收窄条件）` : ""} · 口径：{d.source.filters} · 数据源：{d.source.views.join("、") || "-"}
+                <SourcePanel rows={sourceRows} /> {/* C-R06 审计三件 + EXPLAIN 预检 */}
               </div>
             </>
           )}

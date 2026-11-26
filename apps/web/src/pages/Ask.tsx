@@ -2,6 +2,8 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
+import { AiBadge, DegradedNotice } from "@/pages/aiui";
+import { useAiStream } from "@/hooks/useAiStream";
 
 interface Hit {
   chunk_id: string; doc_id: string; doc_version: number; seq: number;
@@ -41,6 +43,8 @@ const SPACE_LABELS: Record<string, string> = {
 
 export default function Ask() {
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [mode, setMode] = useState<"kb" | "direct">("kb"); // C-R10：直答流式 tab（M0 问答 vs 知识检索）
+  const aiStream = useAiStream();
   const [q, setQ] = useState("");
   const [space, setSpace] = useState<string>("");
   const [openHit, setOpenHit] = useState<string | null>(null);
@@ -70,6 +74,12 @@ export default function Ask() {
 
   const submit = () => {
     if (q.trim().length < 2 || ask.isPending) return;
+    if (mode === "direct") {
+      const query = q.trim();
+      setQ("");
+      aiStream.ask(query);
+      return;
+    }
     ask.mutate(q.trim());
   };
 
@@ -99,11 +109,19 @@ export default function Ask() {
   return (
     <div className="max-w-3xl mx-auto flex flex-col h-[calc(100vh-8rem)]">
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-semibold">问一问 <span className="text-xs text-gray-400 font-normal">P02 · 知识库问答（引用可溯源，无据拒答）</span></h2>
-        <select className="text-sm border rounded px-2 py-1" value={space} onChange={(e) => setSpace(e.target.value)}>
-          <option value="">全部空间</option>
-          {Object.entries(SPACE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
+        <h2 className="text-lg font-semibold">问一问 <span className="text-xs text-gray-400 font-normal">P02 · 引用可溯源，无据拒答</span></h2>
+        <div className="flex items-center gap-2">
+          <div className="flex text-xs rounded border overflow-hidden">
+            <button onClick={() => setMode("kb")} className={`px-2 py-1 ${mode === "kb" ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>知识问答</button>
+            <button onClick={() => setMode("direct")} className={`px-2 py-1 ${mode === "direct" ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>AI 直答</button>
+          </div>
+          {mode === "kb" && (
+            <select className="text-sm border rounded px-2 py-1" value={space} onChange={(e) => setSpace(e.target.value)}>
+              <option value="">全部空间</option>
+              {Object.entries(SPACE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          )}
+        </div>
       </div>
 
       {kbDisabled && (
@@ -113,12 +131,31 @@ export default function Ask() {
       )}
 
       <div className="flex-1 overflow-auto space-y-4 pb-4">
-        {!turns.length && (
+        {mode === "direct" && (aiStream.state.status !== "idle" || aiStream.state.text) && (
+          <div data-testid="ai-stream" className="space-y-1">
+            <div className="flex justify-end">
+              <div className="bg-blue-600 text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{q || "（已发送）"}</div>
+            </div>
+            <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-3 text-sm">
+              <div className="flex items-center gap-2 mb-1.5"><AiBadge /></div>
+              {aiStream.state.status === "error" ? (
+                <div className="text-red-600">{aiStream.state.error ?? "直答失败"}</div>
+              ) : (
+                <div className="whitespace-pre-wrap text-gray-800">
+                  {aiStream.state.text || (aiStream.state.status === "pending" ? "受理中…" : "")}
+                  {aiStream.state.status === "streaming" && <span className="animate-pulse">▍</span>}
+                </div>
+              )}
+              <DegradedNotice reason={aiStream.state.status === "error" ? aiStream.state.error : null} />
+            </div>
+          </div>
+        )}
+        {mode === "kb" && !turns.length && (
           <div className="text-sm text-gray-400 text-center pt-20">
             试试：「幕墙工程的投标三要素是什么？」、「中标分析报告要填哪些维度？」
           </div>
         )}
-        {turns.map((turn, i) => (
+        {mode === "kb" && turns.map((turn, i) => (
           <div key={i} className="space-y-2">
             <div className="flex justify-end">
               <div className="bg-blue-600 text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{turn.q}</div>
@@ -228,7 +265,7 @@ export default function Ask() {
       <div className="flex gap-2 pt-2">
         <input
           className="flex-1 border rounded px-3 py-2 text-sm"
-          placeholder="向知识库提问…（Enter 发送）"
+          placeholder={mode === "direct" ? "问点什么…（AI 直答，流式输出）" : "向知识库提问…（Enter 发送）"}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
