@@ -383,6 +383,24 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # D-03 触发 #5：每日 9:00 备料卡片（cron:daily_prep → task.prepare）
+        daily_prep_job,
+        "cron",
+        hour=9, minute=0,
+        max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # D-03 触发 #17：每周一 8:00 经营周报（cron:weekly_report → report.weekly）
+        weekly_report_job,
+        "cron",
+        day_of_week="mon", hour=8, minute=0,
+        max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # D-03 触发 #18：每月 1 日 8:00 月度绩效（cron:monthly_perf → report.monthly_perf）
+        monthly_perf_job,
+        "cron",
+        day=1, hour=8, minute=0,
+        max_instances=1, coalesce=True,
+    )
     scheduler.add_job(  # B-W04：配额对账（OPS §3.2 每 5 分钟）——llm_calls 事实源校正 Valkey 实时计数
         quota_reconcile_job,
         "interval",
@@ -440,6 +458,68 @@ async def quota_reconcile_job() -> dict:
             except Exception as exc:
                 await log.awarning("quota reconcile write failed", tenant=int(tid), error=str(exc))
         return {"corrected": corrected, "tenants": len(rows)}
+
+
+
+
+async def daily_prep_job() -> dict:
+    """D-03 触发 #5：每日 9:00 备料卡片——逐租户 dispatch cron:daily_prep（引擎确定性路由 task.prepare）。"""
+    from sqlalchemy import select as _select
+
+    from infra.db import get_session_factory
+    from modules.identity.models import SysTenant
+
+    factory = get_session_factory()
+    async with factory() as session:
+        tenant_ids = (await session.execute(
+            _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    from api.trigger_bridge import dispatch_event
+
+    dispatched = 0
+    for tid in tenant_ids:
+        cards = await dispatch_event("cron:daily_prep", tid, {"day": "today"})
+        dispatched += len(cards or [])
+    return {"ok": True, "dispatched": dispatched}
+
+
+async def weekly_report_job() -> dict:
+    """D-03 触发 #17：每周一 8:00 经营周报——逐租户 dispatch cron:weekly_report（report.weekly）。"""
+    from sqlalchemy import select as _select
+
+    from infra.db import get_session_factory
+    from modules.identity.models import SysTenant
+
+    factory = get_session_factory()
+    async with factory() as session:
+        tenant_ids = (await session.execute(
+            _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    from api.trigger_bridge import dispatch_event
+
+    dispatched = 0
+    for tid in tenant_ids:
+        cards = await dispatch_event("cron:weekly_report", tid, {"week": "last"})
+        dispatched += len(cards or [])
+    return {"ok": True, "dispatched": dispatched}
+
+
+async def monthly_perf_job() -> dict:
+    """D-03 触发 #18：每月 1 日 8:00 月度绩效解读——逐租户 dispatch cron:monthly_perf（report.monthly_perf）。"""
+    from sqlalchemy import select as _select
+
+    from infra.db import get_session_factory
+    from modules.identity.models import SysTenant
+
+    factory = get_session_factory()
+    async with factory() as session:
+        tenant_ids = (await session.execute(
+            _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    from api.trigger_bridge import dispatch_event
+
+    dispatched = 0
+    for tid in tenant_ids:
+        cards = await dispatch_event("cron:monthly_perf", tid, {"month": "last"})
+        dispatched += len(cards or [])
+    return {"ok": True, "dispatched": dispatched}
 
 
 async def trigger_scan_job() -> dict:

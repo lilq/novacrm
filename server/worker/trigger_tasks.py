@@ -67,7 +67,7 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
     payload = card.get("payload") or {}
 
     async with tenant_session(tenant_id, **{"app.trigger_task": 1}) as session:
-        facts = await _fact_pack(session, rule_id, payload)
+        facts = await _fact_pack(session, rule_id, payload, tenant_id)
         # B-P0-1/B-R05 答案层消费：审批预审的先例 RAG（kb.precedent）——以**审批人投影**读取，
         # 检索命中经 kb.answer 合成带引用摘要进事实包（推理带证据，卡片可回指先例原文）
         if skill_id == "approval.pre_review" and facts.get("owner_user_id"):
@@ -86,7 +86,12 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
                                           "citations": _ans.get("citations", [])}
             except Exception as exc:  # 先例 RAG 降级不阻断预审（评估仍可基于事实包）
                 await log.awarning("precedent rag degraded", skill=skill_id, error=str(exc))
-        value, confidence, degraded = await _infer(tenant_id, agent_id, skill_id, facts)
+        # D-03「合同附件上传 → 条款初筛」专用执行分支：拉附件文本 → docparse → 条款初筛（RAG+词表）
+        if skill_id == "contract.clause_screen":
+            value, confidence, degraded = await _contract_screen_task(
+                session, tenant_id, facts, int(payload.get("file_id") or 0))
+        else:
+            value, confidence, degraded = await _infer(tenant_id, agent_id, skill_id, facts)
         obj_type, obj_id = facts.get("obj_type", "unknown"), facts.get("obj_id", 0)
         span.set_attribute("novacrm.degraded", bool(degraded))
         span.set_attribute("novacrm.obj_type", str(obj_type))
@@ -119,7 +124,7 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
     return {"ok": True, "rule": rule_id, "degraded": degraded}
 
 
-async def _fact_pack(session, rule_id: str, payload: dict) -> dict:
+async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -> dict:
     """事实包：确定性查询（带权限过滤的投影）。v1 每规则一个最小事实包。"""
     from modules.crm.models import CrmCustomer, CrmLead, CrmOpportunity
 
@@ -164,6 +169,66 @@ async def _fact_pack(session, rule_id: str, payload: dict) -> dict:
                               "stage_code": r.stage_code,
                               "estimate_amount": float(r.estimate_amount or 0)})
                 facts["evidence"]["stage_code"] = r.stage_code
+        elif rule_id == "task.daily_prep":  # D-03 #5：今日备料（系统聚合——排序归模型〔§5.0〕）
+            rows = (await session.execute(text(
+                "SELECT count(*) FILTER (WHERE status = 0 AND deadline::date = now()::date) AS due_today, "
+                "count(*) FILTER (WHERE status = 0 AND deadline < now()) AS overdue "
+                "FROM crm_task WHERE tenant_id = :t AND deleted_at IS NULL"),
+                {"t": tenant_id})).mappings().first()
+            due_rows = (await session.execute(text(
+                "SELECT title FROM crm_task WHERE tenant_id = :t AND status = 0 "
+                "AND deadline::date = now()::date AND deleted_at IS NULL ORDER BY deadline LIMIT 5"),
+                {"t": tenant_id})).scalars().all()
+            facts.update({"kind": "daily_prep",
+                          "tasks_due_today": {"count": int(rows.due_today or 0), "titles": list(due_rows)},
+                          "tasks_overdue": {"count": int(rows.overdue or 0), "titles": []},
+                          "bids_closing_7d": {"count": 0, "titles": []},
+                          "approvals_pending": 0})
+            facts["evidence"]["due_today"] = int(rows.due_today or 0)
+        elif rule_id == "report.weekly_mon":  # D-03 #17：经营周报（周度聚合，环比由代码算——模型不计算）
+            t = tenant_id
+
+            async def _week(sql_from, days=7):
+                r = (await session.execute(text(sql_from), {"t": t, "d": days})).scalar()
+                return int(r or 0)
+
+            cur = {"leads_new": await _week("SELECT count(*) FROM crm_lead WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '1 day'"),
+                   "opps_new": await _week("SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '1 day' AND deleted_at IS NULL"),
+                   "opps_won": await _week("SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND stage_code='won' AND gmt_modify_time >= now() - :d * interval '1 day' AND deleted_at IS NULL"),
+                   "contracts_new": await _week("SELECT count(*) FROM crm_contract WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '1 day' AND deleted_at IS NULL")}
+            prev = {"leads_new": await _week("SELECT count(*) FROM crm_lead WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '2 day' AND gmt_create_time < now() - :d2 * interval '1 day'", 14) if False else 0}
+            # 环比基线：上一周期（14 天前至 7 天前）——逐指标查（简化 v1：仅 leads/opps 有环比）
+            leads_prev = (await session.execute(text(
+                "SELECT count(*) FROM crm_lead WHERE tenant_id=:t AND gmt_create_time >= now() - interval '14 days' "
+                "AND gmt_create_time < now() - interval '7 days'"), {"t": t})).scalar()
+            opps_prev = (await session.execute(text(
+                "SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND gmt_create_time >= now() - interval '14 days' "
+                "AND gmt_create_time < now() - interval '7 days' AND deleted_at IS NULL"), {"t": t})).scalar()
+            facts.update({"kind": "weekly_report",
+                          "leads_new": {"this": cur["leads_new"], "last": int(leads_prev or 0),
+                                        "change": round((cur["leads_new"] - (leads_prev or 0)) / max(leads_prev or 1, 1), 2)},
+                          "opps_new": {"this": cur["opps_new"], "last": int(opps_prev or 0),
+                                       "change": round((cur["opps_new"] - (opps_prev or 0)) / max(opps_prev or 1, 1), 2)},
+                          "opps_won": {"this": cur["opps_won"], "last": 0, "change": None},
+                          "contracts_new": {"this": cur["contracts_new"], "last": 0, "change": None},
+                          "receivable_sum": {"this": 0, "last": 0, "change": 0.0}})
+            facts["evidence"]["leads_new"] = cur["leads_new"]
+        elif rule_id == "report.monthly_perf":  # D-03 #18：月度绩效（rate 由 perf 模块算——模型不重算）
+            t = tenant_id
+            perf_rows = (await session.execute(text(
+                "SELECT u.realname AS name, pt.target_value AS target, pa.actual_value AS actual "
+                "FROM perf_assessment pa JOIN perf_target pt ON pt.id = pa.target_id "
+                "JOIN sys_user u ON u.id = pa.user_id "
+                "WHERE pa.tenant_id = :t AND pa.deleted_at IS NULL LIMIT 10"),
+                {"t": t})).mappings().all()
+            members = []
+            for r in perf_rows:
+                target = float(r["target"] or 0)
+                actual = float(r["actual"] or 0)
+                rate = round(actual / target, 2) if target else None  # rate 由代码算（〔R3〕）
+                members.append({"name": r["name"], "target": target, "actual": actual, "rate": rate})
+            facts.update({"kind": "monthly_perf", "members": members})
+            facts["evidence"]["member_count"] = len(members)
     except Exception as exc:
         await log.awarning("fact pack partial", rule=rule_id, error=str(exc))
     return facts
@@ -222,3 +287,44 @@ async def run_trigger_task_safe(tenant_id: int, card: dict) -> dict:
     except Exception as exc:
         await log.aerror("trigger task failed", rule=card.get("rule_id"), error=str(exc))
         return {"ok": False, "reason": str(exc)[:200]}
+
+
+async def _contract_screen_task(session, tenant_id: int, facts: dict, file_id: int) -> tuple[dict, float | None, bool]:
+    """D-03 条款初筛触发执行（组装层）：附件文件 → docparse 解析 → screen_contract_clauses。
+
+    解析/初筛失败 → 规则占位卡（degraded 显式——与 _infer 的降级口径一致）。"""
+    import asyncio as _aio
+
+    try:
+        from modules.collection.intel import screen_contract_clauses
+        from modules.docparse import parse_layout
+        from infra import storage
+
+        from sqlalchemy import text as _t
+
+        sf = (await session.execute(_t(
+            "SELECT id, file_name, storage_key, storage_path FROM sys_file WHERE id = :f AND tenant_id = :t"),
+            {"f": file_id, "t": tenant_id})).mappings().first()
+        if sf is None:
+            facts["note"] = "附件文件不存在"
+            return {"conclusion": "合同附件不可读——请人工检查", "clauses": []}, None, True
+        raw = await _aio.to_thread(storage.get_object_raw, sf["storage_key"] or f"local:{sf['storage_path']}")
+        if not raw:
+            facts["note"] = "附件内容为空"
+            return {"conclusion": "合同附件不可读——请人工检查", "clauses": []}, None, True
+        ext = (sf["file_name"] or "").rsplit(".", 1)[-1].lower() or "pdf"
+        doc = await _aio.to_thread(parse_layout, raw, ext, tenant_id)
+        text = doc.to_markdown()[:30000]
+        try:
+            from ai.skill_loader import get_skill
+            body = get_skill("contract.clause_screen").body
+        except Exception:
+            body = None
+        out = await screen_contract_clauses(session, tenant_id, text, skill_body=body)
+        highs = [c for c in out.get("clauses", []) if c.get("risk") == "high"]
+        return {"conclusion": f"条款初筛完成：{out.get('total_clauses', 0)} 条中 {len(highs)} 条高风险"
+                              f"（summary: {out.get('summary', '')[:120]}）",
+                "high_clauses": highs[:5], "rag_used": out.get("rag_used")}, 0.85, False
+    except Exception as exc:
+        await log.awarning("contract screen degraded", error=str(exc))
+        return {"conclusion": "条款初筛暂不可用（解析/模型异常）——请人工审查附件", "clauses": []}, None, True

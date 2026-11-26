@@ -1,4 +1,4 @@
-# C-08/C-09 触发器规则表（B-R02 8 行 P0 + B-R06 P1 三行 + C-R09 补 #12/#7/#15/#6 四行；设计 v2.2 §6.14）
+# C-08/C-09/D-03 触发器规则表（P0 8 行 + P1 3 行 + C-R09 四行 + D-03 补 #5/#17/#18 与「合同附件上传」新增行 = 19 行；设计 v2.2 §6.14）
 #
 # 口径：
 #   - 事件入口是**确定性路由**（按本表下发 TaskCard，不过 LLM〔AI1〕）；只有自由文本入口才走意图分类
@@ -122,6 +122,38 @@ rules:
     queue_class: standard
     strength: inferred
     daily_cap: 200
+  - id: task.daily_prep            # PRD #5 每日 9:00 备料卡片（D-03）
+    event: cron:daily_prep
+    agent_id: a3_project
+    skill_id: task.prepare
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 10
+  - id: report.weekly_mon          # PRD #17 每周一 8:00 经营周报（D-03）
+    event: cron:weekly_report
+    agent_id: a7_analyst
+    skill_id: report.weekly
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 10
+  - id: report.monthly_perf        # PRD #18 每月 1 日月度绩效报告（D-03）
+    event: cron:monthly_perf
+    agent_id: a7_analyst
+    skill_id: report.monthly_perf
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 10
+  - id: contract.attachment        # PRD §5.7.5 新增行：合同附件上传 → 条款初筛（D-03；设计 v2.2 §5.3）
+    event: contract.attachment_uploaded
+    agent_id: a4_intel
+    skill_id: contract.clause_screen
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 100
   - id: qualify.expiry            # PRD #11 资质到期（行业包规则）
     event: rule.qualify_expiry
     agent_id: a5_bid

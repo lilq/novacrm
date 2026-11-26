@@ -209,6 +209,7 @@ class ContractBody(BaseModel):
     start_time: str | None = None
     end_time: str | None = None
     payment_type: int | None = None
+    attachment_file_id: int | None = None  # D-03：合同附件（上传即触发条款初筛）
 
 
 def _parse_dt(v: str | None) -> datetime | None:
@@ -245,6 +246,13 @@ async def create_contract(body: ContractBody, session: AsyncSession = Depends(pr
     payload["start_time"] = _parse_dt(body.start_time)
     payload["end_time"] = _parse_dt(body.end_time)
     c = await crm.create_contract(session, principal.tenant_id, actor_of(principal), payload)
+    # D-03「合同附件上传 → 条款初筛」（PRD §5.7.5 新增行）：带附件创建即 dispatch（a4 条款初筛）
+    if body.attachment_file_id:
+        from ..trigger_bridge import dispatch_event
+
+        await dispatch_event("contract.attachment_uploaded", principal.tenant_id,
+                             {"obj_type": "crm_contract", "obj_id": str(c.id),
+                              "contract_id": str(c.id), "file_id": str(body.attachment_file_id)})
     await session.commit()
     return {"code": "OK", "data": {"id": str(c.id), "name": c.name, "lifecycle_status": c.lifecycle_status}}
 
