@@ -532,7 +532,8 @@ async def eval_nightly_job() -> dict:
     import sys
 
     outputs, all_ok = [], True
-    for runner in ("scripts/eval_capture.py", "scripts/eval_nl2sql.py"):  # C-R06：SMQ golden 入全集
+    for runner in ("scripts/eval_capture.py", "scripts/eval_nl2sql.py", "scripts/eval_debrief.py"):
+        # C-R06：SMQ golden 入全集；C-R02：纪要行动项 golden 入全集
         proc = await asyncio.to_thread(
             subprocess.run,
             [sys.executable, runner],

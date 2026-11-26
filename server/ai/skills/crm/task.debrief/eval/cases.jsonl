@@ -1,0 +1,20 @@
+{"case_id": "db-001", "input": "[说话人1] 项目下周三前把幕墙分格图纸发给我们。[说话人2] 好的，我们周三前发图纸，另外请贵司确认主材品牌清单。", "expect_contains": {"action_keyword": "图纸", "owner_keyword": "说话人1"}, "needs_review": false}
+{"case_id": "db-002", "input": "[张总] 我们这周内把付款计划确认下来发给李工。", "expect_contains": {"action_keyword": "付款计划", "owner_keyword": "张总"}, "needs_review": false}
+{"case_id": "db-003", "input": "[王经理] 投标保证金需要在12月20日之前缴纳完成。[李工] 我们会安排在12月18日前完成缴纳。", "expect_contains": {"action_keyword": "保证金", "due_keyword": "12"}, "needs_review": false}
+{"case_id": "db-004", "input": "今天主要参观了施工现场，没有具体待办事项，双方交流了行业情况。", "expect_contains": {"no_action": true}, "needs_review": false}
+{"case_id": "db-005", "input": "[客户方] 请你们把资质文件复印加盖公章后送到我们办公室。[我方] 好的，明天上午送到。", "expect_contains": {"action_keyword": "资质文件", "owner_keyword": "我方"}, "needs_review": false}
+{"case_id": "db-006", "input": "[说话人1] 技术方案的下一次评审安排在下周五下午两点，请提前准备汇报材料。[说话人2] 收到，我们准备汇报材料。", "expect_contains": {"action_keyword": "汇报材料", "due_keyword": "周五"}, "needs_review": false}
+{"case_id": "db-007", "input": "[销售] 我们承诺在合同签订后30天内完成深化设计。[客户] 那请把这句话写进会议纪要。", "expect_contains": {"commitment_keyword": "深化设计"}, "needs_review": false}
+{"case_id": "db-008", "input": "[甲方] 现场进场手续还没批下来，我们需要跟集团报批，预计需要一周。[乙方] 我们等待通知。", "expect_contains": {"action_keyword": "报批"}, "needs_review": false}
+{"case_id": "db-009", "input": "[刘经理] 招标文件的商务偏离表需要按新模板重新填写，周五下班前给我。[助手] 好的，周五前完成。", "expect_contains": {"action_keyword": "偏离表", "owner_keyword": "刘经理"}, "needs_review": false}
+{"case_id": "db-010", "input": "[客户] 你们的报价超出我们的预算了，需要重新测算。[供应商] 我们回去重新测算后下周一给新报价。", "expect_contains": {"action_keyword": "报价", "due_keyword": "周一"}, "needs_review": false}
+{"case_id": "db-011", "input": "会议开始，大家互相认识了一下，讨论了项目背景，约定下次再深入谈。", "expect_contains": {"no_action": true}, "needs_review": false}
+{"case_id": "db-012", "input": "[说话人A] 质保金的比例按5%执行没有异议吧？[说话人B] 没有异议，按5%执行。请把这个确认写进合同补充协议。", "expect_contains": {"action_keyword": "补充协议"}, "needs_review": false}
+{"case_id": "db-013", "input": "[负责人] 竣工验收资料需要在验收前一周提交城建档案馆备案。[资料员] 我来跟进备案事宜。", "expect_contains": {"action_keyword": "备案", "owner_keyword": "资料员"}, "needs_review": false}
+{"case_id": "db-014", "input": "[周总] 我们公司明年一月份会启动第二批项目招标，到时候邀请你们参加。请留下联系人方式。", "expect_contains": {"action_keyword": "联系方式"}, "needs_review": false}
+{"case_id": "db-015", "input": "今天电话沟通了幕墙工程的进度，对方要求我们把型材检测报告扫描件发到邮箱，我们答应了明天发。", "expect_contains": {"action_keyword": "检测报告", "speaker_unavailable": true}, "needs_review": false}
+{"case_id": "db-016", "input": "拜访客户，客户提出下个月来看工厂考察，我们表示欢迎并约定初步时间。", "expect_contains": {"action_keyword": "考察"}, "needs_review": false}
+{"case_id": "db-017", "input": "电话里确认了投标文件的密封要求，需要一式四份，其中正本一份，我们记录下来了。", "expect_contains": {"action_keyword": "正本"}, "needs_review": false}
+{"case_id": "db-018", "input": "今天只是例行回访，客户对目前的合作表示满意，没有新的需求。", "expect_contains": {"no_action": true}, "needs_review": false}
+{"case_id": "db-019", "input": "会议主要讨论了明年目标，要求各部门下周三之前提交年度预算初稿给财务部汇总。", "expect_contains": {"action_keyword": "预算", "due_keyword": "周三"}, "needs_review": false}
+{"case_id": "db-020", "input": "现场协调会：施工单位要求我方在本月25日前提供幕墙预埋件图，我方承诺按期提供。", "expect_contains": {"action_keyword": "预埋件", "due_keyword": "25"}, "needs_review": false}

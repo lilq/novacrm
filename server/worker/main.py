@@ -141,18 +141,85 @@ async def recheck_quarantined(tenant_id: int, file_id: str) -> dict:
 @file_broker.task
 async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = None,
                            ref_id: str | None = None) -> dict:
-    """语音转写（I6；asr 路由档：FunASR/faster-whisper 自托管 → 不可用即挂起不落云）。
+    """语音转写（I6 骨架 + C-R02 扩展；asr 路由档：FunASR/faster-whisper 自托管 → 不可用即挂起不落云）。
 
-    转写文本 → LLM 结构化纪要（拜访/会议）→ 生成跟进 + 任务（验收：语音 5 分钟 → 纪要+任务）。
-    """
+    转写 → 说话人分离（FunASR segments）→ 纪要（task.debrief SKILL.md）→ 跟进时间线 +
+    行动项 → task.create 的 CW Plan 提案（人确认后建任务；同源同内容去重——设计 v2.2 §5.2）。
+    本函数是组装层（modules 禁 import ai 的合法通道）：SKILL.md body 与 Plan 在这里接。"""
     _ensure_repo_on_path()
     from modules.crm.voice_notes import transcribe_and_summarize
     from modules.kb.file_review import mark_stage_failed
 
-    return await _run_isolated(
-        lambda session: transcribe_and_summarize(session, tenant_id, int(file_id), ref_type, ref_id),
+    skill_body = None
+    try:
+        from ai.skill_loader import get_skill
+        skill_body = get_skill("task.debrief").body
+    except Exception:  # skill 未注册/加载失败 → voice_notes 内联 prompt 兜底（行为不回退）
+        skill_body = None
+
+    result = await _run_isolated(
+        lambda session: transcribe_and_summarize(session, tenant_id, int(file_id), ref_type, ref_id,
+                                                 skill_body=skill_body),
         tenant_id=tenant_id, what="语音转写",
         on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))
+    if not result.get("ok") or result.get("replayed"):
+        return result
+    # 行动项 → task.create 的 CW Plan 提案（组装层；同源去重在 _propose_action_items）
+    proposal_error = None
+    try:
+        proposed = await _run_isolated(
+            lambda session: _propose_action_items(session, tenant_id, int(file_id), ref_type, ref_id,
+                                                  result.get("action_items") or []),
+            tenant_id=tenant_id, what="行动项提案")
+        result["plan_ids"] = proposed
+    except Exception as exc:
+        proposal_error = str(exc)[:200]
+        result["plan_ids"] = []
+    if proposal_error:
+        result["proposal_error"] = proposal_error  # 纪要已落库，提案失败显式留痕不静默
+    return result
+
+
+async def _propose_action_items(session, tenant_id: int, file_id: int,
+                                ref_type: str | None, ref_id: str | None,
+                                items: list[dict]) -> list[int]:
+    """行动项 → task.create Plan 提案（C-R02；CW——人确认后执行 crm.task.create）。
+
+    去重（两层）：①同源——同 voice_file 已有 task.create 提案（任意态）且内容相同 → 跳过；
+    ②registry 执行层幂等（run_id+tool+args_hash 24h）兜底确认后的重复执行。"""
+    import json as _json
+
+    from ai.plan_service import create_plan
+    from modules.identity.models import SysUser
+    from sqlalchemy import select as _select
+    from sqlalchemy import text as _t
+
+    plan_ids: list[int] = []
+    creator = (await session.execute(_select(SysUser).where(SysUser.tenant_id == tenant_id))).scalars().first()
+    for it in items:
+        content = (it.get("content") or "").strip()
+        if not content:
+            continue
+        dup = (await session.execute(_t(
+            "SELECT count(*) FROM ai_plan WHERE tenant_id = :t AND op = 'task.create' "
+            "AND deleted_at IS NULL AND diff->'tool_call'->'args'->'related'->>'voice_file' = :f "
+            "AND diff->'tool_call'->'args'->>'title' = :c"),
+            {"t": tenant_id, "f": str(file_id), "c": content[:255]})).scalar()
+        if dup:
+            continue  # 同源同内容已提案过（重试/重放）——不重复堆积
+        args = {"title": content[:255],
+                "description": (it.get("quote") or "")[:2000] or None,
+                "related": {"source": "voice_note", "voice_file": str(file_id),
+                            "ref_type": ref_type, "ref_id": str(ref_id) if ref_id else None}}
+        plan = await create_plan(
+            session, tenant_id=tenant_id, agent_id="a3_project", run_id=None, on_behalf=None,
+            op="task.create", target_type="voice", target_id=str(file_id),
+            diff={"tool_call": {"tool_id": "crm.task.create", "args": args}},
+            reason=f"语音纪要行动项（来源逐字：{(it.get('quote') or '')[:60]}）",
+            proposed_by=(creator.id if creator else 0), proposed_name="voice_notes",
+            current_values=None, skill_version="v1")
+        plan_ids.append(plan["plan_id"])
+    return plan_ids
 
 
 @file_broker.task
