@@ -496,6 +496,38 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
                                    "note": "草稿区产物——审定由人（正式保存仍走 POST /sections）", **out}}
 
 
+class SemanticDiffBody(BaseModel):
+    old_text: str = Field(min_length=1, max_length=20000)
+    new_text: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/sections/semantic-diff")
+async def semantic_diff(body: SemanticDiffBody, session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """C-R07 版本语义差异：结构化 diff（difflib 确定性——差异召回基线的算法部分）+ LLM 影响归纳。
+
+    只读返回（审定仍由人）；关键条款被删的 hard 预警由代码兜底（不依赖模型找全）。"""
+    await _ff_bid_on(session, principal)
+    from infra.llm_gateway import LlmUnavailable
+    from modules.bid import semantic_diff as sd
+
+    try:
+        from ai.skill_loader import get_skill
+        skill_body = get_skill("semantic.diff").body
+    except Exception:
+        skill_body = None
+    try:
+        out = await sd.impact_summary(body.old_text, body.new_text, tenant_id=principal.tenant_id,
+                                      skill_body=skill_body)
+    except LlmUnavailable as exc:
+        # LLM 不可用：结构化 diff 是确定性产物——照给，影响归纳降级显式（不静默）
+        out = {"diff": sd.structural_diff(body.old_text, body.new_text), "impacts": [],
+               "removed_clauses": sorted(sd._clause_ids(body.old_text) - sd._clause_ids(body.new_text)),
+               "degraded": True, "model": None}
+        out["note"] = "影响归纳不可用（LLM 不可达）——结构化差异仍完整返回"
+    return {"code": "OK", "data": {"ai_generated": not out.get("degraded", False), **out}}
+
+
 class QuoteHintBody(BaseModel):
     estimate_amount: float | None = Field(default=None, ge=0)
 

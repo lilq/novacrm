@@ -200,6 +200,61 @@ async def list_customers(
     }
 
 
+@router.post("/customers/{customer_id}/ai-profile")
+async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(provide_session),
+                              principal: PrincipalContext = Depends(require_principal)):
+    """C-R07 客户 360 AI 画像：确定性投影事实包 → LLM 摘要（结论回指事实包字段）→ 派生层草案。
+
+    判断归模型、事实归代码〔§5.0〕：计数/金额合计为确定性查询；画像可重算（同 kind 覆盖）；
+    前端渲染带「AI 生成」标识（C-R10）。"""
+    from sqlalchemy import select as _select
+    from sqlalchemy import text as _t
+
+    from infra.llm_gateway import LlmUnavailable
+    from modules.crm.customer360_ai import AGENT_ID, SKILL_ID, build_factpack, profile_summary
+
+    cust = await crm.get_customer(session, principal.tenant_id, customer_id)
+    ensure_owner_visible(principal, cust.owner_user_id)  # 与 360 页同口径（scope=1 不越权）
+    factpack = await build_factpack(session, principal.tenant_id, customer_id)
+    if not factpack:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    try:
+        from ai.skill_loader import get_skill
+        skill_body = get_skill(SKILL_ID).body
+    except Exception:
+        skill_body = None
+    uid, uname = actor_of(principal)
+    try:
+        out = await profile_summary(session, principal.tenant_id, customer_id, factpack, skill_body=skill_body)
+    except (LlmUnavailable, ValueError) as exc:
+        raise HTTPException(status_code=503 if isinstance(exc, LlmUnavailable) else 422,
+                            detail={"code": "LLM.UNAVAILABLE" if isinstance(exc, LlmUnavailable) else "PROFILE.INVALID",
+                                    "message": str(exc)}) from exc
+    # 派生层：同对象同 kind 覆盖（可重算）
+    await session.execute(_t(
+        "DELETE FROM ai_derived WHERE tenant_id = :t AND obj_type = 'crm_customer' AND obj_id = :cid "
+        "AND kind = 'customer.profile.summary'"), {"t": principal.tenant_id, "cid": customer_id})
+    await session.execute(_t(
+        "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
+        "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
+        "gmt_create_time) VALUES (:id, :t, 'crm_customer', :cid, 'customer.profile.summary', "
+        "CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, :sk, 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        {"id": new_id(), "t": principal.tenant_id, "cid": customer_id,
+         "v": {"summary": out["summary"], "risks": out["risks"], "next_step": out["next_step"]},
+         "ev": {"factpack": factpack, "risks_evidence_keys": [r["evidence_key"] for r in out["risks"]]},
+         "cf": 0.9, "sk": SKILL_ID, "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
+         "c": uid, "cn": uname})
+    session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID, skill=SKILL_ID,
+                         skill_version="v1", trigger="web_ui", queue_class="interactive", status=1, turns=1,
+                         tokens_in=out["usage"]["tokens_in"], tokens_out=out["usage"]["tokens_out"],
+                         model=out["model"], endpoint_id=None, latency_ms=None, first_token_ms=None,
+                         degraded=False, tool_calls=[], creator_id=uid, creator_name=uname))
+    await session.commit()
+    return {"code": "OK", "data": {"summary": out["summary"], "risks": out["risks"],
+                                   "next_step": out["next_step"], "factpack": factpack,
+                                   "ai_generated": True, "note": "AI 画像可重算；判断由模型、事实数字为系统聚合"}}
+
+
 @router.get("/customers/{customer_id}")
 async def get_customer(customer_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """客户 360（P08）：客户 + 联系人 + 商机 + 时间线聚合。"""
