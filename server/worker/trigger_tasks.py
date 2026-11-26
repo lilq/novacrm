@@ -169,6 +169,53 @@ async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -
                               "stage_code": r.stage_code,
                               "estimate_amount": float(r.estimate_amount or 0)})
                 facts["evidence"]["stage_code"] = r.stage_code
+        elif rule_id == "lead.established":  # D-01 A2 立项管道（撞单→关联→补全——事实由规则查好）
+            t = tenant_id
+            lead_id = payload.get("obj_id") or payload.get("lead_id")
+            opp_id = payload.get("opportunity_id")
+            lead_row = (await session.execute(text(
+                "SELECT project_name, customer_id, intent_amount FROM crm_lead "
+                "WHERE tenant_id = :t AND id = :lid AND deleted_at IS NULL"),
+                {"t": t, "lid": int(lead_id or 0)})).mappings().first()
+            facts["kind"] = "establish_pipeline"
+            if lead_row:
+                facts["title"] = f"立项跟进：{lead_row['project_name']}"
+                facts["owner_user_id"] = payload.get("owner_user_id") or 0
+                # 撞单校验（确定性）：同租户相似项目名（排除自身商机）——ilike 前缀匹配
+                pn = str(lead_row["project_name"] or "")
+                dup_rows = (await session.execute(text(
+                    "SELECT id, project_name, customer_id FROM crm_opportunity "
+                    "WHERE tenant_id = :t AND deleted_at IS NULL AND id <> :oid "
+                    "AND (project_name LIKE :p1 OR :pn LIKE '%' || project_name || '%') LIMIT 5"),
+                    {"t": t, "oid": int(opp_id or 0), "p1": f"%{pn[:8]}%", "pn": pn})).mappings().all()
+                facts["dup_candidates"] = [{"opp_id": str(r["id"]), "project_name": r["project_name"]}
+                                           for r in dup_rows]
+                # 关联候选：客户名相似的既有客户（同租户）
+                cust_name = str(payload.get("customer_name") or "")
+                if cust_name:
+                    rel = (await session.execute(text(
+                        "SELECT id, customer_name FROM crm_customer WHERE tenant_id = :t "
+                        "AND deleted_at IS NULL AND customer_name LIKE :p LIMIT 5"),
+                        {"t": t, "p": f"%{cust_name[:6]}%"})).mappings().all()
+                    facts["related_customers"] = [{"customer_id": str(r["id"]), "customer_name": r["customer_name"]}
+                                                  for r in rel]
+                # 缺失字段检测（代码）：联系人电话 / 意向金额 / 预计投标时间
+                missing = []
+                if not lead_row["intent_amount"]:
+                    missing.append("意向金额")
+                opp_row = (await session.execute(text(
+                    "SELECT estimate_bid_date FROM crm_opportunity WHERE tenant_id = :t AND id = :oid"),
+                    {"t": t, "oid": int(opp_id or 0)})).mappings().first()
+                if opp_row and not opp_row["estimate_bid_date"]:
+                    missing.append("预计投标时间")
+                contact_row = (await session.execute(text(
+                    "SELECT mobile FROM crm_contact WHERE tenant_id = :t AND customer_id = :cid "
+                    "AND deleted_at IS NULL LIMIT 1"),
+                    {"t": t, "cid": int(lead_row["customer_id"] or 0)})).mappings().first()
+                if not contact_row or not contact_row["mobile"]:
+                    missing.append("联系人电话")
+                facts["missing_fields"] = missing
+                facts["evidence"].update({"dup_count": len(dup_rows), "missing": missing})
         elif rule_id == "task.daily_prep":  # D-03 #5：今日备料（系统聚合——排序归模型〔§5.0〕）
             rows = (await session.execute(text(
                 "SELECT count(*) FILTER (WHERE status = 0 AND deadline::date = now()::date) AS due_today, "
