@@ -5,6 +5,7 @@ import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
 import { useState, useCallback } from "react";
 import { TouchableOpacity } from "react-native";
 import { apiGet } from "../api/client";
+import { AiBadge, DegradedNotice } from "../components/aiui";
 
 interface Todo { id: number; title: string; deadline: string | null; overdue: boolean }
 interface Lead { id: number; project_name: string; status: number; stale: boolean }
@@ -23,11 +24,15 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
   const [todos, setTodos] = React.useState<Todo[]>([]);
   const [leads, setLeads] = React.useState<Lead[]>([]);
   const [brief, setBrief] = React.useState<BriefItem[] | null>(null); // null = 未开启/未加载（403 静默）
+  const [summary, setSummary] = React.useState<{ summary: string | null; degraded: boolean } | null>(null); // C-R10/B-R06
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    apiGet<{ summary: string | null; degraded: boolean }>("/inbox/summary")
+      .then((d) => setSummary(d))
+      .catch(() => setSummary(null)); // 摘要不可用不打扰（〔E45〕降级不阻塞主列表）
     setError(null);
     try {
       setTodos(await apiGet<Todo[]>("/inbox/todos"));
@@ -69,6 +74,14 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
       ListHeaderComponent={
         <View>
           <TouchableOpacity style={styles.aiButton} onPress={() => navigation.navigate("AiCapture")}>
+            {summary && (
+              <View testID="inbox-summary" style={styles.summaryCard}>
+                <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 4 }}><AiBadge />
+                  <Text style={styles.summaryHint}>今日该处理什么</Text></View>
+                <Text style={styles.summaryText}>{summary.summary ?? "暂无待处理事项"}</Text>
+                {summary.degraded ? <DegradedNotice fallbackNote="AI 摘要暂不可用——以上为确定性聚合结果" /> : null}
+              </View>
+            )}
             <Text style={styles.aiButtonText}>🤖 AI 录入（说一遍拜访经过 → 自动生成线索）</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.copilotButton} onPress={() => navigation.navigate("Copilot")}>
@@ -128,6 +141,9 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
 }
 
 const styles = StyleSheet.create({
+  summaryCard: { backgroundColor: "#eef2ff", borderRadius: 8, padding: 10, marginBottom: 8 },
+  summaryHint: { color: "#6b7280", fontSize: 11, marginLeft: 6 },
+  summaryText: { color: "#1f2937", fontSize: 13, lineHeight: 18 },
   container: { padding: 16, backgroundColor: "#f5f6f8" },
   aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 8 },
   aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },

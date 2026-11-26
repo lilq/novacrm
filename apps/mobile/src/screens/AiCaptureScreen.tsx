@@ -38,6 +38,7 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
   const [result, setResult] = useState<CaptureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [establish, setEstablish] = useState(true); // C-R01：默认确认即立项（四对象落库）
   const [stage, setStage] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const recorder = useRef<AudioRecorderPlayer | null>(null);
@@ -63,12 +64,24 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
     if (!result) return;
     setBusy(true);
     try {
-      const d = await apiPost<{ status: string; lead_id?: number }>(`/ai/actions/${result.action_id}/confirm`, { confirm });
+      // C-R01 多对象智能建档：确认即立项——同一事务生成 客户+联系人+商机 三对象并回填链路
+      const d = await apiPost<{ status: string; lead_id?: number; customer_id?: number;
+                                establish_error?: string }>(
+        `/ai/actions/${result.action_id}/confirm`, { confirm, establish });
       if (d.status === "confirmed" && d.lead_id) {
-        Alert.alert("已创建线索", `线索编号 ${String(d.lead_id).slice(-8)}，可在「线索」Tab 查看`, [
-          { text: "查看线索", onPress: () => navigation.navigate("LeadDetail", { id: d.lead_id! }) },
-          { text: "返回", onPress: () => navigation.goBack() },
-        ]);
+        if (d.establish_error) {
+          setError(`线索已保存，但立项失败：${d.establish_error}`);
+          return;
+        }
+        Alert.alert(
+          establish ? "已创建线索并立项" : "已创建线索",
+          establish
+            ? `线索 ${String(d.lead_id).slice(-8)} + 客户/联系人/商机 已同步创建（同一事务）`
+            : `线索编号 ${String(d.lead_id).slice(-8)}，可在「线索」Tab 查看`,
+          [
+            { text: "查看线索", onPress: () => navigation.navigate("LeadDetail", { id: d.lead_id! }) },
+            { text: "返回", onPress: () => navigation.goBack() },
+          ]);
       } else {
         navigation.goBack();
       }
@@ -229,8 +242,19 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
             );
           })}
           {error && <Text style={styles.error}>{error}</Text>}
+          <TouchableOpacity
+            testID="establish-option"
+            style={styles.establishRow}
+            onPress={() => setEstablish(!establish)}
+            disabled={busy}>
+            <Text style={styles.establishCheck}>{establish ? "☑" : "☐"}</Text>
+            <Text style={styles.establishText}>
+              确认即立项：同步创建 客户 + 联系人 + 商机 三对象（同一事务；立项失败不吞线索成果）。
+              不勾选则仅创建线索。
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity style={[styles.button, styles.confirm]} onPress={() => decide(true)} disabled={busy}>
-            <Text style={styles.buttonText}>{busy ? "写入中…" : "✅ 确认采纳（创建线索）"}</Text>
+            <Text style={styles.buttonText}>{busy ? "写入中…" : establish ? "✅ 确认并立项（四对象）" : "✅ 确认采纳（创建线索）"}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.rejectButton} onPress={() => decide(false)} disabled={busy}>
             <Text style={{ color: "#6b7280", textAlign: "center" }}>拒绝采纳</Text>
@@ -242,6 +266,9 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
 }
 
 const styles = StyleSheet.create({
+  establishRow: { flexDirection: "row", backgroundColor: "#eef2ff", borderRadius: 6, padding: 10, marginBottom: 8 },
+  establishCheck: { color: "#4338ca", fontSize: 14, marginRight: 6 },
+  establishText: { color: "#334155", fontSize: 12, flex: 1, lineHeight: 17 },
   container: { flex: 1, padding: 16, backgroundColor: "#f5f6f8" },
   hint: { fontSize: 13, color: "#6b7280", marginBottom: 12, lineHeight: 20 },
   input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14, textAlignVertical: "top" },

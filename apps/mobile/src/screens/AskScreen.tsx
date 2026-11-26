@@ -1,8 +1,9 @@
 /** 问一问（P02，双端 1:1）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40）。 */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from "react-native";
-import { apiGet, apiPost, ApiError } from "../api/client";
+import { apiGet, apiPost, ApiError, session } from "../api/client";
+import { AiBadge, DegradedNotice } from "../components/aiui";
 
 interface Hit {
   chunk_id: string; doc_id: string; doc_version: number; seq: number;
@@ -43,6 +44,41 @@ export default function AskScreen() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  // C-R10 直答流式（双端 1:1）：POST /ai/copilot/chat 202 受理 + WS ai.stream.* 帧（AG-UI 语义，传输不变〔T12〕）
+  const [mode, setMode] = useState<"kb" | "direct">("kb");
+  const [stream, setStream] = useState<{ status: string; text: string; error?: string }>({ status: "idle", text: "" });
+  const wsRef = useRef<WebSocket | null>(null);
+  const runRef = useRef<string | null>(null);
+
+  const askDirect = async (query: string) => {
+    setStream({ status: "pending", text: "" });
+    runRef.current = null;
+    const ws = new WebSocket(session.wsUrl());
+    wsRef.current = ws;
+    ws.onmessage = (ev) => {
+      try {
+        const m = JSON.parse(ev.data as string);
+        if (m.type === "ai.stream.begin") {
+          runRef.current = m.run_id;
+          setStream({ status: "streaming", text: "" });
+        } else if (m.type === "ai.stream.delta" && (!runRef.current || m.run_id === runRef.current)) {
+          setStream((s) => ({ status: "streaming", text: s.text + (m.delta ?? "") }));
+        } else if (m.type === "ai.stream.end" && (!runRef.current || m.run_id === runRef.current)) {
+          setStream({ status: m.status === "ok" ? "done" : "error", text: "", error: m.error });
+          ws.close();
+        }
+      } catch {
+        /* 非 JSON 帧忽略 */
+      }
+    };
+    ws.onerror = () => setStream((s) => (s.status === "done" ? s : { status: "error", text: "", error: "WS 断开" }));
+    try {
+      await apiPost("/ai/copilot/chat", { text: query });
+    } catch (e) {
+      setStream({ status: "error", text: "", error: e instanceof Error ? e.message : "受理失败" });
+      ws.close();
+    }
+  };
   const [openHit, setOpenHit] = useState<string | null>(null);
   const [fullChunk, setFullChunk] = useState<Record<string, ChunkFull | "loading">>({});
   const [fbDone, setFbDone] = useState<Record<string, boolean>>({});
@@ -51,8 +87,14 @@ export default function AskScreen() {
   const ask = async () => {
     const query = q.trim();
     if (query.length < 2 || busy) return;
-    setBusy(true);
     setQ("");
+    if (mode === "direct") {
+      setBusy(true);
+      await askDirect(query);
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
     let turn: Turn = { q: query, resp: null };
     try {
       // B-R01 答案层（双端 1:1，与 PC Ask.tsx 同构）：/kb/ask = 检索 + 带引用答案；
@@ -99,10 +141,36 @@ export default function AskScreen() {
           <View style={styles.disabledBar}><Text style={{ color: "#b45309", fontSize: 12 }}>知识问答未开启（ff_rag）：请到「设置」开启</Text></View>
         )}
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
-          {!turns.length && (
+          <View style={{ flexDirection: "row", marginBottom: 12 }}>
+            {(["kb", "direct"] as const).map((m) => (
+              <TouchableOpacity
+                key={m}
+                onPress={() => setMode(m)}
+                style={[styles.modeBtn, mode === m && styles.modeBtnActive]}>
+                <Text style={[styles.modeBtnText, mode === m && styles.modeBtnTextActive]}>{m === "kb" ? "知识问答" : "AI 直答"}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {mode === "direct" && (stream.status !== "idle" || stream.text) && (
+            <View testID="ai-stream" style={{ marginBottom: 14 }}>
+              <View style={styles.answerCard}>
+                <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 6 }}><AiBadge /></View>
+                {stream.status === "error" ? (
+                  <Text style={{ color: "#dc2626", fontSize: 13 }}>{stream.error ?? "直答失败"}</Text>
+                ) : (
+                  <Text style={{ fontSize: 13, color: "#1f2937", lineHeight: 20 }}>
+                    {stream.text || (stream.status === "pending" ? "受理中…" : "")}
+                    {stream.status === "streaming" ? "▍" : ""}
+                  </Text>
+                )}
+                <DegradedNotice reason={stream.status === "error" ? stream.error : null} />
+              </View>
+            </View>
+          )}
+          {mode === "kb" && !turns.length && (
             <Text style={styles.empty}>向知识库提问，答案带原文引用；没有依据的问题会被拒答（不编造）。{"\n\n"}例：「幕墙龙骨装好后要做哪些试验？」</Text>
           )}
-          {turns.map((t, i) => (
+          {mode === "kb" && turns.map((t, i) => (
             <View key={i} style={{ marginBottom: 14 }}>
               <View style={styles.qBubble}>
                 <Text style={{ color: "#fff", fontSize: 14 }}>{t.q}</Text>
@@ -225,6 +293,10 @@ export default function AskScreen() {
 }
 
 const styles = StyleSheet.create({
+  modeBtn: { paddingVertical: 5, paddingHorizontal: 12, borderWidth: 1, borderColor: "#e5e7eb", backgroundColor: "#fff" },
+  modeBtnActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  modeBtnText: { color: "#6b7280", fontSize: 12 },
+  modeBtnTextActive: { color: "#fff", fontWeight: "600" },
   answerCard: { backgroundColor: "#eff6ff", borderColor: "#bfdbfe", borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
   aiBadge: { color: "#fff", backgroundColor: "#2563eb", fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
   degradeBadge: { color: "#b45309", backgroundColor: "#fffbeb", borderColor: "#fde68a", borderWidth: 1, fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 6, overflow: "hidden" },
