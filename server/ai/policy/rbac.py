@@ -2,8 +2,10 @@
 
 required_permission 词表与内置角色 permissions JSON 对齐（modules/identity BUILTIN_ROLES）：
   domain = 工具 ID 首段（crm/kb/report/config…），action ∈ {read, write, manage, *}。
-判定：perms['*'] 含 '*'（租户管理员）放行；否则需 domain 命中且 action 前缀匹配。
-v1 只评估角色权限一源；主体令牌/admission/overlay 其余三源随批次接入 declare_effect（GATE 口径不变）。
+判定：perms['*'] 含 '*'（租户管理员）放行；否则需 domain 命中且 action 精确/通配匹配。
+本模块只承担四源中的「执行人权限」一源（B-W01 已收口）：Agent 能力（agents.yaml）/Skill 白名单
+（skill_loader max_effect）/全局禁列（kernel）与 admission 渠道强度（contracts.resolve_strength）
+各自在 declare_effect / 入口判定里生效——本文件不再承担其余源的占位声明。
 """
 
 from __future__ import annotations

@@ -152,6 +152,14 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
                 require_serving=require_serving, run_id=_run_id,
             )
             async for ev in agen:
+                if ev.get("final_meta"):
+                    # B-P0-1 答案层引用元数据帧（非 delta）：独立事件类型供来源面板渲染；
+                    # 此前误入 delta 通道 → ev["delta"] KeyError → 生成器被 GC 关闭 → run 记 interrupted
+                    await publish_event(principal.tenant_id, principal.user_id, "ai.stream.meta",
+                                        {"run_id": str(ev["run_id"]),
+                                         "citations": ev.get("citations") or [],
+                                         "trace_id": ev.get("trace_id")})
+                    continue
                 await publish_event(principal.tenant_id, principal.user_id, "ai.stream.delta",
                                     {"run_id": str(ev["run_id"]), "delta": ev["delta"]})
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",

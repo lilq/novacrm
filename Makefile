@@ -10,7 +10,7 @@
 # .woodpecker.yml 为接入后的同一门禁（结构对齐本文件的三段）。
 PY := $(CURDIR)/server/.venv/bin/python
 
-.PHONY: gate static-checks unit-tests gate-full golden gate-e2e nightly
+.PHONY: gate static-checks unit-tests gate-full golden gate-e2e loop-engineering nightly
 
 gate: static-checks unit-tests
 	@echo "== gate: PASS（静态机检 + 单测；完整门禁跑 make gate-full）=="
@@ -22,12 +22,15 @@ static-checks:
 	cd server && $(PY) scripts/check_manifest.py
 	cd server && $(PY) scripts/check_undefined_names.py
 
+loop-engineering:
+	$(PY) tools/e2e/gate_loop_engineering_test.py        # LE-P1-1 六要素判定(Trigger/Context/Authority/Verifier/Stop/Write-back)
+
 unit-tests:
 	cd server && $(PY) -m pytest -m "not db" -q
 
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────
 
-gate-full: gate probe-db gov-baseline db-tests golden gate-e2e stream-e2e
+gate-full: gate loop-engineering probe-db gov-baseline db-tests golden gate-e2e stream-e2e
 	@echo "== gate-full: PASS =="
 
 probe-db:

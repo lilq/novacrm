@@ -10,10 +10,22 @@ interface Hit {
   quote: string; cosine: number | null; score_kw: number; score_vec: number;
   fused?: number;
 }
+interface Citation {
+  n: number; chunk_id: string | null; title: string | null;
+  space_key: string | null; quote?: string | null; score?: number | null;
+}
 interface AskResp {
   refused: boolean; refuse_reason: string | null; hits: Hit[];
   top_cosine: number | null; vector_enabled: boolean; latency_ms: number;
   rerank_degraded?: boolean; cache_hit?: boolean;
+  // B-R01 答案层（/kb/ask）：带引用答案 + 独立充分性判定 + 降级显式标记
+  answer?: string | null;
+  citations?: Citation[];
+  answer_refused?: boolean;
+  answer_refuse_reason?: string | null;
+  answer_degraded?: boolean;
+  answer_degraded_reason?: string | null;
+  answer_model?: string | null;
 }
 interface ChunkFull {
   doc_id: string; title: string; doc_version: number; current_version: number;
@@ -39,7 +51,9 @@ export default function Ask() {
 
   const ask = useMutation({
     mutationFn: async (query: string) => {
-      const resp = await api.post<AskResp>("/kb/search", { query, space_key: space || null });
+      // B-R01 答案层：/kb/ask = 检索（/search 同构返回）+ 带引用答案；模型不可用时
+      // 服务端降级 answer=null + answer_degraded=true（用户仍拿到检索列表，不静默）
+      const resp = await api.post<AskResp>("/kb/ask", { query, space_key: space || null });
       return resp.data;
     },
     onSuccess: (resp, query) => {
@@ -117,6 +131,43 @@ export default function Ask() {
                     ⚠️ {turn.resp.refuse_reason}
                   </div>
                 ) : (
+                  <>
+                    {turn.resp.answer_refused ? (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-800">
+                        ⚠️ 资料不足以作答：{turn.resp.answer_refuse_reason ?? "未找到与问题相关的依据"}（下方为检索到的最相关片段，可自行判断）
+                      </div>
+                    ) : turn.resp.answer ? (
+                      <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-3 text-sm">
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <span className="text-[10px] bg-blue-600 text-white rounded px-1.5 py-0.5">AI 生成</span>
+                          {turn.resp.answer_degraded && (
+                            <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                              答案降级：{turn.resp.answer_degraded_reason ?? "模型暂不可用"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="whitespace-pre-wrap text-gray-800">{turn.resp.answer}</div>
+                        {(turn.resp.citations ?? []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {(turn.resp.citations ?? []).map((c) => {
+                              const hit = turn.resp!.hits.find((h) => h.chunk_id === c.chunk_id);
+                              return hit ? (
+                                <button key={c.n} onClick={() => toggleHit(hit)}
+                                  className="text-[11px] bg-white border border-blue-300 text-blue-700 rounded px-1.5 py-0.5 hover:bg-blue-100">
+                                  [{c.n}] {c.title ?? "未命名"}
+                                </button>
+                              ) : (
+                                <span key={c.n} className="text-[11px] bg-white border border-gray-200 text-gray-500 rounded px-1.5 py-0.5">
+                                  [{c.n}] {c.title ?? "未命名"}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
+                    <div className="bg-white rounded-lg shadow border divide-y">
+
                   <div className="bg-white rounded-lg shadow border divide-y">
                     {turn.resp.hits.map((h) => (
                       <div key={h.chunk_id} className="px-3 py-2 text-sm">
@@ -161,6 +212,8 @@ export default function Ask() {
                       </div>
                     ))}
                   </div>
+                    </div>
+                  </>
                 )}
                 <div className="text-[10px] text-gray-300 text-right">
                   {turn.resp.vector_enabled ? "向量+关键词混合" : "仅关键词（向量载体不可用）"} · {turn.resp.latency_ms}ms · top1 相似 {turn.resp.top_cosine ?? "-"}

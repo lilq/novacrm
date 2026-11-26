@@ -134,6 +134,18 @@ def load_admission() -> list[dict]:
     return out
 
 
+def resolve_strength(channel: str) -> tuple[str, list[str]]:
+    """B-W01 admission 运行期判定（TOOLS 判定第五元〔D37〕——「这句话算不算一次请求」）。
+
+    返回 (strength, accepts)。fail-closed：渠道不在表内 → ("not_admitted", [])——
+    未登记渠道不因「没写」而放行（机器人/CI/系统代理若能直接产副作用，群聊 @ 就是绕 Plan 的通道）。
+    """
+    for ch in load_admission():
+        if ch["channel"] == channel:
+            return ch["strength"], list(ch.get("accepts") or [])
+    return "not_admitted", []
+
+
 @lru_cache
 def load_tool_registry() -> list[dict]:
     """C-01：ToolSpec v2 注册表。effect 必须在权威枚举内。"""

@@ -8,14 +8,17 @@
     元数据精确直查（文档标题精确匹配）
   - 权限过滤在召回 SQL 内（〔K1〕禁召回后过滤）：tenant ∧ state=active ∧ deleted NULL ∧
     doc_version 当前版 ∧ obj_principals && caller_tokens；重排后再复核一次（dropped_unauth 留痕告警）
-  - RRF → 候选 min(200, 5k)=40 → rerank（开发档无 TEI reranker → 占位降级记 rerank_degraded，
-    生产换 bge-reranker 时只替换 _rerank()）→ 融合权重 0.45·rerank + 0.25·相似度 + 0.10·新近度
+  - RRF → 候选 min(200, 5k)=40 → rerank（A-06 真载体：Qwen3-Reranker-0.6B @ llama.cpp rerank
+    端点〔§2-8 定案〕；超时/不可达 → RRF 序透传 + rerank_degraded=true 显式降级不伪造）→
+    融合权重 0.45·rerank + 0.25·相似度 + 0.10·新近度
     + 0.10·source_trust + 0.10·被采纳率（KB §6.1）→ top k=8
   - τ=0.35 拒答（作用于向量路原始相似度）；缓存键含 caller_token_set_fingerprint，TTL 300s；
     单用户 60s 窗检索 ≤6 次（v1 以 kb_search_log 计数等价「单 run ≤6 检索」，登记 ADR-033）
 """
 
 from __future__ import annotations
+
+import asyncio
 
 import hashlib
 import json
@@ -542,7 +545,7 @@ async def search(
     session: AsyncSession, tenant_id: int, user_id: int, query: str, *,
     space_key: str | None = None, k: int = TOP_K, caller_tokens: list[str] | None = None,
 ) -> dict:
-    """混合检索：三路召回 → RRF → 候选 40 → rerank(占位降级) → 融合权重 → 复核权限 → top k → 日志/缓存。"""
+    """混合检索：三路召回 → RRF → 候选 40 → rerank（真载体，降级显式留痕）→ 融合权重 → 复核权限 → top k → 日志/缓存。"""
     t0 = time.perf_counter()
     qhash = hashlib.sha256(query.encode()).hexdigest()[:16]
     tokens = caller_tokens or _tenant_principals(tenant_id)
@@ -579,7 +582,9 @@ async def search(
     vector_enabled = False
     qvec = None
     try:
-        qvec = embed_query(query)
+        # to_thread：sentence-transformers encode 是同步 torch 推理——直调会阻塞 event loop
+        #（模型热时一句 ~50ms，冷加载 ~4s；预热在 api lifespan 已做，此处兜住漏网场景）
+        qvec = await asyncio.to_thread(embed_query, query)
         vector_enabled = True
     except Exception as exc:  # 载体不可用 → 关键词路兜底（可解释降级）
         await log.awarning("vector path unavailable, keyword-only", error=str(exc))

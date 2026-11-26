@@ -38,6 +38,7 @@ packages:
   python-docx: {license: MIT, source: "I6 标书三分册 DOCX 合成（doc-convert 入参，〔T101〕唯一版式路径）"}
   opentelemetry-sdk: {license: Apache-2.0, source: "B-G03 观测埋点（OTel GenAI 快照钉扎：规范迁独立仓且未打 tag，代码内记录对照快照标识；无 gen_ai.usage.cost——成本回记账层算）"}
   opentelemetry-api: {license: Apache-2.0, source: "B-G03 OTel API（随 sdk 同批登记）"}
+  opentelemetry-exporter-otlp: {license: Apache-2.0, source: "B-G03 OTLP HTTP 导出器（NOVA_OTEL_ENDPOINT → Langfuse /api/public/otel；缺失时 span 永不导出——B-P0-4 收口补登记）"}
   mcp: {license: MIT, source: "B-G01 MCP 客户端（官方 SDK v2.x；2026-07-28 无状态核心协议；Tasks 属扩展未实现不排期；仅客户端，服务端 P2〔R61〕一期不做）"}
   sqlglot: {license: MIT, source: "I7 AI 问数 NL2SQL 安全层（单条 SELECT / 禁 DDL-DML / 函数黑名单的 AST 校验，CONTRACTS §3.4；AI_DESIGN §7.4）"}
 
@@ -68,8 +69,7 @@ images:
     {license: AGPL-3.0, source: "I7 运营 / 租户 / AI 三视图仪表盘（OPS §4.3）；独立进程不链接、不修改其源码（文件置备）"}
   grafana/loki:3.3.2:
     {license: AGPL-3.0, source: "I7 日志聚合（OPS §4.3）；独立进程不链接"}
-  grafana/promtail:3.3.2:
-    {license: AGPL-3.0, source: "I7 docker json-file 日志采集（只读挂载日志目录，不挂 docker 套接字）；独立进程不链接"}
+  # grafana/promtail 已除名（A-02：2026-03-02 EOL，替代者 grafana/alloy 见上方登记；ADR-050）
 
 # 权重登记（TECH 原则 12：禁裸名，须 owner/repo@revision + sha256 + base_license + license_evidence）
 # I0 无模型权重（AI 未上线）；I1 登记云 LLM（商业例外表），I6 起登记本地权重。

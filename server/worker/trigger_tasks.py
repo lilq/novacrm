@@ -36,10 +36,60 @@ async def run_trigger_task(tenant_id: int, card: dict) -> dict:
     if not decision.allowed:
         return {"ok": False, "reason": decision.reason}
 
+    # B-G03：每次触发一个 span 导出 OTLP→Langfuse（问题清单 B-P0-4——「每次触发 start span，
+    # 链到触发事件源」）；trace_id 与后续 LLM 调用无关（触发 span 是事件源，LLM span 挂网关侧）
+    from infra.otel import new_trace_id, start_detached_span
+
+    trace_id = new_trace_id()
+    span = start_detached_span("trigger.task", trace_id, {
+        "novacrm.rule_id": rule_id, "novacrm.agent_id": agent_id, "novacrm.skill_id": skill_id,
+        "novacrm.strength": strength, "novacrm.tenant_id": int(tenant_id),
+        "novacrm.event": str(card.get("event") or payload.get("event") or ""),
+    })
+    try:
+        return await _run_trigger_task_inner(tenant_id, card, span)
+    except Exception as exc:
+        span.set_attribute("error.type", type(exc).__name__)
+        span.set_attribute("error.message", str(exc)[:200])
+        raise
+    finally:
+        span.end()
+
+
+async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
+    """触发任务主体（span 由 run_trigger_task 包裹——拆函数避免主体整体缩进）。"""
+    from modules.notification.service import notify
+
+    rule_id = card["rule_id"]
+    agent_id = card["agent_id"]
+    skill_id = card["skill_id"]
+    strength = card["strength"]
+    payload = card.get("payload") or {}
+
     async with tenant_session(tenant_id, **{"app.trigger_task": 1}) as session:
         facts = await _fact_pack(session, rule_id, payload)
+        # B-P0-1/B-R05 答案层消费：审批预审的先例 RAG（kb.precedent）——以**审批人投影**读取，
+        # 检索命中经 kb.answer 合成带引用摘要进事实包（推理带证据，卡片可回指先例原文）
+        if skill_id == "approval.pre_review" and facts.get("owner_user_id"):
+            try:
+                from modules.kb.answer import answer as kb_answer
+                from modules.kb.service import search as kb_search
+
+                _hits = await kb_search(session, tenant_id=tenant_id,
+                                        user_id=int(facts["owner_user_id"]),
+                                        query=f"{facts.get('biz_type') or ''} 审批 先例 风险", k=4)
+                if _hits.get("hits"):
+                    _ans = await kb_answer.answer(session, tenant_id,
+                                                  int(facts["owner_user_id"]),
+                                                  str(facts.get("title") or "审批预审"), _hits["hits"])
+                    facts["precedent"] = {"answer": _ans.get("answer"),
+                                          "citations": _ans.get("citations", [])}
+            except Exception as exc:  # 先例 RAG 降级不阻断预审（评估仍可基于事实包）
+                await log.awarning("precedent rag degraded", skill=skill_id, error=str(exc))
         value, confidence, degraded = await _infer(tenant_id, agent_id, skill_id, facts)
         obj_type, obj_id = facts.get("obj_type", "unknown"), facts.get("obj_id", 0)
+        span.set_attribute("novacrm.degraded", bool(degraded))
+        span.set_attribute("novacrm.obj_type", str(obj_type))
 
         # 派生层写入（ADR-047：AUTO_WRITE 豁免 GATE-2；可重算覆盖——同对象同 kind 唯一）
         from modules.semantic.models import SemanticMetric  # noqa: F401  # 占位避免误删 import

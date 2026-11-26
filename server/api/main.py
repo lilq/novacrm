@@ -29,6 +29,13 @@ async def lifespan(app: FastAPI):
     # 生产不满足即拒绝启动；开发只告警。断言失败不能降级成「查得到全部」。
     rls = await assert_rls_ready()
     log.info("rls status", **rls)
+    # 嵌入模型后台预热（线程池——同步 torch 加载不阻塞 loop；A-06/首字 SLA）：
+    # 首个 KB 检索/答案层调用不再付 ~4s 冷加载
+    import asyncio as _asyncio
+
+    from infra.embedding import warmup as _embed_warmup
+
+    _asyncio.get_running_loop().run_in_executor(None, _embed_warmup)
     yield
     from infra.db import dispose_engine
     from infra.cache import close_valkey

@@ -10,10 +10,22 @@ interface Hit {
   block_kind: number;
   quote: string; cosine: number | null; fused?: number;
 }
+interface Citation {
+  n: number; chunk_id: string | null; title: string | null;
+  space_key: string | null; quote?: string | null; score?: number | null;
+}
 interface AskResp {
   refused: boolean; refuse_reason: string | null; hits: Hit[];
   top_cosine: number | null; vector_enabled: boolean; latency_ms: number;
   rerank_degraded?: boolean; cache_hit?: boolean;
+  // B-R01 答案层（/kb/ask，双端 1:1）：带引用答案 + 独立充分性判定 + 降级显式标记
+  answer?: string | null;
+  citations?: Citation[];
+  answer_refused?: boolean;
+  answer_refuse_reason?: string | null;
+  answer_degraded?: boolean;
+  answer_degraded_reason?: string | null;
+  answer_model?: string | null;
 }
 interface ChunkFull {
   doc_id: string; title: string; doc_version: number; current_version: number;
@@ -43,7 +55,9 @@ export default function AskScreen() {
     setQ("");
     let turn: Turn = { q: query, resp: null };
     try {
-      const resp = await apiPost<AskResp>("/kb/search", { query });
+      // B-R01 答案层（双端 1:1，与 PC Ask.tsx 同构）：/kb/ask = 检索 + 带引用答案；
+      // 模型不可用时服务端降级 answer=null + answer_degraded（用户仍拿到检索列表，不静默）
+      const resp = await apiPost<AskResp>("/kb/ask", { query });
       turn.resp = resp;
       setKbDisabled(false);
     } catch (e) {
@@ -102,7 +116,41 @@ export default function AskScreen() {
                       <Text style={{ color: "#b45309", fontSize: 13, lineHeight: 19 }}>⚠️ {t.resp.refuse_reason}</Text>
                     </View>
                   ) : (
-                    t.resp.hits.map((h) => (
+                    <>
+                    {t.resp.answer_refused ? (
+                      <View style={styles.refuseBox}>
+                        <Text style={{ color: "#b45309", fontSize: 13, lineHeight: 19 }}>
+                          ⚠️ 资料不足以作答：{t.resp.answer_refuse_reason ?? "未找到与问题相关的依据"}（下方为最相关片段）
+                        </Text>
+                      </View>
+                    ) : t.resp.answer ? (
+                      <View style={styles.answerCard}>
+                        <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 6 }}>
+                          <Text style={styles.aiBadge}>AI 生成</Text>
+                          {t.resp.answer_degraded ? (
+                            <Text style={styles.degradeBadge}>答案降级：{t.resp.answer_degraded_reason ?? "模型暂不可用"}</Text>
+                          ) : null}
+                        </View>
+                        <Text style={{ fontSize: 13, color: "#1f2937", lineHeight: 20 }}>{t.resp.answer}</Text>
+                        {(t.resp.citations ?? []).length > 0 && (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                            {(t.resp.citations ?? []).map((c) => {
+                              const hit = t.resp!.hits.find((h) => h.chunk_id === c.chunk_id);
+                              return hit ? (
+                                <TouchableOpacity key={c.n} style={styles.citeBtn} onPress={() => toggleHit(hit)}>
+                                  <Text style={{ fontSize: 11, color: "#1d4ed8" }}>[{c.n}] {c.title ?? "未命名"}</Text>
+                                </TouchableOpacity>
+                              ) : (
+                                <View key={c.n} style={styles.citeBtn}>
+                                  <Text style={{ fontSize: 11, color: "#6b7280" }}>[{c.n}] {c.title ?? "未命名"}</Text>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        )}
+                      </View>
+                    ) : null}
+                    {t.resp.hits.map((h) => (
                       <View key={h.chunk_id} style={styles.hitCard}>
                         <TouchableOpacity onPress={() => toggleHit(h)}>
                           <Text style={styles.hitTitle}>
@@ -147,7 +195,8 @@ export default function AskScreen() {
                           </>
                         )}
                       </View>
-                    ))
+                    ))}
+                    </>
                   )}
                   <Text style={styles.meta}>
                     {t.resp.vector_enabled ? "向量+关键词混合" : "仅关键词"} · {t.resp.latency_ms}ms · top1 相似 {t.resp.top_cosine ?? "-"}
@@ -176,6 +225,10 @@ export default function AskScreen() {
 }
 
 const styles = StyleSheet.create({
+  answerCard: { backgroundColor: "#eff6ff", borderColor: "#bfdbfe", borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
+  aiBadge: { color: "#fff", backgroundColor: "#2563eb", fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
+  degradeBadge: { color: "#b45309", backgroundColor: "#fffbeb", borderColor: "#fde68a", borderWidth: 1, fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 6, overflow: "hidden" },
+  citeBtn: { backgroundColor: "#fff", borderColor: "#93c5fd", borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
   empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32, lineHeight: 21 },
   disabledBar: { backgroundColor: "#fffbeb", borderBottomWidth: 1, borderBottomColor: "#fcd34d", padding: 10 },
   qBubble: { alignSelf: "flex-end", backgroundColor: "#2563eb", borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 8, maxWidth: "85%" },

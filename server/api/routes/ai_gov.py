@@ -6,6 +6,8 @@
 - /ai/gov/overview：止血状态 + Plan 确认记录 + auto_applied/撤销 + 用量聚合（P44）
 - /ai/gov/overlays：overlay 列表/发起/确认/拒绝（六键白名单只降不升，双人确认，单管理员 24h 冷却）
 - /ai/gov/observe：observe 窗口达成表（GATE-2 机检证据源）
+- /ai/derived/{id}/feedback：派生层卡片反馈（LE-P0-1：👍 回流 golden / 👎 Annotation Queue / ↩️ 恢复）
+- /ai/feedback/queue：Annotation Queue 查询；/ai/feedback/{id}/resolve：人工重写出队（落 golden）
 """
 from __future__ import annotations
 
@@ -453,3 +455,78 @@ async def _tenant_undo_hours(session, tenant_id: int) -> int | None:
         return None  # v1：租户配置面（P50 配置页字段）随批次接入；窗口夹取逻辑已就绪
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- 反馈回流（LE-P0-1）
+
+class FeedbackBody(BaseModel):
+    rating: str = Field(pattern="^(thumb_up|thumb_down|undo)$")
+    comment: str | None = None
+
+
+@router.post("/derived/{derived_id}/feedback")
+async def derived_feedback_route(derived_id: int, body: FeedbackBody,
+                                 session: AsyncSession = Depends(provide_session),
+                                 principal: PrincipalContext = Depends(require_principal)):
+    """派生层卡片反馈（LE-P0-1）：👍 采纳 → golden 回流；👎 推翻 → Annotation Queue；
+    ↩️ 撤销 → golden 恢复上一版本。同对象同 rating 幂等。"""
+    from worker.feedback_pipeline import record_feedback
+
+    uid, uname = actor_of(principal)
+    try:
+        out = await record_feedback(session, tenant_id=principal.tenant_id, user_id=uid,
+                                    realname=uname, derived_id=derived_id,
+                                    rating=body.rating, comment=body.comment)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]})
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,
+        actor_id=uid, actor_name=uname, action="derived.feedback",
+        target_type="ai_derived", target_id=str(derived_id),
+        after={"rating": body.rating, "comment": (body.comment or "")[:200]},
+    ))
+    await session.commit()
+    return {"code": "OK", "data": out}
+
+
+@router.get("/feedback/queue")
+async def feedback_queue_route(session: AsyncSession = Depends(provide_session),
+                               principal: PrincipalContext = Depends(require_principal)):
+    """Annotation Queue（LE-P0-1）：pending 的 👎 推翻反馈——人工重写 expected_output 的队列。"""
+    from sqlalchemy import text as sql_text
+
+    rows = (await session.execute(sql_text(
+        "SELECT id, derived_id, obj_type, obj_id, skill_id, rating, comment, run_id, "
+        "gmt_create_time FROM ai_feedback "
+        "WHERE tenant_id = :t AND status = 'pending' AND deleted_at IS NULL ORDER BY id"),
+        {"t": principal.tenant_id})).mappings().all()
+    return {"code": "OK", "data": {"items": [dict(r) for r in rows],
+                                   "count": len(rows),
+                                   "note": "👎 待人工重写 expected_output 后经 resolve 出队落 golden"}}
+
+
+class FeedbackResolveBody(BaseModel):
+    expected_output: dict | None = None  # 人工重写后的期望输出（None = 出队但不落 golden）
+
+
+@router.post("/feedback/{feedback_id}/resolve")
+async def feedback_resolve_route(feedback_id: int, body: FeedbackResolveBody,
+                                 session: AsyncSession = Depends(provide_session),
+                                 principal: PrincipalContext = Depends(require_principal)):
+    """Annotation Queue 人工出队（LE-P0-1）：expected_output 落 golden（备份后追加）+ 关单。"""
+    from worker.feedback_pipeline import resolve_feedback
+
+    uid, uname = actor_of(principal)
+    try:
+        out = await resolve_feedback(session, principal.tenant_id, feedback_id, (uid, uname),
+                                     body.expected_output)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND", "errors": [str(exc)]})
+    session.add(SysAuditLog(
+        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1,
+        actor_id=uid, actor_name=uname, action="feedback.resolve",
+        target_type="ai_feedback", target_id=str(feedback_id),
+        after={"resolution": out.get("resolution")},
+    ))
+    await session.commit()
+    return {"code": "OK", "data": out}

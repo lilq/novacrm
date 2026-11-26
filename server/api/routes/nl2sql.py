@@ -61,7 +61,8 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         # 执行经工具注册表：READ 工具同样走统一判定链（global_forbidden / rbac / 幂等 / 超时 / 记账）
         ctx = ToolCallContext(run_id=plan["run_id"], tenant_id=principal.tenant_id, user_id=uid,
                               permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
-                              data_scope=principal.data_scope, realname=principal.realname)
+                              data_scope=principal.data_scope, agent_id="a7_analyst",
+                              realname=principal.realname)
         try:
             result = await get_registry().call(ctx, "sql.ro_query", {"sql": plan["sql"]})
             status, error = "ok", None

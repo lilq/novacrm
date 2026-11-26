@@ -62,6 +62,18 @@ def embed_query(query: str) -> list[float]:
     return embed_texts([query])[0]
 
 
+def warmup() -> bool:
+    """启动预热（api lifespan 后台线程加载）：0.6B 模型冷加载 ~4s 且是同步 torch 推理——
+    留在首个检索请求内会阻塞 event loop、吃掉整个首字预算（〔R55〕≤3s 实测 5.17s 的主因）。
+    返回是否可用（失败只告警——检索按 is_available 降级，不影响启动）。"""
+    try:
+        _load()
+        return True
+    except Exception as exc:
+        log.awarning("embedding warmup failed——检索将走 keyword-only", error=str(exc))
+        return False
+
+
 def is_available() -> bool:
     """载体是否可用（检索降级判定；不触发加载）。"""
     import os

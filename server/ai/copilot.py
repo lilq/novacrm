@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -263,8 +264,22 @@ async def run_copilot(
     if len(text) < 10:
         raise ValueError("输入文本过短（≥10 字符）")
 
+    # B-W01 admission 运行期判定（G1-2；判定第五元〔D37〕）：渠道 → 强度。
+    # not_admitted 渠道（未登记/robot_webhook 等）进不来；inferred 渠道（群聊@/定时）只 READ+建议卡，
+    # 写意图目录清空——「有没有权限」与「这句话算不算请求」是两个独立判定，前者在步骤 2 的目录交集里。
+    from ai.contracts import resolve_strength
+
+    strength, accepts = resolve_strength(source_channel)
+    if strength == "not_admitted" or "write_intent" not in accepts:
+        source_channel_inferred = True
+    else:
+        source_channel_inferred = False
+
     reg = get_registry()
     run_id = new_id()
+    # agent_id 不注入：本 ctx 覆盖「产提案（CONFIRM_WRITE 记录，人确认才执行）」与确认后确定性
+    # 执行——执行主体 = 确认人（maker-checker），不是 Agent 自动写；M0 的 READ cap 在 maybe_auto_apply
+    # 分支以独立 ctx 生效（M0 永不 AUTO_WRITE——agents.yaml 定案口径的运行期落点）
     ctx = ToolCallContext(run_id=run_id, tenant_id=tenant_id, user_id=user_id,
                           permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope,
                           realname=realname)
@@ -276,6 +291,8 @@ async def run_copilot(
             continue
         if spec["effect"] not in ("CONFIRM_WRITE", "AUTO_WRITE"):
             continue  # READ 工具（如 I7 的 sql.ro_query）不进 M0 的意图提案目录——它们不是「写意图」
+        if source_channel_inferred:
+            continue  # G1-2：inferred 渠道永不产写意图（admission 硬闸，运行期判定见上方 resolve_strength）
         if not rbac_has(permissions, spec["required_permission"]):
             continue
         catalog.append({"tool_id": spec["id"], "description": spec["description"],
@@ -563,10 +580,41 @@ async def stream_chat_reply(
     first_token_ms = None
     final: dict | None = None
     status = 1  # 1 ok / 2 failed / 3 interrupted（AgentRun.status 口径见 I4）
+
+    # B-P0-1 答案层消费（B-R01）：答疑前经 Tool Registry 检索 KB（ai/ 禁直连 modules——
+    # check_architecture 方向禁令；kb.search 工具 synthesize=false 只取检索片段，引用由
+    # 流式模型输出 [n]，不触发答案层 LLM——首字 SLA 不被拖慢）。无命中/无权限/失败 = 纯答疑
+    kb_citations: list[dict] = []
+    system_prompt = _CHAT_SYSTEM
+    try:
+        from ai.tools.registry import ToolCallContext, get_registry
+
+        _ctx = ToolCallContext(run_id=run_id, tenant_id=tenant_id, user_id=user_id,
+                               permissions=permissions, caller_tokens=list(caller_tokens),
+                               data_scope=data_scope, agent_id=AGENT_ID)
+        # 首字预算（〔R55〕≤3s 的组成项）：KB 检索超 1.2s 即放弃注入直接答疑——
+        # 检索（三路 SQL+rerank）同步阻塞在首字之前，不设预算会吃掉整个 TTFT 余量
+        _out = await asyncio.wait_for(
+            get_registry().call(_ctx, "kb.search", {"query": text, "k": 4, "synthesize": False}),
+            timeout=1.2)
+        _hits = (_out or {}).get("hits") or []
+        if _hits:
+            _parts = []
+            for _i, _h in enumerate(_hits[:4], 1):
+                _parts.append(f"[{_i}] {_h.get('title') or '未命名'}（{_h.get('space_key') or ''}）：\n"
+                              f"{(_h.get('quote') or '')[:700]}")
+                kb_citations.append({"n": _i, "chunk_id": _h.get("chunk_id"),
+                                     "title": _h.get("title"), "space_key": _h.get("space_key")})
+            system_prompt += (
+                "\n\n可引用的知识片段（作答时以 [n] 标注引用编号；片段不足以支撑的部分明确说明）：\n"
+                + "\n\n".join(_parts))
+    except Exception as exc:  # 检索降级（含 kb.read 权限缺失）：答疑继续，来源面板无引用
+        await log.awarning("chat.assistant kb rag degraded", error=str(exc))
+
     try:
         async for ev in stream_chat_completion(
             tenant_id=tenant_id, route_key="chat.assistant",
-            system=_CHAT_SYSTEM, user_content=f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}",
+            system=system_prompt, user_content=f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}",
             temperature=0.4, max_tokens=1024,
             agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
             require_serving=require_serving,
@@ -578,6 +626,9 @@ async def stream_chat_reply(
                 first_token_ms = ev["first_token_ms"]
             collected.append(ev["delta"])
             yield ev
+        # 末尾元数据帧（非 delta）：来源面板渲染引用；无命中 = 空 citations（纯答疑）
+        yield {"run_id": run_id, "final_meta": True,
+               "citations": kb_citations, "trace_id": (final or {}).get("trace_id")}
     except GeneratorExit:
         status = 3  # 客户端断开/取消：run 记 interrupted（I9 验收 interrupted_rate 的分子）
         raise
