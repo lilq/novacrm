@@ -83,12 +83,14 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
                     if plan["sql"] is not None else []),
         creator_id=uid, creator_name=uname,
     ))
-    # 审计原始与改写后的 SQL（CONTRACTS §3.4）；问答历史即由此账本读取
+    # 审计原始与改写后的 SQL（CONTRACTS §3.4）；C-R06 起审计三件齐：SMQ + 编译/改写 SQL + guard 判定同存
     session.add(SysAuditLog(
         id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1, actor_id=uid, actor_name=uname,
         action="nl2sql.query", target_type="agent_run", target_id=str(plan["run_id"]),
-        before={"question": body.question, "sql_original": plan["sql_original"]},
+        before={"question": body.question, "sql_original": plan["sql_original"],
+                "smq_raw": plan.get("smq_raw")},
         after={"sql_rewritten": plan["sql"], "status": status, "reason": error, "tables": plan["tables"],
+               "guard": plan.get("guard"), "explain": plan.get("explain"),
                "row_count": len(rows), "latency_ms": plan["latency_ms"]},
     ))
     await session.commit()

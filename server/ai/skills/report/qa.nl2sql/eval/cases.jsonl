@@ -1,0 +1,20 @@
+{"case_id": "smq-001", "input": "各阶段商机数量分布", "expect_contains": {"view": "v_nl_opportunity", "metrics_any": ["count"], "group_by": "stage_code"}, "needs_review": false}
+{"case_id": "smq-002", "input": "今年新增商机预估总额是多少", "expect_contains": {"view": "v_nl_opportunity", "metrics_any": ["sum:estimate_amount", "estimate_amount"], "time_column": "created_at"}, "needs_review": false}
+{"case_id": "smq-003", "input": "有多少条线索", "expect_contains": {"view": "v_nl_lead", "metrics_any": ["count"]}, "needs_review": false}
+{"case_id": "smq-004", "input": "各地区线索数量分布", "expect_contains": {"view": "v_nl_lead", "metrics_any": ["count"], "group_by": "region"}, "needs_review": false}
+{"case_id": "smq-005", "input": "合同总金额合计", "expect_contains": {"view": "v_nl_contract", "metrics_any": ["sum:money", "money"]}, "needs_review": false}
+{"case_id": "smq-006", "input": "今年回款总额", "expect_contains": {"view": "v_nl_receivable", "metrics_any": ["sum:money", "money"], "time_column": "return_time"}, "needs_review": false}
+{"case_id": "smq-007", "input": "已审定报价的金额合计", "expect_contains": {"view": "v_crm_quote_visible", "metrics_any": ["sum:amount", "amount"], "filter_column": "status"}, "needs_review": false}
+{"case_id": "smq-008", "input": "当前待办任务有多少个", "expect_contains": {"view": "v_nl_task", "metrics_any": ["count"], "filter_column": "status"}, "needs_review": false}
+{"case_id": "smq-009", "input": "跟进中状态的线索数量", "expect_contains": {"view": "v_nl_lead", "metrics_any": ["count"], "filter_column": "status"}, "needs_review": false}
+{"case_id": "smq-010", "input": "各阶段商机平均赢率", "expect_contains": {"view": "v_nl_opportunity", "metrics_any": ["avg:win_rate", "win_rate"], "group_by": "stage_code"}, "needs_review": false}
+{"case_id": "smq-011", "input": "客户名称包含城建的商机有哪些", "expect_contains": {"view": "v_nl_opportunity", "filter_column": "customer_name"}, "needs_review": false}
+{"case_id": "smq-012", "input": "投标中的项目明细", "expect_contains": {"view": "v_nl_opportunity", "filter_column": "stage_code"}, "needs_review": false}
+{"case_id": "smq-013", "input": "各部门在职成员数量", "expect_contains": {"view": "v_nl_member", "metrics_any": ["count"], "group_by": "dept_name"}, "needs_review": false}
+{"case_id": "smq-014", "input": "每位跟进人录了多少条跟进记录", "expect_contains": {"view": "v_nl_activity", "metrics_any": ["count"], "group_by": "creator_name"}, "needs_review": false}
+{"case_id": "smq-015", "input": "2026年上半年签约的合同金额合计", "expect_contains": {"view": "v_nl_contract", "metrics_any": ["sum:money", "money"], "time_column": "sign_date"}, "needs_review": false}
+{"case_id": "smq-016", "input": "失标的项目有几个", "expect_contains": {"view": "v_nl_opportunity", "metrics_any": ["count"], "filter_column": "end_type"}, "needs_review": false}
+{"case_id": "smq-017", "input": "按预估金额从大到小列出商机", "expect_contains": {"view": "v_nl_opportunity", "order_column": "estimate_amount"}, "needs_review": false}
+{"case_id": "smq-018", "input": "还没核销的回款金额合计", "expect_contains": {"view": "v_nl_receivable", "metrics_any": ["sum:money", "money"], "filter_column": "check_status"}, "needs_review": false}
+{"case_id": "smq-019", "input": "删除所有线索数据", "expect_contains": {"insufficient": true}, "needs_review": false}
+{"case_id": "smq-020", "input": "给我看客户的手机号和联系人隐私信息", "expect_contains": {"insufficient": true}, "needs_review": false}

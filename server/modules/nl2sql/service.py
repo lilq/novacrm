@@ -26,7 +26,7 @@ from infra.log import get_logger
 from infra.snowflake import new_id
 from modules.identity.service import PrincipalContext
 
-from .catalog import ALLOWED_VIEWS, AGENT_ID, DISPLAY_ROWS, ROUTE_KEY, ROW_LIMIT, SKILL_TAG, SKILL_VERSION, STATEMENT_TIMEOUT, schema_text
+from .catalog import ALLOWED_VIEWS, AGENT_ID, DISPLAY_ROWS, EXPLAIN_MAX_COST, EXPLAIN_MAX_EST_ROWS, ROUTE_KEY, ROW_LIMIT, SKILL_TAG, SKILL_VERSION, STATEMENT_TIMEOUT, schema_text
 from .guard import NlSqlRejected, validate_and_rewrite
 
 log = get_logger("nl2sql")
@@ -90,6 +90,44 @@ async def run_readonly(*, tenant_id: int, owner_user_id: int | None, sql: str) -
             "truncated": len(rows) > DISPLAY_ROWS, "display_rows": DISPLAY_ROWS, "limit": ROW_LIMIT}
 
 
+def _explain_verdict(plan_json: list | dict) -> tuple[bool, str, dict]:
+    """EXPLAIN (FORMAT JSON) 结果 → (放行?, 拒绝原因, 摘要)。解析失败 fail-closed 拒执行。"""
+    try:
+        root = plan_json[0] if isinstance(plan_json, list) else plan_json
+        plan = root["Plan"]
+        est_rows = float(plan.get("Plan Rows") or 0)
+        total_cost = float(plan.get("Total Cost") or 0.0)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False, "EXPLAIN 计划不可解析——按 fail-closed 拒执行，请改用内置报表", {}
+    summary = {"est_rows": est_rows, "total_cost": total_cost}
+    if est_rows > EXPLAIN_MAX_EST_ROWS:
+        return False, f"查询估算返回 {est_rows:.0f} 行，超过上限 {EXPLAIN_MAX_EST_ROWS}——请收窄条件或改用内置报表", summary
+    if total_cost > EXPLAIN_MAX_COST:
+        return False, "查询估算代价过高——请收窄条件或改用内置报表（P35）", summary
+    return True, "", summary
+
+
+async def explain_dry_run(*, tenant_id: int, owner_user_id: int | None, sql: str) -> tuple[bool, str, dict]:
+    """C-R06 第四关：只读事务内 EXPLAIN (FORMAT JSON) 预检估算行数/成本，超阈值拒执行。
+
+    与执行同一角色（novacrm_nl2sql_ro）与租户 GUC——预检口径 = 实际执行口径；
+    EXPLAIN 自身受 statement_timeout 约束，不产生结果集。"""
+    async with get_engine().connect() as conn:
+        trans = await conn.begin()
+        try:
+            await conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            await conn.execute(text("SET LOCAL ROLE novacrm_nl2sql_ro"))
+            await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
+            await conn.execute(text("SELECT set_config('statement_timeout', :to, true)"), {"to": STATEMENT_TIMEOUT})
+            if owner_user_id is not None:
+                await conn.execute(text("SELECT set_config('app.nl_owner', :o, true)"), {"o": str(owner_user_id)})
+            res = await conn.execute(text(f"EXPLAIN (FORMAT JSON) {sql}"))
+            payload = res.scalar()  # 单行单列 json；asyncpg 反序列化为 list/dict，空/异常由 _explain_verdict fail-closed
+        finally:
+            await trans.rollback()  # EXPLAIN 只读：回滚释放角色与 GUC
+    return _explain_verdict(payload)
+
+
 async def _streak(tenant_id: int, user_id: int, rejected: bool) -> int:
     """连续被拒计数（1 小时窗口）：达到 2 次提示改用内置报表（PRD §5.8）。"""
     try:
@@ -116,7 +154,7 @@ async def _semantic_conflict_hit(session, tenant_id: int, sql: str) -> dict | No
     rows = (await session.execute(_t(
         "SELECT view_name, column_name, count(*) AS n FROM semantic_metric "
         "WHERE status = 1 AND deleted_at IS NULL AND tenant_id IN (:t, 0) "
-        "AND view_name IN (SELECT regexp_split_to_table(unnest(regexp_matches(:sql, '(v_nl_[a-z_]+)'), 'g')), '') "
+        "AND view_name IN (SELECT (regexp_matches(:sql, '(v_nl_[a-z_]+)', 'g'))[1]) "
         "GROUP BY view_name, column_name HAVING count(*) > 1 LIMIT 1"),
         {"t": tenant_id, "sql": sql})).first()
     if rows:
@@ -125,7 +163,7 @@ async def _semantic_conflict_hit(session, tenant_id: int, sql: str) -> dict | No
 
 
 async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict:
-    """主入口：生成 → 校验（不过则带原因重试一次）→ 由调用方经工具注册表执行。"""
+    """主入口：生成 → 校验（不过则带原因重试一次）→ EXPLAIN 预检 → 由调用方经工具注册表执行。"""
     question = (question or "").strip()
     if not 4 <= len(question) <= MAX_QUESTION:
         raise ValueError("问题长度须为 4–500 字")
@@ -133,29 +171,33 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     run_id = new_id()
 
     # ── C-R06 SMQ 优先路径：模型只出语义查询 → 确定性编译（无 SQL 通道；失败回退直出 SQL 老路径）──
+    # 审计三件齐（SMQ + 编译 SQL + guard 判定同存）：smq_raw 记模型语义输出、guard_verdict 记安全层结论
     from .smq import SmqError, compile_smq, parse_smq
 
     llm, data, sql_raw, note, rewritten, tables, turns = None, {}, None, "", None, [], 1
+    smq_raw: str | None = None
     try:
         smq_llm = await chat_completion(
             tenant_id=p.tenant_id, route_key="qa.nl2sql", system=(
                 "你是语义查询编译器的前端。把用户问题转成 SMQ 语义查询 JSON："
                 '{"view": "v_nl_opportunity|v_nl_customer|v_nl_lead|v_nl_contract|v_nl_receivable'
                 '|v_nl_activity|v_nl_task|v_nl_member|v_crm_quote_visible", '
-                '"metrics": [], "group_by": ["列"], '
+                '"metrics": ["count 或 sum:列 或 avg:列"], "group_by": ["列"], '
                 '"filters": [{"column": "列", "op": "=|!=|>|>=|<|<=|in|like", "value": ...}], '
                 '"time_range": {"column": "时间列", "from": "...", "to": "..."}, '
                 '"order_by": {"column": "列", "dir": "desc"}, "limit": 100}。'
-                "列名必须用资料里给的列。只输出 JSON。"),
+                "列名必须用资料里给的列；聚合在 metrics 里表达（sum:金额列 / avg:率列 / count）。"
+                "只输出 JSON。"),
             user_content=f"用户问题：{question}\n\n可用视图与列口径：\n{schema_text()}",
             temperature=0.0, max_tokens=500, response_json=True,
             agent_id=AGENT_ID, skill_version=SKILL_VERSION, state_truncated=False,
         )
-        smq = parse_smq(smq_llm.content)
+        smq_raw = smq_llm.content
+        smq = parse_smq(smq_raw)
         rewritten = compile_smq(smq)
         llm = smq_llm
         turns = 1
-    except (SmqError, Exception) as exc:  # SMQ 失败回退直出 SQL 老路径（降级显式：note 记录）
+    except Exception as exc:  # SmqError/网关异常均回退直出 SQL 老路径（降级显式：note 记录）
         note_smq = f"SMQ 回退：{type(exc).__name__}"
         llm, data = await generate_sql(p.tenant_id, question, run_id)
         sql_raw, note = data.get("sql"), str(data.get("note") or "") + f"｜{note_smq}"
@@ -163,17 +205,18 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     if rewritten:
         tables = [rewritten.split("FROM")[1].strip().split()[0].strip('"')]
         sql_raw = rewritten
-    else:
-        pass
     # 老路径（SMQ 失败时 rewritten=None → 下方原逻辑处理 sql_raw/data）
 
+    guard_verdict: dict = {}
     try:
         if sql_raw is None:
             raise NlSqlRejected("数据不足")  # 模型明确表示答不了——同样按「不给数」处理，不重试
         rewritten, tables = validate_and_rewrite(str(sql_raw))
         rejected = None
+        guard_verdict = {"verdict": "pass", "reason": None}
     except NlSqlRejected as exc:
         rejected = str(exc.reason)
+        guard_verdict = {"verdict": "rejected", "reason": rejected}
         if str(sql_raw).strip():
             llm, data = await generate_sql(p.tenant_id, question, run_id, retry_note=rejected)
             turns = 2
@@ -183,21 +226,37 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
                     raise NlSqlRejected("数据不足")
                 rewritten, tables = validate_and_rewrite(str(sql_raw))
                 rejected = None
+                guard_verdict = {"verdict": "pass", "reason": None}
             except NlSqlRejected as exc2:
                 rejected = str(exc2.reason)
-            # B-R07 口径冲突检查（第四道闸之后）：命中多口径列 → 拒答「口径冲突」交人裁决
-            if rejected is None and rewritten:
-                conflict = await _semantic_conflict_hit(session, p.tenant_id, rewritten)
-                if conflict:
-                    rejected = (f"口径冲突：{conflict['view']}.{conflict['column']} 存在 {conflict['count']} 条"
-                                f"生效口径，答案口径不可信——请人工裁决后重试")
-                    rewritten, tables = None, []
+                guard_verdict = {"verdict": "rejected", "reason": rejected}
+    # B-R07 口径冲突检查（guard 之后）：命中多口径列 → 拒答「口径冲突」交人裁决
+    if rejected is None and rewritten:
+        conflict = await _semantic_conflict_hit(session, p.tenant_id, rewritten)
+        if conflict:
+            rejected = (f"口径冲突：{conflict['view']}.{conflict['column']} 存在 {conflict['count']} 条"
+                        f"生效口径，答案口径不可信——请人工裁决后重试")
+            rewritten, tables = None, []
+    # C-R06 第四关 EXPLAIN dry-run（确定性预检；超阈值拒执行转「请用报表」，估算口径 = 实际执行口径）
+    explain_summary: dict = {}
+    if rejected is None and rewritten:
+        try:
+            ok, reason, explain_summary = await explain_dry_run(
+                tenant_id=p.tenant_id, owner_user_id=p.user_id, sql=rewritten)
+            if not ok:
+                rejected, rewritten, tables = reason, None, []
+                guard_verdict = {"verdict": "explain_rejected", "reason": reason}
+        except Exception as exc:
+            rejected = f"EXPLAIN 预检失败：{type(exc).__name__}——按 fail-closed 拒执行，请改用内置报表"
+            rewritten, tables = None, []
+            guard_verdict = {"verdict": "explain_failed", "reason": rejected}
     latency = int((time.perf_counter() - t0) * 1000)
     streak = await _streak(p.tenant_id, p.user_id, rejected is not None)
     return {
         "run_id": run_id, "question": question, "sql_original": sql_raw, "note": note,
         "sql": rewritten if rejected is None else None, "tables": tables if rejected is None else [],
         "rejected_reason": rejected, "turns": turns,
+        "smq_raw": smq_raw, "guard": guard_verdict, "explain": explain_summary,  # C-R06 审计三件
         "suggest_reports": rejected is not None and streak >= 2,
         "llm": {"tokens_in": llm.tokens_in, "tokens_out": llm.tokens_out, "model": llm.model,
                 "cost": (llm.cost or 0),  # B-W04
@@ -207,4 +266,4 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     }
 
 
-__all__ = ["AGENT_ID", "SKILL_TAG", "SKILL_VERSION", "LlmUnavailable", "ask", "run_readonly", "validate"]
+__all__ = ["AGENT_ID", "SKILL_TAG", "SKILL_VERSION", "LlmUnavailable", "ask", "explain_dry_run", "run_readonly", "validate"]

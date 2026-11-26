@@ -12,6 +12,10 @@ SKILL_VERSION = "v1"
 ROW_LIMIT = 1000        # 强制 LIMIT 1000（CONTRACTS §3.4）
 DISPLAY_ROWS = 200      # 返回给端上的行数上限（超出标 truncated，端上提示收窄条件）
 STATEMENT_TIMEOUT = "5s"
+# C-R06 第四关 EXPLAIN dry-run 阈值（设计 v2.2 §6.4：估算行数/成本超阈值即拒执行转「请用报表」；
+# 数值为本方案自定，登记 CONTRACTS 后才可门禁——执行前确定性预检，防全表聚合拖垮 5s 超时窗）
+EXPLAIN_MAX_EST_ROWS = 1_000_000   # 估算返回行数上限
+EXPLAIN_MAX_COST = 100_000.0       # PG 估算总成本上限（cost units，任意单位）
 
 # 视图 → (说明, {列: 口径})
 VIEWS: dict[str, tuple[str, dict[str, str]]] = {
