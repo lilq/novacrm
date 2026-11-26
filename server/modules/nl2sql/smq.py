@@ -76,6 +76,10 @@ def parse_smq(raw: str | dict) -> SMQ:
 
 
 _ID = re.compile(r"^[a-z_][a-z0-9_]*$")
+# 显式聚合前缀（模型可点名算子；不带前缀的纯列名由编译器按列口径分类——算术由代码做）
+_METRIC_RE = re.compile(r"^(count|sum|avg|min|max)(?::([a-z_][a-z0-9_]*))?$")
+# 口径文本 → 默认聚合：金额类 SUM、比率类 AVG、其余 COUNT（确定性分类，不调模型）
+_AGG_BY_DESC = (("元", "SUM"), ("率", "AVG"), ("%", "AVG"))
 
 
 def _ident(col: str, view: str) -> str:
@@ -85,14 +89,44 @@ def _ident(col: str, view: str) -> str:
     return f'"{col}"'
 
 
+def _metric_expr(metric: str, view: str) -> str:
+    """单个 metric → 聚合表达式（确定性编译：count / sum:col / avg:col / 纯列名按口径分类）。"""
+    m = _METRIC_RE.match(metric.strip().lower())
+    if m:
+        fn, col = m.group(1), m.group(2)
+        if fn == "count" and col is None:
+            return "COUNT(*) AS \"count\""
+        if col is None:
+            raise SmqError(f"聚合 {fn} 需要列名（如 {fn}:{'money'}）")
+        return f"{fn.upper()}({_ident(col, view)}) AS \"{metric}\""
+    col = _ident(metric, view)  # 纯列名：先过白名单，再按列口径文本定聚合
+    desc = VIEWS.get(view, (None, {}))[1].get(metric, "")
+    for token, fn in _AGG_BY_DESC:
+        if token in desc:
+            return f"{fn}({col}) AS \"{metric}\""
+    return f"COUNT({col}) AS \"{metric}\""
+
+
 def compile_smq(smq: SMQ) -> str:
     """SMQ → 方言 SQL（确定性；输出仍必经 guard.validate_and_rewrite 双保险）。"""
     cols = VIEWS.get(smq.view)
     if cols is None:
         raise SmqError(f"视图 {smq.view} 不在允许清单（ALLOWED_VIEWS）")
     sel: list[str] = []
-    for c in smq.group_by + ([smq.order_by.column] if smq.order_by and smq.order_by.column not in smq.group_by else []):
-        sel.append(_ident(c, smq.view))
+    # metrics 聚合优先（C-R06 收尾：模型点名指标 → 编译器出确定性聚合）
+    metric_cols: dict[str, str] = {}  # 指标底层列 → 聚合表达式（供 ORDER BY 排聚合结果用）
+    for mtc in smq.metrics:
+        expr = _metric_expr(mtc, smq.view)
+        sel.append(expr)
+        base = _METRIC_RE.match(mtc.strip().lower())
+        if base and base.group(2):
+            metric_cols[base.group(2)] = expr.rsplit(" AS ", 1)[0]
+    if not sel and not smq.group_by and smq.order_by:
+        sel.append(_ident(smq.order_by.column, smq.view))  # 仅排序无分组：明细列形态
+    for c in smq.group_by:
+        expr = _ident(c, smq.view)
+        if expr not in sel:
+            sel.append(expr)
     if not sel:
         sel = ["*"]
     sql = f"SELECT {', '.join(sel)} FROM {smq.view}"
@@ -121,6 +155,13 @@ def compile_smq(smq: SMQ) -> str:
     if smq.group_by:
         sql += " GROUP BY " + ", ".join(_ident(c, smq.view) for c in smq.group_by)
     if smq.order_by:
-        sql += f" ORDER BY {_ident(smq.order_by.column, smq.view)} {smq.order_by.dir.upper()}"
+        ocol = smq.order_by.column
+        if smq.group_by and ocol in metric_cols:
+            sql += f" ORDER BY {metric_cols[ocol]} {smq.order_by.dir.upper()}"  # 排聚合指标：用聚合表达式
+        elif ocol in smq.group_by or not smq.group_by:
+            sql += f" ORDER BY {_ident(ocol, smq.view)} {smq.order_by.dir.upper()}"
+        else:
+            # 带分组时排序列必须在分组列或指标内（否则 PG 报 GROUP BY 错——编译期确定性拒绝，不猜）
+            raise SmqError(f"排序列 {ocol} 不在分组列/指标内")
     sql += f" LIMIT {min(smq.limit, 1000)}"
     return sql

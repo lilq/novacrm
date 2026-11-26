@@ -41,6 +41,12 @@ assert not {"Insert", "Update", "Delete", "Drop", "Create", "Command", "Transact
 
 _TOP_LEVEL = (exp.Select, exp.Union, exp.Intersect, exp.Except)
 
+# sqlglot 新版（26.x）把布尔连接词也归为 Func 子类（sql_name() 返回 AND/OR）——它们是操作符
+# 不是函数，不进函数白名单判定（否则所有多条件查询全被「不允许的函数：AND」拒）。
+# 双保险回归用例（C-R06）在真模型路径前抓住的潜伏缺陷。
+_OPERATOR_FUNC_NODES = tuple(n for n in (getattr(exp, "And", None), getattr(exp, "Or", None),
+                                         getattr(exp, "Not", None)) if n is not None)
+
 
 class NlSqlRejected(Exception):
     def __init__(self, reason: str) -> None:
@@ -81,7 +87,7 @@ def validate_and_rewrite(sql: str) -> tuple[str, list[str]]:
     for node in tree.walk():
         if isinstance(node, _FORBIDDEN_NODES):
             raise NlSqlRejected(f"不允许的语法：{type(node).__name__}")
-        if isinstance(node, exp.Func):
+        if isinstance(node, exp.Func) and not isinstance(node, _OPERATOR_FUNC_NODES):
             name = (node.sql_name() if not isinstance(node, exp.Anonymous) else str(node.name)).upper()
             if name not in ALLOWED_FUNCS:
                 raise NlSqlRejected(f"不允许的函数：{name}")

@@ -531,14 +531,19 @@ async def eval_nightly_job() -> dict:
     report = var_dir / f"nightly_golden_{ts}.txt"
     import sys
 
-    proc = await asyncio.to_thread(
-        subprocess.run,
-        [sys.executable, "scripts/eval_capture.py"],
-        cwd=str(Path(__file__).resolve().parent.parent),
-        capture_output=True, text=True)
-    report.write_text(proc.stdout or "")
-    ok = proc.returncode == 0 and "准确率" in (proc.stdout or "")
-    return {"ok": ok, "report": str(report), "exit": proc.returncode}
+    outputs, all_ok = [], True
+    for runner in ("scripts/eval_capture.py", "scripts/eval_nl2sql.py"):  # C-R06：SMQ golden 入全集
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, runner],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True, text=True, timeout=1200)
+        outputs.append(f"===== {runner} (exit={proc.returncode}) =====\n{proc.stdout or ''}\n{proc.stderr or ''}")
+        if proc.returncode != 0:
+            all_ok = False
+    report.write_text("\n".join(outputs))
+    ok = all_ok and any("准确率" in o for o in outputs)
+    return {"ok": ok, "report": str(report), "runners": 2}
 
 
 if __name__ == "__main__":
