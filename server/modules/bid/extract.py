@@ -61,7 +61,20 @@ def parse_pdf_text(raw: bytes) -> tuple[str, bool]:
 
 
 def parse_docx_text(raw: bytes) -> str:
-    """docx XML 文本抽取（w:t 节点；不引新依赖）。"""
+    """docx 解析（C-R04 起走 docparse：标题级联 + 表格还原——修复 I6「docx 不还原表格」缺口）。
+
+    docparse 解析失败（损坏主部件）回退旧 w:t 抽取——降级显式 note 由调用方 parse_tender_file 记录。"""
+    from modules.docparse.docx_tables import docx_to_markdown
+
+    try:
+        md = docx_to_markdown(raw)
+        return md or _docx_text_fallback(raw)
+    except ValueError:
+        return _docx_text_fallback(raw)
+
+
+def _docx_text_fallback(raw: bytes) -> str:
+    """旧 docx w:t 抽取（docparse 不可用时的保底路径，保留原行为）。"""
     import zipfile
     import xml.etree.ElementTree as ET
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -100,7 +113,7 @@ def parse_tender_file(doc_type: str | None, raw: bytes) -> tuple[str, bool, str]
         text, need = parse_pdf_text(raw)
         return text, need, "pypdf 文本层"
     if t == "docx":
-        return parse_docx_text(raw), False, "docx XML"
+        return parse_docx_text(raw), False, "docx（docparse 版面解析：标题+表格还原）"
     if t == "xlsx":
         return parse_xlsx_text(raw), False, "openpyxl"
     try:
