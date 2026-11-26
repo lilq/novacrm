@@ -70,7 +70,7 @@ async def complete_task(task_id: int, body: dict | None = None, session: AsyncSe
     task = await crm.complete_task(session, principal.tenant_id, task_id, actor_of(principal), (body or {}).get("note", ""),
                                    restrict_owner_user_id=principal.user_id if principal.data_scope == 1 else None)
     # 触发 #6 任务完成（C-R09 接线）：复盘卡片（a3_project / insight.interpret）
-    from .trigger_bridge import dispatch_event
+    from ..trigger_bridge import dispatch_event
 
     await dispatch_event("crm.task.completed", principal.tenant_id,
                          {"task_id": str(task_id), "title": getattr(task, "title", None)})

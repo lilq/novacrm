@@ -210,7 +210,9 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
     from sqlalchemy import select as _select
     from sqlalchemy import text as _t
 
+    from ai.ledger import AgentRun
     from infra.llm_gateway import LlmUnavailable
+    from infra.snowflake import new_id
     from modules.crm.customer360_ai import AGENT_ID, SKILL_ID, build_factpack, profile_summary
 
     cust = await crm.get_customer(session, principal.tenant_id, customer_id)
@@ -331,7 +333,7 @@ async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends
     except crm.StageGateError as exc:  # 阶段准入闸门 → 422 + 结构化缺失清单（前端当场补全）
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": [str(exc)], "missing": exc.missing}) from exc
     # 事件补埋（C-R09）：#3 商机阶段变更（opp.evaluate）与 #15 开标结果回填（终态/开标阶段 → 赢输报告通道）
-    from .trigger_bridge import dispatch_event
+    from ..trigger_bridge import dispatch_event
 
     await dispatch_event("crm.opportunity.stage_changed", principal.tenant_id,
                          {"opp_id": str(opp_id), "stage_code": stage})

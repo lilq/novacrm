@@ -15,9 +15,9 @@ from modules.trigger.engine import (  # noqa: E402
 
 
 def test_rules_eight_p0_rows():
-    """PRD §5.7.5 的 8 行 P0 全登记（B-R06 加 P1 三行 → 总 11；P0 事件集由 check_contracts 机检）。"""
+    """PRD §5.7.5 的 8 行 P0 全登记（B-R06 P1 三行 + C-R09 补 #12/#7/#15/#6 四行 → 总 15；P0 事件集由 check_contracts 机检）。"""
     rules = load_rules()
-    assert len(rules) == 11
+    assert len(rules) == 15  # 阶段 C 出口：触发动作覆盖 ≥15/18
     ids = {r["id"] for r in rules}
     assert {"lead.created", "lead.daily_scan", "opp.opened_or_scan", "approval.submitted",
             "customer.created", "lead.established", "bid.accepted_or_upload_ed" if False else
