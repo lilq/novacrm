@@ -7,6 +7,8 @@ LLM 不可用 → 系统模板降级显式（degraded=true，不静默）。
 """
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,8 +82,10 @@ async def draft_message_api(body: DraftBody, session: AsyncSession = Depends(pro
         "gmt_create_time) VALUES (:id, :t, 'draft', :u, :k, CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, "
         ":sk, 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "u": uid, "k": f"draft.{body.scene}",
-         "v": {"subject": out["subject"], "body": out["body"], "tone": body.tone},
-         "ev": {"references": out["references"], "factpack": factpack},
+         "v": json.dumps({"subject": out["subject"], "body": out["body"], "tone": body.tone},
+                         ensure_ascii=False, default=str),
+         "ev": json.dumps({"references": out["references"], "factpack": factpack},
+                          ensure_ascii=False, default=str),
          "cf": 0.0 if degraded else 0.8, "sk": SKILL_ID, "ag": AGENT_ID, "rid": new_id(),
          "m": out.get("model"), "c": uid, "cn": uname})
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID, skill=SKILL_ID,

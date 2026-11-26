@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,7 +98,9 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
         "gmt_create_time) VALUES (:id, :t, 'sys_file', :fid, :k, CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, "
         "'doc.extract', 'v1', 'a4_intel', :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "fid": body.file_id, "k": f"extract.{body.kind}",
-         "v": out["fields"], "ev": {k: v for k, v in out["fields"].items() if str(k).endswith("_evidence") and v},
+         "v": json.dumps(out["fields"], ensure_ascii=False, default=str),
+         "ev": json.dumps({k: v for k, v in out["fields"].items() if str(k).endswith("_evidence") and v},
+                          ensure_ascii=False, default=str),
          "cf": out["confidence"], "rid": new_id(), "m": out["model"], "c": uid, "cn": uname})
     latency = int((_time.perf_counter() - t0) * 1000)
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id="a4_intel",
