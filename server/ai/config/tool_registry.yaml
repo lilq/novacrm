@@ -702,6 +702,37 @@ tools:
         items: {type: array}
         notice: {type: string}
     audit: {record_effect_decided: true}
+  # C-W02 MCP 客户端试点（B-G01 底座上的试点通道）：两段闸 + 指纹钉扎在 infra.mcp_client.call_tool
+  # 内部强制；外部内容污点降级在 handler（结果 taint 标记 + Effect 硬上限 CONFIRM_WRITE〔D24〕）
+  - id: mcp.call
+    description: 经两段授权闸调用平台预审 MCP 源的只读工具（试点：nova-demo-intel）
+    effect: READ
+    effect_source: code
+    effect_policy:
+      max_effect_cap: CONFIRM_WRITE   # 外部内容 Effect 硬上限〔D24〕——overlay/租户配置不可升
+    required_permission: mcp.call
+    trust_class: external             # 外部来源——污点消费规则（TOOLS §7.5）
+    result_provenance: external
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: standard
+    max_result_bytes: 1048576
+    args_schema:
+      required: [server_id, tool_name, arguments]
+      properties:
+        server_id: {type: integer}
+        tool_name: {type: string}
+        arguments: {type: object}
+    result_schema:
+      properties:
+        content: {type: array}
+        is_error: {type: boolean}
+        taint: {type: integer}
+    audit: {record_effect_decided: true}
 # v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
 #   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
 #   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)

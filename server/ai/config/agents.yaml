@@ -62,13 +62,13 @@ agents:
   # ── A4 情报分析员（公司画像/竞对；外部内容只进待审）────────────────────
   - id: a4_intel
     name: 情报分析员
-    description: 信号扫描、竞对画像；外部内容一律待审区
-    status: planned           # 代码尚无调用点（C-R09/D-02）
+    description: 信号扫描、竞对画像、采集管道与合同条款初筛；外部内容一律待审区
+    status: active            # C-R09 起有调用点（collection/intel + doc.extract）
     first_avail_iteration: I3
     queue_class: batch
     max_effect: CONFIRM_WRITE # 待审区写入为 CW（〔D24〕外部内容永不 AUTO_WRITE）
-    skills: [intel.competitor, intel.signal_scan]
-    tools: []
+    skills: [intel.scan@v1, contract.clause_screen@v1, doc.extract@v1, customer360.profile@v1]
+    tools: [mcp.call]         # C-W02 试点：两段闸+指纹钉扎的只读外部源调用
     route_keys: [doc.long, extract.batch]
 
   # ── A5 投标助理（招标解析/分册起草/赢输单报告）────────────────────────

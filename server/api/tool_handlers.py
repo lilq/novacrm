@@ -373,6 +373,26 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
             "notice": "检索结果仅供参考；与业务数据冲突时以业务数据为准"}
 
 
+async def _mcp_call(ctx: ToolCallContext, args: dict) -> dict:
+    """mcp.call（C-W02 试点）：经 B-G01 两段闸 + 指纹钉扎调平台预审 MCP 源只读工具。
+
+    外部内容污点降级：结果恒标 taint≥1（消费侧压 Effect/信任度）；Effect 硬上限
+    CONFIRM_WRITE〔D24〕由 ToolSpec max_effect_cap 承载（overlay/租户不可升）。"""
+    from infra.mcp_client import McpError, call_tool as mcp_call_tool
+
+    server_id = int(args["server_id"])
+    tool_name = str(args["tool_name"])
+    arguments = dict(args.get("arguments") or {})
+    async with tenant_session(ctx.tenant_id) as s:
+        try:
+            out = await mcp_call_tool(s, tenant_id=ctx.tenant_id, server_id=server_id,
+                                      tool_name=tool_name, arguments=arguments)
+        except McpError as exc:
+            raise ValueError(str(exc)) from exc
+    return {**out, "taint": max(1, int(out.get("taint") or 1)),  # 外部内容污点基线
+            "trust_class": "external", "note": "外部源内容——仅供研判，写入须过 CONFIRM_WRITE（人确认）"}
+
+
 async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
     from infra.snowflake import new_id
     """mail.draft：起草邮件/消息 → **草稿卡**（发送一律人工〔R50〕；AI 不出站）。
@@ -474,6 +494,7 @@ HANDLERS.update({
                                      ["opp_id", "rtype", "status"], owner_col=None),
     "config.read": _config_read,
     "kb.search": _kb_search,
+    "mcp.call": _mcp_call,  # C-W02 试点（两段闸+指纹在 infra.mcp_client；污点降级在此层）
     # CW（有确定性 service 的先绑定；其余 ToolSpec 已注册、handler 随 B-W03）
     "crm.lead.create": _lead_create,
     "crm.lead.establish": _lead_establish,
