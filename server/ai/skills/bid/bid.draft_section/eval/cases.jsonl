@@ -1,0 +1,20 @@
+{"case_id": "bp-001", "type": "align", "input": {"requirement": "投标人必须具有机电安装工程专业承包一级资质", "draft": "我公司具备机电安装工程专业承包一级资质（证书编号 D331004455）。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-002", "type": "align", "input": {"requirement": "项目负责人须具有一级注册建造师执业资格", "draft": "本项目拟派驻经验丰富的项目经理团队，全程负责施工管理。"}, "expect_contains": {"status": "missing"}, "needs_review": false}
+{"case_id": "bp-003", "type": "align", "input": {"requirement": "投标保证金人民币贰拾万元整，须在递交截止时间前缴纳", "draft": "我方将按招标文件要求缴纳投标保证金。"}, "expect_contains": {"status": "partial"}, "needs_review": false}
+{"case_id": "bp-004", "type": "align", "input": {"requirement": "工期要求：自开工之日起180日历天内竣工", "draft": "本工程计划工期180日历天，自开工之日起至竣工验收合格。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-005", "type": "align", "input": {"requirement": "投标人须提供近三年类似幕墙工程业绩不少于3项", "draft": "我公司近年完成多项幕墙工程，业绩丰富。"}, "expect_contains": {"status": "missing"}, "needs_review": false}
+{"case_id": "bp-006", "type": "align", "input": {"requirement": "质量标准：符合国家现行验收规范一次性验收合格", "draft": "本工程质量目标为一次性验收合格，符合国家现行规范。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-007", "type": "align", "input": {"requirement": "须提供ISO9001质量管理体系认证证书", "draft": "我公司管理体系健全。"}, "expect_contains": {"status": "missing"}, "needs_review": false}
+{"case_id": "bp-008", "type": "align", "input": {"requirement": "铝合金型材须采用6063-T5牌号", "draft": "型材采用6063-T5高性能铝材，壁厚≥2.0mm。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-009", "type": "align", "input": {"requirement": "投标人不得处于被责令停业状态", "draft": "我公司经营状况良好，持续经营二十年。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-010", "type": "align", "input": {"requirement": "须提交施工组织设计含网络进度计划图", "draft": "技术方案包括总体思路与工期安排说明。"}, "expect_contains": {"status": "missing"}, "needs_review": false}
+{"case_id": "bp-011", "type": "align", "input": {"requirement": "质保期：幕墙工程不低于5年", "draft": "本工程质保期5年，质保期内免费维修。"}, "expect_contains": {"status": "covered"}, "needs_review": false}
+{"case_id": "bp-012", "type": "align", "input": {"requirement": "报价不得超过最高限价800万元", "draft": "（草稿未涉及报价内容）"}, "expect_contains": {"status": "missing"}, "needs_review": false}
+{"case_id": "bp-013", "type": "risk", "input": {"requirement": "投标人必须具有一级资质，否则否决投标", "draft": "我公司为二级资质。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
+{"case_id": "bp-014", "type": "risk", "input": {"requirement": "投标保证金须在截止前缴纳，未缴纳否决投标", "draft": "保证金正在办理中，可能来不及。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
+{"case_id": "bp-015", "type": "risk", "input": {"requirement": "逾期送达的投标文件将被拒收", "draft": "我们会尽量按时送达。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
+{"case_id": "bp-016", "type": "risk", "input": {"requirement": "报价超过最高限价的作废标处理", "draft": "报价策略待定。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
+{"case_id": "bp-017", "type": "risk", "input": {"requirement": "技术方案应包含安全文明施工措施", "draft": "正文缺少安全措施章节。"}, "expect_contains": {"severity": "soft"}, "needs_review": false}
+{"case_id": "bp-018", "type": "risk", "input": {"requirement": "建议提供BIM实施方案以获得加分", "draft": "草稿无BIM内容。"}, "expect_contains": {"severity": "soft"}, "needs_review": false}
+{"case_id": "bp-019", "type": "risk", "input": {"requirement": "资格证明文件须加盖公章", "draft": "资质文件复印件已备齐（未注明盖章）。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
+{"case_id": "bp-020", "type": "risk", "input": {"requirement": "项目经理须具备五年以上幕墙工程经验", "draft": "拟派项目经理张某，从事幕墙工程管理。"}, "expect_contains": {"severity": "hard"}, "needs_review": false}
