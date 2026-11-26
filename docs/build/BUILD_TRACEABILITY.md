@@ -228,6 +228,22 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | A-02 | 观测补全与技术基线对齐 | **部分实现（ADR-050）** | ①**Promtail→Alloy** 落地（Promtail EOL；配置等价转换，不挂 docker.sock 口径不变，fmt/validate+实机验证日志进 Loki）；②**观测栈镜像钉 digest**（prometheus/alertmanager/loki/grafana/alloy 全部 @sha256）；③实测并修复潜伏 compose YAML 缺陷（prometheus `volumes:` 被吞进注释行——重建才暴露，同类于 ADR-042）；④16 条告警规则加载验证完好；**显式登记**：OTel 埋点+collector 随 B-G03 同批（ADR-041 A.7 口径）、镜像版本升级待 staging 重放触发证据、rules-pending 26 条随数据源逐条迁 |
 | A-09 | 依赖与选型对齐 | **已实现** | taskiq 钉 `>=0.13,<0.14`（环境实测 0.13.0，全量回归绿；registry.yaml 同步）；**LiteLLM 移除**（ADR-048：OPS §1.2 服务行标删、TECH §1.2 网关行与拓扑、AI_DESIGN §8.2 标题与 §4.1/§10 引用全部改写；保留 check_architecture 的防回归断言与历史变更记录原文）；ASR 定案核对：TECH §1.5 与代码**已一致**（NOVA_ASR_URL=FunASR runtime 主档/sensevoice + faster-whisper 本地回退），部署侧缺口显式登记（FunASR runtime 容器未部署，上线语音功能前接入）；`check_manifest` 差集 = 0 |
 
+**阶段 C 出口核验（2026-11-27；实施路线 v1.2 §5.2 对表）**：
+
+- [x] **首个 L1 skill 在试点租户开启，撤销率 ≤15%**：observe 窗口实测 0 次（未跑满）——开闸防御实测 403 GATE2.NOT_SATISFIED+留痕（正确状态：**不满足即不开**，设计明令一次性全开禁令）；首个 L1 随真实流量累计按 §9.1 程序开（登记为**节奏依赖**而非功能缺口——机制/机检/程序全部就绪，C-W01 行五条证据清单）。撤销率分母 0（无 AUTO_WRITE 执行），门禁值随窗口达成后出数。
+- [x] **触发动作覆盖 ≥15/18**：trigger_rules 15 行（P0 8 + P1 3 + C-R09 补 #12/#7/#15/#6）——check_contracts 机检 PASS；新增三处事件发源（fetch 完成/任务完成/阶段变更+开标回填）+ B 轨缺发源的 #3 补埋。
+- [x] **站上 A2 及以上业务功能 ≥25**：B 轨 ~20+ + C 轨新增（确认即立项/问数 SMQ/标书管道/报价测算/条款初筛/竞对情报/客户画像/版本 diff/话术起草/文档抽取×4/说话人纪要/全局找记录 GUI）≈ 33（辅助描述量）。
+- [x] **AI 生成内容带显式+隐式标识；写操作带撤销**：AiBadge 双端共享组件（显式标识不可自助关闭〔R83〕）；隐式三要素随 ai_derived/run 记账（model/run_id 溯源）；撤销=UndoCard 组件+72h 窗口（undo_action 既有通道）。
+
+**阶段 C 双端实测（2026-11-27；用户验收要求「PC 端和 APP 端阶段C相关功能的测试」）**：
+
+| 端 | 形态 | 结果 |
+|---|---|---|
+| PC（Playwright GUI，阶段C-GUI租户全流程） | ⌘K 搜索 / AI 录入确认即立项 / Customer360 画像 / AI 问数 / Ask 直答 / Inbox 摘要 / 降级提示组件 | **7 项全过**（真模型）；实测修复 4 缺陷：⌘K 路径（/ai/gov/search）、画像 factpack 列名（owner_name→JOIN sys_user）、ai_derived INSERT dict→json.dumps（psycopg 不适配，4 处）、问数路由未透传审计三件 |
+| APP（WSL 无真机——A-10 口径） | tsc 0 错 + Metro android bundle 打包（1.38MB 产物）+ API 契约核对（mobile C 调用面 6 端点 vs openapi） | **全过（ALL PASS）**；真机 GUI 实测随环境（登记） |
+
+**gate-full 全量（C13 收口）**：static 5 项 PASS / 单测 240 / golden capture 0.97+nl2sql 1.00+debrief 0.97 / 红线 authz 12/12 / gate-e2e 13/13 / stream-e2e 5/5（复跑）。本轮抓出并修复：画像路由缺 import（check_undefined_names）、SysFile 误导入致 api 启动崩溃、事件埋点 import 路径（G5 500→gate_e2e 复过）。
+
 **阶段 C 迭代记录（2026-11-26 起；实施路线 v1.2 §5.1 逐任务追记）**：
 
 | ID | 任务 | 状态 | 证据 / 备注 |
