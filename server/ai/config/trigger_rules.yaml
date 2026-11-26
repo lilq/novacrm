@@ -1,4 +1,4 @@
-# C-08 触发器规则表（B-R02，PRD §5.7.5 的 8 行 P0；设计 v2.2 §6.14）
+# C-08/C-09 触发器规则表（B-R02 8 行 P0 + B-R06 P1 三行 + C-R09 补 #12/#7/#15/#6 四行；设计 v2.2 §6.14）
 #
 # 口径：
 #   - 事件入口是**确定性路由**（按本表下发 TaskCard，不过 LLM〔AI1〕）；只有自由文本入口才走意图分类
@@ -90,6 +90,38 @@ rules:
     queue_class: batch
     strength: inferred
     daily_cap: 100
+  - id: collection.fetch_done       # PRD #12 采集源抓取完成（C-R09）
+    event: collection.fetch.completed
+    agent_id: a4_intel
+    skill_id: intel.scan
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 50
+  - id: intel.daily_scan            # PRD #7 每日 8:00 信号扫描（C-R09；增量）
+    event: cron:intel_scan
+    agent_id: a4_intel
+    skill_id: intel.scan
+    filter: {incremental: true, cursor_key: intel.daily_scan}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 100
+  - id: bid.result_filled           # PRD #15 开标结果回填（C-R09 接线：赢输报告通道）
+    event: crm.bid.result_filled
+    agent_id: a5_bid
+    skill_id: insight.interpret
+    filter: {}
+    queue_class: standard
+    strength: explicit
+    daily_cap: 100
+  - id: task.completed_debrief      # PRD #6 任务完成（C-R09 接线：复盘卡片）
+    event: crm.task.completed
+    agent_id: a3_project
+    skill_id: insight.interpret
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 200
   - id: qualify.expiry            # PRD #11 资质到期（行业包规则）
     event: rule.qualify_expiry
     agent_id: a5_bid

@@ -330,6 +330,14 @@ async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     except crm.StageGateError as exc:  # 阶段准入闸门 → 422 + 结构化缺失清单（前端当场补全）
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": [str(exc)], "missing": exc.missing}) from exc
+    # 事件补埋（C-R09）：#3 商机阶段变更（opp.evaluate）与 #15 开标结果回填（终态/开标阶段 → 赢输报告通道）
+    from .trigger_bridge import dispatch_event
+
+    await dispatch_event("crm.opportunity.stage_changed", principal.tenant_id,
+                         {"opp_id": str(opp_id), "stage_code": stage})
+    if stage in ("opened", "won", "lost"):
+        await dispatch_event("crm.bid.result_filled", principal.tenant_id,
+                             {"opp_id": str(opp_id), "stage_code": stage})
     await session.commit()
     return {"code": "OK", "data": _opp_dto(opp)}
 
