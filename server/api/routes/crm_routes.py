@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
@@ -242,8 +243,11 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
         "gmt_create_time) VALUES (:id, :t, 'crm_customer', :cid, 'customer.profile.summary', "
         "CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, :sk, 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "cid": customer_id,
-         "v": {"summary": out["summary"], "risks": out["risks"], "next_step": out["next_step"]},
-         "ev": {"factpack": factpack, "risks_evidence_keys": [r["evidence_key"] for r in out["risks"]]},
+         "v": json.dumps({"summary": out["summary"], "risks": out["risks"], "next_step": out["next_step"]},
+                         ensure_ascii=False, default=str),
+         "ev": json.dumps({"factpack": factpack,
+                           "risks_evidence_keys": [r["evidence_key"] for r in out["risks"]]},
+                          ensure_ascii=False, default=str),
          "cf": 0.9, "sk": SKILL_ID, "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
          "c": uid, "cn": uname})
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID, skill=SKILL_ID,

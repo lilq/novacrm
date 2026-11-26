@@ -41,7 +41,7 @@ export function CmdK() {
       setBusy(true);
       setErr("");
       try {
-        const r = await api.get<{ items: SearchHit[] }>(`/ai/search?q=${encodeURIComponent(q.trim())}`);
+        const r = await api.get<{ items: SearchHit[] }>(`/ai/gov/search?q=${encodeURIComponent(q.trim())}`);
         setHits(r.data?.items ?? []);
       } catch (e) {
         setErr(e instanceof Error ? e.message : "搜索失败");

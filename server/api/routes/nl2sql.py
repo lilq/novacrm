@@ -100,6 +100,8 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         "question": body.question, "sql_original": plan["sql_original"], "sql": plan["sql"],
         "source": {"views": plan["tables"], "filters": "租户内 · 你的数据范围内 · 只读安全视图"},
         "latency_ms": plan["latency_ms"],
+        # C-R06 审计三件透传（前端 SourcePanel 渲染：SMQ/编译SQL/guard/EXPLAIN）
+        "smq_raw": plan.get("smq_raw"), "guard": plan.get("guard"), "explain": plan.get("explain"),
     }
     if status == "ok":
         data.update({"columns": result["columns"], "rows": shown, "row_count": len(rows),

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -174,8 +176,9 @@ async def intel_brief_api(body: IntelBriefBody, session: AsyncSession = Depends(
         "gmt_create_time) VALUES (:id, :t, 'collection', 0, 'intel.brief', CAST(:v AS jsonb), CAST(:ev AS jsonb), "
         "0.8, 'intel.scan', 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id,
-         "v": {"brief": out["brief"], "signals": out["signals"]},
-         "ev": {"sources": out["sources"]}, "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
+         "v": json.dumps({"brief": out["brief"], "signals": out["signals"]}, ensure_ascii=False, default=str),
+         "ev": json.dumps({"sources": out["sources"]}, ensure_ascii=False, default=str),
+         "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
          "c": uid, "cn": uname})
     await session.commit()
     return {"code": "OK", "data": {"ai_generated": True, **out}}

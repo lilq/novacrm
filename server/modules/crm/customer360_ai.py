@@ -23,8 +23,9 @@ SKILL_ID = "customer360.profile"
 async def build_factpack(session: AsyncSession, tenant_id: int, customer_id: int) -> dict:
     """确定性事实包（投影）：客户档案 + 各域聚合计数与金额合计（模型不产生任何数字）。"""
     row = (await session.execute(text(
-        "SELECT id, customer_name, region, deal_status, owner_name, created_at "
-        "FROM crm_customer WHERE tenant_id = :t AND id = :cid AND deleted_at IS NULL"),
+        "SELECT c.id, c.customer_name, c.region, c.deal_status, u.realname AS owner_name "
+        "FROM crm_customer c LEFT JOIN sys_user u ON u.id = c.owner_user_id "
+        "WHERE c.tenant_id = :t AND c.id = :cid AND c.deleted_at IS NULL"),
         {"t": tenant_id, "cid": customer_id})).mappings().first()
     if row is None:
         return {}
