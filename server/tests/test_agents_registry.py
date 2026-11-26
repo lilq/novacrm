@@ -16,8 +16,9 @@ def test_registry_has_ten_profiles_with_m0():
 
 
 def test_active_matches_code_reality():
-    """active ⇔ 代码真实调用点：7 个（+a2_establish——D-01 立项管道经触发规则 #13）；planned 不得宣称在线。"""
-    assert active_agent_ids() == {"m0_copilot", "a3_project", "a5_bid", "a7_analyst", "a8_coach", "a4_intel", "a2_establish"}
+    """active ⇔ 代码真实调用点：10/10（D-02 完成全编制——a1/a6 经触发规则引用、a9 经 ops_ai 路由）；planned 不得宣称在线。"""
+    assert active_agent_ids() == {"m0_copilot", "a1_lead", "a2_establish", "a3_project", "a4_intel",
+                                  "a5_bid", "a6_approval", "a7_analyst", "a8_coach", "a9_ops"}
 
 
 def test_m0_cannot_hold_write_tools():
