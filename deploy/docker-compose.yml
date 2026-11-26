@@ -330,7 +330,9 @@ services:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
       - uploaddata:/app/var/uploads
-    command: ["taskiq", "worker", "worker.main:broker"]
+    # B-W04 三档：监听 standard_broker（队列 standard）——此前误用默认 broker，
+    # standard 队列无人消费、TaskCard 积压（触发器巡检验收实证后修正）
+    command: ["taskiq", "worker", "worker.main:standard_broker"]
     env_file: ../.env
     environment:
       <<: *nova_app_env
@@ -355,7 +357,8 @@ services:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
       - uploaddata:/app/var/uploads
-    command: ["taskiq", "worker", "worker.main:broker"]
+    # B-W04 三档：监听 batch_broker（队列 batch；巡检类批量任务不抢 interactive）
+    command: ["taskiq", "worker", "worker.main:batch_broker"]
     env_file: ../.env
     environment:
       <<: *nova_app_env

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import time
 import uuid
@@ -21,6 +22,82 @@ import httpx
 from ai.contracts import ContractError, get_endpoint
 from infra.log import get_logger
 from infra.snowflake import new_id
+
+
+def _llm_span(fn):
+    """B-G03 span 埋点（问题清单 B-P0-4）：每次 LLM 调用一个 gen_ai span 导出 OTLP→Langfuse。
+
+    装饰器形态避免给调用主体整体缩进：trace_id 在装饰器生成后以参数注入内层（三处同值），
+    请求侧属性取 kwargs、响应侧属性取 LlmResult；任何 return/raise 路径都 end（未 end 的
+    span 不会被导出，等于没埋）。规范无 gen_ai.usage.cost——成本回记账层（otel.py 头注）。"""
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        from infra.otel import new_trace_id, start_detached_span
+
+        tid = kwargs.pop("trace_id", None) or new_trace_id()
+        span = start_detached_span("gen_ai.chat", tid, {
+            "gen_ai.system": "novacrm",
+            "gen_ai.request.model": str(kwargs.get("model") or ""),
+            "gen_ai.request.max_tokens": int(kwargs.get("max_tokens") or 0),
+            "endpoint_id": str(kwargs.get("endpoint_id") or ""),
+            "route_key": str(kwargs.get("route_key") or ""),
+            "agent_id": str(kwargs.get("agent_id") or ""),
+            "novacrm.run_id": str(kwargs.get("run_id") or ""),
+        })
+        try:
+            result = await fn(*args, trace_id=tid, **kwargs)
+        except Exception as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            span.set_attribute("error.message", str(exc)[:200])
+            span.end()
+            raise
+        span.set_attribute("gen_ai.usage.input_tokens", int(result.tokens_in))
+        span.set_attribute("gen_ai.usage.output_tokens", int(result.tokens_out))
+        span.set_attribute("gen_ai.response.latency_ms", int(result.latency_ms))
+        span.set_attribute("novacrm.cost", float(result.cost or 0.0))
+        span.set_attribute("novacrm.degraded", bool(result.degraded))
+        span.end()
+        return result
+
+    return wrapper
+
+
+def _llm_span_stream(fn):
+    """流式版的 span 埋点：async generator 逐 delta 透传；first_token_ms 从帧内抓取。
+
+    记账（tokens/cost → llm_calls）在生成器内部完成，span 只补首字与请求侧元数据
+    （Langfuse 看 trace 链路，成本事实源仍在记账层——§6.6 口径）。"""
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        from infra.otel import new_trace_id, start_detached_span
+
+        tid = kwargs.pop("trace_id", None) or new_trace_id()
+        span = start_detached_span("gen_ai.chat_stream", tid, {
+            "gen_ai.system": "novacrm",
+            "gen_ai.request.model": str(kwargs.get("model") or ""),
+            "endpoint_id": str(kwargs.get("endpoint_id") or ""),
+            "route_key": str(kwargs.get("route_key") or ""),
+            "agent_id": str(kwargs.get("agent_id") or ""),
+            "novacrm.run_id": str(kwargs.get("run_id") or ""),
+        })
+        first_token_ms = None
+        try:
+            async for item in fn(*args, trace_id=tid, **kwargs):
+                if isinstance(item, dict) and item.get("first_token_ms") is not None:
+                    first_token_ms = item["first_token_ms"]
+                yield item
+        except Exception as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            span.set_attribute("error.message", str(exc)[:200])
+            raise
+        finally:
+            if first_token_ms is not None:
+                span.set_attribute("gen_ai.response.first_token_ms", int(first_token_ms))
+            span.end()
+
+    return wrapper
 
 log = get_logger("llm_gateway")
 
@@ -282,17 +359,20 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
     return _Slot()
 
 
+@_llm_span
 async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
                      system: str, user_content: str, temperature: float, max_tokens: int,
                      response_json: bool, agent_id: str, skill_version: str,
                      run_id: int | None, state_truncated: bool | None = None,
-                     route_key: str | None = None) -> LlmResult:
+                     route_key: str | None = None,
+                     trace_id: str | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
-    # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——每次网关调用生成一次
+    # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——由 _llm_span 装饰器
+    # 生成并注入（span 与记账行同 trace）；直调兜底生成（测试桩场景）
     from infra.otel import new_trace_id
 
-    trace_id = new_trace_id()
+    trace_id = trace_id or new_trace_id()
     t0 = time.perf_counter()
 
     payload: dict[str, Any] = {
@@ -379,6 +459,7 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     )
 
 
+@_llm_span_stream
 async def stream_chat_completion(
     *,
     tenant_id: int,
@@ -392,6 +473,7 @@ async def stream_chat_completion(
     run_id: int | None = None,
     require_serving: str | None = None,
     pool_wait_s: float = 0.0,
+    trace_id: str | None = None,
 ):
     """流式 chat 出口（A-05）：async generator 逐 delta yield。
 
@@ -421,6 +503,10 @@ async def stream_chat_completion(
         raise ContractError(f"端点 {endpoint_id} 缺 model 权重引用（禁裸名，TECH 原则 12）")
 
     run_id = run_id or new_id()
+    # B-G03：流式同样三处同值（此前流式 llm_calls 行缺 trace_id——三处同值在流式路径断裂）
+    from infra.otel import new_trace_id
+
+    trace_id = trace_id or new_trace_id()
     t0 = time.perf_counter()
     first_token_ms: int | None = None
     chunks: list[str] = []
@@ -476,7 +562,7 @@ async def stream_chat_completion(
                             chunks.append(delta)
                             yield {"run_id": run_id, "delta": delta,
                                    "endpoint_id": endpoint_id, "model": model,
-                                   "first_token_ms": first_token_ms}
+                                   "first_token_ms": first_token_ms, "trace_id": trace_id}
         except httpx.TimeoutException as exc:
             raise LlmUnavailable(f"LLM 端点超时（{endpoint_id}）") from exc
         except (httpx.ConnectError, httpx.HTTPError) as exc:
@@ -495,13 +581,14 @@ async def stream_chat_completion(
         kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
         route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
+        trace_id=trace_id,
     )
     await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
     # 末帧汇总（调用方 run 记账用；非 delta 事件）
     yield {"run_id": run_id, "final": True, "content": "".join(chunks),
            "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,
            "latency_ms": latency_ms, "first_token_ms": first_token_ms,
-           "endpoint_id": endpoint_id, "model": model}
+           "endpoint_id": endpoint_id, "model": model, "trace_id": trace_id}
 
 
 def _load_endpoints() -> list[dict]:

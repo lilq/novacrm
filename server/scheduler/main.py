@@ -358,6 +358,14 @@ async def main() -> None:
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
+    scheduler.add_job(  # LE-P0-1 反馈自动回流（每小时：👍→golden / 👎→Annotation Queue / ↩️→恢复）
+        feedback_pipeline_job,
+        "cron",
+        minute=20,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
     scheduler.add_job(  # B-G02 日锚点封段（审计哈希链按日分段；锚点独立存储）
         audit_anchor_job,
         "cron",
@@ -389,10 +397,6 @@ async def main() -> None:
     await stop_event.wait()
     scheduler.shutdown(wait=False)
     log.info("scheduler stopped")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
 
 
 async def quota_reconcile_job() -> dict:
@@ -451,34 +455,39 @@ async def trigger_scan_job() -> dict:
     from modules.identity.models import SysTenant
     from modules.trigger.engine import cursor_advance, cursor_last_obj_id, match
 
-    from worker.main import batch_broker, standard_broker
-
     factory = get_session_factory()
     dispatched = 0
     async with factory() as session:
         tenant_ids = (await session.execute(
             _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
     for tid in tenant_ids:
-        for cursor_key, event, model, obj_type in (
-            ("lead.daily_scan", "cron:lead_scan", "CrmLead", "crm_lead"),
-            ("opp.daily_scan", "cron:opp_scan", "CrmOpportunity", "crm_opportunity"),
+        # tbl = 物理表名（ORM 类名 ≠ 表名——此前把类名拼进 SQL，UndefinedTable，
+        # 增量巡检从未成功 dispatched=0；B-R02 验收实证后修正）
+        for cursor_key, event, tbl, obj_type in (
+            ("lead.daily_scan", "cron:lead_scan", "crm_lead", "crm_lead"),
+            ("opp.daily_scan", "cron:opp_scan", "crm_opportunity", "crm_opportunity"),
         ):
             try:
                 async with tenant_session(tid) as session:
                     last_id = await cursor_last_obj_id(session, tid, cursor_key)
-                    tbl = model
                     rows = (await session.execute(_t := __import__("sqlalchemy").text(
                         f"SELECT id FROM {tbl} WHERE tenant_id = :t AND deleted_at IS NULL "
                         f"AND id > :last ORDER BY id LIMIT 200"), {"t": tid, "last": last_id})).scalars().all()
                     if rows:
                         cards = match(event, {})
-                        for card in cards:
-                            card["payload"] = {"obj_type": obj_type, "ids": [int(r) for r in rows]}
-                            from worker.main import batch_broker as _bb
+                        # 逐对象 dispatch（PRD §5.1「一对象一待决卡」；执行体 _fact_pack 按单 obj_id
+                        # 装配事实包——此前一张卡塞全部 ids，事实包恒空、卡片无归属，B-R02 验收实证修正）
+                        for r in rows:
+                            for card in cards:
+                                card = dict(card)
+                                card["payload"] = {"obj_type": obj_type, "obj_id": int(r)}
+                                from worker.main import run_trigger_batch, run_trigger_std
 
-                            target = _bb if card.get("queue_class") == "batch" else standard_broker
-                            await target.kiq(tenant_id=tid, card=card)
+                                task = run_trigger_batch if card.get("queue_class") == "batch" else run_trigger_std
+                                await task.kiq(tenant_id=tid, card=card)
                         await cursor_advance(session, tid, cursor_key, max(int(r) for r in rows), len(rows))
+                        await session.commit()  # 游标落库——此前不 commit，tenant_session 退出回滚，
+                        # 每轮巡检全量重扫（B-R02 验收实证：trigger_cursor 表恒空）
                         dispatched += len(rows)
             except Exception as exc:
                 await log.awarning("trigger scan failed", tenant=tid, cursor=cursor_key, error=str(exc))
@@ -493,6 +502,17 @@ async def audit_anchor_job() -> dict:
     async with factory() as session:
         await bind_tenant(session, None, **{"app.system_job": 1})
         return await seal_yesterday(session)
+
+
+async def feedback_pipeline_job() -> dict:
+    """LE-P0-1 反馈自动回流（每小时 :20）：ai_feedback 扫描 → golden 变更 / Annotation Queue。
+
+    👍 采纳 → golden 追加 case（先备份上一版本）；👎 → 队列留守（人工重写后 resolve 落 golden）；
+    ↩️ 撤销 → golden 恢复最近备份。golden 有变更时 nightly eval（G2）自然用新集跑——
+    golden 每次从文件加载，无缓存层。状态留痕 var/feedback_pipeline_last.json。"""
+    from worker.feedback_pipeline import run_feedback_pipeline
+
+    return await run_feedback_pipeline()
 
 
 async def eval_nightly_job() -> dict:
@@ -519,3 +539,7 @@ async def eval_nightly_job() -> dict:
     report.write_text(proc.stdout or "")
     ok = proc.returncode == 0 and "准确率" in (proc.stdout or "")
     return {"ok": ok, "report": str(report), "exit": proc.returncode}
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -103,9 +103,34 @@ class ToolCallContext:
     caller_tokens: list[str] = field(default_factory=list)
     data_scope: int = 1  # 行级数据范围（1 本人…）：handler 内判定的载体（默认最严）
     skill_max_effect: Effect | None = None  # skill ∩ tool 上限（判定链步骤 2 另一半）
+    agent_id: str = ""  # B-W01 Agent 能力源：agents.yaml 门禁的查询键（空 = 未启用该源）
     fail_counts: dict[str, int] = field(default_factory=dict)
     blacklisted: set[str] = field(default_factory=set)
     realname: str = ""  # handler 落 creator_name 用真实姓名（缺名兜底「成员{ID}」）
+
+
+def _agent_capability(agent_id: str) -> Effect | None:
+    """B-W01「Agent 能力」源（权威四源之三）：agents.yaml 的 max_effect / status 门禁。
+
+    - agent_id 为空 → None（未启用该源，向后兼容存量调用点）
+    - 未登记 agent → FORBIDDEN（AGENT.NOT_REGISTERED——名册外 agent 不存在运行期身份，fail-closed）
+    - status ≠ active（planned 等）→ FORBIDDEN（AGENT.NOT_ACTIVE——未首发 agent 不得执行）
+    - active → 该 agent 的 max_effect（能力上限，只降不升 cap）
+    """
+    if not agent_id:
+        return None
+    from ai.agents_registry import AgentRegistryError, load_agents
+
+    try:
+        agents = load_agents()
+    except AgentRegistryError:
+        return Effect.FORBIDDEN
+    for a in agents:
+        if a["id"] == agent_id:
+            if a["status"] != "active":
+                return Effect.FORBIDDEN
+            return Effect(a["max_effect"])
+    return Effect.FORBIDDEN
 
 
 class ToolRegistry:
@@ -166,16 +191,19 @@ class ToolRegistry:
     def decide(self, ctx: ToolCallContext, spec: ToolSpec, *, overlay_max: Effect | str | None = None,
                call_data_class: int | None = None, data_class_max: int | None = None,
                taint: int = 0) -> Decision:
-        """调用前判定（B-W01 四源完整版）：kernel.declare_effect 四源交集 + 两闸。
+        """调用前判定（B-W01 权威四源完整版）：kernel.declare_effect 四源交集 + overlay 收窄 + 两闸。
 
-        四源：global_forbidden（kernel 内）/ rbac（本处注入 rbac_has 结果）/ skill 上限
-        （ctx.skill_max_effect——生产侧由 skill_loader 注入，构造点见 copilot/capture/plan）/
-        overlay 上限（调用点查 effective_overlay 后传 overlay_max）。
+        四源：global_forbidden（kernel 内）/ rbac（本处注入 rbac_has 结果）/ agent 能力
+        （ctx.agent_id → agents.yaml 的 max_effect 与 status 门禁）/ skill 上限
+        （ctx.skill_max_effect——生产侧由 skill_loader 注入，构造点见 copilot/capture/plan）。
+        overlay 上限（调用点查 effective_overlay 后传 overlay_max）= D25 运行期收窄。
         两闸：密级（call_data_class vs data_class_max）与污点（taint≥3 压 AUTO_WRITE）。
-        Decision.reason 区分 GLOBAL_FORBIDDEN / PERM_DENIED / SKILL_CAP / OVERLAY_CAP / DATA_CLASS。"""
+        Decision.reason 区分 GLOBAL_FORBIDDEN / PERM_DENIED / AGENT_CAP / AGENT.NOT_ACTIVE /
+        SKILL_CAP / OVERLAY_CAP / DATA_CLASS / TAINT_CAP。"""
         requested = spec.effect
         rbac_ok = rbac_has(ctx.permissions, spec.required_permission)
         return declare_effect(spec.id, requested, rbac_ok=rbac_ok,
+                              agent_max=_agent_capability(ctx.agent_id),
                               skill_max=ctx.skill_max_effect, overlay_max=overlay_max,
                               call_data_class=call_data_class, data_class_max=data_class_max,
                               taint=taint)

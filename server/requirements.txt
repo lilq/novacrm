@@ -41,3 +41,6 @@ mcp>=2.3,<3
 # B-G03 观测（OTel GenAI 快照钉扎：gen_ai.* 仍 Development 且规范仓未打 tag——代码内记录对照快照标识）
 opentelemetry-sdk>=1.28
 opentelemetry-api>=1.28
+# B-G03 OTLP HTTP 导出器（infra/otel.py 的 NOVA_OTEL_ENDPOINT→Langfuse /api/public/otel 通路；
+# 此前缺失 = import 失败静默降级，span 永不导出，Langfuse 只见容器不见 trace）
+opentelemetry-exporter-otlp>=1.28

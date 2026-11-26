@@ -31,10 +31,25 @@ from ai.ledger import AiAgentOverlay, AiObservedAction, AiPlan
 from ai.policy.kernel import Decision, Effect, declare_effect
 from ai.policy.rbac import has as rbac_has
 from ai.tools.registry import ToolCallContext, ToolError, ToolPermDenied, get_registry
+from infra.audit_chain import audit_write
 from infra.log import get_logger
 from infra.snowflake import new_id
 
 log = get_logger("ai.plan")
+
+
+async def _audit(session: AsyncSession, tenant_id: int, *, action: str, actor_id: int | None,
+                 actor_name: str | None = None, target_id: str | None = None,
+                 before: dict | None = None, after: dict | None = None) -> None:
+    """B-G02 哈希链审计：Plan 生命周期全部写点进 sys_audit_log 哈希链（问题清单 B-P0-3）。
+
+    与业务写同一事务——audit INSERT 失败即整体回滚，链无洞（审计是写路径的一部分，
+    不是事后补记）；ai_plan / approval（confirmed_by 落 ai_plan 行）/ ai_observed_action /
+    ai_action(auto_applied) / overlay 的每次写都对应一行链上审计。"""
+    await audit_write(session, tenant_id, category="ai_plan", action=action,
+                      actor_type=2, actor_id=actor_id, actor_name=actor_name,
+                      target_type="ai_plan", target_id=str(target_id) if target_id else None,
+                      before=before, after=after)
 
 # AI_DESIGN §3.5 16 项权威清单（施工对表基准；12–16 号 op 业务面随 I6 消费）
 PLAN_OPS = (
@@ -245,6 +260,9 @@ async def confirm_overlay(session: AsyncSession, tenant_id: int, overlay_id: int
     row.state = "effective"
     row.confirmed_by = confirmer_id
     await session.flush()
+    await _audit(session, tenant_id, action="overlay.confirm", actor_id=confirmer_id,
+                 target_id=str(row.id),
+                 after={"agent_id": row.agent_id, "skill": row.skill, "overlay": row.overlay})
     return {"overlay_id": str(row.id), "state": row.state}
 
 
@@ -259,6 +277,8 @@ async def reject_overlay(session: AsyncSession, tenant_id: int, overlay_id: int,
     row.state = "rejected"
     row.confirmed_by = actor_id
     await session.flush()
+    await _audit(session, row.tenant_id, action="overlay.reject", actor_id=actor_id,
+                 target_id=str(row.id), after={"agent_id": row.agent_id, "skill": row.skill})
     return {"overlay_id": str(row.id), "state": row.state}
 
 
@@ -321,6 +341,11 @@ async def record_observed(session: AsyncSession, *, tenant_id: int, run_id: int 
         would_require_plan=op not in AUTO_APPLY_OPS,
         denied_reason=denied_reason, model=model, overlay_key=overlay_key,
     ))
+    # GATE-2 机检数据源进哈希链（B-G02）：observe 行可证明未被事后篡改/补录（防「凑窗口」）——
+    # 影子记录本身零副作用，但它是 L1 开闸的证据，证据可被静默改写 = GATE-2 失效
+    await _audit(session, tenant_id, action="observe.shadow", actor_id=None,
+                 after={"op": op, "agent_id": agent_id, "effect_decided": effect_decided,
+                        "denied_reason": denied_reason})
 
 
 async def observe_shadow_enabled(session: AsyncSession, tenant_id: int) -> bool:
@@ -375,6 +400,9 @@ async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, r
     )
     session.add(row)
     await session.flush()
+    await _audit(session, tenant_id, action="plan.create", actor_id=proposed_by,
+                 actor_name=proposed_name, target_id=str(pid),
+                 after={"op": op, "agent_id": agent_id, "diff": diff})
     return {"plan_id": str(pid), "status": "pending", "expires_at": row.expires_at}
 
 
@@ -460,6 +488,9 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
             row.status = "modified"
             row.confirmed_by = confirmer_id
             await session.flush()
+            await _audit(session, row.tenant_id, action="plan.modified", actor_id=confirmer_id,
+                         target_id=str(row.id), before={"status": "pending"},
+                         after={"status": "modified", "diff": row.diff})
             return {"plan_id": str(row.id), "status": "modified"}
     if row.creator_id == confirmer_id:
         if not single_admin:
@@ -473,6 +504,9 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
     row.status = "accepted"
     row.confirmed_by = confirmer_id
     await session.flush()
+    await _audit(session, row.tenant_id, action="plan.accept", actor_id=confirmer_id,
+                 actor_name=confirmer_name, target_id=str(row.id),
+                 before={"status": "pending"}, after={"status": "accepted", "op": row.op})
     return {"plan_id": str(row.id), "status": "accepted"}
 
 
@@ -485,6 +519,9 @@ async def reject_plan(session: AsyncSession, row: AiPlan, actor_id: int, actor_n
     row.error = (note or "")[:400] or None
     row.modifier_id, row.modifier_name = actor_id, actor_name
     await session.flush()
+    await _audit(session, row.tenant_id, action="plan.reject", actor_id=actor_id,
+                 actor_name=actor_name, target_id=str(row.id),
+                 before={"status": "pending"}, after={"status": "rejected", "note": row.error})
     return {"plan_id": str(row.id), "status": "rejected"}
 
 
@@ -498,6 +535,8 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
     execution_failed 通知 on_behalf 与创建人（WS/通知随批次补）；重试走新 Plan，不复活本条〔AI51〕。
     """
     tool_id = OP_TOOL.get(row.op)
+    # agent cap 不注入：Plan 执行主体 = 确认人（accept 的 maker-checker 已把关）；
+    # 「Agent 能力」源约束的是 Agent 的自动写（maybe_auto_apply / 触发器），非人工确认执行
     ctx = ToolCallContext(
         run_id=row.run_id or new_id(), tenant_id=row.tenant_id,
         user_id=principal.user_id, permissions=principal.permissions,
@@ -512,6 +551,9 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
         row.executed_at = datetime.now(UTC)
         row.modifier_id, row.modifier_name = principal.user_id, principal.realname
         await session.flush()
+        await _audit(session, row.tenant_id, action="plan.execution_failed",
+                     actor_id=principal.user_id, actor_name=principal.realname,
+                     target_id=str(row.id), after={"op": row.op, "error": row.error})
         return {"plan_id": str(row.id), "status": "execution_failed", "error": row.error}
     args = dict(row.diff.get("args") or row.diff.get("tool_call", {}).get("args") or {})
     try:
@@ -520,17 +562,27 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
         row.status = "execution_failed"
         row.error = str(exc)[:400]
         await session.flush()
+        await _audit(session, row.tenant_id, action="plan.execution_failed",
+                     actor_id=principal.user_id, actor_name=principal.realname,
+                     target_id=str(row.id), after={"op": row.op, "error": row.error})
         raise PlanBlocked(str(exc)) from exc
     except ToolError as exc:
         row.status = "execution_failed"
         row.error = str(exc)[:400]
         await session.flush()
+        await _audit(session, row.tenant_id, action="plan.execution_failed",
+                     actor_id=principal.user_id, actor_name=principal.realname,
+                     target_id=str(row.id), after={"op": row.op, "error": row.error})
         return {"plan_id": str(row.id), "status": "execution_failed", "error": str(exc)}
     row.status = "executed"
     row.executed_at = datetime.now(UTC)
     row.undo_payload = result.get("_undo") or None
     row.modifier_id, row.modifier_name = principal.user_id, principal.realname
     await session.flush()
+    await _audit(session, row.tenant_id, action="plan.executed", actor_id=principal.user_id,
+                 actor_name=principal.realname, target_id=str(row.id),
+                 after={"op": row.op, "tool_id": tool_id,
+                        "result_keys": sorted(k for k in result.keys() if not k.startswith("_"))})
     return {"plan_id": str(row.id), "status": "executed", "result": result}
 
 
@@ -564,6 +616,9 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     tool_id = OP_TOOL.get(op)
     if tool_id is None:
         return None
+    # Agent 能力源（B-W01 权威四源）在此生效：auto_apply = Agent 的自动写——
+    # M0（agents.yaml max_effect=READ）在此被压死，AUTO_WRITE 永不逃逸出子 Profile
+    ctx.agent_id = agent_id
     try:
         result = await get_registry().call(ctx, tool_id, args)
     except ToolError:
@@ -587,6 +642,9 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     # undo_deadline 落 executed_at 语义位之外另存 undo_payload（v1：窗口起算=写入时刻）
     deadline = datetime.now(UTC) + timedelta(hours=undo_window_hours(undo_window_h))
     await session.flush()
+    await _audit(session, tenant_id, action="action.auto_applied", actor_id=proposed_by,
+                 actor_name=proposed_name, target_id=str(aid),
+                 after={"op": op, "tool_id": tool_id, "undo_deadline": deadline.isoformat()})
     return {"action_id": str(aid), "status": "auto_applied", "tool_id": tool_id, "result": result,
             "undo_deadline": deadline.isoformat()}
 
@@ -618,8 +676,11 @@ async def undo_action(session: AsyncSession, tenant_id: int, action_id: int, act
         raise UndoConflict("undo_payload 缺目标 id——UNDO.CONFLICT")
     if rollback is not None:
         await rollback(int(target_id))
-    # 4. undone（5. 审计由路由层统一写）
+    # 4. undone + 5. 审计进哈希链（B-G02：撤销也是写，链上可查「谁在窗口内撤了什么」）
     row.status = "undone"
     row.modifier_id, row.modifier_name = actor
     await session.flush()
+    await _audit(session, tenant_id, action="action.undone", actor_id=actor[0],
+                 actor_name=actor[1], target_id=str(row.id),
+                 before={"status": "auto_applied"}, after={"undone_target": str(target_id)})
     return {"action_id": str(row.id), "status": "undone", "undone_target": str(target_id)}

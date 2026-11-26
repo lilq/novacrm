@@ -790,6 +790,8 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
                 from ai.skill_loader import get_skill
                 from ai.policy.kernel import Effect as _Eff
                 ctx.skill_max_effect = _Eff(get_skill(_run).max_effect)
+            # agent cap 不在此注入：确认执行的主体 = 确认人（非 Agent 自动写）；M0 的 READ cap
+            # 在 copilot.maybe_auto_apply 分支生效（agents.yaml「M0 不持写工具」的运行期落点）
         except Exception:
             pass  # skill 加载失败不阻塞确认执行（cap 源退化为未启用；tool 声明档仍是硬顶）
         try:

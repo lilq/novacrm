@@ -34,6 +34,13 @@ steps:
       - pip install --quiet -r requirements.txt -r requirements-dev.txt
       - pytest -m "not db" -q
 
+  # LE-P1-1：Loop Engineering 六要素自动判定（每次 push；静态断言不依赖平台）
+  loop-engineering:
+    image: python:3.13-alpine
+    commands:
+      - pip install --quiet pyyaml
+      - python tools/e2e/gate_loop_engineering_test.py
+
   # ── 以下仅 main / 每夜：需要库与服务 ──────────────────────────────
   db-tests:
     when:

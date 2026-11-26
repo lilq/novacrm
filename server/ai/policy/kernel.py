@@ -76,32 +76,43 @@ def _cap_source(requested: Effect, cap: Effect | str | None, source: str) -> Dec
 
 
 def declare_effect(op: str, requested: Effect, *, rbac_ok: bool = True,
+                   agent_max: Effect | str | None = None,
                    skill_max: Effect | str | None = None,
                    overlay_max: Effect | str | None = None,
                    call_data_class: int | None = None,
                    data_class_max: int | None = None,
                    taint: int = 0) -> Decision:
-    """四源交集 + 两闸（B-W01，GATE-1 完整版；PRD §3.4-1 / TOOLS §4 判定链 13 步）。
+    """权威四源交集 + 两闸（B-W01，GATE-1 完整版；PRD 原则 2 / TOOLS §4.2〔D17〕判定链 13 步）。
 
-    四源（decisions 列表恒四元素——「四源为列表」验收；任一源独立可关断测试）：
+    四源（decisions 列表恒四元素 = 权威口径「执行人 ∩ Agent 能力 ∩ Skill 白名单 ∩ 全局禁列」；
+    任一源独立可关断测试）：
       1. global_forbidden 红线（不可覆盖）
       2. rbac 功能权限（rbac_ok=False → FORBIDDEN；生产调用点由 registry.decide 注入 rbac_has 结果）
-      3. skill_max：SKILL.md 的 max_effect 上限（生产侧从 skill_loader 注入；None=未启用）
-      4. overlay_max：租户 overlay 六键的 max_effect（只降不升；None=未启用）
+      3. agent_max：Agent 能力配置上限（agents.yaml 的 max_effect，status≠active 时由
+         registry.decide 注入 FORBIDDEN——AGENT.NOT_ACTIVE；None=未启用）
+      4. skill_max：SKILL.md 的 max_effect 上限（生产侧从 skill_loader 注入；None=未启用）
+    overlay_max（D25 判定链第 3 步的运行期生效点）：租户 overlay 六键的 max_effect，只降不升——
+    属租户收窄而非授权来源（TOOLS §4.2 术语三分），单独聚合、不占四源列表位。
     两闸（P0-7「密级与污点入 kernel」）：
       - 密级闸：call_data_class > data_class_max → FORBIDDEN（如端点 data_class_max=3 时 L4 调用拒）
-      - 污点闸：taint ≥ 3 → AUTO_WRITE 压为 CONFIRM_WRITE（污点内容永不自动写，〔AI27/〔D24〕口径）
+      - 污点闸：taint ≥ 3 → AUTO_WRITE 压为 CONFIRM_WRITE（污点内容永不自动写，〔AI27〕/〔D24〕口径）
     兼容：不带新参调用 = 旧行为（I0 单源语义，仅红线），存量调用点不受影响。
     """
     decisions = [
         check_global_forbidden(op, requested),
         Decision(Effect.FORBIDDEN, "PERM_DENIED:rbac") if not rbac_ok else Decision(requested),
+        _cap_source(requested, agent_max, "AGENT"),
         _cap_source(requested, skill_max, "SKILL"),
-        _cap_source(requested, overlay_max, "OVERLAY"),
     ]
     result = requested
     for d in decisions:
         result = _min_effect(result, d.effect)
+    # overlay 收窄（只降不升；与四源同语义但来源不同——错误码 OVERLAY_CAP 单列）
+    overlay = _cap_source(requested, overlay_max, "OVERLAY")
+    if overlay.effect is Effect.FORBIDDEN:
+        result = Effect.FORBIDDEN
+    else:
+        result = _min_effect(result, overlay.effect)
     # 污点闸：taint≥3 的内容永不自动生效（AUTO_WRITE 压为 CONFIRM_WRITE；FORBIDDEN 保持 FORBIDDEN）
     taint_note = None
     if taint >= 3 and result is Effect.AUTO_WRITE:
@@ -111,6 +122,8 @@ def declare_effect(op: str, requested: Effect, *, rbac_ok: bool = True,
     if call_data_class is not None and data_class_max is not None and call_data_class > data_class_max:
         return Decision(Effect.FORBIDDEN, f"DATA_CLASS:data_class={call_data_class}>max={data_class_max}")
     reason = next((d.reason for d in decisions if d.reason and d.effect is Effect.FORBIDDEN), None)
+    if reason is None and overlay.effect is Effect.FORBIDDEN:
+        reason = overlay.reason
     if reason is None and taint_note:
         reason = taint_note
     return Decision(result, reason)

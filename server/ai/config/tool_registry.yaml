@@ -388,9 +388,10 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
-      properties: {query: {type: string}, space_key: {type: string}, k: {type: integer}}
+      properties: {query: {type: string}, space_key: {type: string}, k: {type: integer},
+                   synthesize: {type: boolean}}  # false=仅检索片段（流式答疑注入用，不触发答案层 LLM）
     result_schema:
-      properties: {hits: {type: array}}
+      properties: {hits: {type: array}, answer: {type: string}, citations: {type: array}}
     audit: {record_effect_decided: true}
   - id: crm.lead.create
     description: 创建线索（capture/copilot 提案 → 人确认执行；〔R28〕归属=确认人）

@@ -68,6 +68,16 @@ async def main() -> int:
             ).scalar()
             if rls:
                 problems.append("应用数据库角色带 BYPASSRLS（TECH 〔T3〕禁止）")
+
+            # 4. hnsw.iterative_scan 显式开启（A-P0-3 / A-06 /〔N98〕CI smoke check）：
+            #    未显式设置 = HNSW 单线程迭代器，大表带过滤检索慢 3–5×，表现为「库里有却答没有」
+            scan = (
+                await conn.execute(text("SHOW hnsw.iterative_scan"))
+            ).scalar()
+            if scan not in ("relaxed_order", "on"):
+                problems.append(
+                    f"hnsw.iterative_scan = {scan!r}（要求 relaxed_order/on）——"
+                    "迁移 b6f1c8a3e5d2 未生效或部署库非 novacrm（A-06 检索基线失效）")
     except Exception as exc:
         await engine.dispose()
         print(f"governance_baseline: FAIL（数据库不可达或查询失败：{type(exc).__name__}: {exc}）")

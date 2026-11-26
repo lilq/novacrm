@@ -91,7 +91,14 @@ async def run_capture(
     decision = declare_effect(f"{SKILL_ID}.propose", Effect.CONFIRM_WRITE)
     if not decision.allowed:
         raise PermissionError(f"判定 FORBIDDEN：{decision.reason}")
-    # G1-2 admission：web_ui=explicit 才产写意图提案；inferred 渠道只 READ+建议卡（本接口仅 explicit 入口）
+    # G1-2 admission 运行期判定（B-W01 收口——此前只有注释声明，无判定）：本入口固定 web_ui 渠道，
+    # 写意图提案要求 admission.yaml 判 explicit 且 accepts 含 write_intent；配置改动/未登记 = fail-closed
+    from ai.contracts import resolve_strength
+
+    _strength, _accepts = resolve_strength("web_ui")
+    if _strength != "explicit" or "write_intent" not in _accepts:
+        raise PermissionError(
+            f"ADMISSION.PENDING：web_ui 渠道强度={_strength}（admission.yaml），写意图提案入口关闭")
 
     # ---- 步骤 4（前置）：密级/污点（raw_text 来自成员输入，L1；污点 0）----
     # capture 的写动作全部走 ai_action(proposed)，effect 上限 CONFIRM_WRITE ✓

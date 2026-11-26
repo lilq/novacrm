@@ -4,6 +4,9 @@
   1. requirements.txt 的每个包都在登记表（deploy/manifests/python.yaml）中
   2. deploy/docker-compose.yml 引用的每个镜像都在登记表（deploy/manifests/images.yaml）中
   3. 权重/模型引用禁裸名：必须 owner/repo@revision + sha256（TECH 原则 12；I0 无权重，登记表为空）
+  4. ENDPOINT_ID 硬编码回归断言（A-P0-1 / A-04 验收）：server/ 生产代码出现 ENDPOINT_ID
+     模块常量即 fail——路由键是端点解析的唯一入口（model_routes.yaml），硬编码常量回潮 =
+     路由/成本归因/降级全部失效（配置文件与测试文件不算，历史基线 8 处常量已清零）
 红 = 阻断合并（exit 1）。
 """
 
@@ -60,6 +63,23 @@ def check_images(registry: dict[str, dict]) -> list[str]:
     return problems
 
 
+def check_endpoint_id_constants() -> list[str]:
+    """ENDPOINT_ID 硬编码回归断言：server/**  生产代码 .py 出现即 fail。
+
+    排除：ai/config/（路由/端点 YAML 的注释说明）、tests/（单测可引用常量名做回归断言）、
+    migrations/（迁移是历史记录）。验收口径 = 问题清单 A-P0-1：「grep ENDPOINT_ID server/ = 0
+    （配置文件和测试文件不算）」。"""
+    problems = []
+    for f in (SERVER / "ai").rglob("*.py"):
+        parts = f.relative_to(SERVER).parts
+        if "config" in parts:  # ai/config/*.py 的说明性注释不算（当前无 .py，防御性）
+            continue
+        for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if "ENDPOINT_ID" in line and not line.strip().startswith("#"):
+                problems.append(f"{f.relative_to(SERVER)}:{i} ENDPOINT_ID 硬编码回潮（A-04：只引用路由键）")
+    return problems
+
+
 def check_dev_endpoints() -> list[str]:
     """OPS〔O72〕：生产配置引用 kind=dev 端点 / :8080 → 发布拒绝。
 
@@ -94,7 +114,8 @@ def main() -> int:
     import yaml
 
     registry = load_registry(ROOT / "deploy" / "manifests" / "registry.yaml")
-    problems = check_python(registry) + check_images(registry) + check_dev_endpoints()
+    problems = (check_python(registry) + check_images(registry) + check_dev_endpoints()
+                + check_endpoint_id_constants())
     if problems:
         print(f"check_manifest: FAIL（{len(problems)} 处）")
         for p in problems:

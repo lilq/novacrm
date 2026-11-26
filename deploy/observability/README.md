@@ -26,7 +26,7 @@ prometheus/rules-pending/        【不加载】其余 26 条：逐条写明缺�
 prometheus/tests/                promtool 规则单元测试（不便在真实栈上制造的条件）
 alertmanager/alertmanager.yml    路由与 webhook 接收器
 grafana/                         数据源 / 仪表盘的文件置备
-loki/ promtail/                  日志采集与存储配置
+loki/ alloy/                     日志采集（Grafana Alloy，A-02 替代已 EOL 的 Promtail）与存储配置
 alert-sink/sink.py               告警接收桩（仅演练 / 开发：记录每个通知并返回 200）
 ```
 

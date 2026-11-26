@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from ai.tools.registry import ToolCallContext, ToolPermDenied, get_registry
 from infra.db import tenant_session
+from infra.log import get_logger
 from modules.crm import service as crm
 from modules.crm.models import CrmCustomer, CrmLead, CrmOpportunity
 
@@ -140,6 +141,9 @@ HANDLERS = {
     "crm.opportunity.update": _opp_update,
     "sql.ro_query": _sql_ro_query,
 }
+
+
+_kb_log = get_logger("tools.kb")
 
 
 def register_all() -> None:
@@ -331,9 +335,15 @@ async def _config_write(ctx: ToolCallContext, args: dict) -> dict:
 
 
 async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
-    """kb.search：知识检索工具化入口（B-R01 答案层的检索面）。READ 同样过判定链。"""
+    """kb.search：知识检索工具化入口（B-R01）。READ 同样过判定链。
+
+    B-P0-1 答案层消费：检索命中 → 经 kb.answer 合成**带引用答案**（grounded_answer）——
+    skill 调用返回「答案 + 引用 chunk + 充分性判定」，不是检索结果列表（问题清单验收原话）。
+    检索层拒绝（τ）/答案层拒答（sufficiency/模型自评）→ answer=None + refused=true。"""
+    from modules.kb.answer import answer as kb_answer
     from modules.kb.service import search as kb_search
 
+    query = str(args.get("query") or "")
     async with tenant_session(ctx.tenant_id) as s:
         from modules.identity.service import resolve_membership
 
@@ -342,32 +352,66 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
             raise ToolPermDenied("目标对象不在你的数据范围内（PERM_DENIED 不重试）")
         principal.caller_tokens = list(ctx.caller_tokens)
         out = await kb_search(s, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
-                              query=str(args.get("query") or ""),
+                              query=query,
                               space_key=args.get("space_key"), k=int(args.get("k") or 5),
                               caller_tokens=list(ctx.caller_tokens))
+        hits = out.get("hits", [])
+        # B-P0-1 答案层消费（默认合成 grounded_answer——skill 调用返回「答案+引用」，不是检索列表）。
+        # synthesize=false 供流式答疑注入片段用：引用由流式模型输出 [n]，避免答案层 LLM 拖慢首字
+        ans: dict = {"answer": None, "citations": [], "refused": False, "degraded": False}
+        if bool(args.get("synthesize", True)):
+            try:
+                ans = await kb_answer.answer(s, ctx.tenant_id, ctx.user_id, query, hits)
+            except Exception as exc:
+                await _kb_log.awarning("kb.search answer degraded", error=str(exc))
+                ans = {"answer": None, "citations": [], "refused": False, "degraded": True,
+                       "degraded_reason": str(exc)[:120]}
         await s.commit()
-    return {"hits": out.get("hits", []), "refused": out.get("refused", False),
+    return {"hits": hits, "answer": ans.get("answer"), "citations": ans.get("citations", []),
+            "refused": bool(out.get("refused") or ans.get("refused")),
+            "answer_degraded": bool(ans.get("degraded")),
             "notice": "检索结果仅供参考；与业务数据冲突时以业务数据为准"}
 
 
 async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
     from infra.snowflake import new_id
     """mail.draft：起草邮件/消息 → **草稿卡**（发送一律人工〔R50〕；AI 不出站）。
-    草稿落 ai_derived（kind=mail.draft），收件人 Inbox 可见可编辑。"""
+    草稿落 ai_derived（kind=mail.draft），收件人 Inbox 可见可编辑。
+
+    B-P0-1 答案层消费：草稿落库前按主题检索 KB，命中 chunk 以 evidence 附卡——
+    「这份草稿参考了哪些知识」可回指（证据闭合原则；检索失败不阻断起草）。"""
     from sqlalchemy import text as _t
 
     draft = {"subject": str(args.get("subject") or ""), "to": str(args.get("to") or ""),
              "body": str(args.get("body") or "")}
+    evidence: dict | None = None
+    try:
+        from modules.kb.service import search as kb_search
+
+        async with tenant_session(ctx.tenant_id) as s:
+            out = await kb_search(s, tenant_id=ctx.tenant_id, user_id=ctx.user_id,
+                                  query=(draft["subject"] or draft["body"])[:120], k=3,
+                                  caller_tokens=list(ctx.caller_tokens))
+            hits = out.get("hits", [])[:3]
+            if hits:
+                evidence = {"references": [
+                    {"chunk_id": h.get("chunk_id"), "title": h.get("title"),
+                     "space_key": h.get("space_key"), "quote": (h.get("quote") or "")[:120]}
+                    for h in hits]}
+    except Exception as exc:  # 证据检索降级：草稿照常落卡（evidence=NULL 显式无引用）
+        await _kb_log.awarning("mail.draft kb evidence degraded", error=str(exc))
     async with tenant_session(ctx.tenant_id) as s:
         await s.execute(_t(
             "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, "
             "confidence, skill_id, agent_id, actor_type, creator_id, creator_name) "
-            "VALUES (:id, :t, 'mail_draft', 0, 'mail.draft', CAST(:v AS jsonb), NULL, 0.8, "
-            "'mail.draft', 'm0_copilot', 2, :u, :n)"),
+            "VALUES (:id, :t, 'mail_draft', 0, 'mail.draft', CAST(:v AS jsonb), "
+            "CAST(:e AS jsonb), 0.8, 'mail.draft', 'm0_copilot', 2, :u, :n)"),
             {"id": new_id(), "t": ctx.tenant_id, "v": json.dumps(draft, ensure_ascii=False),
+             "e": json.dumps(evidence, ensure_ascii=False) if evidence else None,
              "u": ctx.user_id, "n": ctx.realname})
         await s.commit()
-    return {"draft_id": "saved", "status": "draft_only（发送由人工执行〔R50〕）"}
+    return {"draft_id": "saved", "status": "draft_only（发送由人工执行〔R50〕）",
+            "references": (evidence or {}).get("references", [])}
 
 
 async def _report_submit(ctx: ToolCallContext, args: dict) -> dict:

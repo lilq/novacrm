@@ -99,29 +99,41 @@ async def verify_day(session: AsyncSession, tenant_id: int, day: str) -> dict:
 
 async def seal_yesterday(session: AsyncSession | None = None) -> dict:
     """日锚点封段（scheduler 每日 00:05）：昨日最后 row_hash 写独立存储（锚点目录）。
-    查询跨租户——无 session 时自建 owner 通道（与配额对账同口径）。"""
-    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
-    if session is None:
-        from .config import get_settings
-        from sqlalchemy.ext.asyncio import create_async_engine
 
-        mig = get_settings().migration_url or get_settings().database_url
-        eng = create_async_engine(mig, connect_args={"connect_timeout": 5})
-        own = await eng.connect()
-    else:
-        own = session
-    try:
-        last = (await own.execute(text(
+    扫描 = **枚举活跃租户逐租户取昨日最后行**（novacrm_app 无 BYPASSRLS，无绑定的跨租户
+    SELECT 在 FORCE RLS 下恒 0 行——此前 owner 通道实测 final_hash 恒 null、锚点从未封到值，
+    「锚点在外，改库内历史无法伪造配套锚点」的举证前提失效；逐租户后取全局时间最大者）。"""
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+    if session is not None:  # 测试注入：单租户直查
+        last = (await session.execute(text(
             "SELECT tenant_id, row_hash FROM sys_audit_log WHERE row_hash IS NOT NULL "
             "AND to_char(gmt_create_time, 'YYYY-MM-DD') = :d ORDER BY gmt_create_time DESC LIMIT 1"),
             {"d": yesterday})).first()
-    finally:
-        if session is None:
-            await own.close()
-            await eng.dispose()
+        last_t, last_h = (int(last.tenant_id), last.row_hash) if last else (None, None)
+    else:
+        from sqlalchemy import select as _sel
+
+        from .db import get_session_factory, tenant_session as _tenant_session
+        from modules.identity.models import SysTenant as _Tenant
+
+        async with get_session_factory()() as _s:
+            tids = (await _s.execute(_sel(_Tenant.id).where(_Tenant.status != 4)
+                                     .order_by(_Tenant.id))).scalars().all()
+        last_t, last_h, last_ts = None, None, None
+        for tid in (int(t) for t in tids):
+            try:
+                async with _tenant_session(tid) as own:
+                    r = (await own.execute(text(
+                        "SELECT tenant_id, row_hash, gmt_create_time FROM sys_audit_log "
+                        "WHERE row_hash IS NOT NULL "
+                        "AND to_char(gmt_create_time, 'YYYY-MM-DD') = :d "
+                        "ORDER BY gmt_create_time DESC LIMIT 1"), {"d": yesterday})).first()
+                if r and (last_ts is None or r.gmt_create_time > last_ts):
+                    last_t, last_h, last_ts = int(r.tenant_id), r.row_hash, r.gmt_create_time
+            except Exception as exc:  # 单租户失败不阻断封段（其余租户继续；缺口由 verify_day 暴露）
+                log.awarning("seal_yesterday tenant scan failed", tenant=tid, error=str(exc))
     ANCHOR_DIR.mkdir(parents=True, exist_ok=True)
-    anchor = {"day": yesterday, "final_hash": last.row_hash if last else None,
-              "tenant": int(last.tenant_id) if last else None,
+    anchor = {"day": yesterday, "final_hash": last_h, "tenant": last_t,
               "sealed_at": datetime.now(timezone.utc).isoformat()}
     (ANCHOR_DIR / f"anchor_{yesterday}.json").write_text(
         json.dumps(anchor, ensure_ascii=False), encoding="utf-8")
