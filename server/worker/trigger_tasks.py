@@ -260,6 +260,51 @@ async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -
                           "contracts_new": {"this": cur["contracts_new"], "last": 0, "change": None},
                           "receivable_sum": {"this": 0, "last": 0, "change": 0.0}})
             facts["evidence"]["leads_new"] = cur["leads_new"]
+        elif rule_id == "intel.daily_scan":  # D-02 A4 信号扫描（池内条目→竞对画像素材——增量游标）
+            t = tenant_id
+            rows = (await session.execute(text(
+                "SELECT i.title, i.content, i.confidence FROM collection_item i "
+                "WHERE i.tenant_id = :t AND i.pool_status = 'pooled' AND i.deleted_at IS NULL "
+                "ORDER BY i.id DESC LIMIT 8"), {"t": t})).mappings().all()
+            groups: dict[str, list] = {}
+            for r in rows:
+                comp = (r["title"] or "未分组").split("：")[0][:12]  # 竞对名 = 标题前缀（采集源分组 v1）
+                groups.setdefault(comp, []).append({"title": r["title"], "content": (r["content"] or "")[:300]})
+            facts.update({"kind": "competitor_profile", "groups": groups})
+            facts["evidence"]["item_count"] = len(rows)
+        elif rule_id in ("ops.config_audit", "ops.onboard_guide"):  # D-02 A9 运营（快照/完成度——系统导出）
+            t = tenant_id
+            if rule_id == "ops.config_audit":
+                flags_rows = (await session.execute(text(
+                    "SELECT flag, enabled FROM sys_feature_flag WHERE tenant_id = :t AND deleted_at IS NULL"),
+                    {"t": t})).mappings().all()
+                undo_row = (await session.execute(text(
+                    "SELECT count(*) AS changes FROM sys_audit_log WHERE tenant_id = :t "
+                    "AND action LIKE 'config%' AND gmt_create_time >= now() - interval '30 days'"),
+                    {"t": t})).scalar()
+                facts.update({"kind": "config_audit",
+                              "snapshot": {"flags": {r["flag"]: bool(r["enabled"]) for r in flags_rows},
+                                           "approval_flows": int((await session.execute(text(
+                                               "SELECT count(*) FROM approval_flow WHERE tenant_id = :t AND deleted_at IS NULL"),
+                                               {"t": t})).scalar() or 0),
+                                           "config_changes_30d": int(undo_row or 0),
+                                           "undo_hours": 72}})
+                facts["evidence"]["flag_count"] = len(flags_rows)
+            else:
+                uid = int(payload.get("user_id") or 0)
+                done_rows = (await session.execute(text(
+                    "SELECT DISTINCT action FROM sys_audit_log WHERE tenant_id = :t AND actor_id = :u "
+                    "AND category IN ('CRM','KB','AI') LIMIT 20"), {"t": t, "u": uid})).mappings().all()
+                done_actions = {r["action"] for r in done_rows}
+                core = [("导入线索", "crm_lead", "lead.created"), ("创建客户", "crm_customer", "customer.created"),
+                        ("提交审批", "审批", "approval.submitted"), ("使用问数", "问数", "nl2sql.query")]
+                done, not_done = [], []
+                for label, _kw, act in core:
+                    (done if any(act in a for a in done_actions) else not_done).append(label)
+                facts.update({"kind": "onboard_guide", "role": payload.get("role") or "sales",
+                              "done": done, "not_done": not_done,
+                              "days_since_join": int(payload.get("days_since_join") or 0)})
+                facts["evidence"]["done_count"] = len(done)
         elif rule_id == "report.monthly_perf":  # D-03 #18：月度绩效（rate 由 perf 模块算——模型不重算）
             t = tenant_id
             perf_rows = (await session.execute(text(

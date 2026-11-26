@@ -389,6 +389,12 @@ async def main() -> None:
         hour=9, minute=0,
         max_instances=1, coalesce=True,
     )
+    scheduler.add_job(  # D-02 触发 #7：每日 8:00 信号扫描（cron:intel_scan → 竞对画像，增量）
+        intel_scan_job,
+        "cron",
+        hour=8, minute=0,
+        max_instances=1, coalesce=True,
+    )
     scheduler.add_job(  # D-03 触发 #17：每周一 8:00 经营周报（cron:weekly_report → report.weekly）
         weekly_report_job,
         "cron",
@@ -518,6 +524,27 @@ async def monthly_perf_job() -> dict:
     dispatched = 0
     for tid in tenant_ids:
         cards = await dispatch_event("cron:monthly_perf", tid, {"month": "last"})
+        dispatched += len(cards or [])
+    return {"ok": True, "dispatched": dispatched}
+
+
+
+async def intel_scan_job() -> dict:
+    """D-02 触发 #7：每日 8:00 信号扫描（增量游标）——逐租户 dispatch cron:intel_scan（竞对画像）。"""
+    from sqlalchemy import select as _select
+
+    from infra.db import get_session_factory
+    from modules.identity.models import SysTenant
+
+    factory = get_session_factory()
+    async with factory() as session:
+        tenant_ids = (await session.execute(
+            _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    from api.trigger_bridge import dispatch_event
+
+    dispatched = 0
+    for tid in tenant_ids:
+        cards = await dispatch_event("cron:intel_scan", tid, {"scan": "daily"})
         dispatched += len(cards or [])
     return {"ok": True, "dispatched": dispatched}
 

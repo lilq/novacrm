@@ -27,11 +27,11 @@ agents:
   - id: a1_lead
     name: 线索专员
     description: 线索评估与去重建议（判断归模型，落派生层）
-    status: planned           # 代码尚无调用点（B-R03）
+    status: active            # B-R03 线索评估触发规则（lead.created → a1_lead）
     first_avail_iteration: I1
     queue_class: standard
     max_effect: CONFIRM_WRITE # 附录 A：crm.lead.update（proposal）走 Plan
-    skills: [lead.evaluate, lead.dedupe_suggest]
+    skills: [lead.evaluate@v1, lead.dedupe_suggest@v1]
     tools: []
     route_keys: ["*.evaluate"]
 
@@ -87,11 +87,11 @@ agents:
   - id: a6_approval
     name: 审批秘书
     description: 材料完整性、先例 RAG、风险清单——仅审批人可见
-    status: planned           # 代码尚无调用点（B-R05）
+    status: active            # B-R05 审批预审触发规则（approval.submitted → a6_approval）
     first_avail_iteration: I5
     queue_class: interactive
     max_effect: READ          # 预审只读（决定归人）
-    skills: [approval.pre_review]
+    skills: [approval.pre_review@v1]
     tools: []
     route_keys: ["*.evaluate", "*.prepare"]
 
@@ -123,10 +123,10 @@ agents:
   - id: a9_ops
     name: 运营管家
     description: 配置审计、新人引导；配置写入必须双人
-    status: planned           # 代码尚无调用点（D-02/D-05）
+    status: active            # D-02 A9 运营 AI（ops.config-audit / ops.onboard-guide 路由）
     first_avail_iteration: I5
     queue_class: standard
     max_effect: CONFIRM_WRITE
-    skills: [ops.config_audit, ops.onboard_guide]
+    skills: [ops.config_audit@v1, ops.onboard_guide@v1, insight.interpret@v1]
     tools: []
     route_keys: ["*.prepare"]
