@@ -8,7 +8,7 @@ from modules.identity.service import is_flag_on
 from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Registry（ai/ 不 import modules，G0-2 边界）
 from .routes import (ai_gov, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
                      fields_flow, pool, brief, kb, copilot, group, i7_business, nl2sql, memory, extract,
-                     draft_message)
+                     draft_message, collection)
 
 tool_handlers.register_all()  # 启动即绑定；ToolSpec 契约漂移在 registry 内 fail-closed
 
@@ -41,3 +41,4 @@ api_router.include_router(nl2sql.router)       # I7 P36 AI 问数（A7）
 api_router.include_router(memory.router)       # I7 记忆面板与抽取入口（MEMORY §6/§9）
 api_router.include_router(extract.router)      # C-R05 文档结构化抽取与导入列映射（合同/发票/资质/业绩）
 api_router.include_router(draft_message.router)  # C-R08 话术/邮件起草（发送人工〔R50〕）
+api_router.include_router(collection.router)   # C-R09 采集管道三入口（P68/P69/P70）+情报/条款初筛

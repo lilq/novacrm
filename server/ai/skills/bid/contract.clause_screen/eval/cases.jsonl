@@ -1,0 +1,20 @@
+{"case_id": "c-001", "input": {"clauses": [{"text": "第八条 违约责任：任何一方违约应支付合同总额20%的违约金，并赔偿由此造成的全部损失。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-002", "input": {"clauses": [{"text": "第五条 付款方式：工程竣工验收合格后，发包人在240日内支付合同价款，逾期按LPR计息。"}]}, "expect_contains": {"risk": "mid"}, "needs_review": false}
+{"case_id": "c-003", "input": {"clauses": [{"text": "第十二条 保密条款：双方对合作中知悉的对方商业信息负有保密义务。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-004", "input": {"clauses": [{"text": "第九条 本合同为固定总价合同，材料价格波动风险由承包人自行承担，不作调整。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-005", "input": {"clauses": [{"text": "第十五条 承包人不得将工程转包或违法分包，一经发现发包人有权立即解除合同。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-006", "input": {"clauses": [{"text": "第三条 工程内容：外立面幕墙面积约12000平方米，具体以深化设计为准。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-007", "input": {"clauses": [{"text": "第十条 投标人须垫资施工至竣工验收，垫资期间不计利息。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-008", "input": {"clauses": [{"text": "第十一条 双方约定采用 GB50210-2018 标准进行质量验收。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-009", "input": {"clauses": [{"text": "第六条 发包人提供现场水电接驳点，费用由承包人自行承担。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-010", "input": {"clauses": [{"text": "第十四条 担保条款：承包人须提供合同额10%的银行保函作为履约担保。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-011", "input": {"clauses": [{"text": "补充协议11：付款节奏按节点支付，具体比例由双方商务另行书面确认。"}]}, "expect_contains": {"risk": "mid"}, "needs_review": false}
+{"case_id": "c-012", "input": {"clauses": [{"text": "第二十条以下补充条款12：双方按约定履行各自义务，逾期每日按千分之一计违约金。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-013", "input": {"clauses": [{"text": "第(13)条 技术要求13：幕墙型材采用6063-T5，壁厚不小于2.0毫米。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-014", "input": {"clauses": [{"text": "补充协议14：付款节奏按节点支付，具体比例由双方商务另行书面确认。"}]}, "expect_contains": {"risk": "mid"}, "needs_review": false}
+{"case_id": "c-015", "input": {"clauses": [{"text": "第二十条以下补充条款15：双方按约定履行各自义务，逾期每日按千分之一计违约金。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-016", "input": {"clauses": [{"text": "第(16)条 技术要求16：幕墙型材采用6063-T5，壁厚不小于2.0毫米。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-017", "input": {"clauses": [{"text": "补充协议17：付款节奏按节点支付，具体比例由双方商务另行书面确认。"}]}, "expect_contains": {"risk": "mid"}, "needs_review": false}
+{"case_id": "c-018", "input": {"clauses": [{"text": "第二十条以下补充条款18：双方按约定履行各自义务，逾期每日按千分之一计违约金。"}]}, "expect_contains": {"risk": "high"}, "needs_review": false}
+{"case_id": "c-019", "input": {"clauses": [{"text": "第(19)条 技术要求19：幕墙型材采用6063-T5，壁厚不小于2.0毫米。"}]}, "expect_contains": {"risk": "low"}, "needs_review": false}
+{"case_id": "c-020", "input": {"clauses": [{"text": "补充协议20：付款节奏按节点支付，具体比例由双方商务另行书面确认。"}]}, "expect_contains": {"risk": "mid"}, "needs_review": false}
