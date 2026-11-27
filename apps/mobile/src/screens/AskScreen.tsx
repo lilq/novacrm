@@ -3,7 +3,7 @@
 import React, { useRef, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from "react-native";
 import { apiGet, apiPost, ApiError, session } from "../api/client";
-import { AiBadge, DegradedNotice } from "../components/aiui";
+import { AiBadge, CitationList, DegradedNotice, SourcePanel } from "../components/aiui";
 
 interface Hit {
   chunk_id: string; doc_id: string; doc_version: number; seq: number;
@@ -200,22 +200,20 @@ export default function AskScreen() {
                           ) : null}
                         </View>
                         <Text style={{ fontSize: 13, color: "#1f2937", lineHeight: 20 }}>{t.resp.answer}</Text>
-                        {(t.resp.citations ?? []).length > 0 && (
-                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-                            {(t.resp.citations ?? []).map((c) => {
-                              const hit = t.resp!.hits.find((h) => h.chunk_id === c.chunk_id);
-                              return hit ? (
-                                <TouchableOpacity key={c.n} style={styles.citeBtn} onPress={() => toggleHit(hit)}>
-                                  <Text style={{ fontSize: 11, color: "#1d4ed8" }}>[{c.n}] {c.title ?? "未命名"}</Text>
-                                </TouchableOpacity>
-                              ) : (
-                                <View key={c.n} style={styles.citeBtn}>
-                                  <Text style={{ fontSize: 11, color: "#6b7280" }}>[{c.n}] {c.title ?? "未命名"}</Text>
-                                </View>
-                              );
-                            })}
-                          </View>
-                        )}
+                        {/* C-R10/P1-05：引用列表走共享组件（逐字回指；命中片段交互保留在下方 hits 区 */}
+                        <CitationList
+                          citations={(t.resp.citations ?? []).map((c) => {
+                            const hit = t.resp!.hits.find((h) => h.chunk_id === c.chunk_id);
+                            return { quote: hit?.quote ?? "", source: c.title ?? hit?.title ?? "未命名" };
+                          })}
+                        />
+                        {/* 来源与判定面（与 web SourcePanel 1:1）：检索/重排/缓存/耗时如实展示 */}
+                        <SourcePanel rows={[
+                          { label: "检索向量", value: t.resp.vector_enabled ? "已启用" : "未启用（词面保底）", ok: t.resp.vector_enabled },
+                          { label: "重排", value: t.resp.rerank_degraded ? "降级（rerank 端点不可用）" : "正常", ok: !t.resp.rerank_degraded },
+                          { label: "相似度", value: `top_cosine=${t.resp.top_cosine ?? "-"}` },
+                          { label: "耗时", value: `${t.resp.latency_ms} ms` },
+                        ]} />
                       </View>
                     ) : null}
                     {t.resp.hits.map((h) => (

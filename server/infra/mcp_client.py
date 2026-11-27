@@ -37,6 +37,24 @@ def fingerprint(tools: list[dict]) -> str:
     return hashlib.sha256(json.dumps(norm, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+async def _quarantine_persist(server_id: int) -> None:
+    """隔离态落库：独立连接/独立事务立即提交（KI1 修复，2026-11-27 核查 P2-02）。
+
+    此前隔离 UPDATE 走调用方 session——调用异常回滚时隔离态一并丢失（同会话可见、
+    跨会话回滚竞态）。ai_mcp_server 是平台预审清单（无 tenant_id，不进 RLS 体系，
+    迁移 e3b7c1d9f5a2 登记），独立连接直写安全。"""
+    from .db import get_engine
+
+    engine = get_engine()
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
+                "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
+    except Exception as exc:  # 隔离写失败不阻断「拒调用」主语义——留告警供运维补偿
+        await log.aerror("mcp quarantine persist failed（隔离态未落库）", server=server_id, error=str(exc))
+
+
 async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int) -> dict:
     """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。"""
     row = (await session.execute(text(
@@ -74,7 +92,11 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
         # 拾取它会导致内网 MCP 源连接被代理拒绝；出站管控由 Smokescreen 网络层强制，代码不旁路）
         client = _httpx.AsyncClient(trust_env=False, timeout=timeout_s)
         streams = streamable_http_client(srv["endpoint_url"], http_client=client)
-        # 2.x 返回 TransportStreams 双元组；兼容旧版三元组（第三方位忽略）
+        # 2.x 返回 TransportStreams 双元组；兼容旧版三元组（第三方位忽略）。
+        # 拒绝语义在 streams 上下文**外**抛（P2-02 实测：anyio TaskGroup 会把上下文内异常包成
+        # ExceptionGroup，McpError 语义被「unhandled errors in a TaskGroup」吞掉——演练断言失真）
+        drift: str | None = None
+        result = None
         async with streams as handles:
             read, write = handles[0], handles[1]
             async with ClientSession(read, write) as cs:
@@ -83,14 +105,16 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                 current_fp = fingerprint([{"name": t.name, "description": t.description or "",
                                            "inputSchema": getattr(t, "inputSchema", {}) or {}} for t in tools])
                 if current_fp != srv["fingerprint_sha256"]:
-                    await session.execute(text(
-                        "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
-                        "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
+                    # KI1 修复（P2-02）：隔离写独立连接/独立事务立即提交——调用方回滚不再丢失隔离态
+                    await _quarantine_persist(server_id)
                     await log.awarning("mcp fingerprint drift → quarantined", server=server_id)
-                    raise McpError("MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）")
-                if tool_name not in {t.name for t in tools}:
-                    raise McpError(f"工具 {tool_name} 不在该 server 的 tools 面（预审范围外调用拒）")
-                result = await cs.call_tool(tool_name, arguments)
+                    drift = "MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）"
+                elif tool_name not in {t.name for t in tools}:
+                    drift = f"工具 {tool_name} 不在该 server 的 tools 面（预审范围外调用拒）"
+                elif drift is None:
+                    result = await cs.call_tool(tool_name, arguments)
+        if drift:
+            raise McpError(drift)
         return {"content": [getattr(c, "text", None) or getattr(c, "data", None) for c in result.content],
                 "is_error": bool(getattr(result, "is_error", False))}
 

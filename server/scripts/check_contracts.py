@@ -102,7 +102,9 @@ def main() -> int:
         code_agent_uses: set[str] = set()
         for py in SERVER.rglob("*.py"):
             rel = py.relative_to(SERVER).as_posix()
-            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")):
+            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")) or any(
+                    seg in {".venv", "node_modules", "__pycache__", "var"} for seg in py.parts):
+                # .venv/var 等环境目录不入机检面（P2-06：装新依赖不应改变 agent 名册判定）
                 continue
             hit = re.findall(r'agent_id\s*=\s*"([a-z0-9_]+)"', py.read_text(encoding="utf-8", errors="replace"))
             code_agent_uses |= set(hit)
@@ -116,7 +118,9 @@ def main() -> int:
         # AGENT_ID / AUTHOR_AGENT 常量形式（copilot.py、memory/extract.py、nl2sql/catalog.py）
         for py in SERVER.rglob("*.py"):
             rel = py.relative_to(SERVER).as_posix()
-            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")):
+            if rel.startswith(("tests/", "scripts/", "migrations/", "evals/")) or any(
+                    seg in {".venv", "node_modules", "__pycache__", "var"} for seg in py.parts):
+                # .venv/var 等环境目录不入机检面（P2-06：装新依赖不应改变 agent 名册判定）
                 continue
             hit = re.findall(r'^(?:AGENT_ID|AUTHOR_AGENT)\s*=\s*"([a-z0-9_]+)"',
                              py.read_text(encoding="utf-8", errors="replace"), flags=re.M)
@@ -155,6 +159,29 @@ def main() -> int:
             sid = r["skill_id"]
             if sid not in skill_base_names:  # 任意版本（@v1/@v2…）——按 base name 匹配
                 problems.append(f"trigger_rules: {r['id']} 的 skill {sid} 未注册（skill 须先入册）")
+
+        # P0-04（§7.3 触发器事件契约机检）：每个 rule.* 事件必须 ①有注册规则实现 ②RULE_EVENT 映射可达
+        # ——防止「YAML 有监听行但无事件源」（2026-11-27 核查：4 条 rule.* 全部静默失效）重演。
+        # 调度事件（cron:*）→ scheduler/trigger 断言见 check_trigger_coverage.py（活栈侧）。
+        import rules as rules_pkg  # noqa: F401  import 副作用：注册内置规则
+        from rules.engine import RULE_EVENT, registry
+
+        registered = set(registry.codes)
+        rule_events = {e for e in have if e.startswith("rule.")}
+        for ev in sorted(rule_events):
+            mapped = [code for code, name in RULE_EVENT.items() if name == ev]
+            impl_by_derive = [code for code in registered if f"rule.{code}" == ev]
+            if not mapped and not impl_by_derive:
+                problems.append(f"trigger_rules: 事件 {ev} 无规则实现/映射（RULE_EVENT 或同名规则 code 缺失——事件无人派发，静默失效）")
+            elif mapped and not (set(mapped) & registered):
+                problems.append(f"trigger_rules: 事件 {ev} 的映射规则 {mapped} 未注册（RULE_EVENT 指向不存在的规则）")
+        # 反向：RULE_EVENT 指向的事件必须被 YAML 监听（有实现无监听 = 死派发）
+        listened = rule_events
+        for code, ev in RULE_EVENT.items():
+            if code not in registered:
+                problems.append(f"trigger_rules: RULE_EVENT 映射的规则 {code} 未注册")
+            elif ev not in listened:
+                problems.append(f"trigger_rules: 规则 {code} 映射事件 {ev} 无 YAML 监听行（有实现无事件监听——死派发）")
     except Exception as exc:
         problems.append(f"trigger_rules 机检: {exc}")
 

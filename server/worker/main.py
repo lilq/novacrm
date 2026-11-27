@@ -99,7 +99,13 @@ async def _run_isolated(coro, *, tenant_id: int, what: str, on_fail=None) -> dic
 
 @broker.task
 async def run_rules_for_tenant(tenant_id: int) -> list[dict]:
-    """规则作业（按租户入队；PRD 原则 12：AI 全关照常运行，actor_type=rule）。"""
+    """规则作业（按租户入队；PRD 原则 12：AI 全关照常运行，actor_type=rule）。
+
+    P0-04：规则命中 → `rule.*` 触发器事件派发（此前只写 rule_job_log 不派发，
+    trigger_rules.yaml 的 4 条 rule.* 监听行静默失效——事件名经 engine.RULE_EVENT 映射，
+    「规则 code ≠ 事件名」的实现（qualify_expiry_warn → rule.qualify_expiry）由映射收口；
+    机检 check_contracts 断言每个 rule.* 事件有注册规则且有派发点）。
+    """
     _ensure_repo_on_path()
     import rules  # noqa: F401  # import 副作用：注册首批规则
     from infra.db import tenant_session
@@ -107,7 +113,40 @@ async def run_rules_for_tenant(tenant_id: int) -> list[dict]:
 
     async with tenant_session(tenant_id) as session:  # I7 RLS：规则作业按租户开事务
         results = await run_all_rules(session, tenant_id)
+    # 事件派发在事务提交后（tenant_session 退出即 commit）：refs = 新命中对象，一对象一事件
+    from api.trigger_bridge import dispatch_event
+
+    for r in results:
+        if r.ok and r.refs:
+            for ref in r.refs:
+                await dispatch_event(r.event_type, tenant_id, {
+                    "obj_type": ref["obj_type"], "obj_id": str(ref["obj_id"]),
+                    "rule": r.rule_code, "affected": r.affected,
+                })
     return [{"rule": r.rule_code, "affected": r.affected, "ok": r.ok} for r in results]
+
+
+@file_broker.task
+async def run_bid_pipeline_task(tenant_id: int, request_id: int, run_key: str,
+                                materials: dict, skill_body: str | None = None,
+                                person: list | tuple | None = None) -> dict:
+    """标书起草管道异步执行（P2-08 / §7.12：API 只入队即返，长任务（多轮 LLM）在 file-worker 跑）。
+
+    断点续跑复用既有机制：同 run_key 重入不重跑已完成节点（kb_pipeline_run 产物重建 state）——
+    重复入队无重复成本。路由经 GET /bid/requests/{id}/pipeline/status 轮询产物。"""
+    _ensure_repo_on_path()
+    from infra.db import tenant_session
+    from modules.bid.pipeline import Deps, run_bid_pipeline
+
+    async with tenant_session(tenant_id) as session:
+        deps = Deps(session=session, tenant_id=tenant_id, run_key=run_key,
+                    materials=materials, skill_body=skill_body,
+                    person=tuple(person) if person else (0, "pipeline-worker"))
+        out = await run_bid_pipeline(deps)
+        await session.commit()  # 节点产物落库（草稿区〔R16〕）
+    return {"ok": True, "run_key": run_key, "request_id": request_id,
+            "sections_count": len(out.get("sections") or {}),
+            "latency_ms": out.get("latency_ms")}
 
 
 @file_broker.task

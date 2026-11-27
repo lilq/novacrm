@@ -5,6 +5,14 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
+import { UndoCard } from "./aiui";
+
+// 撤销窗口截止展示（后端 72h 可配 24h–7d 裁决为准——前端按 +72h 估显示值）
+const undoDeadline = (time: string) => {
+  const t = new Date(time);
+  if (Number.isNaN(t.getTime())) return undefined;
+  return new Date(t.getTime() + 72 * 3600 * 1000).toLocaleString();
+};
 
 interface Overview {
   kill_switch: boolean; auto_write: boolean;
@@ -74,11 +82,7 @@ export default function AiGovernance() {
     onSuccess: (_r, v) => { setMsg(v.action === "accept" ? "Plan 已确认并执行" : "Plan 已拒绝"); refresh(); },
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "操作失败"),
   });
-  const undoAction = useMutation({
-    mutationFn: (id: string) => api.post(`/ai/gov/actions/${id}/undo`, { confirm: true }),
-    onSuccess: () => { setMsg("已撤销（回滚）"); refresh(); },
-    onError: (e) => setMsg(e instanceof ApiError ? e.message : "撤销失败"),
-  });
+  // 撤销交互已收口到 UndoCard 组件（aiui.tsx）——撤销后经 onUndone 回调 refresh
   const toggleAuto = useMutation({
     mutationFn: (enabled: boolean) => api.post("/flags/set", { flag_key: "ff_auto_write", enabled, scope: "tenant" }),
     onSuccess: () => { setMsg("AUTO_WRITE 已更新（GATE-2 机检把关：observe 窗口未跑满会被拒）"); refresh(); },
@@ -181,18 +185,24 @@ export default function AiGovernance() {
         <div className="px-4 py-2.5 text-sm font-medium text-gray-600 border-b">自动执行记录（G2-4 白名单 · 撤销窗口 72h）</div>
         <div className="divide-y text-sm">
           {(plans.data?.data?.auto_actions ?? []).map((a) => (
-            <div key={a.id} className="px-4 py-2 flex items-center gap-3">
-              <span className="font-mono text-xs">{a.tool_id}</span>
-              <span className={`text-xs rounded px-1.5 py-0.5 ${a.status === "undone" ? "bg-gray-100 text-gray-500" : "bg-blue-100 text-blue-700"}`}>
-                {a.status === "undone" ? "已撤销" : "自动执行"}
-              </span>
-              <span className="text-xs text-gray-400 truncate max-w-[320px]" title={JSON.stringify(a.args ?? {})}>{JSON.stringify(a.args ?? {})}</span>
-              <span className="ml-auto text-xs text-gray-400">{fmtTime(a.time)}</span>
-              {a.status === "auto_applied" && (
-                <button className="text-red-600 border border-red-300 rounded px-2 py-0.5 text-xs"
-                  disabled={undoAction.isPending} onClick={() => undoAction.mutate(a.id)}>撤销</button>
-              )}
-            </div>
+            a.status === "auto_applied" ? (
+              // C-R10/P1-05：可撤销卡组件接入（撤销走 /ai/gov/actions/{id}/undo；UNDO.EXPIRED/CONFLICT 后端裁决）
+              <div key={a.id} className="px-4 py-2 flex items-center gap-3">
+                <span className="font-mono text-xs">{a.tool_id}</span>
+                <span className="text-xs rounded px-1.5 py-0.5 bg-blue-100 text-blue-700">自动执行</span>
+                <UndoCard actionId={a.id} title={`自动动作：${a.tool_id ?? "tool"}`}
+                         detail={JSON.stringify(a.args ?? {}).slice(0, 120)}
+                         deadline={undoDeadline(a.time)} onUndone={() => { setMsg("已撤销（回滚）"); refresh(); }} />
+                <span className="ml-auto text-xs text-gray-400">{fmtTime(a.time)}</span>
+              </div>
+            ) : (
+              <div key={a.id} className="px-4 py-2 flex items-center gap-3">
+                <span className="font-mono text-xs">{a.tool_id}</span>
+                <span className="text-xs rounded px-1.5 py-0.5 bg-gray-100 text-gray-500">已撤销</span>
+                <span className="text-xs text-gray-400 truncate max-w-[320px]" title={JSON.stringify(a.args ?? {})}>{JSON.stringify(a.args ?? {})}</span>
+                <span className="ml-auto text-xs text-gray-400">{fmtTime(a.time)}</span>
+              </div>
+            )
           ))}
           {!(plans.data?.data?.auto_actions ?? []).length && (
             <div className="p-6 text-sm text-gray-400 text-center">暂无自动执行（ff_auto_write 开启 + 低风险白名单 + overlay=L1 时生效）</div>

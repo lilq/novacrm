@@ -20,10 +20,18 @@ def test_auto_write_ops_loaded_from_yaml_not_hardcoded():
 
 
 def test_pilot_tenants_empty_means_l1_disabled():
-    """试点名单为空 = AUTO_WRITE 全局停用：任何租户都不是试点（验收「非试点租户 L1 = 0」）。"""
-    assert PILOT_TENANTS == frozenset()
-    assert is_pilot_tenant(12345) is False
+    """试点名单语义（验收「非试点租户 L1 = 0」）：名单内才是试点，名单外一律非试点。
+
+    2026-11-27 首个 L1 开闸：名单含演示租户（auto_write.yaml，GATE-2 五条证据随行——
+    gate_loop_engineering 停点断言已同步升级为「非空须证据」）；名单空 = 全局停用（原停点语义保留）。"""
+    assert isinstance(PILOT_TENANTS, frozenset)
+    assert is_pilot_tenant(12345) is False            # 名单外 = 非试点（核心验收不变）
     assert is_pilot_tenant(None) is False
+    assert is_pilot_tenant(" ") is False
+    if PILOT_TENANTS:                                  # 名单非空时：名单内必为试点（当前 = 演示租户）
+        first = next(iter(PILOT_TENANTS))
+        assert is_pilot_tenant(first) is True
+        assert is_pilot_tenant(int(first)) is True     # int/str 双形态等价（雪花 id 过 2^53）
 
 
 async def test_maybe_auto_apply_falls_back_to_plan_for_non_pilot(db_ready):

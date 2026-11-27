@@ -25,6 +25,13 @@ interface Req {
 }
 interface Member { user_id: string | number; realname?: string | null; email?: string | null }
 interface ReportRow { id: string; type: number; status: number; sections: Record<string, string>; time?: string }
+// C-R03 管道草稿区产物（异步轮询返回面——P2-08）
+interface PipelineResult {
+  sections: Record<string, { title: string; content: string; citations: { quote: string; source: string }[] }>;
+  align_matrix: { requirement: string; status: string; evidence: string }[];
+  risk_list: { item: string; severity: string }[];
+  rewritten: boolean;
+}
 
 const ST: Record<number, [string, string]> = {
   0: ["待受理", "bg-gray-100 text-gray-600"], 1: ["制作中", "bg-blue-100 text-blue-700"],
@@ -144,11 +151,27 @@ export default function Bid() {
   });
 
   // C-R03 多轮起草管道（pydantic-graph：起草→要求逐条对齐→废标风险→打回一次）——草稿区产物
+  // P2-08/§7.12 异步化：入队即返，前端轮询 GET /pipeline/status（file-worker 执行多轮 LLM）
+  const pollPipeline = async (id: string, startedAt: number): Promise<PipelineResult | null> => {
+    for (;;) {
+      if (Date.now() - startedAt > 10 * 60 * 1000) throw new Error("管道执行超时（10 分钟）——请稍后重试或联系运维");
+      await new Promise((r) => setTimeout(r, 3000));
+      const st = await api.get<{ status: string; nodes: { node: string; status: string }[] } & Partial<PipelineResult>>(
+        `/bid/requests/${id}/pipeline/status`);
+      if (st.data.status === "done") return st.data as PipelineResult;
+      if (st.data.status === "queued" && st.data.nodes?.length === 0 && Date.now() - startedAt > 60_000) {
+        throw new Error("管道未被 worker 领取（file-worker 未运行？）——compose 栈需含 file-worker 容器");
+      }
+    }
+  };
   const runPipeline = useMutation({
-    mutationFn: () => api.post<{ sections: Record<string, { title: string; content: string; citations: { quote: string; source: string }[] }>;
-                                align_matrix: { requirement: string; status: string; evidence: string }[];
-                                risk_list: { item: string; severity: string }[]; rewritten: boolean }>(
-      `/bid/requests/${d!.id}/pipeline/draft`),
+    // 返回面与旧同步端点同形（{code, data}——JSX 沿用 .data.data；产物经轮询 status 端点取得）
+    mutationFn: async (): Promise<{ data: PipelineResult }> => {
+      await api.post<{ status: string; run_key: string }>(`/bid/requests/${d!.id}/pipeline/draft`);
+      const out = await pollPipeline(d!.id, Date.now());
+      if (!out) throw new Error("管道产物为空");
+      return { data: out };
+    },
     onError: (e) => onErr(e, "管道起草失败"),
   });
 

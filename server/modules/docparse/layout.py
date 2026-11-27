@@ -54,14 +54,122 @@ class LayoutDoc:
 
 def _paddle_enabled() -> bool:
     """paddle 完整版双条件：env 显式启用 + 包可导入（权重缺失在调用时再降级）。"""
-    return os.getenv("NOVA_DOCPARSE_PADDLE", "") == "1"
+    if os.getenv("NOVA_DOCPARSE_PADDLE", "") != "1":
+        return False
+    try:
+        import paddleocr  # noqa: F401  接口探针（P1-03：探针与推理同路径——启用即可用，不再「启用即失败」）
+
+        return True
+    except Exception:
+        return False
+
+
+def paddle_capability() -> dict:
+    """能力探针（§7.5 /health/ready）：paddle 分支的真实可用态（如实上报，不谎报装配位）。"""
+    return {
+        "enabled": os.getenv("NOVA_DOCPARSE_PADDLE", "") == "1",
+        "package": _package_importable(),
+        "available": _paddle_enabled(),
+    }
+
+
+def _package_importable() -> bool:
+    try:
+        import paddleocr  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+_pp_pipeline = None  # PP-StructureV3 实例（进程内复用；首次调用懒初始化）
+
+
+def _get_pp_pipeline():
+    """PP-StructureV3 懒单例（权重自动下载/加载较重——只初始化一次）。"""
+    global _pp_pipeline
+    if _pp_pipeline is not None:
+        return _pp_pipeline
+    from paddleocr import PPStructureV3
+
+    _pp_pipeline = PPStructureV3()
+    return _pp_pipeline
 
 
 def _paddle_parse(raw: bytes, ext: str) -> list[LayoutBlock]:
-    """PP-StructureV3 版面流水线（环境未装包/权重时抛 ImportError/RuntimeError → 调用方降级）。"""
-    from paddleocr import PPStructureV3  # noqa: F401 未用变量即接口探针
+    """PP-StructureV3 版面流水线（P1-03 真实接入：环境装好 paddleocr 后即为可用引擎）。
 
-    raise RuntimeError("paddle 引擎为部署侧装配位：PP-StructureV3 权重未随包分发，环境就绪后接推理输出")
+    输出映射：parsing_res_list 的 block_label ∈ title/figure_title/table_title → heading（含
+    heading_path）；text → para；table_res_list 的 html 还原为表格原子块（quote 转换与
+    .tables/markdown_table_to_struct 同语义）。包/权重/推理失败抛异常 → 调用方降级并 note 留痕。
+    """
+    import tempfile
+    from pathlib import Path
+
+    pipeline = _get_pp_pipeline()
+    # PPStructureV3.predict 输入为文件路径/ndarray；字节流落临时文件（后缀参与类型识别）
+    suffix = f".{ext}" if ext else ".bin"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as fh:
+        fh.write(raw)
+        tmp = Path(fh.name)
+    try:
+        outputs = pipeline.predict(str(tmp))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    from .tables import markdown_table_to_struct
+
+    blocks: list[LayoutBlock] = []
+    path_now: list[str] = []
+    for res in outputs:
+        data = res.json if hasattr(res, "json") else getattr(res, "res", {}) or {}
+        # paddleocr 3.2 的 LayoutParsingResultV2.json = {'res': {...}}——内层才是字段面（3.1 为平铺，双形兼容）
+        inner = data.get("res") if isinstance(data, dict) and isinstance(data.get("res"), dict) else data
+        if not isinstance(inner, dict):
+            continue
+        page = inner.get("page_index")
+        # 1) 版面块（paddleocr 3.2 标签：paragraph_title/doc_title=标题、text=正文、table=表格占位、
+        #    figure/figure_title=图与图题、abstract=摘要——未知标签一律按正文块兜底）
+        heading_labels = {"paragraph_title", "doc_title", "title", "figure_title", "table_title",
+                          "header", "footer_title", "seal", "number"}
+        for item in inner.get("parsing_res_list") or []:
+            label = str(item.get("block_label") or "").lower()
+            content = (item.get("block_content") or "").strip()
+            if not content or label == "table":  # 表格占位块的内容由 table_res_list 还原（更准）
+                continue
+            if label in heading_labels:
+                path_now = path_now[-2:] + [content[:64]]  # 深层栈截断（与 markdown 链 heading_path 语义对齐）
+                blocks.append(LayoutBlock(kind="heading", text=content, heading_path=list(path_now), page=page))
+            else:
+                blocks.append(LayoutBlock(kind="para", text=content, heading_path=list(path_now), page=page))
+        # 2) 表格独立结果（table_res_list：pred_html → markdown 行再结构化——与解析链表格语义对齐）
+        for t in inner.get("table_res_list") or []:
+            html = (t.get("pred_html") or t.get("html") or "").strip()
+            if not html:
+                continue
+            md = _html_table_to_markdown(html)
+            tbl = markdown_table_to_struct(md.splitlines())
+            blocks.append(LayoutBlock(kind="table", text=md, heading_path=list(path_now), table_struct=tbl, page=page))
+    if not blocks:
+        raise RuntimeError("paddle 推理返回空结果（页数 0 或全空白页）")
+    return blocks
+
+
+def _html_table_to_markdown(html: str) -> str:
+    """PP-StructureV3 表格 html → markdown 行（markdown_table_to_struct 的输入形态）。"""
+    import re
+
+    rows: list[list[str]] = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
+        cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, flags=re.S | re.I)]
+        if cells:
+            rows.append(cells)
+    if not rows:
+        return ""
+    n = max(len(r) for r in rows)
+    lines = ["| " + " | ".join(rows[0]) + " |", "|" + "|".join([" --- "] * n) + "|"]
+    lines.extend("| " + " | ".join((r + [""] * (n - len(r)))[:n]) + " |" for r in rows[1:])
+    return "\n".join(lines)
 
 
 def _markdown_blocks_to_layout(text: str, engine: str, page: int | None = None) -> LayoutDoc:

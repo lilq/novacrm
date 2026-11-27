@@ -34,6 +34,9 @@ packages:
   faster-whisper: {license: MIT, source: "I6 语音转写 asr 路由档备用引擎（FunASR 主档留 NOVA_ASR_URL 挂载；AI_DESIGN §8.1）"}
   av: {license: Apache-2.0, source: "I6 faster-whisper 音频解码（锁 13.x：av14+ 移除 metadata_errors）"}
   rapidocr-onnxruntime: {license: Apache-2.0, source: "I6 扫描件 OCR（PaddleOCR 模型 ONNX 运行时版；doc-parse GPU 完整版随节点，OPS 〔O50〕CPU 小批量）"}
+  paddlepaddle: {license: Apache-2.0, source: "C-R04 paddle 完整版装配位（2026-11-27 真实版面样本验收；NOVA_DOCPARSE_PADDLE=1 启用，CPU 3.0 钉版——3.2+ 的 fused_rms_norm_ext CPU 不可用）"}
+  paddleocr: {license: Apache-2.0, source: "C-R04 PP-StructureV3 版面流水线（钉 3.2.0——3.3+ 默认 PaddleOCR-VL 需 paddle 3.2 融合算子；engine/degraded 显式降级）"}
+  paddlex: {license: Apache-2.0, source: "C-R04 paddleocr 运行时底座（钉 3.2.1 与 paddleocr 3.2.0 配套）"}
   pypdfium2: {license: Apache-2.0/BSD-3, source: "I6 扫描件 PDF 光栅化（150dpi）"}
   pillow: {license: MIT-CMU, source: "I6 OCR 位图处理"}
   python-docx: {license: MIT, source: "I6 标书三分册 DOCX 合成（doc-convert 入参，〔T101〕唯一版式路径）"}

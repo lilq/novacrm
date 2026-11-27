@@ -42,40 +42,66 @@ async def quality_report(session: AsyncSession = Depends(provide_session),
         "count(*) FILTER (WHERE status = 1) AS ok, "
         "count(*) FILTER (WHERE status = 2) AS failed, "
         "count(*) FILTER (WHERE degraded) AS degraded, "
-        "COALESCE(avg(first_token_ms) FILTER (WHERE first_token_ms IS NOT NULL), 0) AS avg_first_ms, "
+        "count(first_token_ms) AS first_samples, "
+        "COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY first_token_ms), 0) AS p50_first_ms, "
+        "COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms), 0) AS p95_first_ms, "
         "COALESCE(sum(cost), 0) AS cost_sum "
         "FROM agent_runs WHERE tenant_id = :t AND deleted_at IS NULL "
         "AND gmt_create_time >= now() - interval '30 days'"), {"t": t})).mappings().first()
-    plans = (await session.execute(_t(
-        "SELECT count(*) FILTER (WHERE status IN ('executed','auto_applied')) AS applied, "
-        "count(*) FILTER (WHERE status = 'cancelled') AS undone "
-        "FROM ai_plan WHERE tenant_id = :t AND deleted_at IS NULL"), {"t": t})).mappings().first()
+    # P1-07（第二评审修正）：撤销率事实源 = ai_action（status ∈ auto_applied/undone——真实写入态，
+    # 写入点 plan_service.auto_apply / gov undo）。此前查 ai_plan 的 auto_applied/cancelled——
+    # ai_plan 没有这两个状态：结果要么 null、要么恒 0（假达标，比 null 更危险）。
+    # 口径与 /ai/gov/overview 一致（避免两处 SQL 再次漂移）；executed Plan 单列另计。
+    # 撤销率分母 = 曾自动执行总数（auto_applied + undone）——若分母只算在档 auto_applied，
+    # 撤销会「改善」比率（3/18≠3/21），与治理台口径漂移且方向性错误。
+    auto = (await session.execute(_t(
+        "SELECT count(*) FILTER (WHERE status = 'auto_applied') AS applied, "
+        "count(*) FILTER (WHERE status = 'undone') AS undone "
+        "FROM ai_action WHERE tenant_id = :t AND deleted_at IS NULL "
+        "AND gmt_create_time >= now() - interval '30 days'"), {"t": t})).mappings().first()
+    plans_executed = (await session.execute(_t(
+        "SELECT count(*) FROM ai_plan WHERE tenant_id = :t AND deleted_at IS NULL "
+        "AND status = 'executed' AND gmt_create_time >= now() - interval '30 days'"), {"t": t})).scalar()
     derived = (await session.execute(_t(
         "SELECT count(DISTINCT kind) AS kinds, count(*) AS total "
         "FROM ai_derived WHERE tenant_id = :t AND deleted_at IS NULL"), {"t": t})).scalar()
-    applied_n = int(plans["applied"] or 0)
-    undone_n = int(plans["undone"] or 0)
+    applied_n = int(auto["applied"] or 0)
+    undone_n = int(auto["undone"] or 0)
     total_n = int(runs["total"] or 0)
     ok_n = int(runs["ok"] or 0)
     fb_total = int(fb["total"] or 0)
+    first_samples = int(runs["first_samples"] or 0)
 
     def _rate(a: int, b: int) -> float | None:
         return round(a / b, 3) if b else None
 
+    # P2-03：首字指标 = P50/P95（percentile_cont），非平均值/单次样本；样本 <30 如实标「样本不足」
+    first_token = {
+        "p50_ms": int(runs["p50_first_ms"] or 0),
+        "p95_ms": int(runs["p95_first_ms"] or 0),
+        "sample_count": first_samples,
+        "sufficient": first_samples >= 30,
+    }
     return {"code": "OK", "data": {
         "period": "近30天",
         "availability": {"run_total": total_n, "ok_rate": _rate(ok_n, total_n),
                          "degraded_rate": _rate(int(runs["degraded"] or 0), total_n)},
-        "first_token_avg_ms": int(runs["avg_first_ms"] or 0),
+        "first_token": first_token,
+        "first_token_avg_ms": first_token["p50_ms"],  # 兼容旧字段（P50 口径；前端迁移后移除）
         "adoption": {"feedback_total": fb_total,
                      "adoption_rate": _rate(int(fb["up"] or 0), fb_total),
                      "override_rate": _rate(int(fb["down"] or 0), fb_total)},
-        "automation": {"applied_plans": applied_n, "undo_count": undone_n,
-                       "undo_rate": _rate(undone_n, applied_n)},
+        "automation": {"auto_applied": applied_n, "auto_undone": undone_n,
+                       "total_executed": applied_n + undone_n,
+                       "undo_rate": _rate(undone_n, applied_n + undone_n),
+                       "plans_executed": int(plans_executed or 0),
+                       "sample": applied_n + undone_n,
+                       "sample_sufficient": (applied_n + undone_n) > 0},
         "derived_coverage": {"kinds": int(derived or 0)},
         "cost_units": float(runs["cost_sum"] or 0),
         "note": "脱敏聚合——不含 judge 分、评测用例与 trace 明细（AI_EVAL §7.8）；"
-                "撤销率门禁 ≤15%（GATE-2 G2-5）；首字 SLA ≤3s（〔R55〕）",
+                "撤销率门禁 ≤15%（GATE-2 G2-5）；首字 SLA ≤3s（〔R55〕，P95 口径、样本≥30 才出结论）；"
+                "样本不足时对应指标如实展示「未出数」而非 0/通过",
         "ai_generated": False,
     }}
 

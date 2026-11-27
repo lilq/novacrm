@@ -83,6 +83,16 @@ def _load_auto_write_config() -> tuple[frozenset[str], frozenset[str]]:
 
 AUTO_APPLY_OPS, PILOT_TENANTS = _load_auto_write_config()
 
+# L1 自动写的域归属（名册「写由子 Profile 判定」的运行期落点）：op → 子 Profile。
+# 首个 L1 试点 = a3_project（任务/跟进域 owner，2026-11-27 升级 AUTO_WRITE + G2 证据见名册注释）；
+# 未映射 op 的 auto apply 保持 caller 的 agent_id（M0=READ 继续压死——扩 L1 域必须先走名册升级）
+AUTO_APPLY_AGENT: dict[str, str] = {
+    "task.create": "a3_project",
+    "record.create": "a3_project",
+    "comment.create": "a3_project",
+    "task.recordOutcome": "a3_project",
+}
+
 
 def is_pilot_tenant(tenant_id: int | str | None) -> bool:
     """试点租户判定（A-08）：非试点租户的 AUTO_WRITE 全局停用——GATE-2 开闸只作用于名单内。"""
@@ -616,9 +626,11 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     tool_id = OP_TOOL.get(op)
     if tool_id is None:
         return None
-    # Agent 能力源（B-W01 权威四源）在此生效：auto_apply = Agent 的自动写——
-    # M0（agents.yaml max_effect=READ）在此被压死，AUTO_WRITE 永不逃逸出子 Profile
-    ctx.agent_id = agent_id
+    # Agent 能力源（B-W01 权威四源）在此生效：auto_apply = **子 Profile** 的自动写——
+    # agents.yaml「M0 不持写工具（READ），写由子 Profile 的 skill 判定」：判定链主体按
+    # op 域归属映射到子 Profile（首个 L1 试点 = a3_project，2026-11-27 升级 + G2 证据见名册注释），
+    # 未映射的 op 保持 caller 的 agent_id（READ 名册继续压死——新增 L1 域必须走名册升级，不给代码留旁路）
+    ctx.agent_id = AUTO_APPLY_AGENT.get(op, agent_id)
     try:
         result = await get_registry().call(ctx, tool_id, args)
     except ToolError:

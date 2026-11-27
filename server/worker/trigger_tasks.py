@@ -243,22 +243,47 @@ async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -
                    "opps_new": await _week("SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '1 day' AND deleted_at IS NULL"),
                    "opps_won": await _week("SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND stage_code='won' AND gmt_modify_time >= now() - :d * interval '1 day' AND deleted_at IS NULL"),
                    "contracts_new": await _week("SELECT count(*) FROM crm_contract WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '1 day' AND deleted_at IS NULL")}
-            prev = {"leads_new": await _week("SELECT count(*) FROM crm_lead WHERE tenant_id=:t AND gmt_create_time >= now() - :d * interval '2 day' AND gmt_create_time < now() - :d2 * interval '1 day'", 14) if False else 0}
-            # 环比基线：上一周期（14 天前至 7 天前）——逐指标查（简化 v1：仅 leads/opps 有环比）
-            leads_prev = (await session.execute(text(
-                "SELECT count(*) FROM crm_lead WHERE tenant_id=:t AND gmt_create_time >= now() - interval '14 days' "
+            # P1-10：上一周期（14 天前至 7 天前）与本周同口径逐指标查——周报五指标全部有真实
+            # this/last/change（此前 opps_won/contracts/receivable 写死 0/None，模型据此输出错误经营结论）
+            async def _prev(sql_body: str) -> int:
+                r = (await session.execute(text(
+                    f"SELECT {sql_body} AND gmt_create_time >= now() - interval '14 days' "
+                    "AND gmt_create_time < now() - interval '7 days'"), {"t": t})).scalar()
+                return int(r or 0)
+
+            leads_prev = await _prev("count(*) FROM crm_lead WHERE tenant_id=:t")
+            opps_prev = await _prev("count(*) FROM crm_opportunity WHERE tenant_id=:t AND deleted_at IS NULL")
+            # 赢单的事件时间是 gmt_modify_time（阶段推进时点）而非创建时间——单独写上界
+            opps_won_prev = int((await session.execute(text(
+                "SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND stage_code='won' AND deleted_at IS NULL "
+                "AND gmt_modify_time >= now() - interval '14 days' AND gmt_modify_time < now() - interval '7 days'"),
+                {"t": t})).scalar() or 0)
+            contracts_prev = await _prev("count(*) FROM crm_contract WHERE tenant_id=:t AND deleted_at IS NULL")
+            recv_this = (await session.execute(text(
+                "SELECT COALESCE(sum(money), 0) FROM crm_receivables WHERE tenant_id=:t AND check_status=2 "
+                "AND deleted_at IS NULL AND gmt_create_time >= now() - interval '7 days'"), {"t": t})).scalar()
+            recv_prev = (await session.execute(text(
+                "SELECT COALESCE(sum(money), 0) FROM crm_receivables WHERE tenant_id=:t AND check_status=2 "
+                "AND deleted_at IS NULL AND gmt_create_time >= now() - interval '14 days' "
                 "AND gmt_create_time < now() - interval '7 days'"), {"t": t})).scalar()
-            opps_prev = (await session.execute(text(
-                "SELECT count(*) FROM crm_opportunity WHERE tenant_id=:t AND gmt_create_time >= now() - interval '14 days' "
-                "AND gmt_create_time < now() - interval '7 days' AND deleted_at IS NULL"), {"t": t})).scalar()
+
+            def _change(this_v, last_v) -> float | None:
+                """环比：last=0 且 this=0 → None（无变化可讲）；last=0 且 this>0 → 1.0（从无到有）。"""
+                if not last_v:
+                    return None if not this_v else 1.0
+                return round((this_v - last_v) / last_v, 2)
+
             facts.update({"kind": "weekly_report",
-                          "leads_new": {"this": cur["leads_new"], "last": int(leads_prev or 0),
-                                        "change": round((cur["leads_new"] - (leads_prev or 0)) / max(leads_prev or 1, 1), 2)},
-                          "opps_new": {"this": cur["opps_new"], "last": int(opps_prev or 0),
-                                       "change": round((cur["opps_new"] - (opps_prev or 0)) / max(opps_prev or 1, 1), 2)},
-                          "opps_won": {"this": cur["opps_won"], "last": 0, "change": None},
-                          "contracts_new": {"this": cur["contracts_new"], "last": 0, "change": None},
-                          "receivable_sum": {"this": 0, "last": 0, "change": 0.0}})
+                          "leads_new": {"this": cur["leads_new"], "last": leads_prev,
+                                        "change": _change(cur["leads_new"], leads_prev)},
+                          "opps_new": {"this": cur["opps_new"], "last": opps_prev,
+                                       "change": _change(cur["opps_new"], opps_prev)},
+                          "opps_won": {"this": cur["opps_won"], "last": opps_won_prev,
+                                       "change": _change(cur["opps_won"], opps_won_prev)},
+                          "contracts_new": {"this": cur["contracts_new"], "last": contracts_prev,
+                                            "change": _change(cur["contracts_new"], contracts_prev)},
+                          "receivable_sum": {"this": float(recv_this or 0), "last": float(recv_prev or 0),
+                                             "change": _change(float(recv_this or 0), float(recv_prev or 0))}})
             facts["evidence"]["leads_new"] = cur["leads_new"]
         elif rule_id == "intel.daily_scan":  # D-02 A4 信号扫描（池内条目→竞对画像素材——增量游标）
             t = tenant_id
