@@ -442,15 +442,15 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
                          principal: PrincipalContext = Depends(require_principal)):
     """C-R03 多轮起草管道（pydantic-graph：起草→要求逐条对齐→废标风险→打回一次）。
 
-    写限草稿区〔R16〕：产物落 kb_pipeline_run + 返回（对齐矩阵/风险清单/引用校验），
-    **不落正式分册**——人经 POST /sections 保存（审定=人工，bid_doc.approve 在 global_forbidden）。
-    断点续跑：同 request 重入不重跑已完成节点（kb_pipeline_run 产物重建 state）。"""
+    写限草稿区〔R16〕：产物落 kb_pipeline_run，**不落正式分册**——人经 POST /sections 保存
+    （审定=人工，bid_doc.approve 在 global_forbidden）。
+    P2-08 / §7.12 异步化：API 只做素材组装 + 入队即返（run_key 幂等键；taskiq file-worker
+    执行多轮 LLM 管道）——长任务不再占用 API worker、不再有网关超时风险。断点续跑保留：
+    同 run_key 重入不重跑已完成节点；前端经 GET /pipeline/status 轮询产物。"""
     await _ff_bid_on(session, principal)
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
-    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
-    from modules.bid.draft import DraftUnavailable
-    from modules.bid.pipeline import PIPELINE_KIND, Deps, run_bid_pipeline
+    from modules.bid.pipeline import PIPELINE_KIND
     try:
         from ai.skill_loader import get_skill
         skill_body = get_skill("bid.draft_section").body
@@ -476,24 +476,60 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
             sources.append({"title": f"技术：{d.title}", "text": (d.summary or d.title)[:1500]})
     except Exception:  # 三库不可用 → 仅招标要求为素材（起草引用校验会如实标注无来源）
         sources = []
-    deps = Deps(session=session, tenant_id=principal.tenant_id,
-                run_key=f"bid_request:{request_id}",
-                materials={"requirements": requirements, "criteria": criteria, "sources": sources},
-                skill_body=skill_body,
-                person=(principal.user_id, principal.realname or f"成员{principal.user_id}"))
-    try:
-        out = await run_bid_pipeline(deps)
-    except LlmUnavailable as exc:
-        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
-    except LocalPoolFull as exc:
-        raise HTTPException(status_code=429, detail={"code": "QUEUE.FULL", "message": str(exc)},
-                            headers={"Retry-After": "30"}) from exc
-    except DraftUnavailable as exc:
-        raise HTTPException(status_code=422, detail={"code": "BID.MATERIAL_MISSING", "message": str(exc)}) from exc
-    await session.commit()  # 管道节点产物落库（草稿区 kb_pipeline_run）
-    return {"code": "OK", "data": {"kind": PIPELINE_KIND, "run_key": deps.run_key,
-                                   "ai_generated": True,
-                                   "note": "草稿区产物——审定由人（正式保存仍走 POST /sections）", **out}}
+    run_key = f"bid_request:{request_id}"
+    from worker.main import run_bid_pipeline_task
+
+    await run_bid_pipeline_task.kiq(
+        tenant_id=principal.tenant_id, request_id=request_id, run_key=run_key,
+        materials={"requirements": requirements, "criteria": criteria, "sources": sources},
+        skill_body=skill_body,
+        person=[principal.user_id, principal.realname or f"成员{principal.user_id}"])
+    await session.commit()
+    return {"code": "OK", "data": {"kind": PIPELINE_KIND, "run_key": run_key, "status": "queued",
+                                   "ai_generated": True, "poll": f"/bid/requests/{request_id}/pipeline/status",
+                                   "note": "管道已入队异步执行（file-worker）——轮询 status 取产物；"
+                                           "重入按断点续跑（不重跑已完成节点）；审定由人（正式保存仍走 POST /sections）"}}
+
+
+@router.get("/requests/{request_id}/pipeline/status")
+async def pipeline_status(request_id: int, session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """P2-08 配套：起草管道进度/产物轮询（草稿区 kb_pipeline_run 聚合）。
+
+    done = finalize 产物在库（sections 齐）；否则 running（返回已完成节点清单——前端展示进度）。"""
+    await _ff_bid_on(session, principal)
+    from sqlalchemy import text as _t
+
+    run_key = f"bid_request:{request_id}"
+    rows = (await session.execute(_t(
+        "SELECT node, seq, status, output, error, gmt_create_time FROM kb_pipeline_run "
+        "WHERE tenant_id = :t AND run_key = :rk AND deleted_at IS NULL ORDER BY id"),
+        {"t": principal.tenant_id, "rk": run_key})).mappings().all()
+    nodes = [{"node": r["node"], "seq": r["seq"], "status": r["status"],
+              "error": r["error"], "time": str(r["gmt_create_time"])} for r in rows]
+    final: dict | None = None
+    for r in rows:
+        out = r["output"] or {}
+        if r["node"] == "rewrite" and out.get("sections"):
+            final = {"sections": out["sections"], "align_matrix": None, "risk_list": None,
+                     "defects": [], "rewritten": True}
+        elif r["node"] == "draft" and out.get("sections") and final is None:
+            final = {"sections": out["sections"], "align_matrix": None, "risk_list": None,
+                     "defects": [], "rewritten": False}
+        if final is not None:
+            if r["node"] == "align" and out.get("align_matrix"):
+                final["align_matrix"] = out["align_matrix"]
+            if r["node"] == "risk" and out.get("risk_list"):
+                final["risk_list"] = out["risk_list"]
+            if r["node"] == "gate" and out.get("defects"):
+                final["defects"] = out["defects"]
+    if final and final.get("sections"):
+        return {"code": "OK", "data": {"run_key": run_key, "status": "done", "nodes": nodes,
+                                       "ai_generated": True,
+                                       "note": "草稿区产物——审定由人（正式保存仍走 POST /sections）", **final}}
+    return {"code": "OK", "data": {"run_key": run_key,
+                                   "status": "running" if nodes else "queued",
+                                   "nodes": nodes, "note": "管道执行中（file-worker）——稍后再轮询"}}
 
 
 class SemanticDiffBody(BaseModel):

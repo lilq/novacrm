@@ -144,8 +144,8 @@ def test_b01_registry_decide_four_sources():
     reg = get_registry()
     ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1,
                           permissions={"crm": ["write"]}, caller_tokens=[], data_scope=1)
-    spec = reg.get("crm.task.create")  # CONFIRM_WRITE 工具
-    assert reg.decide(ctx, spec).effect is Effect.CONFIRM_WRITE
+    spec = reg.get("crm.task.create")  # 首个 L1 试点（§5.10 CW→L1，2026-11-27）：声明档 AUTO_WRITE
+    assert reg.decide(ctx, spec).effect is Effect.AUTO_WRITE
     # overlay 收紧到 READ → SKILL/OVERLAY cap 拒
     assert reg.decide(ctx, spec, overlay_max=Effect.READ).reason == "OVERLAY_CAP"
     # 污点 3 → AUTO_WRITE 压 CONFIRM_WRITE；本工具恒 CW 不受影响，但 READ 工具带污点不升级

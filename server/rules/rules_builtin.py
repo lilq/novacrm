@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.snowflake import new_id
@@ -95,6 +95,7 @@ async def rule_bid_window_check(session: AsyncSession, tenant_id: int) -> RuleRe
         )
     ).scalars().all()
     affected = 0
+    window_refs: list[dict] = []
     for opp in opps:
         expired = opp.estimate_bid_date < window_start
         ext = dict(opp.ext or {})
@@ -104,6 +105,7 @@ async def rule_bid_window_check(session: AsyncSession, tenant_id: int) -> RuleRe
             opp.actor_type = ACTOR_TYPE_RULE
             opp.modifier_id, opp.modifier_name = 0, "rule"
             affected += 1
+            window_refs.append({"obj_type": "crm_opportunity", "obj_id": opp.id})
             # 时间线写一条超窗预警（确定性规则产出，非 AI）
             session.add(
                 CrmActivity(
@@ -119,7 +121,8 @@ async def rule_bid_window_check(session: AsyncSession, tenant_id: int) -> RuleRe
             opp.actor_type = ACTOR_TYPE_RULE
             affected += 1
     await session.flush()
-    return RuleResult(rule_code="bid_window_check", affected=affected)
+    # refs = 新命中超窗的商机（P0-04：触发器 rule.bid_window_check 按对象派发，一卡一对象）
+    return RuleResult(rule_code="bid_window_check", affected=affected, refs=window_refs)
 
 
 @registry.register("pool_recall", "公海自动回收（线索待处理3天/跟进中15天未更新；客户30天，含〔R13〕豁免）")
@@ -295,6 +298,7 @@ async def rule_qualify_expiry_warn(session: AsyncSession, tenant_id: int) -> Rul
 
     now = datetime.now(UTC)
     affected = 0
+    expiry_refs: list[dict] = []
     rows = (
         await session.execute(
             select(Qualify).where(
@@ -319,6 +323,7 @@ async def rule_qualify_expiry_warn(session: AsyncSession, tenant_id: int) -> Rul
         q.ext = ext
         q.modifier_id, q.modifier_name = 0, "rule"
         affected += 1
+        expiry_refs.append({"obj_type": "qualify", "obj_id": q.id})
         label = f"{q.cert_type or '资质'}·{q.name}"
         if days < 0:
             content = f"资质已过期：{label}（{expired_at:%Y-%m-%d} 到期）——已对检索/标书引用不可见（〔R43〕）"
@@ -333,4 +338,119 @@ async def rule_qualify_expiry_warn(session: AsyncSession, tenant_id: int) -> Rul
             )
         )
     await session.flush()
-    return RuleResult(rule_code="qualify_expiry_warn", affected=affected)
+    # refs = 新命中预警档位的资质（P0-04：事件名 rule.qualify_expiry 经 RULE_EVENT 映射——实现名 ≠ 事件名）
+    return RuleResult(rule_code="qualify_expiry_warn", affected=affected, refs=expiry_refs)
+
+
+@registry.register("target_behind", "目标进度落后：生效目标周期内实际达成低于时间进度预期（PRD #9）")
+async def rule_target_behind(session: AsyncSession, tenant_id: int) -> RuleResult:
+    """目标落后检测（触发器 rule.target_behind → a7_analyst insight.interpret 解读卡）。
+
+    口径（v1 确定性简化，I2 接租户配置）：
+    - 取租户内 status=2（生效）的目标，按 period（YYYY / YYYY-Qn / YYYY-MM）解析周期起止；
+    - 实际达成按 dimension 聚合（1 合同额=crm_contract.money 签署落期 / 2 回款额=crm_receivables
+      check_status=2 实收 / 3 立项数=crm_opportunity 立项数）；
+    - 时间进度 = 已过天数 / 周期天数；达成 < 目标 × 时间进度 × 0.8（容忍带 20%）→ 落后；
+    - 已落期 ≥ 周期 90% 或目标已完成则不再打扰（避免期末误报）。
+    refs 按目标对象返回（一目标一卡）。
+    """
+    from calendar import monthrange
+    from datetime import date
+    from decimal import Decimal
+
+    from modules.crm.models import CrmContract, CrmOpportunity, CrmReceivables
+    from modules.perf.models import PerfTarget
+
+    now = datetime.now(UTC)
+
+    def _period_range(period: str) -> tuple[date, date] | None:
+        try:
+            if "-Q" in period:
+                y, q = period.split("-Q")
+                start_month = (int(q) - 1) * 3 + 1
+                start = date(int(y), start_month, 1)
+                end_month = start_month + 2
+                return start, date(int(y), end_month, monthrange(int(y), end_month)[1])
+            if len(period) == 7:
+                y, m = int(period[:4]), int(period[5:7])
+                return date(y, m, 1), date(y, m, monthrange(y, m)[1])
+            return date(int(period), 1, 1), date(int(period), 12, 31)
+        except (ValueError, IndexError):
+            return None
+
+    targets = (
+        await session.execute(
+            select(PerfTarget).where(
+                PerfTarget.tenant_id == tenant_id,
+                PerfTarget.status == 2,  # 生效
+                PerfTarget.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    refs: list[dict] = []
+    for tgt in targets:
+        rng = _period_range(tgt.period)
+        if rng is None:
+            continue
+        start_d, end_d = rng
+        if start_d > now.date() or end_d < now.date():
+            continue  # 周期未开始/已结束：不评（期末误报防线）
+        total_days = max((end_d - start_d).days, 1)
+        elapsed_frac = min(max((now.date() - start_d).days / total_days, 0.0), 1.0)
+        if elapsed_frac >= 0.9:
+            continue  # 期末 10% 容忍带：进度天然难赶上，不产生噪声卡
+        s, e = datetime(start_d.year, start_d.month, start_d.day, tzinfo=UTC), \
+            datetime(end_d.year, end_d.month, end_d.day, tzinfo=UTC) + timedelta(days=1)
+        if tgt.dimension == 2:  # 回款额
+            actual = (await session.execute(
+                select(Decimal(func.coalesce(func.sum(CrmReceivables.money), 0))).where(
+                    CrmReceivables.tenant_id == tenant_id, CrmReceivables.check_status == 2,
+                    CrmReceivables.deleted_at.is_(None),
+                    CrmReceivables.gmt_create_time >= s, CrmReceivables.gmt_create_time < e))).scalar()
+        elif tgt.dimension == 3:  # 立项数
+            actual = (await session.execute(
+                select(func.count()).where(
+                    CrmOpportunity.tenant_id == tenant_id, CrmOpportunity.deleted_at.is_(None),
+                    CrmOpportunity.gmt_create_time >= s, CrmOpportunity.gmt_create_time < e))).scalar()
+        else:  # 1 合同额（默认维度）
+            actual = (await session.execute(
+                select(Decimal(func.coalesce(func.sum(CrmContract.money), 0))).where(
+                    CrmContract.tenant_id == tenant_id, CrmContract.deleted_at.is_(None),
+                    CrmContract.gmt_create_time >= s, CrmContract.gmt_create_time < e))).scalar()
+        expected = Decimal(str(tgt.amount)) * Decimal(str(elapsed_frac)) * Decimal("0.8")
+        if actual is not None and Decimal(actual) < expected:
+            refs.append({"obj_type": "perf_target", "obj_id": tgt.id})
+    # 目标落后是「读侧判定」：不改数据，只产出事件（重复触发由 daily_cap 与卡片归并抑制）
+    return RuleResult(rule_code="target_behind", affected=len(refs), refs=refs)
+
+
+@registry.register("receivable_overdue", "回款计划逾期：return_date 已过且仍待回（PRD #10）")
+async def rule_receivable_overdue(session: AsyncSession, tenant_id: int) -> RuleResult:
+    """回款逾期检测（触发器 rule.receivable_overdue → a3 insight.interpret 预警+催收建议卡）。
+
+    - crm_receivables_plan：status=0（待回）且 return_date < 今天 → 逾期；
+    - 确定性动作：status 置 2（枚举本就是 0待回/1已回/2逾期；幂等——已置 2 不重复计数）；
+    - refs 按计划对象返回（一卡一期次）。
+    """
+    from modules.crm.models import CrmReceivablesPlan
+
+    now = datetime.now(UTC)
+    rows = (
+        await session.execute(
+            select(CrmReceivablesPlan).where(
+                CrmReceivablesPlan.tenant_id == tenant_id,
+                CrmReceivablesPlan.status == 0,  # 待回
+                CrmReceivablesPlan.deleted_at.is_(None),
+                CrmReceivablesPlan.return_date.is_not(None),
+                CrmReceivablesPlan.return_date < now,
+            )
+        )
+    ).scalars().all()
+    refs: list[dict] = []
+    for plan in rows:
+        plan.status = 2  # 逾期（枚举既有态；审计 actor_type=rule 与人工改单区分）
+        plan.actor_type = ACTOR_TYPE_RULE
+        plan.modifier_id, plan.modifier_name = 0, "rule"
+        refs.append({"obj_type": "crm_receivables_plan", "obj_id": plan.id})
+    await session.flush()
+    return RuleResult(rule_code="receivable_overdue", affected=len(refs), refs=refs)

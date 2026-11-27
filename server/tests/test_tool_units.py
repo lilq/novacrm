@@ -46,10 +46,12 @@ def test_registry_loaded_and_specs_full_fields():
     reg = get_registry()
     specs = {s["id"]: s for s in reg.list_specs()}
     assert set(specs) >= {"crm.task.create", "crm.activity.create", "crm.opportunity.update"}
+    l1_ops = {"crm.task.create"}  # 首个 L1 试点（设计 §5.10 CW→L1，2026-11-27 拍板；G2 五条把关）
     for s in specs.values():
-        # 红线（ADR-005 / ITERATIONS §4「I1 不开 AUTO_WRITE」）：注册表里任何工具都不得是 AUTO_WRITE——
-        # I7 起登记了只读工具（sql.ro_query），故红线按「无 AUTO_WRITE」表达，而不是「全是 CONFIRM_WRITE」
-        assert s["effect"] in ("CONFIRM_WRITE", "READ"), s["id"]
+        # 红线（ADR-005，I1「不开 AUTO_WRITE」）按试点面收窄表达：除已过 GATE-2 的 L1 试点 op 外，
+        # 注册表任何工具都不得是 AUTO_WRITE（新开 L1 域必须走「试点评估 + auto_write.yaml 白名单 + 名册升级」程序）
+        if s["id"] not in l1_ops:
+            assert s["effect"] in ("CONFIRM_WRITE", "READ"), s["id"]
         assert s["idempotency"].get("key") == "run_id+tool+args_hash"
         if s["effect"] == "CONFIRM_WRITE":
             assert s["timeout_ms"] == 30000            # 工具默认 30s
@@ -92,7 +94,7 @@ def test_decide_skill_cap_read_blocks_write_tool():
     修复前 decide 返回 allowed=True 的 CONFIRM_WRITE——上限压档闸形同虚设。"""
     reg = ToolRegistry()
     reg.load()
-    spec = reg.get("crm.task.create")  # CONFIRM_WRITE
+    spec = reg.get("crm.activity.create")  # 仍为 CONFIRM_WRITE（L1 试点仅 crm.task.create）
     ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.READ)
     d = reg.decide(ctx, spec)
@@ -102,6 +104,13 @@ def test_decide_skill_cap_read_blocks_write_tool():
                            caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.AUTO_WRITE)
     d2 = reg.decide(ctx2, spec)
     assert not d2.allowed and d2.reason == "SKILL_CAP"
+    # L1 试点工具（声明档 AUTO_WRITE）：cap=READ 仍拒（AW(1) > READ(0)）；cap=AW 恰等于声明档 → 放行
+    spec_l1 = reg.get("crm.task.create")
+    d3 = reg.decide(ctx, spec_l1)
+    assert not d3.allowed and d3.reason == "SKILL_CAP"
+    ctx3 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.AUTO_WRITE)
+    assert reg.decide(ctx3, spec_l1).allowed
     # cap 不低于工具档时不受影响；无 cap 时维持声明档
     ctx3 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
                            caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.CONFIRM_WRITE)

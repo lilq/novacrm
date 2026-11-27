@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Index, Integer, JSON, SmallInteger, String, Text, text
+from sqlalchemy import ARRAY, BigInteger, Index, Integer, JSON, SmallInteger, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import Base, AuditMixin, TenantMixin
@@ -26,6 +26,7 @@ class SemanticMetric(Base, TenantMixin, AuditMixin):
     unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 0草稿/1生效
+    updater_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 迁移有、ORM 曾漏（2026-11-27 对齐）
 
 
 class SemanticDim(Base, TenantMixin, AuditMixin):
@@ -44,6 +45,7 @@ class SemanticDim(Base, TenantMixin, AuditMixin):
     values_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    updater_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 迁移有、ORM 曾漏（2026-11-27 对齐）
 
 
 class SemanticTerm(Base, TenantMixin, AuditMixin):
@@ -55,6 +57,10 @@ class SemanticTerm(Base, TenantMixin, AuditMixin):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     target_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # metric/dim id
-    synonyms: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # 迁移 e9c2b7d4a8f3 落的是 text[]（此前 ORM 误标 JSON——写入即 DatatypeMismatch；2026-11-27 修正对齐）
+    synonyms: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    # view_name/updater_id 迁移落库而 ORM 漏列（2026-11-27 漂移修正：写入 NotNullViolation 复现）
+    view_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    updater_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

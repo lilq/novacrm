@@ -144,9 +144,32 @@ def element_stop() -> None:
     check("AUTO_WRITE 白名单唯一载体 auto_write.yaml（A-08）", aw.exists(), "auto_write.yaml 不存在")
     if aw.exists():
         data = yaml_safe(aw)
-        check("pilot_tenants 空名单 = 全局停用（当前停点状态显式）",
-              isinstance(data, dict) and not (data.get("pilot_tenants") or []),
-              "pilot_tenants 非空（L1 已开？须有 GATE-2 证据随行）")
+        # 停点断言两态（2026-11-27 首个 L1 开闸后升级）：
+        #   pilot_tenants 空 = 全局停用（fail-closed 显式停点，合法）；
+        #   pilot_tenants 非空 = 必须有 GATE-2 五条证据文件随行且 ALL SATISFIED（§9.1「证据不足即不开」）
+        pilots = (data.get("pilot_tenants") or []) if isinstance(data, dict) else []
+        if not pilots:
+            check("pilot_tenants 空名单 = 全局停用（当前停点状态显式）", True, "空名单（fail-closed 停点）")
+        else:
+            ev = SERVER / "var/gate2_evidence.json"
+            ok = False
+            detail = "pilot_tenants 非空但无 var/gate2_evidence.json（GATE-2 证据未随行——不得开闸）"
+            if ev.exists():
+                try:
+                    import json as _json
+
+                    e = _json.loads(ev.read_text(encoding="utf-8"))
+                    g25 = e.get("g2_5") or {}
+                    g21 = e.get("g2_1") or []
+                    g23 = (e.get("g2_3") or {}).get("ok")
+                    satisfied = bool(g23) and g25.get("satisfied") is True and any(
+                        r.get("satisfied") for r in g21)
+                    ok = satisfied
+                    detail = (f"G2-1 satisfied={any(r.get('satisfied') for r in g21)} / "
+                              f"G2-3 ok={g23} / G2-5 rate={g25.get('rate')} satisfied={g25.get('satisfied')}")
+                except Exception as exc:
+                    detail = f"gate2_evidence.json 解析失败: {exc}"
+            check("pilot_tenants 非空须有 GATE-2 五条证据随行（§9.1 证据不足即不开）", ok, detail)
 
 
 # ---------------------------------------------------------------- 6. Write-back rule

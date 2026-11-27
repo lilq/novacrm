@@ -45,3 +45,11 @@ opentelemetry-api>=1.28
 # B-G03 OTLP HTTP 导出器（infra/otel.py 的 NOVA_OTEL_ENDPOINT→Langfuse /api/public/otel 通路；
 # 此前缺失 = import 失败静默降级，span 永不导出，Langfuse 只见容器不见 trace）
 opentelemetry-exporter-otlp>=1.28
+
+# C-R04 paddle 完整版（可选装配位，2026-11-27 真实版面样本验收过：NOVA_DOCPARSE_PADDLE=1 启用；
+# 组合钉版——paddleocr 3.3+ 默认 PaddleOCR-VL 需要 paddle 3.2 的 fused_rms_norm_ext（3.0 CPU 无）：
+# paddleocr==3.2.0 的 PP-StructureV3 传统流水线 + paddlepaddle 3.0 CPU 实证可跑；
+# 不进 check_deps CRITICAL（部署侧装配位，缺失时引擎链如实降级 rapid/text）
+paddlepaddle==3.0.0
+paddleocr==3.2.0
+paddlex==3.2.1

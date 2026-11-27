@@ -15,7 +15,7 @@ I0 首批规则（框架 + 首批）：
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,16 @@ from infra.log import get_logger
 
 log = get_logger("rules")
 
+# 规则 code → 触发器事件名映射（P0-04 第二评审修正：规则 code 与事件名不必同名——
+# qualify_expiry_warn 实现对应 rule.qualify_expiry 事件；未列出的规则按 f"rule.{code}" 推导。
+# 机检（check_contracts）断言：每个 rule.* 事件都有注册规则且映射非空，防止「有事件无实现/有实现无事件」）
+RULE_EVENT: dict[str, str] = {
+    "bid_window_check": "rule.bid_window_check",
+    "qualify_expiry_warn": "rule.qualify_expiry",
+    "target_behind": "rule.target_behind",
+    "receivable_overdue": "rule.receivable_overdue",
+}
+
 
 @dataclass
 class RuleResult:
@@ -31,6 +41,13 @@ class RuleResult:
     affected: int = 0
     ok: bool = True
     error: str | None = None
+    # 命中对象引用（P0-04：触发器事件需要对象归属——一张卡一个对象，事实包按 obj_id 装配）
+    refs: list[dict] = field(default_factory=list)  # [{obj_type, obj_id}]
+
+    @property
+    def event_type(self) -> str:
+        """规则结果对应的触发器事件名（RULE_EVENT 显式映射优先，否则 f"rule.{code}"）。"""
+        return RULE_EVENT.get(self.rule_code) or f"rule.{self.rule_code}"
 
 
 RuleFunc = Callable[[AsyncSession, int], Awaitable[RuleResult]]  # (session, tenant_id) -> result

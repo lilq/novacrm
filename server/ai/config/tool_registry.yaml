@@ -9,14 +9,16 @@ contract_version: 2
 tools:
   # ===== I4 工具化 Copilot 首批（ITERATIONS §7：写全部 CONFIRM_WRITE——I1 起不开 AUTO_WRITE，I5 GATE-2 前恒提案制） =====
   - id: crm.task.create
-    description: 创建任务/提醒（AI 提案 → 人确认执行）
-    effect: CONFIRM_WRITE
+    description: 创建任务/提醒（首个 L1 试点：试点租户自动执行可撤销，其余回落人工确认）
+    # §5.10 L1 候选 CW→L1 升级（2026-11-27 拍板）：试点租户 + ff_auto_write + a3_project 判定链
+    # 才走 auto_applied（G2 五条把关）；非试点/flag 关时回落 ai_plan 人工确认——提案面不变。
+    effect: AUTO_WRITE
     effect_source: code
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
     result_provenance: single
-    max_effect_cap: CONFIRM_WRITE
+    max_effect_cap: AUTO_WRITE
     protected_fields: [owner_user_id]  # 归属人不可由 AI 改指他人（PRD〔R28〕强值保护：默认本人）
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}

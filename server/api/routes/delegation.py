@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.delegation import DelegateCard, MAX_DEPTH, delegate, delegation_tree
@@ -64,11 +65,18 @@ async def run_delegate(body: DelegateBody, session: AsyncSession = Depends(provi
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
     uid, uname = actor_of(principal)
+    # P1-06：skill_version 从注册表读（此前写死 "v1"——目标 skill 升版后审计失真）；未入册兜底 unknown
+    try:
+        from ai.skill_loader import get_skill
+
+        skill_version = str(get_skill(body.skill_id).version or "unknown")
+    except Exception:
+        skill_version = "unknown"
     parent_run_id = body.parent_run_id
     if parent_run_id is None:
         parent_run_id = new_id()
         session.add(AgentRun(id=parent_run_id, tenant_id=principal.tenant_id, agent_id="m0_copilot",
-                             skill="delegate.hub", skill_version="v1", trigger="web_ui",
+                             skill="delegate.hub", skill_version=skill_version, trigger="web_ui",
                              queue_class="interactive", status=0, turns=0, origin="user",
                              tool_calls=[], creator_id=uid, creator_name=uname))
         await session.flush()
@@ -80,15 +88,17 @@ async def run_delegate(body: DelegateBody, session: AsyncSession = Depends(provi
         raise HTTPException(status_code=422 if isinstance(exc, ValueError) else 503,
                             detail={"code": "DELEGATE.REJECTED" if isinstance(exc, ValueError) else "LLM.UNAVAILABLE",
                                     "message": str(exc)}) from exc
-    # parent 行落状态（hub 记账：委派次数与目标）
-    from sqlalchemy import text as _t
+    # P1-06（单父行）：UPDATE 同一条父行落终态——此前再 INSERT 一条 status=1 新行，
+    # 原父行永挂 status=0（运行中），runs_30d.delegated 被放大且回放页出现双 M0 记录。
+    from sqlalchemy import update
 
-    session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id="m0_copilot",
-                         skill="delegate.hub", skill_version="v1", trigger="web_ui",
-                         queue_class="interactive", status=1, turns=1,
-                         tool_calls=[{"delegated_to": body.target_agent, "skill": body.skill_id,
-                                      "child": out["child_run_id"]}],
-                         creator_id=uid, creator_name=uname, origin="user"))
+    await session.execute(
+        update(AgentRun)
+        .where(AgentRun.id == parent_run_id, AgentRun.tenant_id == principal.tenant_id)
+        .values(status=1, turns=1,
+                tool_calls=[{"delegated_to": body.target_agent, "skill": body.skill_id,
+                             "child": out["child_run_id"]}],
+                modifier_id=uid, modifier_name=uname, gmt_modify_time=func.now()))
     await session.commit()
     return {"code": "OK", "data": {"parent_run_id": str(parent_run_id), **out,
                                    "note": "子 Agent 产出为建议面（READ）——业务写入走各自 Plan 由人确认"}}

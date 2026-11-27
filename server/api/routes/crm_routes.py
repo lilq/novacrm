@@ -915,6 +915,13 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
     await session.commit()
     out = {"action_id": str(action_id), "status": "confirmed", "lead_id": lead.id,
            "lead_code": lead.lead_unique_code}
+    # P1-02（C-R01 × D-01 断链修复）：capture 确认与手动路由同源发事件——
+    # AI 主路径建档/立项后下游触发器（A1/A2/A3/A4/A8）才能响应（此前只在手动路由派发）。
+    from ..trigger_bridge import dispatch_event
+
+    await dispatch_event("crm.lead.created", principal.tenant_id,
+                         {"obj_type": "crm_lead", "obj_id": int(lead.id),
+                          "owner_user_id": lead.owner_user_id, "source": "capture"})  # PRD #1 → A1
     # C-R01 多对象智能建档：确认时同步立项 → 客户+联系人+商机 三对象（仍为本事务；立项人=确认人）
     if body.establish:
         try:
@@ -924,6 +931,17 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
             await session.commit()
             out.update({"customer_id": customer.id, "contact_id": contact.id,
                         "opportunity_id": opp.id, "stage_code": opp.stage_code})
+            await dispatch_event("crm.lead.established", principal.tenant_id,
+                                 {"obj_type": "crm_lead", "obj_id": int(lead.id),
+                                  "customer_id": int(customer.id), "opportunity_id": int(opp.id),
+                                  "owner_user_id": lead.owner_user_id})  # PRD #13 → A2（D-01 立项管道）
+            await dispatch_event("crm.customer.created", principal.tenant_id,
+                                 {"obj_type": "crm_customer", "obj_id": int(customer.id),
+                                  "owner_user_id": lead.owner_user_id})  # PRD #8 → A4
+            await dispatch_event("crm.opportunity.stage_changed", principal.tenant_id,
+                                 {"obj_type": "crm_opportunity", "obj_id": int(opp.id),
+                                  "stage_code": opp.stage_code,
+                                  "owner_user_id": lead.owner_user_id})  # PRD #3 → A3
         except crm.ValidationError as exc:
             await session.rollback()
             out["establish_error"] = str(exc.errors)[:200]  # 立项校验失败不吞线索成果
@@ -1121,13 +1139,13 @@ async def leads_import_confirm(body: ImportConfirmBody, session: AsyncSession = 
                                principal: PrincipalContext = Depends(require_principal)):
     """确认导入（仅预览通过的非重复行；来源=7 导入；公告/导入来源仅项目名称必填〔R20〕）。"""
     uid, uname = actor_of(principal)
-    created, skipped = 0, []
+    created, skipped, created_leads = 0, [], []
     for row in body.rows[:2000]:
         project = (row.get("project_name") or "").strip()
         if len(project) < 2:
             skipped.append({"project_name": project, "reason": "项目名称缺失"})
             continue
-        await crm.create_lead(session, principal.tenant_id, (uid, uname), {
+        lead = await crm.create_lead(session, principal.tenant_id, (uid, uname), {
             "project_name": project,
             "source_type": 7,
             "intent_amount": row.get("intent_amount"),
@@ -1135,6 +1153,14 @@ async def leads_import_confirm(body: ImportConfirmBody, session: AsyncSession = 
             "contact_mobile": row.get("contact_mobile") or None,
             "tender_code": row.get("tender_code") or None,
         })
+        created_leads.append(lead)
         created += 1
     await session.commit()
+    # P1-02：导入入口与手动路由同源发事件（此前导入线索不触发 A1 评估卡）
+    from ..trigger_bridge import dispatch_event
+
+    for lead in created_leads:
+        await dispatch_event("crm.lead.created", principal.tenant_id,
+                             {"obj_type": "crm_lead", "obj_id": int(lead.id),
+                              "owner_user_id": lead.owner_user_id, "source": "import"})  # PRD #1 → A1
     return {"code": "OK", "data": {"created": created, "skipped": skipped[:50]}}

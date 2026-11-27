@@ -42,7 +42,7 @@ export function UndoCard({
     setErr("");
     try {
       const { api } = await import("@/api/client");
-      await api.post(`/ai/gov/actions/${actionId}/undo`);
+      await api.post(`/ai/gov/actions/${actionId}/undo`, { confirm: true });
       onUndone?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "撤销失败");

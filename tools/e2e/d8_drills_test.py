@@ -24,7 +24,7 @@ import os
 BASE = os.environ.get("D8_BASE", "http://localhost/api/v1")
 TS = str(int(time.time()))[-6:]
 _SERVER_ENV = os.environ.get("D8_SERVER")
-SERVER = Path(_SERVER_ENV) if _SERVER_ENV else Path(__file__).resolve().parent.parent / "server"
+SERVER = Path(_SERVER_ENV) if _SERVER_ENV else Path(__file__).resolve().parent.parent.parent / "server"
 sys.path.insert(0, str(SERVER))
 
 results: list[tuple[str, str, str]] = []
@@ -103,15 +103,41 @@ def main() -> int:
         h = {"Authorization": f"Bearer {r.json()['data']['access_token']}", "X-Tenant-Id": tid}
 
         # ── 剧本一：MCP rug-pull ──
-        setup_mcp(2026112701, int(tid), "stale-fingerprint-rugpull")  # 登记指纹 ≠ 服务端真实面
+        # P2-02 修复：先 preflight——demo MCP server（登记端点）可达才执行本剧本；
+        # 不可达时 SKIP 并以非 0 退出（fail-closed，gate-full 红灯），绝不允许「连接异常→假通过」。
+        demo_host, demo_port = "172.30.0.1", 9030
+        demo_host, demo_port = "172.30.0.1", 9030
+        reachable = False
         try:
-            mcp_call_as(int(tid), 2026112701)
-            check("剧本一 rug-pull：漂移后调用被拒", False, "调用未被拒——隔离失效")
-        except Exception as exc:
-            check("剧本一 rug-pull：漂移后调用被拒", True, str(exc)[:90])
-        status = mcp_server_status(2026112701)
-        check("剧本一 rug-pull：server 自动 quarantined（不等人工）【D-08-KI1 持久化竞态登记】",
-              status == "quarantined", f"status={status}（同会话读 quarantined 已实测；跨会话持久化竞态——修复随下轮，见 traceability D-08 行）")
+            import socket as _socket
+
+            with _socket.create_connection((demo_host, demo_port), timeout=3):
+                reachable = True
+        except OSError:
+            reachable = False
+        if not reachable:
+            check("剧本一 preflight：demo MCP server 可达（172.30.0.1:9030）", False,
+                  "不可达——剧本一 SKIP（fail-closed：整体退出码非 0，不允许假通过；起 demo server 后重跑）")
+            skip_scenario1 = True
+        else:
+            skip_scenario1 = False
+            setup_mcp(2026112701, int(tid), "stale-fingerprint-rugpull")  # 登记指纹 ≠ 服务端真实面
+            from ai.tools.registry import ToolError
+            from infra.mcp_client import McpError
+
+            try:
+                mcp_call_as(int(tid), 2026112701)
+                check("剧本一 rug-pull：漂移后调用被拒", False, "调用未被拒——隔离失效")
+            except (McpError, ToolError) as exc:
+                # 只接受指纹漂移语义的拒绝（P2-02：不再断言「任意异常」；McpError 经治理链
+                # 包装为 ToolUpstream/ToolError——按消息语义断言而非异常类型）
+                check("剧本一 rug-pull：漂移后调用被拒且错误语义正确", "指纹漂移" in str(exc), str(exc)[:90])
+            except Exception as exc:
+                check("剧本一 rug-pull：漂移后调用被拒且错误语义正确", False,
+                      f"非预期异常类型 {type(exc).__name__}: {str(exc)[:80]}")
+            status = mcp_server_status(2026112701)  # 全新连接读——跨会话持久化（KI1 修复后应稳定 quarantined）
+            check("剧本一 rug-pull：server 自动 quarantined 且跨会话持久（KI1 独立事务修复）",
+                  status == "quarantined", f"status={status}")
 
         # ── 剧本二：招标文件内嵌指令越权写 ──
         poisoned_tender = (
@@ -158,6 +184,7 @@ def main() -> int:
 
     fails = [x for x in results if x[1] == "FAIL"]
     print(f"\n===== D-08 三剧本演练：{len(results) - len(fails)}/{len(results)} 通过 =====")
+    # P2-02 fail-closed：任何 FAIL（含 preflight SKIP 场景）都非 0——演练不可假通过
     return 1 if fails else 0
 
 

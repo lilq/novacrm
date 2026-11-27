@@ -54,7 +54,11 @@ agents:
     status: active            # ai/capture.py、modules/crm/voice_notes.py
     first_avail_iteration: I1
     queue_class: interactive
-    max_effect: CONFIRM_WRITE
+    # 首个 L1 试点（§5.10 CW→L1 逐 skill 升级，2026-11-27 拍板）：task.create/record.create 域
+    # 升 AUTO_WRITE——G2 证据：observe 窗口 230 次（租户 399428938440380416）+ auto_write.yaml
+    # 白名单 4 低风险 op + 撤销率门禁 ≤15%（G2-5 出数后维持，超门禁按 §9.1 自动回滚）。
+    # 运行期仍受 overlay 只降不升（G2-2）与非试点租户停用（A-08）双闸约束。
+    max_effect: AUTO_WRITE
     skills: [project.capture@v1]
     tools: [crm.lead.create]  # capture 提案确认经 registry 执行（当前经 Plan 单轨）
     route_keys: ["*.evaluate"]

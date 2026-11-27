@@ -8,9 +8,14 @@
 #
 # Woodpecker 接入前，红线的阻断以本入口为准（提交前人工执行 make gate）；
 # .woodpecker.yml 为接入后的同一门禁（结构对齐本文件的三段）。
-PY := $(CURDIR)/server/.venv/bin/python
+# P2-06：PY 支持 ?= 环境覆盖（make gate PY=$HOME/other-venv/bin/python）；
+# 默认 server/.venv 不存在时给出明确指引而非 python not found（环境漂移可发现）。
+PY ?= $(CURDIR)/server/.venv/bin/python
+ifeq ($(wildcard $(PY)),)
+  $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
+endif
 
-.PHONY: gate static-checks unit-tests gate-full golden gate-e2e loop-engineering nightly
+.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap
 
 gate: static-checks unit-tests
 	@echo "== gate: PASS（静态机检 + 单测；完整门禁跑 make gate-full）=="
@@ -21,6 +26,13 @@ static-checks:
 	cd server && $(PY) scripts/check_contracts.py
 	cd server && $(PY) scripts/check_manifest.py
 	cd server && $(PY) scripts/check_undefined_names.py
+	cd server && $(PY) scripts/check_component_parity.py  # C-R10 双端 aiui 导出集合 1:1（P1-05 机检）
+
+# ORM ↔ DB 列集合/默认值比对（§7.1：迁移漏列在提交前暴露，不等接口 500）。
+# 需 owner 通道（ALTER 权限无关，读 information_schema 即可；app 角色即可跑）。
+schema-check:
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/check_schema_drift.py
 
 loop-engineering:
 	$(PY) tools/e2e/gate_loop_engineering_test.py        # LE-P1-1 六要素判定(Trigger/Context/Authority/Verifier/Stop/Write-back)
@@ -28,10 +40,40 @@ loop-engineering:
 unit-tests:
 	cd server && $(PY) -m pytest -m "not db" -q
 
+# ── 环境自检与一键起摊（P1-09 / P2-06 / §7.8 / §7.9）──────────────────
+
+# doctor：环境漂移可发现——依赖导入、端口、alembic head、schema 漂移、种子数量逐项报告
+# （种子计数走 owner 通道——app 角色受 RLS 限制，无租户上下文恒 0 会误报「未灌种子」）
+doctor:
+	@timeout 5 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/5432' || \
+	  { echo "doctor: FAIL —— PG 127.0.0.1:5432 不可达"; exit 1; }
+	@curl -sf --max-time 4 -o /dev/null http://127.0.0.1/api/v1/health || \
+	  { echo "doctor: WARN —— API 经 nginx :80 不可达（compose 栈未启动？gate-full 需要）"; }
+	cd server && NOVA_MIGRATION_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/doctor.py
+
+# bootstrap：建表 + 三类种子全幂等（seed.py / seed_semantic.py / demo MCP server 注册）；
+# 重复执行安全（ON CONFLICT/查重跳过）。迁移走 owner 通道（建表/改表需 owner）。
+bootstrap:
+	cd server && NOVA_MIGRATION_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) -m alembic -c migrations/alembic.ini upgrade head
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/seed.py
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/seed_semantic.py
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/seed_demo_business.py
+	@echo "== bootstrap: PASS（迁移 + 身份/性能种子 + 语义层三表 + 演示业务数据）=="
+
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────
 
-gate-full: gate loop-engineering probe-db gov-baseline db-tests golden gate-e2e stream-e2e
+gate-full: gate deps-check loop-engineering probe-db schema-check gov-baseline db-tests golden gate-e2e stream-e2e
 	@echo "== gate-full: PASS =="
+
+# P2-06：依赖导入自检（运行 venv 与 requirements.txt 漂移 → 门禁红而非运行时 500）
+deps-check:
+	cd server && $(PY) scripts/check_deps.py
 
 probe-db:
 	@timeout 5 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/5432' || \
@@ -63,8 +105,8 @@ stream-e2e:
 	$(PY) tools/e2e/stream_e2e_test.py
 
 nightly: gate-full
-	@mkdir -p var && ts=$$(date +%Y%m%d_%H%M%S) && \
+	@mkdir -p server/var && ts=$$(date +%Y%m%d_%H%M%S) && \
 	  cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 $(PY) scripts/eval_capture.py \
-	  > ../var/nightly_golden_$${ts}.txt && \
-	  echo "== nightly: golden 报告 → var/nightly_golden_$${ts}.txt =="
+	  > var/nightly_golden_$${ts}.txt && \
+	  echo "== nightly: golden 报告 → server/var/nightly_golden_$${ts}.txt（gate2_evidence G2-4 读取）=="

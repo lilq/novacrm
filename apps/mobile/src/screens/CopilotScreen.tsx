@@ -6,6 +6,7 @@ import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
+import { UndoCard } from "../components/aiui";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -24,11 +25,21 @@ interface HistAction {
   proposed_by: number; confirmed_by: number | null; time: string;
   ledger?: string; // "ai_plan" = ai_plan 待确认 Plan；缺省 = ai_action 遗留卡
 }
+interface AutoAction {
+  id: string; tool_id: string | null; status: string; args: Record<string, unknown> | null; time: string;
+}
 
 const TOOL_LABEL: Record<string, string> = {
   "crm.task.create": "建任务",
   "crm.activity.create": "写跟进",
   "crm.opportunity.update": "补全商机要素",
+};
+
+// 撤销窗口截止显示（后端按 72h 可配裁决——前端 +72h 估显示值，与 web 治理台一致）
+const undoDeadline = (time: string) => {
+  const t = new Date(time);
+  if (Number.isNaN(t.getTime())) return undefined;
+  return new Date(t.getTime() + 72 * 3600 * 1000).toLocaleString();
 };
 
 export default function CopilotScreen({ route }: { route?: { params?: { context?: Record<string, number> } } }) {
@@ -37,6 +48,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   const [busy, setBusy] = useState(false);
   const [decided, setDecided] = useState<Record<string, string>>({});
   const [hist, setHist] = useState<HistAction[]>([]);
+  const [autoActions, setAutoActions] = useState<AutoAction[]>([]);
   const context = route?.params?.context;
 
   // P43：每次进入/操作后刷新未处理提案，跨会话不丢——I5 起新提案在 ai_plan（pending），遗留 capture 卡在 ai_action（proposed）
@@ -56,6 +68,15 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
       } catch { setHist(legacy); } // Plan 列表失败时至少保留遗留卡
     } catch { /* 提案历史加载失败不打断主流程 */ }
   }, []);
+
+  // C-R10/P1-05（双端 1:1）：L1 自动动作与撤销窗口内可撤销卡——与 web 治理台同一数据源与接口
+  const loadAutoActions = useCallback(async () => {
+    try {
+      const data = await apiGet<{ auto_actions: AutoAction[] }>("/ai/gov/plans");
+      setAutoActions((data.auto_actions ?? []).slice(0, 20));
+    } catch { /* 自动执行记录加载失败不打断主流程 */ }
+  }, []);
+  useFocusEffect(useCallback(() => { loadHist(); loadAutoActions(); }, [loadHist, loadAutoActions]));
   useFocusEffect(useCallback(() => { loadHist(); }, [loadHist]));
 
   const ask = async () => {
@@ -148,6 +169,28 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
               ))}
             </View>
           )}
+        </View>
+      )}
+
+      {autoActions.length > 0 && (
+        <View style={{ marginTop: 18 }}>
+          <Text style={styles.histTitle}>自动执行（L1 · 撤销窗口 72h）</Text>
+          {autoActions.map((a) => (
+            a.status === "auto_applied" ? (
+              <UndoCard
+                key={a.id} actionId={a.id}
+                title={`自动动作：${a.tool_id ?? "tool"}`}
+                detail={a.args ? JSON.stringify(a.args).slice(0, 120) : undefined}
+                deadline={undoDeadline(a.time)}
+                onUndone={() => { loadAutoActions(); loadHist(); }}
+              />
+            ) : (
+              <View key={a.id} style={styles.card}>
+                <Text style={styles.cardTitle}>{a.tool_id ?? "tool"}</Text>
+                <Text style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>已撤销 · {a.time.slice(0, 16).replace("T", " ")}</Text>
+              </View>
+            )
+          ))}
         </View>
       )}
 

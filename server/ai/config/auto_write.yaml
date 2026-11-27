@@ -15,4 +15,5 @@ auto_apply_ops:
   - task.create
   - task.recordOutcome
 
-pilot_tenants: []   # 试点租户 id（字符串）；空 = 尚无试点租户，AUTO_WRITE 全局停用
+pilot_tenants:      # 试点租户 id（字符串）；空 = 尚无试点租户，AUTO_WRITE 全局停用
+  - "399428938440380416"   # 演示集团（2026-11-27 首个试点：observe 窗口达成后按 §9.1 程序开闸）

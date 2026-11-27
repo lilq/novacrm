@@ -413,11 +413,17 @@ async def run_copilot(
         log.awarning("auto_write flag/overlay lookup failed, fallback to plan", error=str(exc))
         ff_auto_write = False
     current_values = {}
+    from ai.plan_service import AUTO_APPLY_AGENT  # 名册「写由子 Profile 判定」的域映射
+
     for it in intents:
         try:
             spec = reg.get(it["tool_id"])
             # B-W01 四源完整判定：overlay_max（租户 overlay 只降不升）进判定链；
-            # M0 无 SKILL.md（B-R08 补）→ ctx.skill_max_effect 显式 None（SKILL 源未启用）
+            # M0 无 SKILL.md（B-R08 补）→ ctx.skill_max_effect 显式 None（SKILL 源未启用）。
+            # AGENT 源按 op 域归属映射子 Profile（名册「写由子 Profile 的 skill 判定」——
+            # M0 自身 READ 是编排原则；归因/账面仍记 M0，见 record_observed/create_plan）。
+            op_probe = TOOL_OP.get(spec.id)
+            ctx.agent_id = AUTO_APPLY_AGENT.get(op_probe, AGENT_ID)
             decision = reg.decide(ctx, spec, overlay_max=overlay.get("max_effect"))
             reg._validate_args(spec, it.get("args") or {})  # 参数级收紧：不可执行的建议不配成为提案
         except (ToolNotFound, ToolError) as exc:

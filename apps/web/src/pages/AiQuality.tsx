@@ -7,9 +7,12 @@ import { PageHead, Panel, TD, TH } from "./i7ui";
 interface Report {
   period: string;
   availability: { run_total: number; ok_rate: number | null; degraded_rate: number | null };
-  first_token_avg_ms: number;
+  first_token: { p50_ms: number; p95_ms: number; sample_count: number; sufficient: boolean };
   adoption: { feedback_total: number; adoption_rate: number | null; override_rate: number | null };
-  automation: { applied_plans: number; undo_count: number; undo_rate: number | null };
+  automation: {
+    auto_applied: number; auto_undone: number; total_executed: number; undo_rate: number | null;
+    plans_executed: number; sample: number; sample_sufficient: boolean;
+  };
   derived_coverage: { kinds: number };
   cost_units: number;
   note: string;
@@ -20,13 +23,21 @@ const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).
 export default function AiQuality() {
   const rep = useQuery({ queryKey: ["quality-report"], queryFn: () => api.get<Report>("/ai/quality/report") });
   const d = rep.data?.data;
+  // P2-03：首字展示 P50/P95 + 样本数；样本不足（<30）或撤销样本为 0 时如实标「未出数」，不给结论
+  const firstTokenLabel = !d ? "—"
+    : d.first_token.sufficient
+      ? `P50 ${d.first_token.p50_ms} ms / P95 ${d.first_token.p95_ms} ms`
+      : `样本不足（${d.first_token.sample_count} < 30）——未出数`;
+  const undoLabel = !d ? "—"
+    : d.automation.sample_sufficient ? pct(d.automation.undo_rate)
+      : "样本不足（无自动动作）——未出数";
   const rows: [string, string, string][] = [
-    ["可用性（运行成功率）", pct(d?.availability.ok_rate), "SLA：interactive 首字 ≤3s〔R55〕"],
+    ["可用性（运行成功率）", pct(d?.availability.ok_rate), "SLA：interactive 首字 P95 ≤3s〔R55〕"],
     ["降级率", pct(d?.availability.degraded_rate), "降级显式标记（不静默——ADR-033）"],
     ["采纳率（👍 / 全部反馈）", pct(d?.adoption.adoption_rate), `反馈样本 ${d?.adoption.feedback_total ?? 0} 条`],
     ["推翻率（👎）", pct(d?.adoption.override_rate), "推翻样本进 Annotation Queue 复核"],
-    ["撤销率（自动动作）", pct(d?.automation.undo_rate), `门禁 ≤15%（GATE-2 G2-5）；自动动作 ${d?.automation.applied_plans ?? 0} 次`],
-    ["平均首字时延", d ? `${d.first_token_avg_ms} ms` : "—", "目标 P95 ≤3s"],
+    ["撤销率（自动动作）", undoLabel, `门禁 ≤15%（GATE-2 G2-5）；曾自动执行 ${d?.automation.total_executed ?? 0} 次（撤销 ${d?.automation.auto_undone ?? 0}）/ Plan 已执行 ${d?.automation.plans_executed ?? 0} 次`],
+    ["首字时延（P50/P95）", firstTokenLabel, "目标 P95 ≤3s（percentile_cont 口径，样本 ≥30 才出结论）"],
     ["派生层能力种类", d ? String(d.derived_coverage.kinds) : "—", "画像/评估/解读等派生层 kind 数"],
   ];
   return (

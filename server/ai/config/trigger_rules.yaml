@@ -1,4 +1,4 @@
-# C-08/C-09/D-03 触发器规则表（P0 8 行 + P1 3 行 + C-R09 四行 + D-03 补 #5/#17/#18 与「合同附件上传」新增行 = 19 行；设计 v2.2 §6.14）
+# C-08/C-09/D-03 触发器规则表（P0 8 行 + P1 3 行 + C-R09 四行 + D-03 补 #5/#17/#18 与「合同附件上传」新增行 = 20 行（P2-07 补 opp.daily_scan）；设计 v2.2 §6.14）
 #
 # 口径：
 #   - 事件入口是**确定性路由**（按本表下发 TaskCard，不过 LLM〔AI1〕）；只有自由文本入口才走意图分类
@@ -33,6 +33,14 @@ rules:
     queue_class: standard
     strength: inferred
     daily_cap: 500
+  - id: opp.daily_scan            # PRD #3 巡检面（P2-07：scheduler 增量游标派发 cron:opp_scan——此前无监听行，游标空转推进）
+    event: cron:opp_scan
+    agent_id: a3_project
+    skill_id: opp.evaluate
+    filter: {}
+    queue_class: batch
+    strength: inferred
+    daily_cap: 2000
   - id: approval.submitted        # PRD #4 单据提交审批（预审仅审批人可见）
     event: approval.submitted
     agent_id: a6_approval
