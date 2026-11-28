@@ -9,6 +9,11 @@ import { isTenantAdmin, useMe } from "@/hooks/useMe";
 import { Badge, BTN, BTN_PLAIN, CARD, INPUT, Notice, PageHead, TD, TH, useMsg } from "./i7ui";
 
 interface SessionRow { sid: string; current: boolean; ua: string; ip: string; login_at: number; last_refreshed: number; expires_in_days: number }
+interface ConsentRow { consent_type: string; action: string | null; granted: boolean; version: string | null; time: string | null; source: string }
+const CONSENT_LABELS: Record<string, string> = {
+  track: "行踪轨迹（外勤定位）", ocr: "拍照 OCR（名片/单据）", asr: "语音转写（拜访纪要）",
+  contacts: "通讯录（选填）", privacy_policy: "隐私政策",
+};
 
 const SCOPES: Record<number, string> = { 1: "本人", 2: "本部门及以下", 3: "全租户" };
 
@@ -19,6 +24,30 @@ export default function Account() {
   const [pw, setPw] = useState({ old_password: "", new_password: "", confirm: "" });
 
   const sessions = useQuery({ queryKey: ["auth-sessions"], queryFn: () => api.get<SessionRow[]>("/auth/sessions"), retry: false });
+  const consents = useQuery({ queryKey: ["consents"], queryFn: () => api.get<{ items: ConsentRow[] }>("/auth/consents"), retry: false });
+  const [mfa, setMfa] = useState<{ secret: string; code: string; otpauthUri?: string }>({ secret: "", code: "" });
+
+  const mfaSetup = useMutation({
+    mutationFn: () => api.post<{ otpauth_uri: string; secret: string }>("/auth/mfa/setup"),
+    onSuccess: (d) => setMfa({ secret: d.data.secret, code: "", otpauthUri: d.data.otpauth_uri }),
+    onError: (e) => m.err(e, "MFA 绑定失败"),
+  });
+  const mfaToggle = useMutation({
+    mutationFn: (vars: { action: "enable" | "disable" }) =>
+      api.post(`/auth/mfa/${vars.action}`, { code: mfa.code }),
+    onSuccess: (_d, vars) => {
+      m.ok(vars.action === "enable" ? "MFA 已启用：下次登录需输入认证器验证码" : "MFA 已关闭");
+      setMfa({ secret: "", code: "" });
+      void qc.invalidateQueries({ queryKey: ["me"] });
+    },
+    onError: (e) => m.err(e, "MFA 操作失败"),
+  });
+  const consentMut = useMutation({
+    mutationFn: (vars: { type: string; action: "grant" | "revoke" }) =>
+      api.post(`/auth/consents/${vars.type}/${vars.action}`),
+    onSuccess: () => { m.ok("同意状态已留痕"); void qc.invalidateQueries({ queryKey: ["consents"] }); },
+    onError: (e) => m.err(e, "操作失败"),
+  });
 
   const change = useMutation({
     mutationFn: () => {
@@ -67,6 +96,58 @@ export default function Account() {
         <button className={`${BTN} mt-2`} disabled={!pw.old_password || pw.new_password.length < 8 || change.isPending} onClick={() => change.mutate()}>
           {change.isPending ? "提交中…" : "修改密码"}
         </button>
+      </div>
+
+      <div className={`${CARD} p-4 text-sm`}>
+        <div className="font-medium mb-2">两步验证(MFA / TOTP)</div>
+        {me.data?.mfa_enabled ? (
+          <>
+            <div className="text-green-700 mb-2">已启用——登录时需输入认证器验证码。</div>
+            <div className="flex gap-2 items-center">
+              <input className={INPUT} placeholder="认证器当前验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
+              <button className={BTN_PLAIN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "disable" })}>关闭 MFA</button>
+            </div>
+          </>
+        ) : mfa.secret ? (
+          <>
+            <div className="text-xs text-gray-600 mb-1">
+              用认证器(App/Google Authenticator)扫码或手动输入密钥,然后输入 6 位验证码确认:
+            </div>
+            <div className="font-mono text-xs bg-gray-900 text-gray-100 rounded px-3 py-2 mb-2 break-all">{mfa.secret}</div>
+            <div className="text-xs text-gray-500 mb-2 break-all">{mfa.otpauthUri ?? ""}</div>
+            <div className="flex gap-2 items-center">
+              <input className={INPUT} placeholder="6 位验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
+              <button className={BTN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "enable" })}>确认启用</button>
+              <button className={BTN_PLAIN} onClick={() => setMfa({ secret: "", code: "" })}>取消</button>
+            </div>
+          </>
+        ) : (
+          <button className={BTN} onClick={() => mfaSetup.mutate()}>绑定两步验证</button>
+        )}
+      </div>
+
+      <div className={`${CARD} overflow-hidden`}>
+        <div className="px-4 py-3 text-sm font-medium border-b">隐私与同意(逐项状态;撤回即停采集并删除已采集数据,append-only 留痕)</div>
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-gray-500">
+            <tr><th className={TH}>同意项</th><th className={TH}>状态</th><th className={TH}>版本</th><th className={TH}>最近操作</th><th className={TH}>操作</th></tr>
+          </thead>
+          <tbody>
+            {(consents.data?.data.items ?? []).map((c) => (
+              <tr key={c.consent_type} className="border-t">
+                <td className={`${TD} font-medium`}>{CONSENT_LABELS[c.consent_type] ?? c.consent_type}</td>
+                <td className={TD}><Badge tone={c.granted ? "green" : "gray"}>{c.granted ? "已同意" : "未同意/已撤回"}</Badge></td>
+                <td className={TD}>{c.version ?? "-"}</td>
+                <td className={`${TD} text-gray-500`}>{c.time ? fmtTime(c.time) : "-"}</td>
+                <td className={TD}>
+                  {c.granted
+                    ? <button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "revoke" })}>撤回</button>
+                    : <button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "grant" })}>同意</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       <div className={`${CARD} overflow-hidden`}>

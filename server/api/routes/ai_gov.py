@@ -586,12 +586,33 @@ async def list_model_endpoints(session: AsyncSession = Depends(provide_session),
         raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
                                                      "message": "端点登记面仅租户管理员可见"})
 
-    from ai.contracts import load_endpoints
+    # P52 表化：读 ai_model_endpoint 表（YAML 的登记快照，check_endpoint_sync 机检锁定一致）。
+    # 运行期读取仍在 ai/contracts（YAML）——ADR-023 单一来源；表化第二步（运行期切表）需异步
+    # 调用链改造，独立 ADR。
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    eps = load_endpoints()
-    for e in eps:
-        # base_url 只对 dev 直连端点有意义；云端点凭据经环境注入，不回显
-        if e.get("kind") != "dev":
-            e["base_url"] = None
+    from ai.endpoint_models import AiModelEndpoint
+    from infra.db import get_engine
+
+    engine = get_engine()
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    async with maker() as session:
+        rows = (await session.execute(
+            select(AiModelEndpoint).order_by(AiModelEndpoint.kind, AiModelEndpoint.endpoint_id))).scalars().all()
+    await engine.dispose()
+    if not rows:
+        raise HTTPException(status_code=409, detail={"code": "ENDPOINTS.NOT_SYNCED",
+                                                     "message": "端点表为空——先跑 make bootstrap（seed_endpoints_cli 同步 YAML）"})
+    eps = []
+    for r in rows:
+        e = {c: getattr(r, c) for c in ("endpoint_id", "kind", "provider", "model", "ctx_window", "out_max",
+                                        "capabilities", "serving", "data_policy_fit", "status",
+                                        "max_concurrency", "first_token_p95_ms", "data_class_max",
+                                        "tier", "byok", "evidence_tier")}
+        if e["kind"] != "dev":
+            # base_url 只对 dev 直连端点有意义；云端点凭据经环境注入，不回显
+            r.base_url = None
+        e["base_url"] = r.base_url if e["kind"] == "dev" else None
+        eps.append(e)
     return {"code": "OK", "data": {"endpoints": eps,
-                                   "note": "登记载体 = ai/config/model_endpoints*.yaml（机检权威）；新增端点走配置评审（模型侧变更 = 发布事件）"}}
+                                   "note": "登记载体 = ai/config/model_endpoints*.yaml（机检权威）；表为登记快照（check_endpoint_sync 锁定一致）；新增端点走配置评审（模型侧变更 = 发布事件）"}}

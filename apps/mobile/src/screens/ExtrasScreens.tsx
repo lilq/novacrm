@@ -88,7 +88,7 @@ export function CalendarScreen() {
 
 const SCOPES: Record<number, string> = { 1: "本人", 2: "本部门及以下", 3: "全租户" };
 
-interface MeInfo { user_id: string; membership_id: string; realname: string; tenant_id: string; roles: string[]; data_scope: number; is_group: boolean; group_roles: string[] }
+interface MeInfo { user_id: string; membership_id: string; realname: string; tenant_id: string; roles: string[]; data_scope: number; is_group: boolean; group_roles: string[]; mfa_enabled?: boolean }
 
 /* ── P51 账号与安全:个人资料 + 改密(强制下线语义)+ 会话管理;
  *  改密/会话管理/MFA 的服务端端点已落(/auth/change-password、/auth/sessions——2026-11-28);
@@ -102,12 +102,17 @@ export function AccountScreen() {
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [pw, setPw] = useState({ old_password: "", new_password: "", confirm: "" });
   const [msg, setMsg] = useState<string | null>(null);
+  const [mfa, setMfa] = useState<{ secret?: string; code?: string }>({});
+  const [consents, setConsents] = useState<{ consent_type: string; granted: boolean; time: string | null; source: string }[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [m2, ss] = await Promise.all([apiGet<MeInfo>("/auth/me"), apiGet<SessionRow[]>("/auth/sessions")]);
-      setMe(m2); setSessions(ss ?? []);
+      const [m2, ss, cs] = await Promise.all([
+        apiGet<MeInfo>("/auth/me"), apiGet<SessionRow[]>("/auth/sessions"),
+        apiGet<{ items: { consent_type: string; granted: boolean; time: string | null; source: string }[] }>("/auth/consents"),
+      ]);
+      setMe(m2); setSessions(ss ?? []); setConsents(cs?.items ?? []);
     } catch (e2) { setError(e2 instanceof ApiError ? e2.message : "加载失败"); }
   }, []);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
@@ -121,6 +126,27 @@ export function AccountScreen() {
       setPw({ old_password: "", new_password: "", confirm: "" });
       void load();
     } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "改密失败"); }
+  };
+  const mfaSetup = async () => {
+    try {
+      const d = await apiPost<{ otpauth_uri: string; secret: string }>("/auth/mfa/setup", {});
+      setMfa({ secret: d.secret });
+      setMsg("密钥已生成:用认证器扫码/输入后,输入 6 位验证码确认启用");
+    } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "绑定失败"); }
+  };
+  const mfaAction = async (action: "enable" | "disable") => {
+    try {
+      await apiPost(`/auth/mfa/${action}`, { code: mfa.code ?? "" });
+      setMsg(action === "enable" ? "MFA 已启用:下次登录需输入验证码" : "MFA 已关闭");
+      setMfa({}); void load();
+    } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "MFA 操作失败"); }
+  };
+  const consentAction = async (type: string, action: "grant" | "revoke") => {
+    try {
+      await apiPost(`/auth/consents/${type}/${action}`, {});
+      setMsg("同意状态已留痕");
+      void load();
+    } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "操作失败"); }
   };
   const revoke = async (vars: { sid?: string; all?: boolean }) => {
     try {
@@ -176,8 +202,50 @@ export function AccountScreen() {
         {!sessions.length && <Text style={S.meta}>暂无会话记录</Text>}
       </View>
       <View style={S.card}>
+        <Text style={S.cardTitle}>两步验证(MFA / TOTP)</Text>
+        {me?.mfa_enabled ? (
+          <>
+            <Text style={{ color: "#166534", fontSize: 12, marginTop: 4 }}>已启用——登录时需输入认证器验证码。</Text>
+            <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
+              <TextInput style={S.inlineInput} placeholder="验证码" keyboardType="number-pad" value={mfa.code ?? ""} onChangeText={(v) => setMfa({ ...mfa, code: v })} />
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => mfaAction("disable")}><Text style={{ fontSize: 11, color: "#991b1b" }}>关闭 MFA</Text></TouchableOpacity>
+            </View>
+          </>
+        ) : mfa.secret ? (
+          <>
+            <Text style={S.meta}>认证器扫码/手动输入密钥后,输入 6 位验证码确认:</Text>
+            <Text style={{ fontFamily: "monospace", fontSize: 12, color: "#111827", marginTop: 6 }}>{mfa.secret}</Text>
+            <View style={{ flexDirection: "row", gap: 6, marginTop: 8, alignItems: "center" }}>
+              <TextInput style={S.inlineInput} placeholder="6 位验证码" keyboardType="number-pad" value={mfa.code ?? ""} onChangeText={(v) => setMfa({ ...mfa, code: v })} />
+              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => mfaAction("enable")}><Text style={{ fontSize: 11, color: "#fff" }}>确认启用</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setMfa({})}><Text style={{ fontSize: 11, color: "#6b7280" }}>取消</Text></TouchableOpacity>
+            </View>
+          </>
+        ) : (
+          <TouchableOpacity style={[S.btn, S.btnPlain, { alignSelf: "flex-start", marginTop: 4 }]} onPress={mfaSetup}>
+            <Text style={{ fontSize: 12, color: "#2563eb" }}>绑定两步验证</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      <View style={S.card}>
+        <Text style={S.cardTitle}>隐私与同意(撤回即停采集并删除数据,留痕可导出)</Text>
+        {consents.map((c) => (
+          <View key={c.consent_type} style={S.timelineRow}>
+            <Text style={{ flex: 1, fontSize: 12, color: "#374151" }}>
+              {{ track: "行踪轨迹(外勤定位)", ocr: "拍照 OCR", asr: "语音转写", contacts: "通讯录", privacy_policy: "隐私政策" }[c.consent_type] ?? c.consent_type}
+            </Text>
+            <Text style={{ fontSize: 11, color: c.granted ? "#166534" : "#9ca3af" }}>{c.granted ? "已同意" : "未同意"}</Text>
+            <TouchableOpacity
+              style={[S.btn, S.btnPlain, { paddingVertical: 4, paddingHorizontal: 8 }]}
+              onPress={() => consentAction(c.consent_type, c.granted ? "revoke" : "grant")}>
+              <Text style={{ fontSize: 11, color: c.granted ? "#991b1b" : "#2563eb" }}>{c.granted ? "撤回" : "同意"}</Text>
+            </TouchableOpacity>
+          </View>
+        ))}
+      </View>
+      <View style={S.card}>
         <Text style={S.cardTitle}>安全与隐私</Text>
-        <Text style={S.meta}>改密与会话管理已可用;MFA、隐私同意记录随 I8/I9 完整版。数据密级与 AI 服务商(P52)见「全部功能 → AI 服务商」(登记载体 = YAML 注册表,机检权威)。</Text>
+        <Text style={S.meta}>改密/会话管理/MFA/同意记录已可用;MFA 与同意记录的完整治理面(平台级台账)随 I8/I9。数据密级与 AI 服务商(P52)见「全部功能 → AI 服务商」。</Text>
         <TouchableOpacity
           style={[S.btn, S.btnPlain, { marginTop: 8, alignSelf: "flex-start" }]}
           onPress={() => session.logout()}>

@@ -23,6 +23,9 @@ class SysUser(Base, AuditMixin):
     realname: Mapped[str | None] = mapped_column(String(128), nullable=True)
     avatar: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 〔T6〕0正常/1锁定/2注销
+    # P51 MFA（TOTP）：secret 是凭据本身——三列制加密存（〔T11〕），禁明文
+    totp_secret_cipher: Mapped[bytes | None] = mapped_column(nullable=True)
+    totp_enabled: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     last_login_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -173,3 +176,18 @@ class SysFeatureFlag(Base):
     whitelist: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)  # bigint[]，灰度白名单
     updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SysConsent(Base):
+    """隐私同意事件流（P51/〔R63〕append-only：grant/revoke 逐条留痕，可导出）。
+    用户级资源（跨租户）——RLS 策略 consent_owner（user_id = app.user_id）。"""
+
+    __tablename__ = "sys_consent"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    consent_type: Mapped[str] = mapped_column(String(32), nullable=False)  # track|ocr|asr|contacts|privacy_policy
+    action: Mapped[str] = mapped_column(String(16), nullable=False)        # grant|revoke
+    version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

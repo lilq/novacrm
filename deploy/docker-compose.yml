@@ -267,6 +267,7 @@ services:
       # 内部服务流量不走代理（smokescreen 拒绝私网段）
       NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,doc-convert,clamav,file-worker,172.30.0.10,172.30.0.1,172.31.0.1,host.docker.internal,192.168.5.253   # I6 补内网服务名（doc-convert/clamav/file-worker——禁走 egress）
       DNS_RESOLVER: 172.30.0.11
+      NOVA_DOCPARSE_PADDLE: "1"   # C-R04:PaddleOCR 3.7+PP-StructureV3 版面引擎(包已装,探针 package=True;显式启用——评审 P1-03 口径)
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
       NOVA_LLM_LOCAL_KEY: nova-dev-local-key
       NOVA_DOC_CONVERT_URL: http://doc-convert:8092   # I6〔T101〕DOCX→PDF 唯一路径（仅内网）

@@ -14,6 +14,7 @@ packages:
   pydantic-graph: {license: MIT, source: "AI_DESIGN §11-2（C-R03 标书管道；图内不做持久化——§2-1，续跑靠 kb_pipeline_run 落库）"}
   pyjwt: {license: MIT, source: TECH §1.2}
   argon2-cffi: {license: MIT, source: TECH §1.2}
+  pyotp: {license: MIT, source: "PRD §5.0.2〔R82〕MFA 前置（TOTP 标准库）"}
   taskiq: {license: MIT, source: "TECH §1.2（替代 ARQ，〔T71〕）；A-09 钉 0.13.x（2026-09-26 稳定线，Pydantic v2-only）"}
   taskiq-redis: {license: Apache-2.0, source: TECH §1.2 配套}
   apscheduler: {license: MIT, source: TECH §1.2}

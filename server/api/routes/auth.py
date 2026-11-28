@@ -30,6 +30,7 @@ class RegisterBody(BaseModel):
 class LoginBody(BaseModel):
     email: str
     password: str
+    mfa_code: str | None = Field(default=None, max_length=8)  # P51 MFA：已启用者必填（401 提示后重试）
 
 
 def _check_password_strength(pw: str) -> None:
@@ -62,6 +63,16 @@ async def login(body: LoginBody, request: Request, response: Response, session: 
         raise HTTPException(status_code=429, detail={"code": "AUTH.LOCKED", "retry_after": exc.retry_after}) from exc
     except identity.LoginError as exc:
         raise HTTPException(status_code=401, detail={"code": exc.code}) from exc
+    # P51 MFA：已启用 TOTP 的用户必须带验证码登录（±1 窗口容差）；缺失 → 401 MFA_REQUIRED
+    if user.totp_enabled and not _PYOTP_AVAILABLE:
+        # 不静默绕过：MFA 已启用但校验库缺失 = 可观测故障（503），与 P1-01「显式降级」同口径
+        raise HTTPException(status_code=503, detail={"code": "AUTH.MFA_UNAVAILABLE"})
+    totp = _totp_now(user)
+    if totp is not None and user.totp_enabled:
+        code = (body.mfa_code or "").strip()
+        if not code or not totp.verify(code, valid_window=1):
+            raise HTTPException(status_code=401, detail={"code": "AUTH.MFA_REQUIRED",
+                                                         "message": "该账号已启用两步验证，请输入认证器验证码"})
     await session.commit()
     access = issue_access_token(user.id, sid)
     jti = uuid.uuid4().hex
@@ -241,12 +252,139 @@ async def change_password(body: ChangePasswordBody, request: Request,
 
 
 @router.get("/me")
-async def me(principal: identity.PrincipalContext = Depends(require_principal)):
-    """当前主体（I7）：角色 / 数据范围 / 是否集团账户 / 集团角色与管辖范围。
+async def me(session: AsyncSession = Depends(provide_session),
+             principal: identity.PrincipalContext = Depends(require_principal)):
+    """当前主体（I7）：角色 / 数据范围 / 是否集团账户 / 集团角色与管辖范围 + P51 MFA 状态。
 
     供前端决定导航与操作入口的呈现；**授权判定仍只以服务端为准**——隐藏入口不等于拦截。"""
+    user = await session.get(identity.SysUser, principal.user_id)
     return {"code": "OK", "data": {
         "user_id": principal.user_id, "membership_id": principal.membership_id, "realname": principal.realname,
         "tenant_id": principal.tenant_id, "roles": sorted(principal.roles), "data_scope": principal.data_scope,
         "is_group": principal.is_group, "group_roles": sorted(principal.group_roles),
-        "managed_tenant_ids": principal.managed_tenant_ids}}
+        "managed_tenant_ids": principal.managed_tenant_ids,
+        "mfa_enabled": bool(user and user.totp_enabled)}}
+
+
+# ---------------- P51 完整版：MFA（TOTP）与隐私同意记录 ----------------
+# 设计出处：PRD §5.0.2〔R82〕MFA 前置 / 〔R63〕隐私与同意「逐项状态查看与撤回、留痕导出」 /
+# v2.2「I8 待落 MFA」。TOTP secret 按〔T11〕三列制加密存（AES-GCM，租户键派生）。
+
+CONSENT_TYPES = ("track", "ocr", "asr", "contacts", "privacy_policy")
+
+
+try:
+    import pyotp  # noqa: F401  P1-01 同款口径：可选依赖缺失不得 500 主链
+    _PYOTP_AVAILABLE = True
+except Exception:  # ImportError / 版本不兼容
+    _PYOTP_AVAILABLE = False
+
+
+def _totp_now(user_row) -> "object":  # pyotp.TOTP | None
+    """解密并构造 TOTP 实例；未绑定或依赖缺失返回 None（调用方按 MFA_UNAVAILABLE 显式拦）。"""
+    if not _PYOTP_AVAILABLE or not user_row.totp_secret_cipher:
+        return None
+    from infra.security import decrypt_field
+
+    secret = decrypt_field(0, user_row.totp_secret_cipher)  # 平台键（租户 0）——secret 跨租户一致
+    return pyotp.TOTP(secret)
+
+
+@router.post("/mfa/setup", status_code=201)
+async def mfa_setup(request: Request, session: AsyncSession = Depends(provide_session),
+                    principal: identity.PrincipalContext = Depends(require_principal)):
+    """生成 TOTP 密钥（未启用态）：返回 otpauth:// URI 供认证器绑定；enable 校验通过后才生效。"""
+    import pyotp
+
+    user = await session.get(identity.SysUser, principal.user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    if user.totp_enabled:
+        raise HTTPException(status_code=409, detail={"code": "AUTH.MFA_ALREADY_ENABLED"})
+    secret = pyotp.random_base32()
+    from infra.security import encrypt_field
+
+    user.totp_secret_cipher = encrypt_field(0, secret)
+    await session.commit()
+    uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user.email or f"user-{user.id}",
+                                                   issuer_name="NovaCRM")
+    return {"code": "OK", "data": {"otpauth_uri": uri, "secret": secret}}
+
+
+@router.post("/mfa/enable")
+async def mfa_enable(body: dict, session: AsyncSession = Depends(provide_session),
+                     principal: identity.PrincipalContext = Depends(require_principal)):
+    """确认启用 MFA：用认证器当前验证码校验（±1 窗口容差）→ totp_enabled=1。"""
+    import pyotp
+
+    user = await session.get(identity.SysUser, principal.user_id)
+    totp = _totp_now(user) if user else None
+    if user is None or totp is None:
+        raise HTTPException(status_code=400, detail={"code": "AUTH.MFA_NOT_SETUP"})
+    code = str(body.get("code") or "")
+    if not totp.verify(code, valid_window=1):
+        raise HTTPException(status_code=400, detail={"code": "AUTH.MFA_CODE_WRONG"})
+    user.totp_enabled = 1
+    await session.commit()
+    return {"code": "OK", "data": {"enabled": True}}
+
+
+@router.post("/mfa/disable")
+async def mfa_disable(body: dict, session: AsyncSession = Depends(provide_session),
+                      principal: identity.PrincipalContext = Depends(require_principal)):
+    """关闭 MFA：需当前验证码（防会话被劫持后静默关闭）。"""
+    user = await session.get(identity.SysUser, principal.user_id)
+    totp = _totp_now(user) if user else None
+    if user is None or not user.totp_enabled or totp is None:
+        raise HTTPException(status_code=400, detail={"code": "AUTH.MFA_NOT_ENABLED"})
+    code = str(body.get("code") or "")
+    if not totp.verify(code, valid_window=1):
+        raise HTTPException(status_code=400, detail={"code": "AUTH.MFA_CODE_WRONG"})
+    user.totp_enabled = 0
+    user.totp_secret_cipher = None
+    await session.commit()
+    return {"code": "OK", "data": {"enabled": False}}
+
+
+@router.get("/consents")
+async def list_consents(session: AsyncSession = Depends(provide_session),
+                        principal: identity.PrincipalContext = Depends(require_principal)):
+    """隐私同意逐项状态（〔R63〕）：当前态 = 各类型最近一条事件 + 轨迹同意兼容 sys_membership.track_consent_at。"""
+    import uuid as _uuid
+
+    from sqlalchemy import text as sql_text
+
+    rows = (await session.execute(sql_text(
+        "SELECT DISTINCT ON (consent_type) consent_type, action, version, gmt_create_time "
+        "FROM sys_consent WHERE user_id = :u ORDER BY consent_type, gmt_create_time DESC"),
+        {"u": principal.user_id})).mappings().all()
+    latest = {r["consent_type"]: r for r in rows}
+    # 轨迹同意的存量状态（sys_membership.track_consent_at——I7 轨迹链路既有事实）
+    track_granted = bool(getattr(principal, "track_consent_at", None))
+    items = []
+    for t in CONSENT_TYPES:
+        if t == "track" and "track" not in latest and track_granted:
+            items.append({"consent_type": t, "action": "grant", "granted": True,
+                          "version": "v1", "time": None, "source": "legacy_track_consent"})
+            continue
+        r = latest.get(t)
+        items.append({"consent_type": t, "action": r["action"] if r else None,
+                      "granted": bool(r and r["action"] == "grant"),
+                      "version": r["version"] if r else None,
+                      "time": r["gmt_create_time"].isoformat() if r else None, "source": "consent_log"})
+    return {"code": "OK", "data": {"items": items, "types": list(CONSENT_TYPES)}}
+
+
+@router.post("/consents/{consent_type}/{action}")
+async def write_consent(consent_type: str, action: str, request: Request,
+                        session: AsyncSession = Depends(provide_session),
+                        principal: identity.PrincipalContext = Depends(require_principal)):
+    """同意/撤回留痕（append-only；撤回即停采集并删已采集数据——轨迹类由 /track 撤回链路执行）。"""
+    from infra.snowflake import new_id
+
+    if consent_type not in CONSENT_TYPES or action not in ("grant", "revoke"):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["类型或动作非法"]})
+    session.add(identity.SysConsent(id=new_id(), user_id=principal.user_id,
+                                    consent_type=consent_type, action=action))
+    await session.commit()
+    return {"code": "OK", "data": {"consent_type": consent_type, "action": action}}
