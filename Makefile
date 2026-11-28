@@ -33,6 +33,8 @@ static-checks:
 schema-check:
 	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  $(PY) scripts/check_schema_drift.py
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/check_endpoint_sync.py
 
 loop-engineering:
 	$(PY) tools/e2e/gate_loop_engineering_test.py        # LE-P1-1 六要素判定(Trigger/Context/Authority/Verifier/Stop/Write-back)
@@ -64,6 +66,8 @@ bootstrap:
 	  $(PY) scripts/seed_semantic.py
 	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  $(PY) scripts/seed_demo_business.py
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/seed_endpoints_cli.py
 	@echo "== bootstrap: PASS（迁移 + 身份/性能种子 + 语义层三表 + 演示业务数据）=="
 
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────

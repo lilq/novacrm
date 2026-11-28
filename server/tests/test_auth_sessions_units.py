@@ -179,3 +179,29 @@ async def test_change_password_revokes_others(v, monkeypatch):
     assert resp["data"]["revoked_sessions"] == [other]
     assert user_obj.password_hash == "argon2::NewPass1234"
     assert f"session:{sid}" in v.h  # 当前会话保持
+
+
+# ---------------- P51 完整版：MFA（TOTP）接线单测 ----------------
+
+def test_totp_now_binds_and_verifies(monkeypatch):
+    """_totp_now：未绑定 → None；已绑定 → 解密构造 TOTP，verify ±1 窗口语义可用。"""
+    import pyotp
+
+    from infra.security import encrypt_field
+
+    class U:
+        totp_secret_cipher = None
+        totp_enabled = 0
+
+    assert auth_routes._totp_now(U()) is None  # 未绑定
+    secret = pyotp.random_base32()
+    U.totp_secret_cipher = encrypt_field(0, secret)
+    U.totp_enabled = 1
+    totp = auth_routes._totp_now(U())
+    assert totp is not None and totp.verify(totp.now())  # 当前码通过
+    assert not totp.verify("000000", valid_window=0)  # 错误码拒绝（容差 0）
+
+
+def test_consent_types_covered():
+    """同意类型闭集：轨迹/OCR/语音/通讯录/隐私政策——与 PRD〔R63〕逐项同意口径一致。"""
+    assert set(auth_routes.CONSENT_TYPES) == {"track", "ocr", "asr", "contacts", "privacy_policy"}

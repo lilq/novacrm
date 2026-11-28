@@ -15,6 +15,7 @@ export interface Me {
   is_group: boolean;
   group_roles: string[];
   managed_tenant_ids: string[];
+  mfa_enabled?: boolean;
 }
 
 export const GROUP_ROLE_LABELS: Record<string, string> = {
