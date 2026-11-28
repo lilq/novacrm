@@ -6,6 +6,7 @@ import React, { useRef, useState } from "react";
 import { Alert, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { launchCamera, launchImageLibrary } from "react-native-image-picker";
 import AudioRecorderPlayer, { AVEncodingOption } from "react-native-audio-recorder-player";
+
 import { apiPost } from "../api/client";
 import { ocrPhoto, transcribeAudio } from "../api/media";
 import { AiBadge } from "../components/aiui";
@@ -68,7 +69,8 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
       // C-R01 多对象智能建档：确认即立项——同一事务生成 客户+联系人+商机 三对象并回填链路
       const d = await apiPost<{ status: string; lead_id?: number; customer_id?: number;
                                 establish_error?: string }>(
-        `/ai/actions/${result.action_id}/confirm`, { confirm, establish });
+        `/ai/actions/${result.action_id}/confirm`,
+        { confirm, establish, args_override: Object.keys(edited).length ? edited : undefined });
       if (d.status === "confirmed" && d.lead_id) {
         if (d.establish_error) {
           setError(`线索已保存，但立项失败：${d.establish_error}`);
@@ -184,6 +186,10 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
 
   const extraction = (result?.extraction ?? {}) as Record<string, unknown>;
   const evidence = (extraction.evidence ?? {}) as Record<string, string>;
+  // 「AI 预填 + 人修正」(双端 1:1,Experience C2):AI 值预填可改,人工改的字段随 args_override 提交
+  const [edited, setEdited] = useState<Record<string, string>>({});
+  React.useEffect(() => { setEdited({}); }, [result?.action_id]);
+  const editedCount = Object.keys(edited).length;
 
   return (
     <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
@@ -231,18 +237,31 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
             </Text>
           </View>
           {FIELDS.map(([key, label]) => {
-            const v = extraction[key];
+            const aiVal = extraction[key] == null || extraction[key] === "" ? "" : String(extraction[key]);
+            const cur = edited[key] !== undefined ? edited[key] : aiVal;
+            const isEdited = edited[key] !== undefined && edited[key] !== aiVal;
             const ev = evidence[key];
             return (
               <View key={key} style={styles.fieldRow}>
                 <Text style={styles.fieldLabel}>{label}</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldValue}>{v == null || v === "" ? "-" : String(v)}</Text>
-                  {!!ev && <Text style={styles.evidence}>「{String(ev)}」← 原文回指</Text>}
+                  <TextInput
+                    style={[styles.fieldInput, isEdited && { backgroundColor: "#fffbeb", borderColor: "#fcd34d" }]}
+                    value={cur}
+                    onChangeText={(v2) => setEdited({ ...edited, [key]: v2 })}
+                  />
+                  {isEdited ? (
+                    <Text style={styles.evidence}>已人工修正(AI 原值:{aiVal || "-"})</Text>
+                  ) : !!ev ? (
+                    <Text style={styles.evidence}>「{String(ev)}」← 原文回指</Text>
+                  ) : null}
                 </View>
               </View>
             );
           })}
+          {editedCount > 0 && (
+            <Text style={styles.notice}>已人工修正 {editedCount} 个字段——修正字段随确认提交并留痕。</Text>
+          )}
           {error && <Text style={styles.error}>{error}</Text>}
           <TouchableOpacity
             testID="establish-option"
@@ -268,6 +287,8 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
 }
 
 const styles = StyleSheet.create({
+  fieldInput: { flex: 1, borderWidth: 1, borderColor: "#e5e7eb", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 13, color: "#374151" },
+  notice: { fontSize: 12, color: "#b45309", backgroundColor: "#fffbeb", borderRadius: 8, padding: 8, marginTop: 4 },
   establishRow: { flexDirection: "row", backgroundColor: "#eef2ff", borderRadius: 6, padding: 10, marginBottom: 8 },
   establishCheck: { color: "#4338ca", fontSize: 14, marginRight: 6 },
   establishText: { color: "#334155", fontSize: 12, flex: 1, lineHeight: 17 },
