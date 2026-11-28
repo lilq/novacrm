@@ -59,6 +59,11 @@ PLAN_OPS = (
     "bid_request.submit", "report.submit", "collision.apply",
     "config.write", "bid_doc.finalize",
 )
+# 低风险弱值写（v2.2 §5.10 的 L1 候选面）：委托人本人可验收——maker-checker 分级豁免面。
+# 高风险 op（立项/阶段/金额/对外/治理配置）不在其列：维持「确认人 ≠ 发起人」双签。
+LOW_RISK_OPS = frozenset({
+    "record.create", "record.update", "comment.create", "task.create", "task.recordOutcome",
+})
 def _load_auto_write_config() -> tuple[frozenset[str], frozenset[str]]:
     """A-08：AUTO_WRITE 白名单的唯一载体 = `ai/config/auto_write.yaml`（此前硬编码于本模块，
     P0-12 指出的问题）。fail-closed：文件缺失/损坏 = 空白名单 = 全人工确认；试点租户名单为空
@@ -502,9 +507,17 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
                          target_id=str(row.id), before={"status": "pending"},
                          after={"status": "modified", "diff": row.diff})
             return {"plan_id": str(row.id), "status": "modified"}
-    if row.creator_id == confirmer_id:
+    # maker-checker 分级（2026-11-28 裁决，REVIEW_FINDINGS「AI 产物确认人 ≠ 发起人」的适用面澄清）：
+    #   - 高风险 op（立项/阶段/金额/对外/治理配置）维持双签——三员分立的内控本意；
+    #   - 低风险弱值写（v2.2 §5.10 的 L1 候选：任务/跟进/评论）允许委托人本人确认——
+    #     「用户在 AI 助手一句话委托 → AI 结构化成 Plan → 本人卡片验收」是 PRD §5.7.8
+    #     对话委托 + 卡片验收的**设计形态**；一刀切双签会让 AI 助手全部写操作需要第二人在场，
+    #     功能不可用（实测：本人建任务被 maker-checker 拦死）。AI 主动派生的 Plan（creator=系统）
+    #     本就不受此拦截——原实现实际只拦住了唯一正当的对话委托场景。
+    if row.creator_id == confirmer_id and row.op not in LOW_RISK_OPS:
         if not single_admin:
-            raise PlanError("Plan 确认人 ≠ 发起人（maker-checker，ITERATIONS §8 验收）")
+            raise PlanError("Plan 确认人 ≠ 发起人（maker-checker，ITERATIONS §8 验收；"
+                            "任务/跟进/评论类低风险写除外——对话委托由委托人本人验收）")
         cooled = row.gmt_create_time.replace(tzinfo=UTC) + timedelta(hours=24)
         if datetime.now(UTC) < cooled:
             raise PlanError("单管理员租户：Plan 须过 24h 冷却期（公示简化版）后本人方可确认")
