@@ -1,7 +1,7 @@
 /** P01 快捷 AI 录入：粘贴/拍照/语音 → 大模型结构化抽取（证据回指）→ 人确认写库。
  * I6 双端 1:1：图片走 /ai/ocr（EXIF 剥离 + RapidOCR），语音走 /ai/voice/transcribe（ff_asr 门控，
  * 自托管 ASR 不外发云端）；OCR 文本回填文本框进入同一 AI 录入链路（拍照建档）。 */
-import { useState } from "react";
+import React, { useState } from "react";
 import { AiBadge } from "./aiui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -53,9 +53,9 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   });
   // C-R01 多对象智能建档：确认即立项——同一事务生成 客户+联系人+商机 三对象并回填链路
   const confirm = useMutation({
-    mutationFn: (opts: { confirm: boolean; establish?: boolean }) =>
+    mutationFn: (opts: { confirm: boolean; establish?: boolean; args_override?: Record<string, string> }) =>
       api.post<{ customer_id?: string; opportunity_id?: string; establish_error?: string }>(
-        `/ai/actions/${result!.action_id}/confirm`, { confirm: opts.confirm, establish: opts.establish ?? false }),
+        `/ai/actions/${result!.action_id}/confirm`, { confirm: opts.confirm, establish: opts.establish ?? false, args_override: opts.args_override }),
     onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ["leads"] });
       qc.invalidateQueries({ queryKey: ["ai-runs"] });
@@ -139,6 +139,10 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   ];
   const extraction = (result?.extraction ?? {}) as Record<string, unknown>;
   const evidence = (extraction.evidence ?? {}) as Record<string, string>;
+  // 「AI 预填 + 人修正」（Experience C2）：AI 值预填可改；仅人工改过的字段随 args_override 提交
+  const [edited, setEdited] = useState<Record<string, string>>({});
+  React.useEffect(() => { setEdited({}); }, [result?.action_id]);
+  const editedCount = Object.keys(edited).length;
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 overflow-auto" onClick={onClose}>
@@ -192,19 +196,31 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
             </div>
             <div className="border rounded divide-y">
               {fields.map(([key, label]) => {
-                const v = extraction[key];
+                const aiVal = extraction[key] == null || extraction[key] === "" ? "" : String(extraction[key]);
+                const cur = edited[key] !== undefined ? edited[key] : aiVal;
+                const isEdited = edited[key] !== undefined && edited[key] !== aiVal;
                 const ev = evidence[key];
                 return (
-                  <div key={key} className="px-3 py-2 text-sm flex gap-2">
-                    <span className="text-gray-400 w-28 shrink-0">{label}</span>
-                    <span className="flex-1">
-                      {v == null || v === "" ? "-" : String(v)}
-                      {ev && <span className="block text-xs text-green-600 mt-0.5">「{ev}」← 原文回指</span>}
-                    </span>
+                  <div key={key} className="px-3 py-2 text-sm flex gap-2 items-start">
+                    <span className="text-gray-400 w-28 shrink-0 pt-1.5">{label}</span>
+                    <div className="flex-1">
+                      <input
+                        className={`w-full border rounded px-2 py-1.5 text-sm ${isEdited ? "border-amber-300 bg-amber-50" : "border-gray-200"}`}
+                        value={cur}
+                        onChange={(e) => setEdited({ ...edited, [key]: e.target.value })}
+                      />
+                      {isEdited && <span className="block text-xs text-amber-600 mt-0.5">已人工修正（AI 原值：{aiVal || "-"}）</span>}
+                      {!isEdited && ev && <span className="block text-xs text-green-600 mt-0.5">「{ev}」← 原文回指</span>}
+                    </div>
                   </div>
                 );
               })}
             </div>
+            {editedCount > 0 && (
+              <div className="text-xs text-amber-700 bg-amber-50 rounded px-3 py-2">
+                已人工修正 {editedCount} 个字段——修正字段随确认提交并留痕（不再要求原文回指，由验收人负责）。
+              </div>
+            )}
             {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
             <label data-testid="establish-option" className="flex items-start gap-2 text-xs text-gray-600 bg-blue-50 border border-blue-100 rounded px-3 py-2 cursor-pointer">
               <input type="checkbox" checked={establish} onChange={(e) => setEstablish(e.target.checked)} className="mt-0.5" />
@@ -219,7 +235,13 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
                 拒绝采纳
               </button>
               <button
-                onClick={() => confirm.mutate({ confirm: true, establish })}
+                onClick={() => {
+                  const override: Record<string, string> = {};
+                  for (const [key] of fields) {
+                    if (edited[key] !== undefined && edited[key] !== String(extraction[key] ?? "")) override[key] = edited[key];
+                  }
+                  confirm.mutate({ confirm: true, establish, args_override: Object.keys(override).length ? override : undefined });
+                }}
                 disabled={confirm.isPending}
                 className="px-4 py-1.5 text-sm bg-green-600 text-white rounded disabled:opacity-50"
               >

@@ -812,6 +812,10 @@ async def ai_capture(body: AiCaptureBody, session: AsyncSession = Depends(provid
 class AiConfirmBody(BaseModel):
     confirm: bool = True
     establish: bool = False  # C-R01：确认时同步立项（lead → 客户+联系人+商机 三对象）
+    # 「AI 预填 + 人修正」（架构 Experience 层 C2）：确认前可改字段——merge 进提案值，
+    # 人工修正字段在 diff 留痕（original_args + human_edited_fields，审计可回溯）；
+    # 修正字段不再要求原文逐字回指（人工负责，回指标记保留 AI 原文出处）。
+    args_override: dict | None = Field(default=None, max_length=None)
 
 
 @router.post("/ai/actions/{action_id}/confirm")
@@ -837,7 +841,13 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
     if (row.kind or "") == "copilot":
         call_spec = (row.diff or {}).get("tool_call") or {}
         tool_id = call_spec.get("tool_id")
-        args = call_spec.get("args") or {}
+        args = dict(call_spec.get("args") or {})
+        # 「AI 预填 + 人修正」copilot 同款：覆盖字段进 diff 留痕（审计口径与 capture 一致）
+        if body.args_override:
+            row.diff = {**(row.diff or {}),
+                        "original_args": dict(args),
+                        "human_edited_fields": [k for k, v in body.args_override.items() if args.get(k) != v]}
+            args.update(body.args_override)
         if not tool_id:
             raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 tool_call，无法执行"]})
         from datetime import datetime, timezone
@@ -893,9 +903,26 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
         return {"code": "OK", "data": {"action_id": str(action_id), "status": "executed",
                                        "tool_id": tool_id, "result": result}}
 
-    payload = (row.diff or {}).get("create_lead", {})
+    payload = dict((row.diff or {}).get("create_lead", {}))
+    # 「AI 预填 + 人修正」：字段级覆盖（白名单内 merge）；人工修正留痕进 diff（审计可回溯），
+    # 修正后的字段不再要求原文逐字回指——验收人对自己改的值负责（〔AI4〕校验只在提案生成时）。
+    human_edited: list[str] = []
+    if body.args_override:
+        _EDITABLE = ("project_name", "customer_name", "contact_name", "contact_mobile",
+                     "intent_amount", "tender_code", "commitment", "next_step", "stage_hint", "risk")
+        original_args = dict(payload)
+        for k, v in (body.args_override or {}).items():
+            if k in _EDITABLE and v not in (None, "") and payload.get(k) != v:
+                payload[k] = v
+                human_edited.append(k)
+        if human_edited:
+            row.diff = {**(row.diff or {}), "original_args": original_args,
+                        "human_edited_fields": human_edited}
     if not payload.get("project_name"):
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 project_name，无法写库"]})
+    if isinstance(payload.get("intent_amount"), str):
+        raw_amt = str(payload["intent_amount"]).replace(",", "").replace("，", "").strip()
+        payload["intent_amount"] = float(raw_amt) if raw_amt else None
     # 确定性代码执行（AI 只提案）：建线索（含手机号三列制）+ 跟进
     lead = await crm.create_lead(session, principal.tenant_id, (uid, uname), {
         "project_name": payload["project_name"],
