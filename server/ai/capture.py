@@ -133,6 +133,10 @@ async def run_capture(
     # run_id 由调用方生成并贯穿：agent_runs.id == llm_calls.run_id（记账对账口径，
     # 2026-11-22 修复：此前 gateway 与本处各生成一个 id，两表永远 join 不上）
     run_id = new_id()
+    # B-G03 三处同值（2026-11-28 核查修复）：run 层生成 → agent_runs/llm_calls/OTel 同值
+    from infra.otel import new_trace_id
+
+    run_trace_id = new_trace_id()
     result = await chat_completion(
         tenant_id=tenant_id,
         route_key=ROUTE_KEY,
@@ -146,6 +150,7 @@ async def run_capture(
         agent_id="a3_project",
         skill_version=SKILL_VERSION,
         run_id=run_id,
+        trace_id=run_trace_id,
     )
 
     extraction = _parse_json(result.content)
@@ -166,6 +171,7 @@ async def run_capture(
     session.add(AgentRun(
         id=run_id, tenant_id=tenant_id, agent_id="a3_project",
         skill=SKILL_ID, skill_version=SKILL_VERSION,
+        trace_id=run_trace_id,
         trigger=source_channel, queue_class=skill.queue_class,
         status=1, turns=1, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
         cost=(result.cost or 0),  # B-W04

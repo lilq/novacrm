@@ -1344,7 +1344,16 @@ async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(pro
 
     from docx import Document
 
+    from infra.labeling import ai_content_meta, apply_docx_meta
+
     doc = Document()
+    # 隐式标识三要素（〔R50〕/GB 45438-2025；2026-11-28 核查补运行时）：AI 起草内容导出
+    # 无条件写文档属性——producer/content_id/attr，展示层剥离不掉；显式标识由分册内容
+    # 页脚「本标书由 AI 辅助生成，经人工审定」承载（审定人可见）。
+    body_text = "\n".join(f"【{label}】\n{content}" for label, content in parts)
+    apply_docx_meta(doc, ai_content_meta(
+        producer="nova-crm/bid-draft", content=body_text,
+        run_id=req.id, trace_id=getattr(req, "trace_id", None)))
     doc.add_heading(req.tender_name, level=0)
     if req.tender_code:
         doc.add_paragraph(f"招标编号：{req.tender_code}")

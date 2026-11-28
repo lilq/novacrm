@@ -54,7 +54,6 @@ class AgentRun(Base, TenantMixin, AuditMixin):
     latency_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     first_token_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     context: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # v1 合并 ai_run_context（I8 拆独立表）
 
 

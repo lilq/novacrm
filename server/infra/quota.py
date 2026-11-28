@@ -91,6 +91,52 @@ async def accrue(tenant_id: int, cost: float, *, rate_version: str) -> None:
         log.awarning("quota accrue failed (对账将校正)", error=str(exc))
 
 
+# ── per-Agent 日配额（设计 DoD「按租户/Agent 硬上限」的 Agent 维度；2026-11-28 核查补缺）──
+
+def _agent_period_key(tenant_id: int, agent_id: str) -> str:
+    ymd = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return f"quota:agent:{tenant_id}:{agent_id}:{ymd}"
+
+
+def agent_quota_limit() -> int:
+    """Agent 日上限（折算 token/日/agent；0 = 关闭该维度——运营显式动作）。"""
+    return int(load_quota_config().get("agent_daily_quota", 0) or 0)
+
+
+def agent_period_used(tenant_id: int, agent_id: str) -> int:
+    """Agent 当日已用（Valkey 实时值；不可达 = 0 + 告警——同租户维度 fail-open 口径）。"""
+    try:
+        return int(get_valkey().get(_agent_period_key(tenant_id, agent_id)) or 0)
+    except Exception as exc:
+        log.awarning("agent quota read degraded (fail-open)", error=str(exc))
+        return 0
+
+
+async def check_agent_budget(tenant_id: int, agent_id: str, *, incoming_tokens: int = 0) -> None:
+    """Agent 维度预算检查（网关调用前；与租户月度闸串联——任一超限即拒新）。"""
+    limit = agent_quota_limit()
+    if limit <= 0 or not agent_id:
+        return
+    used = agent_period_used(tenant_id, agent_id)
+    if used >= limit:
+        raise QuotaExceeded(
+            f"Agent 日配额已用尽（{agent_id} 本日 {used}/{limit} 折算 token）——明日恢复或联系管理员")
+    if used + incoming_tokens >= limit:
+        raise QuotaExceeded(
+            f"Agent 日配额不足（{agent_id} 本日 {used}/{limit}，本次预估 {incoming_tokens}）——请缩小任务")
+
+
+async def accrue_agent(tenant_id: int, agent_id: str, cost: float) -> None:
+    """Agent 维度记账（与租户维度同调用点；键 24h 过期自清）。"""
+    if cost <= 0 or not agent_id:
+        return
+    try:
+        await get_valkey().incrby(_agent_period_key(tenant_id, agent_id), int(round(cost)))
+        await get_valkey().expire(_agent_period_key(tenant_id, agent_id), 86400 + 3600)
+    except Exception as exc:
+        log.awarning("agent quota accrue failed", error=str(exc))
+
+
 async def reconcile(session, period_month: str | None = None) -> dict:
     """对账（scheduler 每 5 分钟）：llm_calls 聚合当期 → 校正 Valkey 计数。
 

@@ -735,6 +735,47 @@ tools:
         is_error: {type: boolean}
         taint: {type: integer}
     audit: {record_effect_decided: true}
+  # AI 派生层写入（设计 v2.2 §6.13 / ADR-046）：AI 对业务对象的判断结果（评分/摘要/建议/风险）
+  # 落独立派生表，与人工录入字段物理隔离。Effect=AUTO_WRITE 但**豁免 GATE-2**——依据 PRD
+  # §5.7.4 自治矩阵「卡片生成/信号扫描/NL 问答 = 自动（L1）」与 §5.1「评估不修改任何字段」；
+  # 豁免机制 = 派生写入不进 ai_plan 自动执行判定链（GATE-2 闸在 Plan 层）。硬约束：只写派生表、
+  # 不触发业务状态迁移与规则引擎、可重算覆盖（同对象同 kind 唯一）、source_trust=auto_derived
+  # 不作为授权判定依据、展示带「AI 生成」标识。
+  - id: ai.derived.write
+    description: 写入 AI 派生层（评分/摘要/建议/风险标记——只写 ai_derived，不触碰业务字段）
+    effect: AUTO_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""      # 授权 = RLS 租户隔离 + 派生表无业务字段（trust=auto_derived 不参与授权）
+    trust_class: derived_record
+    result_provenance: single
+    max_effect_cap: AUTO_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 10000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [obj_type, obj_id, kind, value]
+      properties:
+        obj_type: {type: string}   # lead/customer/opportunity/...（业务对象类型）
+        obj_id: {type: string}
+        kind: {type: string}       # 派生种类 = skill_id（同对象同 kind 覆盖重算）
+        value: {type: object}      # 结构化结论（评分/判定/理由/下一步）
+        evidence: {type: object}   # 证据引用（逐字回指原文/字段/SQL）
+        confidence: {type: number}
+        skill_id: {type: string}
+        skill_version: {type: string}
+        agent_id: {type: string}
+        model: {type: string}
+        taint: {type: integer}
+    result_schema:
+      properties:
+        derived_id: {type: string}
+        recalc: {type: boolean}
+    audit: {record_effect_decided: true}
 # v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
 #   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
 #   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)

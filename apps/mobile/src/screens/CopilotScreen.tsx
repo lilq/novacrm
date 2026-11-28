@@ -6,7 +6,7 @@ import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
-import { UndoCard } from "../components/aiui";
+import { AiBadge, DegradedNotice, UndoCard } from "../components/aiui";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -126,8 +126,9 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
       {resp && (
         <View style={{ marginTop: 14 }}>
           <Text style={styles.meta}>
-            路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}{resp.degraded ? "（模型不可用已降级）" : ""}{resp.replayed ? " · 同内容重放" : ""}
+            路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}{resp.replayed ? " · 同内容重放" : ""}
           </Text>
+          {resp.degraded ? <DegradedNotice reason="模型不可用——本轮为规则兜底（关键词意图分类），产出仍走人工确认" /> : null}
           {resp.status === "failed" && (
             <View style={styles.failBox}>
               <Text style={{ color: "#b91c1c", fontSize: 12 }}>产出未通过验收（已打回一次）：{(resp.reject_reasons ?? []).join("；")} —— 已升级人工</Text>
@@ -140,6 +141,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
             <View key={a.action_id} style={styles.card}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <Text style={styles.cardTitle}>{TOOL_LABEL[a.tool_id] ?? a.tool_id}</Text>
+                <AiBadge />
                 <Text style={styles.cardTag}>{a.effect}</Text>
                 {decided[a.action_id] ? (
                   <Text style={{ marginLeft: "auto", fontSize: 12, color: decided[a.action_id] === "executed" ? "#16a34a" : "#6b7280" }}>

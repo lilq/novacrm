@@ -36,6 +36,43 @@ SKILL_TAG = "router.classify"
 SKILL_VERSION = "v1"
 ROUTE_KEY = "router.classify"  # A-04：M0 意图分类（生产代码只引用路由键）
 
+# SKILL 源严重序（kernel Effect 枚举的放宽方向）——cap 取「允许该工具的所有 skill 中最宽松上限」：
+# M0 编排 run 是多个 skill 的组合面，取最严会把未被某 skill 引用的合法用途误伤；SKILL.md 的
+# max_effect 本身即治理签署值，最宽松者已足够收窄（SKILLS §7.2 tools_allow ⊆ 注册表已有机检）。
+_EFFECT_ORDER = ["READ", "AUTO_WRITE", "CONFIRM_WRITE", "FORBIDDEN"]
+
+
+def _tool_skill_caps() -> dict[str, "Effect"]:
+    """tool_id → 所属 skill 的 max_effect 上限（B-W01 SKILL 源生产注入；2026-11-28 核查修复）。
+
+    SKILL.md 的 tools_allow 反向索引：每个工具的 SKILL 源 = 引用它的 skill 中最宽松的
+    max_effect（None = 无 skill 引用 → SKILL 源不启用，同旧口径）。进程内缓存一次——
+    SKILL.md 变更是发布事件〔R96〕，运行期不热更（overlay 才是运行期收窄通道）。"""
+    from functools import lru_cache
+
+    @lru_cache(maxsize=1)
+    def _build() -> dict[str, "Effect"]:
+        from ai.policy.kernel import Effect
+        from ai.skill_loader import load_skills
+
+        caps: dict[str, tuple[int, Effect]] = {}
+        try:
+            skills = load_skills()
+        except Exception:  # SKILL 目录损坏：SKILL 源不启用（判定链其余四源仍生效）
+            return {}
+        for sk in skills.values():
+            try:
+                eff = Effect(sk.max_effect)
+            except ValueError:
+                continue  # lint 会在 CI 拦非法枚举；此处跳过不让坏行打死整个索引
+            rank = _EFFECT_ORDER.index(eff.value) if eff.value in _EFFECT_ORDER else 0
+            for tid in sk.tools_allow or []:
+                if tid not in caps or rank > caps[tid][0]:
+                    caps[tid] = (rank, eff)
+        return {tid: eff for tid, (_r, eff) in caps.items()}
+
+    return _build()
+
 
 def system_prompt(catalog: list[dict]) -> str:
     """意图分类器指令段（预算校验在 run_copilot：SYSTEM≤30%）。"""
@@ -110,7 +147,7 @@ def _parse_json(content: str) -> dict:
 
 async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict | None,
                         catalog: list[dict], retry_note: str | None = None,
-                        require_serving: str | None = None):
+                        require_serving: str | None = None, trace_id: str | None = None):
     user = f"用户输入：\n{text}\n\n页面上下文（可能为空）：{json.dumps(context or {}, ensure_ascii=False)}"
     if retry_note:
         user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
@@ -121,6 +158,7 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
         agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
         require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
         state_truncated=False,  # 〔MM45〕判定类调用：输入与页面上下文不裁剪（超预算走 G1-5 拒跑）
+        trace_id=trace_id,  # B-G03 三处同值：run 层生成 → agent_runs/llm_calls/OTel 同值
     )
 
 
@@ -277,6 +315,11 @@ async def run_copilot(
 
     reg = get_registry()
     run_id = new_id()
+    # B-G03 三处同值（2026-11-28 核查修复）：run 层生成 trace_id → agent_runs 行 + classify
+    # 的 llm_calls 行 + OTel/Langfuse span 同值（此前 agent_runs.trace_id 全仓无写入方，深链断）
+    from infra.otel import new_trace_id
+
+    run_trace_id = new_trace_id()
     # agent_id 不注入：本 ctx 覆盖「产提案（CONFIRM_WRITE 记录，人确认才执行）」与确认后确定性
     # 执行——执行主体 = 确认人（maker-checker），不是 Agent 自动写；M0 的 READ cap 在 maybe_auto_apply
     # 分支以独立 ctx 生效（M0 永不 AUTO_WRITE——agents.yaml 定案口径的运行期落点）
@@ -330,7 +373,7 @@ async def run_copilot(
     clarify: str | None = None
     llm_result = None
     try:
-        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving)
+        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving, trace_id=run_trace_id)
         data = _parse_json(llm_result.content)
         intents = data.get("intents") or []
         clarify = data.get("clarify")
@@ -344,7 +387,7 @@ async def run_copilot(
         if problems and (intents or not clarify):
             # 打回一次（附不合格原因）
             try:
-                llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context,
+                llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, trace_id=run_trace_id,
                                                  catalog=catalog, retry_note="; ".join(problems)[:500],
                                                  require_serving=require_serving)
                 data = _parse_json(llm_result.content)
@@ -368,6 +411,7 @@ async def run_copilot(
                 else:
                     session.add(AgentRun(
                         id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+                        trace_id=run_trace_id,
                         trigger=source_channel, queue_class="interactive",
                         status=2, turns=2,
                         tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
@@ -414,16 +458,20 @@ async def run_copilot(
         ff_auto_write = False
     current_values = {}
     from ai.plan_service import AUTO_APPLY_AGENT  # 名册「写由子 Profile 判定」的域映射
+    tool_skill_caps = _tool_skill_caps()  # B-R08 后 SKILL 源启用（tools_allow 反向索引）
 
     for it in intents:
         try:
             spec = reg.get(it["tool_id"])
-            # B-W01 四源完整判定：overlay_max（租户 overlay 只降不升）进判定链；
-            # M0 无 SKILL.md（B-R08 补）→ ctx.skill_max_effect 显式 None（SKILL 源未启用）。
+            # B-W01 四源完整判定：overlay_max（租户 overlay 只降不升）进判定链。
+            # SKILL 源（2026-11-28 核查修复）：B-R08 已入册 30 个 SKILL.md，此前的
+            # 「M0 无 SKILL.md → skill_max_effect 显式 None（SKILL 源未启用）」注释已失效——
+            # 按 tools_allow 反向查工具所属 skill 的 max_effect 注入（无 skill 引用 = None 不启用）。
             # AGENT 源按 op 域归属映射子 Profile（名册「写由子 Profile 的 skill 判定」——
             # M0 自身 READ 是编排原则；归因/账面仍记 M0，见 record_observed/create_plan）。
             op_probe = TOOL_OP.get(spec.id)
             ctx.agent_id = AUTO_APPLY_AGENT.get(op_probe, AGENT_ID)
+            ctx.skill_max_effect = tool_skill_caps.get(spec.id)
             decision = reg.decide(ctx, spec, overlay_max=overlay.get("max_effect"))
             reg._validate_args(spec, it.get("args") or {})  # 参数级收紧：不可执行的建议不配成为提案
         except (ToolNotFound, ToolError) as exc:
@@ -503,6 +551,7 @@ async def run_copilot(
     # 记账（agent_runs + tool_calls——I8 前从 agent_runs+ai_action 可重建调用链，ITERATIONS §7）
     session.add(AgentRun(
         id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+        trace_id=run_trace_id,
         trigger=source_channel, queue_class="interactive",
         status=1, turns=(2 if classify_mode == "llm" and llm_result and degraded is False and len(tool_calls_record) else 1),
         tokens_in=(llm_result.tokens_in if llm_result else 0), tokens_out=(llm_result.tokens_out if llm_result else 0),
@@ -574,6 +623,11 @@ async def stream_chat_reply(
     run_id = run_id or new_id()
     from infra.db import tenant_session
 
+    # B-G03 三处同值：run 层生成 trace_id（AgentRun 行 + llm_calls 行 + OTel span 同值）
+    from infra.otel import new_trace_id
+
+    run_trace_id = new_trace_id()
+
     # G1-5 装配预算（同 run_copilot 口径；基数 = 路由端点 ctx_window，A-04）
     from ai.routes_registry import ctx_window_for
 
@@ -623,7 +677,7 @@ async def stream_chat_reply(
             system=system_prompt, user_content=f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}",
             temperature=0.4, max_tokens=1024,
             agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
-            require_serving=require_serving,
+            require_serving=require_serving, trace_id=run_trace_id,
         ):
             if ev.get("final"):
                 final = ev  # 末帧汇总（tokens/latency/model）；不向客户端转发
@@ -649,7 +703,8 @@ async def stream_chat_reply(
 
                 session.add(AgentRun(
                     id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill="chat.assistant",
-                    skill_version=SKILL_VERSION, trigger="web_ui", queue_class="interactive",
+                    skill_version=SKILL_VERSION, trace_id=run_trace_id,
+                    trigger="web_ui", queue_class="interactive",
                     status=status, turns=1,
                     tokens_in=(final or {}).get("tokens_in", 0), tokens_out=(final or {}).get("tokens_out", 0),
                     cost=(final or {}).get("cost", 0),  # B-W04

@@ -58,11 +58,16 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
     skill = get_skill(card.skill_id)
 
     child_run_id = new_id()
+    # B-G03 三处同值（2026-11-28 核查修复）：委派子 run 的 trace 与记账行同值
+    from infra.otel import new_trace_id
+
+    child_trace_id = new_trace_id()
     result = await chat_completion(
         tenant_id=tenant_id, route_key="*.evaluate", agent_id=card.target_agent,
         skill_version="v1", system=skill.body,
         user_content=f"（来自 M0 的委派任务）\n{card.task_text}\n\n按 skill rubric 输出 JSON。",
         response_json=True, max_tokens=700, temperature=0.2,
+        trace_id=child_trace_id,
     )
     parsed = parse_json_object(result.content) or {"conclusion": result.content[:300]}
 
@@ -70,7 +75,8 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
 
     session.add(AgentRun(
         id=child_run_id, tenant_id=tenant_id, agent_id=card.target_agent, skill=card.skill_id,
-        skill_version="v1", task_id=str(card.parent_run_id), trigger="delegate",
+        skill_version="v1", trace_id=child_trace_id,
+        task_id=str(card.parent_run_id), trigger="delegate",
         origin="agent", parent_run_id=card.parent_run_id,
         queue_class="interactive", status=1, turns=1,
         tokens_in=result.tokens_in, tokens_out=result.tokens_out,

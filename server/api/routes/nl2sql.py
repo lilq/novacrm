@@ -73,7 +73,8 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
     shown = rows[:nl.DISPLAY_ROWS]
     session.add(AgentRun(
         id=plan["run_id"], tenant_id=principal.tenant_id, agent_id=nl.AGENT_ID, skill=nl.SKILL_TAG,
-        skill_version=nl.SKILL_VERSION, trigger="web_ui", queue_class="interactive",
+        skill_version=nl.SKILL_VERSION, trace_id=plan.get("trace_id"),
+        trigger="web_ui", queue_class="interactive",
         status=1 if status == "ok" else 2, turns=plan["turns"], tokens_in=llm["tokens_in"], tokens_out=llm["tokens_out"],
         cost=(llm.get("cost") or 0),  # B-W04
         model=llm["model"], endpoint_id=llm["endpoint_id"], latency_ms=plan["latency_ms"],
@@ -84,15 +85,18 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         creator_id=uid, creator_name=uname,
     ))
     # 审计原始与改写后的 SQL（CONTRACTS §3.4）；C-R06 起审计三件齐：SMQ + 编译/改写 SQL + guard 判定同存
-    session.add(SysAuditLog(
-        id=new_id(), tenant_id=principal.tenant_id, category="AI", actor_type=1, actor_id=uid, actor_name=uname,
-        action="nl2sql.query", target_type="agent_run", target_id=str(plan["run_id"]),
-        before={"question": body.question, "sql_original": plan["sql_original"],
-                "smq_raw": plan.get("smq_raw")},
-        after={"sql_rewritten": plan["sql"], "status": status, "reason": error, "tables": plan["tables"],
-               "guard": plan.get("guard"), "explain": plan.get("explain"),
-               "row_count": len(rows), "latency_ms": plan["latency_ms"]},
-    ))
+    # 2026-11-28 核查收口：改走 audit_write 入哈希链（此前散点 add 不入链，链覆盖面只有 ai_plan）
+    from infra.audit_chain import audit_write
+
+    await audit_write(session, principal.tenant_id, category="AI", actor_type=1, actor_id=uid,
+                      actor_name=uname, action="nl2sql.query", target_type="agent_run",
+                      target_id=str(plan["run_id"]),
+                      before={"question": body.question, "sql_original": plan["sql_original"],
+                              "smq_raw": plan.get("smq_raw")},
+                      after={"sql_rewritten": plan["sql"], "status": status, "reason": error,
+                             "tables": plan["tables"], "guard": plan.get("guard"),
+                             "explain": plan.get("explain"), "row_count": len(rows),
+                             "latency_ms": plan["latency_ms"]})
     await session.commit()
     data = {
         "run_id": str(plan["run_id"]), "status": status,
@@ -190,5 +194,38 @@ async def semantic_upsert(body: SemanticUpsert, principal: PrincipalContext = De
 
     out = await upsert_metric(session, principal.tenant_id,
                               (principal.user_id, principal.realname), body.model_dump())
+    await session.commit()
+    return {"code": "OK", "data": out}
+
+
+class SemanticReview(BaseModel):
+    decision: str = Field(pattern="^(approve|reject)$")
+
+
+@router.post("/semantic/metric/{metric_id}/review")
+async def semantic_review(metric_id: int, body: SemanticReview,
+                          principal: PrincipalContext = Depends(require_principal),
+                          session: AsyncSession = Depends(provide_session)):
+    """口径变更第二人确认（maker-checker 的 checker 步；reviewer ≠ 提交人，SKILLS §8.2）。"""
+    from modules.identity.models import SysMembershipRole, SysRole
+    from sqlalchemy import select as _select
+
+    roles = (await session.execute(
+        _select(SysRole.code).join(SysMembershipRole, SysMembershipRole.role_id == SysRole.id)
+        .where(SysMembershipRole.membership_id == principal.membership_id))).scalars().all()
+    if "tenant_admin" not in roles and "*" not in roles:
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
+                                                     "message": "语义层口径确认仅租户管理员可操作"})
+    from modules.semantic.service import SemanticConflict, review_metric
+
+    try:
+        out = await review_metric(session, principal.tenant_id,
+                                  (principal.user_id, principal.realname), metric_id, body.decision)
+    except SemanticConflict as exc:
+        raise HTTPException(status_code=403, detail={"code": "MAKER_CHECKER.SELF_REVIEW",
+                                                     "message": str(exc)})
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "SEMANTIC.NOT_FOUND",
+                                                     "message": str(exc)})
     await session.commit()
     return {"code": "OK", "data": out}

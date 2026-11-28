@@ -8,6 +8,9 @@ pytestmark = [pytest.mark.asyncio]
 from infra.quota import (
     QuotaExceeded,
     accrue,
+    accrue_agent,
+    agent_quota_limit,
+    check_agent_budget,
     check_budget,
     load_quota_config,
     quota_limit,
@@ -95,3 +98,49 @@ def test_agent_runs_cost_written_by_callers():
         if "cost=" in f.read_text(encoding="utf-8"):
             hits += 1
     assert hits >= 3, f"run 记账 cost 写入点不足（{hits}/4 文件）"
+
+
+# ── per-Agent 日配额（2026-11-28 核查补缺：设计 DoD「按租户/Agent 硬上限」）──────────
+
+def test_agent_quota_limit_from_config():
+    """Agent 日上限 = quotas.yaml 的 agent_daily_quota（0 = 关闭该维度）。"""
+    assert agent_quota_limit() == int(load_quota_config().get("agent_daily_quota", 0) or 0)
+
+
+async def test_agent_budget_rejects_when_exhausted(monkeypatch):
+    """Agent 日硬上限：已用 ≥ 上限 → QuotaExceeded（第二道闸：R 轨铺量的单 Agent 传染防护）。"""
+    import infra.quota as q
+
+    monkeypatch.setattr(q, "agent_period_used", lambda t, a: q.agent_quota_limit())
+    with pytest.raises(QuotaExceeded):
+        await check_agent_budget(777, "a3_project")
+
+
+async def test_agent_budget_disabled_or_empty_agent(monkeypatch):
+    """limit=0 或 agent_id 为空 → 该维度关闭（不抛）。"""
+    import infra.quota as q
+
+    monkeypatch.setattr(q, "agent_quota_limit", lambda: 0)
+    await check_agent_budget(777, "a3_project")
+    await check_agent_budget(777, "")  # 无 agent 归因的调用不进 Agent 闸
+
+
+async def test_agent_accrue_swallows_valkey_errors(monkeypatch):
+    """Agent 维度累计失败不影响记账事实源——同租户维度口径。"""
+    import infra.quota as q
+
+    async def _boom(*a, **k):
+        raise ConnectionError("valkey down")
+
+    monkeypatch.setattr(q, "get_valkey", lambda: type("V", (), {"incrby": staticmethod(_boom),
+                                                                "expire": staticmethod(_boom)})())
+    await accrue_agent(777, "a3_project", 123.0)  # 不抛
+    await accrue_agent(777, "", 123.0)  # 空 agent_id 直接跳过
+
+
+def test_gateway_agent_budget_wired():
+    """网关接线断言：check_agent_budget/accrue_agent 已接入调用链（防回归漂移）。"""
+    from pathlib import Path
+
+    src = Path("infra/llm_gateway.py").read_text(encoding="utf-8")
+    assert "check_agent_budget" in src and "accrue_agent" in src

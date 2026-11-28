@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from ai.tools.registry import ToolCallContext, ToolPermDenied, get_registry
+from ai.tools.registry import ToolCallContext, ToolError, ToolPermDenied, get_registry
 from infra.db import tenant_session
 from infra.log import get_logger
 from modules.crm import service as crm
@@ -464,6 +464,50 @@ async def _config_read(ctx: ToolCallContext, args: dict) -> dict:
     return {"flags": [{"flag_key": k, "enabled": bool(e)} for k, e in rows]}
 
 
+async def _ai_derived_write(ctx: ToolCallContext, args: dict) -> dict:
+    """AI 派生层写入（设计 v2.2 §6.13 / ADR-046，2026-11-28 核查补注册）。
+
+    只写 ai_derived 派生表——不触发业务状态迁移、不触发规则引擎（§6.13 硬约束①）；
+    可重算覆盖：同 (tenant, obj_type, obj_id, kind) 先删后插（与 worker/trigger_tasks 同口径）；
+    source_trust=auto_derived（表默认）不作为任何授权判定依据；run_id/model/skill 记 AI 归因。
+    """
+    from sqlalchemy import text as _t
+    from infra.snowflake import new_id
+
+    obj_type = str(args.get("obj_type") or "")
+    obj_id = int(args.get("obj_id") or 0)
+    kind = str(args.get("kind") or "")
+    value = args.get("value")
+    if not obj_type or obj_id <= 0 or not kind or not isinstance(value, dict):
+        raise ToolError("ai.derived.write 参数不合法：obj_type/obj_id/kind 必填且 value 须为对象")
+    derived_id = new_id()
+    async with tenant_session(ctx.tenant_id) as s:
+        existed = (await s.execute(_t(
+            "SELECT 1 FROM ai_derived WHERE tenant_id = :t AND obj_type = :ot AND obj_id = :oid "
+            "AND kind = :k AND deleted_at IS NULL LIMIT 1"),
+            {"t": ctx.tenant_id, "ot": obj_type, "oid": obj_id, "k": kind})).first()
+        await s.execute(_t(
+            "DELETE FROM ai_derived WHERE tenant_id = :t AND obj_type = :ot AND obj_id = :oid "
+            "AND kind = :k"), {"t": ctx.tenant_id, "ot": obj_type, "oid": obj_id, "k": kind})
+        await s.execute(_t(
+            "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, "
+            "confidence, skill_id, skill_version, agent_id, run_id, model, taint, "
+            "actor_type, creator_id, creator_name) "
+            "VALUES (:id, :t, :ot, :oid, :k, CAST(:v AS jsonb), CAST(:e AS jsonb), :c, :sid, :sv, "
+            ":aid, :rid, :m, :ta, 2, :uid, :uname)"),
+            {"id": derived_id, "t": ctx.tenant_id, "ot": obj_type, "oid": obj_id, "k": kind,
+             "v": json.dumps(value, ensure_ascii=False),
+             "e": json.dumps(args.get("evidence") or {}, ensure_ascii=False),
+             "c": float(args.get("confidence") or 0.0),
+             "sid": kind, "sv": str(args.get("skill_version") or "v1"),
+             "aid": str(args.get("agent_id") or ctx.agent_id or ""),
+             "rid": ctx.run_id, "m": args.get("model"),
+             "ta": int(args.get("taint") or 0),
+             "uid": ctx.user_id, "uname": ctx.realname})
+        await s.commit()
+    return {"derived_id": str(derived_id), "recalc": existed is not None}
+
+
 _LEAD_ID, _CUST_ID = "lead_id", "customer_id"
 
 HANDLERS.update({
@@ -507,4 +551,5 @@ HANDLERS.update({
     "config.write": _config_write,
     "mail.draft": _mail_draft,
     "report.submit": _report_submit,
+    "ai.derived.write": _ai_derived_write,  # §6.13 派生层（AUTO_WRITE 豁免 GATE-2，见 tool_registry 注释）
 })

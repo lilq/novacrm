@@ -99,7 +99,7 @@ def is_pilot_tenant(tenant_id: int | str | None) -> bool:
     if not PILOT_TENANTS:
         return False
     return str(tenant_id) in PILOT_TENANTS
-# op → 工具映射（B-W02 第一批后 13/16 可达；其余显式 None 留痕——机检 check_contracts 断言）
+# op → 工具映射（B-W02 后 11 映射 + 5 显式 None 留痕——机检 check_contracts 断言）
 OP_TOOL = {
     "task.create": "crm.task.create",
     "record.create": "crm.activity.create",
@@ -108,7 +108,7 @@ OP_TOOL = {
     # execution_failed，且报错是误导性的「crm.activity.create 参数缺失」（I6 全量测试实证）
     "record.update": "crm.opportunity.update",
     "comment.create": "crm.activity.create",
-    # ── B-W02 新增映射（16 op 可达 13/16）──
+    # ── B-W02 新增映射 ──
     "lead.establish": "crm.lead.establish",
     "task.recordOutcome": "task.recordOutcome",
     "approval.submit": "approval.submit",
@@ -116,12 +116,12 @@ OP_TOOL = {
     "collision.apply": "collision.apply",
     "bid_request.submit": "bid_request.submit",
     "config.write": "config.write",   # 租户级 flag 写（平台级键 WITH CHECK 拒，P50 语义不变）
-    # ── 显式 None 留痕（handler 随 B-W03 / 业务面迭代）──
+    # ── 显式 None 留痕（非工具类 op；执行分支 fail-closed 标 execution_failed，禁止假执行）──
     "stage.advance": None,      # 系统驱动阶段（ADR-030）：投标受理自动推进，不走工具；crm.opportunity.stage 工具是 copilot 提案面
-    "mail.draft": None,         # 起草类：发送一律人工（〔R50〕）；handler 随 B-W03
+    "mail.draft": None,         # 起草类：发送一律人工（〔R50〕）；起草本身走话术起草 Skill，不落 Plan 执行
     "suggestion.decide": None,  # 建议采纳裁决 = 人（AI 治理台 P44）；非工具
     "bid_doc.finalize": None,   # 标书定稿审定 = F（global_forbidden bid_doc.approve 域）；finalize 流程随投标域迭代
-    "report.submit": None,      # 报告提交 handler 随 B-W03（工具已注册 ToolSpec）
+    "report.submit": None,      # 报告提交以报告域业务状态机为准（report.submit 工具已注册，op 面不接）
 }
 # 工具 → op（一个工具可对应多个 op：crm.activity.create 兼 record.create / comment.create，取先出现的）
 TOOL_OP: dict[str, str] = {}
@@ -509,8 +509,21 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
         if datetime.now(UTC) < cooled:
             raise PlanError("单管理员租户：Plan 须过 24h 冷却期（公示简化版）后本人方可确认")
         row.reason = ((row.reason or "") + "；单管理员冷却后自确认")[:1000]
-    await _recheck_preconditions(session, row, principal)
-    await _check_field_stale(session, row)
+    # 执行前重判 3–9（B-W03 收口，2026-11-28 核查修复）：不过必须**持久化** stale/blocked 后再抛——
+    # 此前只抛异常不落库，行状态永挂 pending（八态机 stale/blocked 从未可达）
+    try:
+        await _recheck_preconditions(session, row, principal)
+        await _check_field_stale(session, row)
+    except PlanStale as exc:
+        row.status = "stale"
+        row.reason = ((row.reason or "") + f"；stale：{exc}")[:1000]
+        await session.flush()
+        raise
+    except PlanBlocked as exc:
+        row.status = "blocked"
+        row.reason = ((row.reason or "") + f"；blocked：{exc}")[:1000]
+        await session.flush()
+        raise
     row.status = "accepted"
     row.confirmed_by = confirmer_id
     await session.flush()

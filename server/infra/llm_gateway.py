@@ -209,6 +209,9 @@ async def chat_completion(
     require_serving: str | None = None,
     pool_wait_s: float = 0.0,
     state_truncated: bool | None = None,
+    call_data_class: int | None = None,
+    trace_id: str | None = None,
+    kind: str = "business",
 ) -> LlmResult:
     """统一 chat 出口：路由/端点解析 → 校验 → 调用 → llm_calls 记账。
 
@@ -231,6 +234,11 @@ async def chat_completion(
     pool_wait_s：池满时的最长排队秒数。interactive 入口传 0（立即 LocalPoolFull → 429 排队/拒新，
     保 3s 首字）；standard/batch（招标抽取/语音纪要等 worker 任务）传 >0 → 「排队中」等空位，
     等不到才抛——两档都绝不溢出云端。
+
+    call_data_class（B-W04 记账收口，2026-11-28）：本次调用喂入数据的密级（1–4，SECURITY §5.3），
+    逐调用落 llm_calls.call_data_class——密级维度的成本/审计切片。不传 = 未申报，按保守默认 2
+    （业务普通字段）落账；喂入 L3/L4 面的调用方（记忆/文档抽取等）必须如实申报，网关同时把它
+    作为密级闸输入（kernel DATA_CLASS 判定，tools/registry 同口径）。
     """
     if (route_key is None) == (endpoint_id is None):
         raise ContractError("chat_completion: route_key 与 endpoint_id 必须二选一（生产调用只走路由键，A-04）")
@@ -258,9 +266,14 @@ async def chat_completion(
             f"端点 {endpoint_id} serving={ep.get('serving')}——禁止外发（〔D44〕/G2-4）")
 
     # 检查点②（B-W04〔R42〕）：LLM 调用前读 Valkey 实时配额——超限拒新（在途调用不中断）
-    from infra.quota import check_budget, rate_for
+    from infra.quota import check_agent_budget, check_budget, rate_for
 
-    await check_budget(tenant_id, incoming_tokens=int(max_tokens * rate_for(ep)))
+    # 巡检/平台类调用（kind != business，如触发器推理）归 platform_scheduled 成本池——
+    # 不计租户/Agent 配额（OPS §3.3：平台成本池；租户不吃巡检流量）
+    if kind == "business":
+        await check_budget(tenant_id, incoming_tokens=int(max_tokens * rate_for(ep)))
+        # per-Agent 日配额（2026-11-28 核查补缺：设计 DoD「按租户/Agent 硬上限」的 Agent 维度闸）
+        await check_agent_budget(tenant_id, agent_id, incoming_tokens=int(max_tokens * rate_for(ep)))
 
     base = _llm_base_url(ep)
     if not base:
@@ -284,7 +297,8 @@ async def chat_completion(
                                       max_tokens=max_tokens, response_json=response_json,
                                       agent_id=agent_id, skill_version=skill_version,
                                       run_id=run_id, state_truncated=state_truncated,
-                                      route_key=route_key)
+                                      route_key=route_key, trace_id=trace_id, kind=kind,
+                                      call_data_class=call_data_class)
         _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000 + slot.waited, pool)  # 首字含排队
         return result
     result = await _chat_call(tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id,
@@ -293,7 +307,7 @@ async def chat_completion(
                               max_tokens=max_tokens, response_json=response_json,
                               agent_id=agent_id, skill_version=skill_version,
                               run_id=run_id, state_truncated=state_truncated,
-                              route_key=route_key)
+                              route_key=route_key, trace_id=trace_id)
     _metrics.FIRST_TOKEN.observe((result.first_token_ms or 0) / 1000, pool)
     return result
 
@@ -365,7 +379,8 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                      response_json: bool, agent_id: str, skill_version: str,
                      run_id: int | None, state_truncated: bool | None = None,
                      route_key: str | None = None,
-                     trace_id: str | None = None) -> LlmResult:
+                     trace_id: str | None = None, kind: str = "business",
+                     call_data_class: int | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
     # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——由 _llm_span 装饰器
@@ -445,12 +460,18 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
     await _record_llm_call(
         tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
-        kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
+        kind=kind, cost_pool=("tenant" if kind == "business" else "platform"),
+        tokens_in=tokens_in, tokens_out=tokens_out,
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
         route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
         trace_id=trace_id,
+        call_data_class=2 if call_data_class is None else int(call_data_class),
     )
-    await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
+    if kind == "business":
+        await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
+        from infra.quota import accrue_agent
+
+        await accrue_agent(tenant_id, agent_id, cost)
     return LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
         tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
@@ -474,6 +495,7 @@ async def stream_chat_completion(
     require_serving: str | None = None,
     pool_wait_s: float = 0.0,
     trace_id: str | None = None,
+    call_data_class: int | None = None,
 ):
     """流式 chat 出口（A-05）：async generator 逐 delta yield。
 
@@ -582,8 +604,12 @@ async def stream_chat_completion(
         latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
         route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
         trace_id=trace_id,
+        call_data_class=2 if call_data_class is None else int(call_data_class),
     )
     await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
+    from infra.quota import accrue_agent
+
+    await accrue_agent(tenant_id, agent_id, cost)
     # 末帧汇总（调用方 run 记账用；非 delta 事件）
     yield {"run_id": run_id, "final": True, "content": "".join(chunks),
            "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,

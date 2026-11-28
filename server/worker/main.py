@@ -339,11 +339,26 @@ async def ocr_file(tenant_id: int, file_id: str) -> dict:
         on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))
 
 
+# B-W04 三档 SLA 落码（AI_DESIGN §4.1-5 / 实施路线 A-05；2026-11-28 核查补缺口）：
+# interactive 首字 ≤3s 不设整卡超时（在线档语义）；standard/batch 各有整卡上限——
+# 超限即取消任务体并如实留痕（排队/执行超时不是静默成功；trigger_tasks 内层已有 run 记账）
+STANDARD_SLA_S = 300
+BATCH_SLA_S = 600
+
+
 async def _run_trigger_impl(tenant_id: int, card: dict) -> dict:
-    """B-R02 触发任务实现（standard/batch 队列各注册一份同名 task）。"""
+    """B-R02 触发任务实现（standard/batch 队列各注册一份同名 task；SLA 按档限时）。"""
+    from infra.log import get_logger
     from worker.trigger_tasks import run_trigger_task_safe
 
-    return await run_trigger_task_safe(tenant_id, card)
+    log = get_logger("trigger-sla")
+    sla = BATCH_SLA_S if str(card.get("queue_class") or "standard") == "batch" else STANDARD_SLA_S
+    try:
+        return await asyncio.wait_for(run_trigger_task_safe(tenant_id, card), timeout=sla)
+    except asyncio.TimeoutError:
+        await log.awarning("trigger task SLA exceeded（任务体已取消）", tenant_id=tenant_id,
+                           queue=card.get("queue_class"), sla_s=sla)
+        return {"ok": False, "reason": f"QUEUE.SLA_EXCEEDED({sla}s)"}
 
 
 run_trigger = broker.task(_run_trigger_impl)

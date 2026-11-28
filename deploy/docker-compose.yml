@@ -117,7 +117,8 @@ services:
     profiles: ["langfuse"]
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    # 2026-11-28 核查收紧：major 浮动 tag → 钉 minor（TECH 原则 4；3.227 = registry.yaml 登记线）
+    image: langfuse/langfuse:3.227
     container_name: novacrm-langfuse-web
     environment:
       DATABASE_URL: postgresql://langfuse:${NOVA_LANGFUSE_PG_PW:-langfuse_pg}@langfuse-postgres:5432/langfuse
@@ -150,7 +151,7 @@ services:
     profiles: ["langfuse"]
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:3.227  # 与 langfuse-web 同 minor（2026-11-28 核查收紧）
     container_name: novacrm-langfuse-worker
     environment:
       DATABASE_URL: postgresql://langfuse:${NOVA_LANGFUSE_PG_PW:-langfuse_pg}@langfuse-postgres:5432/langfuse
@@ -269,6 +270,12 @@ services:
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
       NOVA_LLM_LOCAL_KEY: nova-dev-local-key
       NOVA_DOC_CONVERT_URL: http://doc-convert:8092   # I6〔T101〕DOCX→PDF 唯一路径（仅内网）
+      # B-G03 OTel 导出（2026-11-28 核查修复：此前 compose 无此 env，otel.py 拿不到端点 →
+      # Langfuse 只见容器不见 trace）。未配置（默认空）= 不导出、行为同前；起 langfuse profile
+      # 后在 .env 配 NOVA_OTEL_ENDPOINT=http://langfuse-web:3001/api/public/otel 与
+      # NOVA_OTEL_BASIC=<public_key:secret 的 base64> 即通（otel.py 静默降级口径不变）。
+      NOVA_OTEL_ENDPOINT: ${NOVA_OTEL_ENDPOINT:-}
+      NOVA_OTEL_BASIC: ${NOVA_OTEL_BASIC:-}
     depends_on:
       postgres-primary:
         condition: service_healthy

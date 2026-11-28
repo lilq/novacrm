@@ -137,6 +137,11 @@ class SysAuditLog(Base):
     after: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # B-G02 哈希链三列（迁移 c1d9e5b3a7f2；写入走 infra/audit_chain.audit_write 裸 SQL，
+    # 此处映射使 ORM 读取与 check_schema_drift 一致——2026-11-28 核查修复）
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    row_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
 
 
@@ -164,6 +169,7 @@ class SysFeatureFlag(Base):
     tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)  # NULL=平台级
     flag_key: Mapped[str] = mapped_column(String(128), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    value: Mapped[dict | list | int | float | str | None] = mapped_column(JSON, nullable=True)  # 值型开关载体（h5c8d2f7b9e1；首例 undo_window_hours）
     whitelist: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)  # bigint[]，灰度白名单
     updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

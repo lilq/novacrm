@@ -214,7 +214,7 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
     from ai.ledger import AgentRun
     from infra.llm_gateway import LlmUnavailable
     from infra.snowflake import new_id
-    from modules.crm.customer360_ai import AGENT_ID, SKILL_ID, build_factpack, profile_summary
+    from modules.crm.customer360_ai import AGENT_ID, SKILL_ID, build_factpack, memory_notes, profile_summary
 
     cust = await crm.get_customer(session, principal.tenant_id, customer_id)
     ensure_owner_visible(principal, cust.owner_user_id)  # 与 360 页同口径（scope=1 不越权）
@@ -228,7 +228,9 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
         skill_body = None
     uid, uname = actor_of(principal)
     try:
-        out = await profile_summary(session, principal.tenant_id, customer_id, factpack, skill_body=skill_body)
+        memories = await memory_notes(session, principal, customer_id)  # B-W06 记忆消费面扩面
+        out = await profile_summary(session, principal.tenant_id, customer_id, factpack,
+                                    skill_body=skill_body, memories=memories)
     except (LlmUnavailable, ValueError) as exc:
         raise HTTPException(status_code=503 if isinstance(exc, LlmUnavailable) else 422,
                             detail={"code": "LLM.UNAVAILABLE" if isinstance(exc, LlmUnavailable) else "PROFILE.INVALID",

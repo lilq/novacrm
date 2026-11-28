@@ -3,7 +3,8 @@
 口径（〔K12〕/设计 v2.2 §5.6）：
 - formula_sql 只接受**人配置**（REST 租户管理员入口）；AI/工具路径只读——「AI 只读」由
   写入面收敛保证（本模块 write 函数仅被 admin REST 调用；工具化入口不提供写）
-- maker-checker：published 行的修改要求 updater ≠ creator（双人；单人租户落 pending 状态）
+- maker-checker：published 行的任何修改先落 pending 暂存，另一人（reviewer ≠ 提交人）确认才生效
+  （2026-11-28 核查修复：此前 creator 自改直接生效、他人改反被搁置——方向倒置）
 - 口径冲突 = 同 (view_name, column_name) 多条 published → 问数命中时返回「口径冲突」交人裁决
 """
 from __future__ import annotations
@@ -43,7 +44,12 @@ async def detect_conflicts(session: AsyncSession, tenant_id: int) -> list[dict]:
 
 
 async def upsert_metric(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> dict:
-    """指标写入（租户管理员 REST；maker-checker：改他人创建的 published 行 → pending 待第二人确认）。"""
+    """指标写入（租户管理员 REST；maker-checker）。
+
+    2026-11-28 核查修复（方向倒置）：published 行的**任何**修改（含 creator 本人）一律先落
+    pending_change 暂存（第二人才能看到改了什么——此前他人修改被搁置且内容不落库，无从审起），
+    由另一人（reviewer ≠ 提交人）确认后才生效；新建行无需第二人（无既有口径可污染）。
+    """
     actor_id, actor_name = actor
     existing = await get_published(session, tenant_id, payload["view_name"], payload["column_name"])
     if existing is None:
@@ -55,16 +61,44 @@ async def upsert_metric(session: AsyncSession, tenant_id: int, actor: tuple[int,
         session.add(row)
         await session.flush()
         return {"id": str(row.id), "status": "published"}
-    if existing.creator_id and existing.creator_id != actor_id:
-        # maker-checker：updater ≠ creator——落到待第二人确认（状态不变，记录 pending 标记）
-        existing.version += 1
-        existing.updater_id = actor_id
-        existing.gmt_modify_time = func.now()
-        return {"id": str(existing.id), "status": "pending_second_review"}
-    # 本人修改自己的行：直接生效（同值幂等）
-    existing.formula_sql = payload.get("formula_sql") or existing.formula_sql
-    existing.description = payload.get("description") or existing.description
-    existing.unit = payload.get("unit", existing.unit)
-    existing.version += 1
+    change = {k: payload.get(k) for k in ("name", "formula_sql", "description", "unit")}
+    if existing.pending_change is not None:
+        # 一个口径同时只允许一张变更单在途（PRD §5.1「同一对象最多一张待决卡片」同口径）
+        raise SemanticConflict(
+            f"口径 {existing.view_name}.{existing.column_name} 已有待确认变更（提交人 {existing.pending_by}）——先处理再提交")
+    existing.pending_change = change
+    existing.pending_by = actor_id
     existing.updater_id = actor_id
-    return {"id": str(existing.id), "status": "published"}
+    existing.gmt_modify_time = func.now()
+    return {"id": str(existing.id), "status": "pending_second_review",
+            "pending_change": change, "pending_by": actor_id}
+
+
+async def review_metric(session: AsyncSession, tenant_id: int, reviewer: tuple[int, str],
+                        metric_id: int, decision: str) -> dict:
+    """第二人确认/驳回（maker-checker 的 checker 步；decision = approve|reject）。
+
+    approve：暂存变更落正式列、version+1、清暂存；reject：仅清暂存（原口径不动）。
+    约束：reviewer ≠ 提交人（pending_by）——同一人自提自审不允许（SKILLS §8.2）。
+    """
+    reviewer_id, _ = reviewer
+    if decision not in ("approve", "reject"):
+        raise ValueError("decision 仅 approve|reject")
+    row = (await session.execute(
+        select(SemanticMetric).where(SemanticMetric.id == metric_id,
+                                     SemanticMetric.tenant_id == tenant_id))).scalars().first()
+    if row is None or row.pending_change is None:
+        raise LookupError("无此口径或无待确认变更")
+    if row.pending_by is not None and row.pending_by == reviewer_id:
+        raise SemanticConflict("maker-checker：确认人不得为变更提交人本人")
+    if decision == "approve":
+        ch = row.pending_change
+        row.name = ch.get("name") or row.name
+        row.formula_sql = ch.get("formula_sql") or row.formula_sql
+        row.description = ch.get("description") or row.description
+        row.unit = ch.get("unit", row.unit)
+        row.version += 1
+    row.pending_change = None
+    row.pending_by = None
+    row.gmt_modify_time = func.now()
+    return {"id": str(row.id), "status": "published" if decision == "approve" else "rejected"}
