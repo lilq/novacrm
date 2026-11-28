@@ -91,6 +91,14 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
           <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} onPress={() => navigation.navigate("Track")}>
             <Text style={styles.copilotText}>📍 外勤轨迹（单独同意 · 工作时段定位上报 · 团队看板）</Text>
           </TouchableOpacity>
+          {/* P36 AI 问数（I8 双端 1:1 对齐）：独立行入口，与 AI 助手/外勤轨迹同款 */}
+          <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} onPress={() => navigation.navigate("AskData")}>
+            <Text style={styles.copilotText}>📊 AI 问数（自然语言查数据 · 只读安全视图）</Text>
+          </TouchableOpacity>
+          {/* 全部功能枢纽：保证「PC 有、APP 就有」的可发现性（商务/绩效/集团/AI/管理各域） */}
+          <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} onPress={() => navigation.navigate("AllFeatures")}>
+            <Text style={styles.copilotText}>🧭 全部功能（合同 · 报表 · 目标 · 集团 · AI 管理）</Text>
+          </TouchableOpacity>
 
           <View style={styles.shortcutRow}>
             {shortcuts.map((s) => (

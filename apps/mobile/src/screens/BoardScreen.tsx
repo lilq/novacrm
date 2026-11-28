@@ -21,7 +21,7 @@ const LOST_REASONS: { code: string; label: string }[] = [
   { code: "other", label: "其他" },
 ];
 
-export default function BoardScreen() {
+export default function BoardScreen({ navigation }: { navigation?: { navigate: (s: string, p?: object) => void } }) {
   const [stages, setStages] = useState<Stage[]>([]);
   const [opps, setOpps] = useState<Opp[]>([]);
   const [loading, setLoading] = useState(false);
@@ -143,6 +143,12 @@ export default function BoardScreen() {
 
   return (
     <View style={{ flex: 1 }}>
+      {/* P11 商机列表入口（双端 1:1）：看板是阶段推进主战场，列表/搜索/详情见 P11/P13 */}
+      {navigation && (
+        <TouchableOpacity style={styles.listLink} onPress={() => navigation.navigate("OppList")}>
+          <Text style={styles.listLinkText}>☰ 列表视图（搜索 / 详情时间线）</Text>
+        </TouchableOpacity>
+      )}
       <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {cols.map((s) => {
           const list = live.filter((c) => c.stage_code === s.code);
@@ -326,6 +332,8 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 13, fontWeight: "600" },
   cardMeta: { fontSize: 11, color: "#6b7280", marginTop: 3 },
   colEmpty: { fontSize: 12, color: "#9ca3af", textAlign: "center", padding: 16 },
+  listLink: { padding: 10, backgroundColor: "#eff6ff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#bfdbfe" },
+  listLinkText: { color: "#2563eb", fontSize: 12, fontWeight: "600" },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
   modalScroll: { maxHeight: 560 },
   modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },

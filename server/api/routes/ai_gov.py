@@ -565,3 +565,33 @@ async def feedback_resolve_route(feedback_id: int, body: FeedbackResolveBody,
     ))
     await session.commit()
     return {"code": "OK", "data": out}
+
+
+@router.get("/endpoints")
+async def list_model_endpoints(session: AsyncSession = Depends(provide_session),
+                               principal: PrincipalContext = Depends(require_principal)):
+    """P52 AI 服务商与端点登记（只读面）：数据源 = ai/config/model_endpoints*.yaml 注册表。
+
+    **登记载体说明**（ADR-023「运行期不得有第二个来源」）：YAML + check_manifest/check_contracts
+    双机检是唯一权威；表化（I8 专项）需先补「YAML ↔ 表对账」机检后才引入，本端点不引入双源。
+    数据密级（data_policy_fit / data_class_max）与 serving 档随行返回——页面按此呈现
+    「数据密级与 AI 服务商」；仅租户管理员可见（与 P50 配置面同权限口径）。"""
+    from sqlalchemy import text as sql_text
+
+    rows = (await session.execute(sql_text(
+        "SELECT r.code FROM sys_role r JOIN sys_membership_role mr ON mr.role_id = r.id "
+        "WHERE mr.membership_id = :m AND mr.deleted_at IS NULL"),
+        {"m": principal.membership_id})).scalars().all()
+    if "tenant_admin" not in rows and "*" not in rows:
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
+                                                     "message": "端点登记面仅租户管理员可见"})
+
+    from ai.contracts import load_endpoints
+
+    eps = load_endpoints()
+    for e in eps:
+        # base_url 只对 dev 直连端点有意义；云端点凭据经环境注入，不回显
+        if e.get("kind") != "dev":
+            e["base_url"] = None
+    return {"code": "OK", "data": {"endpoints": eps,
+                                   "note": "登记载体 = ai/config/model_endpoints*.yaml（机检权威）；新增端点走配置评审（模型侧变更 = 发布事件）"}}

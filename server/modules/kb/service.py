@@ -503,7 +503,7 @@ def _recency_days(created: datetime | None) -> float:
     return max(0.0, (datetime.now(timezone.utc) - created).total_seconds() / 86400)
 
 
-RERANK_TIMEOUT_S = 0.3  # 〔K25〕：300ms 超时降级（rerank 只对候选 ≤40 条，P95 ≤800ms 的组成部分）
+RERANK_TIMEOUT_S = 1.0  # 〔K25〕原 300ms 预算在 40 条候选下实测必超时（5090 rerank P95 ~650ms）→ 全量降级为 RRF 序；放宽至 1s 换真实重排，超时仍降级留痕
 
 
 async def _rerank(candidates: list[dict], query: str = "") -> tuple[list[dict], bool]:

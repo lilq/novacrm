@@ -1,4 +1,4 @@
-/** 登录 + 租户切换（I0 骨架：与 PC 同源接口）。 */
+/** 登录 + 租户切换（I0 骨架：与 PC 同源接口）+ P47 注册引导入口。 */
 
 import React, { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from "react-native";
@@ -11,7 +11,7 @@ interface LoginResult {
   user: { realname?: string };
 }
 
-export default function LoginScreen({ onLogin }: { onLogin: (token: string, tenantId: string, tenants: LoginResult["tenants"], refreshToken: string) => void }) {
+export default function LoginScreen({ onLogin, onRegister }: { onLogin: (token: string, tenantId: string, tenants: LoginResult["tenants"], refreshToken: string) => void; onRegister?: () => void }) {
   const [email, setEmail] = useState("demo@nova.cn");
   const [password, setPassword] = useState("Demo1234");
   const [loading, setLoading] = useState(false);
@@ -40,6 +40,11 @@ export default function LoginScreen({ onLogin }: { onLogin: (token: string, tena
       <TouchableOpacity style={styles.button} onPress={login} disabled={loading}>
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>登录</Text>}
       </TouchableOpacity>
+      {onRegister && (
+        <TouchableOpacity onPress={onRegister}>
+          <Text style={{ color: "#2563eb", fontSize: 13, textAlign: "center", marginTop: 14 }}>没有工作区?创建新工作区(P47 注册引导)</Text>
+        </TouchableOpacity>
+      )}
     </ScrollView>
   );
 }

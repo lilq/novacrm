@@ -58,12 +58,18 @@ def decode_access_token(token: str) -> dict | None:
         return None
 
 
-def issue_refresh_token(user_id: int, sid: str) -> str:
+def issue_refresh_token(user_id: int, sid: str, jti: str | None = None) -> str:
+    """refresh token（TECH §7〔T4〕：30 天 + **一次性**——jti 为本轮有效标识，
+    存 Valkey session:{sid}；rotate 后旧 jti 失效，重放旧 token → 会话撤销）。
+
+    jti=None 仅为兼容签名；auth.refresh 强校验 jti，缺失即 401。"""
     import jwt
 
     s = get_settings()
     now = int(time.time())
     payload = {"sub": str(user_id), "sid": sid, "typ": "refresh", "exp": now + s.jwt_refresh_ttl_day * 86400}
+    if jti:
+        payload["jti"] = jti
     return jwt.encode(payload, s.jwt_secret, algorithm="HS256")
 
 

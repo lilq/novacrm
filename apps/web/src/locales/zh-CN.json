@@ -49,7 +49,11 @@
     "groupMembers": "成员与管辖",
     "approvalFlows": "审批组策略",
     "groupAudit": "跨租户审计",
-    "groupAiGov": "集团 AI 治理"
+    "groupAiGov": "集团 AI 治理",
+    "calendar": "日历",
+    "collection": "采集管道",
+    "aiEndpoints": "AI 服务商",
+    "account": "账号与安全"
   },
   "pool": {
     "leadsTitle": "线索公海",
