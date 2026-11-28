@@ -59,6 +59,10 @@ import GroupCollisions from "@/pages/group/GroupCollisions";
 import GroupMembers from "@/pages/group/GroupMembers";
 import GroupAudit from "@/pages/group/GroupAudit";
 import GroupAiGov from "@/pages/group/GroupAiGov";
+import CalendarPage from "@/pages/Calendar";
+import CollectionPage from "@/pages/Collection";
+import AccountPage from "@/pages/Account";
+import AiEndpointsPage from "@/pages/AiEndpoints";
 
 const NAV = [
   { to: "/", labelKey: "nav.workbench", page: "P01" },
@@ -71,6 +75,7 @@ const NAV = [
   { to: "/opportunities", labelKey: "nav.opportunities", page: "P11" },
   { to: "/board", labelKey: "nav.board", page: "P12" },
   { to: "/collisions", labelKey: "nav.collisions", page: "P14" },
+  { to: "/calendar", labelKey: "nav.calendar", page: "P20" },
   { to: "/tasks", labelKey: "nav.tasks", page: "P19" },
   { to: "/visits", labelKey: "nav.visits", page: "P21" },
   { to: "/track", labelKey: "nav.track", page: "P22" },
@@ -83,6 +88,7 @@ const NAV = [
   { to: "/kb-review", labelKey: "nav.kbReview", page: "P38" },
   { to: "/kb-provenance", labelKey: "nav.kbProvenance", page: "P39" },
   { to: "/lead-import", labelKey: "nav.leadImport", page: "P06" },
+  { to: "/collection", labelKey: "nav.collection", page: "P68" },
   { to: "/bid", labelKey: "nav.bid", page: "P26" },
   { to: "/bid-library", labelKey: "nav.bidLibrary", page: "P32" },
   { to: "/contracts", labelKey: "nav.contracts", page: "P15" },
@@ -94,6 +100,8 @@ const NAV = [
   { to: "/approvals", labelKey: "nav.approvals", page: "P18" },
   { to: "/ai-governance", labelKey: "nav.aiGov", page: "P44" },
   { to: "/ai-config", labelKey: "nav.aiConfig", page: "P50" },
+  { to: "/ai-endpoints", labelKey: "nav.aiEndpoints", page: "P52" },
+  { to: "/account", labelKey: "nav.account", page: "P51" },
   { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
@@ -207,6 +215,10 @@ export default function App() {
       <Route path="/opportunities" element={<RequireAuth><Opportunities /></RequireAuth>} />
       <Route path="/opportunities/:id" element={<RequireAuth><OpportunityDetail /></RequireAuth>} />
       <Route path="/board" element={<RequireAuth><OpportunityBoard /></RequireAuth>} />
+      <Route path="/calendar" element={<RequireAuth><CalendarPage /></RequireAuth>} />
+      <Route path="/collection" element={<RequireAuth><CollectionPage /></RequireAuth>} />
+      <Route path="/account" element={<RequireAuth><AccountPage /></RequireAuth>} />
+      <Route path="/ai-endpoints" element={<RequireAuth><AiEndpointsPage /></RequireAuth>} />
       <Route path="/tasks" element={<RequireAuth><Tasks /></RequireAuth>} />
       <Route path="/visits" element={<RequireAuth><Visits /></RequireAuth>} />
       <Route path="/org" element={<RequireAuth><Org /></RequireAuth>} />

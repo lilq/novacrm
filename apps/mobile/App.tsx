@@ -23,6 +23,21 @@ import ApprovalScreen from "./src/screens/ApprovalScreen";
 import BidScreen from "./src/screens/BidScreen";
 import LibraryScreen from "./src/screens/LibraryScreen";
 import TrackScreen from "./src/screens/TrackScreen";
+import AskDataScreen from "./src/screens/AskDataScreen";
+import { OpportunityListScreen, OpportunityDetailScreen } from "./src/screens/OppsScreen";
+import { ContractsScreen, ReceivablesScreen, InvoicesScreen } from "./src/screens/BusinessScreens";
+import { TargetTreeScreen, TargetBoardScreen, AssessmentsScreen } from "./src/screens/PerformanceScreens";
+import { ReportsScreen, MergeCustomersScreen, CollisionsScreen, LeadImportScreen } from "./src/screens/CollabScreens";
+import { AiTeamScreen, AiGovernanceScreen, AiConfigScreen, AiQualityScreen } from "./src/screens/AiTeamScreens";
+import { MemoryScreen } from "./src/screens/MemoryScreen";
+import {
+  GroupHubScreen, GroupApprovalsScreen, GroupReportsScreen, GroupBrowseScreen, GroupTargetsScreen,
+  GroupCollisionsScreen, GroupMembersScreen, ApprovalFlowsScreen, GroupAuditScreen, GroupAiGovScreen,
+} from "./src/screens/GroupScreens";
+import { OrgScreen, FieldsFlowScreen, AuditScreen } from "./src/screens/AdminScreens";
+import { AllFeaturesScreen, RegisterScreen } from "./src/screens/AllFeaturesScreen";
+import { CollectionSourcesScreen, FetchLogScreen, ReviewQueueScreen } from "./src/screens/CollectionScreens";
+import { CalendarScreen, AccountScreen, AiEndpointsScreen } from "./src/screens/ExtrasScreens";
 import { session } from "./src/api/client";
 
 const Tab = createBottomTabNavigator();
@@ -50,6 +65,7 @@ function MainTabs() {
 
 export default function App() {
   const [authed, setAuthed] = useState(false);
+  const [showRegister, setShowRegister] = useState(false); // P47 注册引导(登录态外)
 
   // token 过期且刷新失败 → 回登录页（TECH §7：access 15min 一次性刷新）
   React.useEffect(() => {
@@ -78,7 +94,50 @@ export default function App() {
               <RootStack.Screen name="Bid" component={BidScreen} options={{ title: "投标中心" }} />
               <RootStack.Screen name="Library" component={LibraryScreen} options={{ title: "三库查看" }} />
               <RootStack.Screen name="Track" component={TrackScreen} options={{ title: "外勤轨迹" }} />
+              <RootStack.Screen name="AskData" component={AskDataScreen} options={{ title: "AI 问数" }} />
+              <RootStack.Screen name="OppList" component={OpportunityListScreen} options={{ title: "商机列表" }} />
+              <RootStack.Screen name="OppDetail" component={OpportunityDetailScreen} options={{ title: "商机详情" }} />
+              <RootStack.Screen name="AllFeatures" component={AllFeaturesScreen} options={{ title: "全部功能" }} />
+              <RootStack.Screen name="Register" component={RegisterScreen} options={{ title: "创建工作区" }} />
+              <RootStack.Screen name="Contracts" component={ContractsScreen} options={{ title: "合同" }} />
+              <RootStack.Screen name="Receivables" component={ReceivablesScreen} options={{ title: "回款台账" }} />
+              <RootStack.Screen name="Invoices" component={InvoicesScreen} options={{ title: "发票" }} />
+              <RootStack.Screen name="MergeCustomers" component={MergeCustomersScreen} options={{ title: "客户合并" }} />
+              <RootStack.Screen name="Collisions" component={CollisionsScreen} options={{ title: "撞单申请" }} />
+              <RootStack.Screen name="LeadImport" component={LeadImportScreen} options={{ title: "线索导入" }} />
+              <RootStack.Screen name="Reports" component={ReportsScreen} options={{ title: "报表中心" }} />
+              <RootStack.Screen name="TargetTree" component={TargetTreeScreen} options={{ title: "目标树" }} />
+              <RootStack.Screen name="TargetBoard" component={TargetBoardScreen} options={{ title: "达成看板" }} />
+              <RootStack.Screen name="Assessments" component={AssessmentsScreen} options={{ title: "考核表" }} />
+              <RootStack.Screen name="AiTeam" component={AiTeamScreen} options={{ title: "AI 团队" }} />
+              <RootStack.Screen name="AiGovernance" component={AiGovernanceScreen} options={{ title: "AI 治理台" }} />
+              <RootStack.Screen name="AiConfig" component={AiConfigScreen} options={{ title: "AI 配置" }} />
+              <RootStack.Screen name="AiQuality" component={AiQualityScreen} options={{ title: "AI 质量承诺" }} />
+              <RootStack.Screen name="Memory" component={MemoryScreen} options={{ title: "我的记忆" }} />
+              <RootStack.Screen name="Org" component={OrgScreen} options={{ title: "组织与角色" }} />
+              <RootStack.Screen name="FieldsFlow" component={FieldsFlowScreen} options={{ title: "字段与流程" }} />
+              <RootStack.Screen name="Audit" component={AuditScreen} options={{ title: "日志与回收站" }} />
+              <RootStack.Screen name="GroupHub" component={GroupHubScreen} options={{ title: "集团工作台" }} />
+              <RootStack.Screen name="GroupApprovals" component={GroupApprovalsScreen} options={{ title: "集团审批待办" }} />
+              <RootStack.Screen name="GroupReports" component={GroupReportsScreen} options={{ title: "集团视图报表" }} />
+              <RootStack.Screen name="GroupBrowse" component={GroupBrowseScreen} options={{ title: "子公司只读浏览" }} />
+              <RootStack.Screen name="GroupTargets" component={GroupTargetsScreen} options={{ title: "集团目标" }} />
+              <RootStack.Screen name="GroupCollisions" component={GroupCollisionsScreen} options={{ title: "撞单仲裁" }} />
+              <RootStack.Screen name="GroupMembers" component={GroupMembersScreen} options={{ title: "集团成员与管辖" }} />
+              <RootStack.Screen name="ApprovalFlows" component={ApprovalFlowsScreen} options={{ title: "审批组策略" }} />
+              <RootStack.Screen name="GroupAudit" component={GroupAuditScreen} options={{ title: "跨租户审计" }} />
+              <RootStack.Screen name="GroupAiGov" component={GroupAiGovScreen} options={{ title: "集团 AI 治理" }} />
+              <RootStack.Screen name="CollectionSources" component={CollectionSourcesScreen} options={{ title: "采集源管理" }} />
+              <RootStack.Screen name="FetchLogs" component={FetchLogScreen} options={{ title: "抓取日志" }} />
+              <RootStack.Screen name="ReviewQueue" component={ReviewQueueScreen} options={{ title: "复核队列" }} />
+              <RootStack.Screen name="Calendar" component={CalendarScreen} options={{ title: "日历" }} />
+              <RootStack.Screen name="Account" component={AccountScreen} options={{ title: "账号与安全" }} />
+              <RootStack.Screen name="AiEndpoints" component={AiEndpointsScreen} options={{ title: "AI 服务商" }} />
             </>
+          ) : showRegister ? (
+            <RootStack.Screen name="RegisterEntry" options={{ title: "创建工作区" }}>
+              {() => <RegisterScreen onDone={() => setShowRegister(false)} />}
+            </RootStack.Screen>
           ) : (
             <RootStack.Screen name="Login" options={{ headerShown: false }}>
               {() => (
@@ -87,6 +146,7 @@ export default function App() {
                     session.set(token, tenantId, refreshToken);
                     setAuthed(true);
                   }}
+                  onRegister={() => setShowRegister(true)}
                 />
               )}
             </RootStack.Screen>

@@ -33,6 +33,11 @@ export const session = {
     refreshToken = null;
     tenantId = null;
   },
+  /** 显式登出：清凭证并触发回登录页（App 侧 authLost handler 负责 setAuthed(false)）。 */
+  logout() {
+    this.clear();
+    onAuthLost?.();
+  },
 };
 
 function headers(): Record<string, string> {

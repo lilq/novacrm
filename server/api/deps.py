@@ -88,6 +88,9 @@ async def require_principal(
     cached = await v.get(cache_key)
     if cached:
         cached_principal = PrincipalContext(**_json.loads(cached))
+        # P51:sid 是「本次请求的会话标识」(access JWT 的 sid),随请求变——必须覆盖缓存值,
+        # 否则缓存命中路径的 sid 恒为首次缓存时的旧值(会话管理 current 判定失真)。
+        cached_principal.sid = payload.get("sid", "")
         await bind_tenant(session, tenant_id, **{"app.membership_id": cached_principal.membership_id})
         return cached_principal
 
