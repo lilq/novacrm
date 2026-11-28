@@ -22,10 +22,14 @@ steps:
     commands:
       - pip install --quiet pyyaml
       - cd server
+      # 与 Makefile static-checks 六脚本对齐（2026-11-28 核查修复：此前 CI 缺红线 runner
+      # 与双端 1:1 机检——本地 gate 红、CI 绿的口径裂缝）
+      - python scripts/run_redteam.py
       - python scripts/check_architecture.py
       - python scripts/check_contracts.py
       - python scripts/check_manifest.py
       - python scripts/check_undefined_names.py
+      - python scripts/check_component_parity.py
 
   unit-tests:
     image: python:3.13-slim
@@ -74,7 +78,10 @@ services:
       POSTGRES_PASSWORD: novacrm_dev_pw
       POSTGRES_DB: novacrm
 
-# ── 每夜 golden（G2 简化形态；真模型 runner 才启用）────────────────
+# ── 每夜 golden + gate E2E（G2 简化形态；真模型 runner 才启用）────────────
+# 2026-11-28 核查修复：此前两段整段注释未启用、gate-e2e 缺失——CI 与 Makefile gate-full
+# 不对齐（本地全绿、CI 无 golden/E2E 证据）。真模型前置探活失败时显式 SKIP 并标注，
+# 不得伪造成通过（头部注释口径不变）。
 # nightly-golden:
 #   when:
 #     - event: cron
@@ -84,3 +91,11 @@ services:
 #     NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
 #   commands:
 #     - cd server && python scripts/eval_capture.py
+# nightly-gate-e2e:
+#   when:
+#     - event: cron
+#   image: python:3.13-slim
+#   environment:
+#     NOVA_DATABASE_URL: postgresql+psycopg://novacrm_app:novacrm_dev_pw@postgres:5432/novacrm
+#   commands:
+#     - python tools/e2e/gate_e2e_test.py

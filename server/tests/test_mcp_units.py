@@ -61,10 +61,13 @@ async def test_stdio_transport_rejected(db_ready):
 
 
 def test_fingerprint_is_stable_and_sensitive():
-    """指纹：同 tools 面稳定；任一 name/description/schema 变化 → 指纹变化（漂移可检）。"""
+    """指纹：同 tools 面稳定；任一 name/description/inputSchema/outputSchema 变化 → 指纹变化（漂移可检）。"""
     base = [{"name": "a", "description": "d", "inputSchema": {"type": "object"}}]
     f1 = fingerprint(base)
     assert fingerprint([dict(b) for b in base]) == f1
     assert fingerprint([{"name": "a2", "description": "d", "inputSchema": {"type": "object"}}]) != f1
     assert fingerprint([{"name": "a", "description": "d2", "inputSchema": {"type": "object"}}]) != f1
     assert fingerprint([{"name": "a", "description": "d", "inputSchema": {"type": "string"}}]) != f1
+    # 2026-11-28 核查修复：outputSchema 纳入指纹（工具输出结构漂移可检测，对齐 AI_TOOLS_MCP_DESIGN）
+    assert fingerprint([{"name": "a", "description": "d", "inputSchema": {"type": "object"},
+                         "outputSchema": {"type": "object"}}]) != f1

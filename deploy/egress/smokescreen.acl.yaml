@@ -2,7 +2,9 @@
 # 注：stripe/smokescreen v0.1.0（release 二进制）仅支持 v1 格式；升级 v2 需自行构建（源码 master）。
 # default 角色为 enforce 且 allowed_domains 为空 = 任何目标一律拒绝。
 # IP 层拒绝（私网/链路本地段）由 entrypoint.sh 的 --deny-range 承载；本文件只做 hostname 层。
-# I0 白名单为空（无 AI 出站需求）；I1 接入 litellm 时在此登记云 LLM 域名（allowed_domains 条目）。
+# I0 白名单为空（无 AI 出站需求）；接入云服务时在此登记域名（allowed_domains 条目）。
+# （2026-11-28 修订：原注释「I1 接入 litellm」已过时——litellm 已按 ADR-048 从设计移除，
+#  自研网关 + 本地推理承载；云 LLM 若引入须先过 GATE-3 egress 评审，不经本文件直接放开。）
 # 变更此文件 = 出站侧发布事件，需走 PR + 双人 + G1（OPS 〔O53〕同一治理链）。
 version: v1
 services: []

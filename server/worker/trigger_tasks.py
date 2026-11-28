@@ -86,6 +86,27 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
                                           "citations": _ans.get("citations", [])}
             except Exception as exc:  # 先例 RAG 降级不阻断预审（评估仍可基于事实包）
                 await log.awarning("precedent rag degraded", skill=skill_id, error=str(exc))
+        # B-W06 记忆消费面扩面（2026-11-28 核查补缺，第 3 处）：评估类 skill 推理前按
+        # owner 投影检索对象锚定记忆——软知识单独段落进事实包（memories 键），仅供脉络参考；
+        # 锚点预鉴权由 memory.service 承担（〔MM2〕/〔MM10〕记忆不参与授权）。失败降级不阻断。
+        if skill_id != "contract.clause_screen" and facts.get("owner_user_id"):
+            try:
+                from modules.identity.service import PrincipalContext as _PC
+                from modules.memory.service import search as _mem_search
+
+                _anchor = {"crm_customer": "customer", "crm_opportunity": "project",
+                           "crm_lead": "project"}.get(str(facts.get("obj_type") or ""))
+                if _anchor and facts.get("obj_id"):
+                    _p = _PC(user_id=int(facts["owner_user_id"]), sid="trigger", tenant_id=tenant_id,
+                             membership_id=0)
+                    _mem = await _mem_search(session, p=_p,
+                                             anchors=[{"type": _anchor, "id": str(facts["obj_id"])}],
+                                             query="历史沟通 注意事项 承诺 风险", k=3)
+                    if _mem:
+                        facts["memories"] = [{"content": str(m.get("content") or "")[:200],
+                                              "memory_id": str(m.get("id") or "")} for m in _mem[:3]]
+            except Exception as exc:  # 记忆消费失败 → 评估仍基于确定性事实包（降级不静默在日志面）
+                await log.awarning("trigger memory context degraded", skill=skill_id, error=str(exc))
         # D-03「合同附件上传 → 条款初筛」专用执行分支：拉附件文本 → docparse → 条款初筛（RAG+词表）
         if skill_id == "contract.clause_screen":
             value, confidence, degraded = await _contract_screen_task(
@@ -379,7 +400,8 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict) -> t
         result = await chat_completion(
             tenant_id=tenant_id, route_key="*.evaluate", system=system, user_content=user,
             temperature=0.2, max_tokens=700, agent_id=agent_id, skill_version="v1",
-            state_truncated=False, pool_wait_s=30)
+            state_truncated=False, pool_wait_s=30,
+            kind="scheduled")  # OPS §3.3：巡检推理归 platform_scheduled 成本池，不计租户配额
     except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
         await log.awarning("trigger infer degraded", skill=skill_id, error=str(exc))
         return fallback

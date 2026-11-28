@@ -38,16 +38,46 @@ async def list_logs(
 
 @router.post("/logs", status_code=201)
 async def write_log(body: dict, principal: PrincipalContext = Depends(require_principal), session: AsyncSession = Depends(provide_session)):
-    """业务模块写审计（append-only；I8 加哈希链与 GRANT 禁 UPDATE/DELETE）。"""
+    """业务模块写审计（append-only；I8 加哈希链与 GRANT 禁 UPDATE/DELETE）。
+
+    2026-11-28 核查收口：改走 audit_chain.audit_write 统一入链——此前业务散点 add 不带
+    prev_hash/row_hash/seq，链覆盖面只有 ai_plan 一个类目（B-G02「篡改可检测」的 DoD
+    在业务侧不成立）。audit INSERT 失败 = 整体 500 回滚（审计是写路径的一部分，不静默降级）。"""
+    from infra.audit_chain import audit_write
+
     uid, uname = actor_of(principal)
-    row = SysAuditLog(
-        id=new_id(), tenant_id=principal.tenant_id,
-        category=body.get("category", "BIZ"), actor_type=body.get("actor_type", 1),
-        actor_id=uid, actor_name=uname, action=body.get("action", ""),
-        target_type=body.get("target_type"), target_id=body.get("target_id"),
-        before=body.get("before"), after=body.get("after"), detail=body.get("detail"),
-        trace_id=body.get("trace_id"),
-    )
-    session.add(row)
+    await audit_write(session, principal.tenant_id, category=body.get("category", "BIZ"),
+                      actor_type=int(body.get("actor_type", 1)), actor_id=uid, actor_name=uname,
+                      target_type=body.get("target_type"), target_id=body.get("target_id"),
+                      before=body.get("before"), after=body.get("after"))
     await session.commit()
-    return {"code": "OK", "data": {"id": row.id}}
+    return {"code": "OK", "data": {"chained": True}}
+
+
+@router.get("/evidence")
+async def evidence_bundle(day: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
+                          principal: PrincipalContext = Depends(require_principal),
+                          session: AsyncSession = Depends(provide_session)):
+    """一键举证包（B-G02 收口，2026-11-28 核查补缺口）：某租户某日链行 + 逐行验证 + 日锚点。
+
+    此前 verify_day/load_anchor 只有函数与单测，无导出端点——篡改检测不可运维化。包内容
+    即报文本身（JSON 自包含，可直接归档/外送复核）；行哈希链逐行重算，断链位置如实返回。"""
+    from infra.audit_chain import load_anchor, verify_day
+    from sqlalchemy import text as _t
+
+    verify = await verify_day(session, principal.tenant_id, day)
+    rows = (await session.execute(_t(
+        "SELECT id, seq, prev_hash, row_hash, category, action, actor_name, target_type, "
+        "target_id, gmt_create_time FROM sys_audit_log "
+        "WHERE tenant_id = :t AND row_hash IS NOT NULL "
+        "AND to_char(gmt_create_time, 'YYYY-MM-DD') = :d ORDER BY seq"),
+        {"t": principal.tenant_id, "d": day})).mappings().all()
+    return {"code": "OK", "data": {
+        "day": day, "tenant_id": principal.tenant_id,
+        "verify": verify,
+        "chain_rows": [{"id": str(r["id"]), "seq": r["seq"], "prev_hash": r["prev_hash"],
+                        "row_hash": r["row_hash"], "category": r["category"], "action": r["action"],
+                        "actor_name": r["actor_name"], "target": f"{r['target_type']}:{r['target_id']}"
+                        if r["target_type"] else None, "time": str(r["gmt_create_time"])} for r in rows],
+        "anchor": load_anchor(day),
+    }}

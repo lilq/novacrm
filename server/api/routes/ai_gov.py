@@ -198,6 +198,9 @@ async def observe_windows(session: AsyncSession = Depends(provide_session),
 
 class PlanDecideBody(BaseModel):
     note: str | None = Field(default=None, max_length=400)
+    # B-W03 modified 生产入口（2026-11-28 核查修复）：确认人可改 args 后再接受——
+    # 传 modified_args 且 ≠ 原始 args 时 Plan 落 modified 态（diff 记「AI 提案 vs 人改后」）
+    modified_args: dict | None = Field(default=None, max_length=None)
 
 
 @router.post("/plans/{plan_id}/accept")
@@ -216,7 +219,11 @@ async def accept_plan_route(plan_id: int, body: PlanDecideBody,
     uid, uname = actor_of(principal)
     member_cnt = await _tenant_member_count(session, principal.tenant_id)
     try:
-        await accept_plan(session, row, uid, uname, principal, single_admin=member_cnt <= 1)
+        await accept_plan(session, row, uid, uname, principal, single_admin=member_cnt <= 1,
+                          modified_diff=body.modified_args)
+        if row.status == "modified":
+            await session.commit()  # modified 不再自动执行——人以修改后版本重新决定
+            return {"code": "OK", "data": {"plan_id": str(row.id), "status": "modified"}}
         result = await execute_plan(session, row, principal)
     except PlanError as exc:
         await session.commit()
@@ -441,23 +448,51 @@ async def global_search(q: str, limit: int = 10,
 
 
 async def _tenant_undo_hours(session, tenant_id: int) -> int | None:
-    """B-W06（P1-9）：撤销窗口接租户配置——载体 = flag `undo_window_hours`（值=小时数；
-    未配置 = None → 默认 72h；越界由 undo_window_hours 夹取 24h–7d）。"""
+    """B-W06（P1-9）：撤销窗口接租户配置——载体 = flag `undo_window_hours` 的 value（小时数；
+    未配置 = None → 默认 72h；越界由 undo_window_hours 夹取 24h–7d）。
+    2026-11-28 核查修复：此前只读 enabled 不读值恒 72h——现读 value 列（h5c8d2f7b9e1）。"""
     from sqlalchemy import text as _t
 
     try:
         row = (await session.execute(_t(
-            "SELECT enabled FROM sys_feature_flag WHERE flag_key='undo_window_hours' "
-            "AND tenant_id = :t"), {"t": tenant_id})).first()
-        if row and row.enabled:
-            v = (await session.execute(_t(
-                "SELECT 1"))).scalar()  # 占位避免 lint；真实值读 flag 备注——v1 以默认 72 起步
-        return None  # v1：租户配置面（P50 配置页字段）随批次接入；窗口夹取逻辑已就绪
+            "SELECT value FROM sys_feature_flag WHERE flag_key='undo_window_hours' "
+            "AND tenant_id = :t AND enabled"), {"t": tenant_id})).first()
+        if row and row.value is not None:
+            return int(row.value)
+        return None
     except Exception:
         return None
 
 
 # ---------------------------------------------------------------- 反馈回流（LE-P0-1）
+
+
+@router.get("/derived")
+async def derived_read_route(obj_type: str, obj_id: int,
+                             session: AsyncSession = Depends(provide_session),
+                             principal: PrincipalContext = Depends(require_principal)):
+    """派生层读取（设计 v2.2 §6.13 消费方：详情页/列表行的 AI 评估结果；2026-11-28 核查补缺口）。
+
+    此前 ai_derived 只在生成时的 POST 响应内联返回、页面刷新即不可读（读方仅反馈流水线与
+    治理台计数）。RLS 按租户隔离；行带「AI 生成」标识字段（source_trust/skill_id）供前端挂 AiBadge；
+    source_trust=auto_derived 的结论不得作为授权判定依据（〔MM10〕同口径）。
+    """
+    from sqlalchemy import text as _t
+
+    rows = (await session.execute(_t(
+        "SELECT id, obj_type, obj_id, kind, value, evidence, confidence, skill_id, skill_version, "
+        "agent_id, run_id, model, source_trust, taint, gmt_create_time "
+        "FROM ai_derived WHERE tenant_id = :t AND obj_type = :ot AND obj_id = :oid "
+        "AND deleted_at IS NULL ORDER BY gmt_create_time DESC LIMIT 20"),
+        {"t": principal.tenant_id, "ot": obj_type, "oid": obj_id})).mappings().all()
+    return {"code": "OK", "data": {"items": [
+        {"id": str(r["id"]), "obj_type": r["obj_type"], "obj_id": str(r["obj_id"]),
+         "kind": r["kind"], "value": r["value"], "evidence": r["evidence"],
+         "confidence": r["confidence"], "skill_id": r["skill_id"], "skill_version": r["skill_version"],
+         "agent_id": r["agent_id"], "run_id": str(r["run_id"]) if r["run_id"] else None,
+         "model": r["model"], "ai_generated": True, "source_trust": r["source_trust"],
+         "taint": r["taint"], "created_at": str(r["gmt_create_time"])} for r in rows]}}
+
 
 class FeedbackBody(BaseModel):
     rating: str = Field(pattern="^(thumb_up|thumb_down|undo)$")

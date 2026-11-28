@@ -22,5 +22,11 @@ tier_rate:
 
 # 租户月度配额初始值（折算 token/月；〔O3〕运行期按真实用量校准；套餐差异由运营按租户覆盖）
 tenant_monthly_quota: 2000000
+
+# per-Agent 日配额（设计 DoD「按租户/Agent 硬上限」的 Agent 维度；2026-11-28 核查补缺）：
+# 折算 token/日/agent——R 轨铺量抬高调用量后的第二道闸（单租户月配额被少数 run 吃满的
+# 传染风险）；0 = 关闭该维度。实时键 quota:agent:{tenant}:{agent}:{yyyymmdd}，
+# 24h 过期自清；不进对账（日维度短周期，llm_calls 聚合即可事后审计）。
+agent_daily_quota: 200000
 # 80% 预警线（站内通知管理员——通知面随批次接入，本文件先承载阈值）
 warn_ratio: 0.8

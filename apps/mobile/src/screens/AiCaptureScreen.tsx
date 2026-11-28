@@ -8,6 +8,7 @@ import { launchCamera, launchImageLibrary } from "react-native-image-picker";
 import AudioRecorderPlayer, { AVEncodingOption } from "react-native-audio-recorder-player";
 import { apiPost } from "../api/client";
 import { ocrPhoto, transcribeAudio } from "../api/media";
+import { AiBadge } from "../components/aiui";
 
 interface CaptureResult {
   action_id: string;
@@ -224,6 +225,7 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
       {result && (
         <>
           <View style={styles.metaCard}>
+            <AiBadge />
             <Text style={styles.metaText}>
               解析完成：{result.tokens.in}/{result.tokens.out} tokens · {result.latency_ms}ms · 证据等级 {result.evidence_tier}
             </Text>

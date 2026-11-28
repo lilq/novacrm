@@ -4,7 +4,10 @@
   ①平台预审：ai_mcp_server 行 status=approved（transport 仅 streamable_http〔D33〕禁 stdio）
   ②租户授权：ai_mcp_tenant_grant 有效行（revoked_at IS NULL）
 指纹钉扎与漂移隔离（〔D24〕）：
-  - 基线：预审时登记 fingerprint_sha256 = sha256(canonical(tools 面 name/description/inputSchema))
+  - 基线：预审时登记 fingerprint_sha256 = sha256(canonical(tools 面 name/description/inputSchema/outputSchema))
+    （2026-11-28 核查修复：补 outputSchema——工具输出结构漂移此前不可检测，与设计
+    AI_TOOLS_MCP_DESIGN §494「canonicalize(name,description,inputSchema,outputSchema)」对齐；
+    变更指纹口径属预审事件，已登记 server 需平台复审重算基线）
   - 每次调用前重取 tools 面 → 指纹不一致 → server 自动 status=quarantined（复审期 effect
     强制 CONFIRM_WRITE）并拒本次调用
 - 仅 Streamable HTTP（官方 SDK v2 streamable_http_client）；禁 stdio；禁 token passthrough
@@ -28,10 +31,11 @@ class McpError(RuntimeError):
 
 
 def fingerprint(tools: list[dict]) -> str:
-    """工具面指纹 = sha256(canonical(name, description, inputSchema) 排序拼接）。"""
+    """工具面指纹 = sha256(canonical(name, description, inputSchema, outputSchema) 排序拼接）。"""
     norm = sorted(
-        (t.get("name", ""), t.get("description", ""), json.dumps(t.get("inputSchema", {}),
-                                                                  sort_keys=True, ensure_ascii=False))
+        (t.get("name", ""), t.get("description", ""),
+         json.dumps(t.get("inputSchema", {}), sort_keys=True, ensure_ascii=False),
+         json.dumps(t.get("outputSchema", {}), sort_keys=True, ensure_ascii=False))
         for t in tools
     )
     return hashlib.sha256(json.dumps(norm, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -103,7 +107,8 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                 await cs.initialize()
                 tools = (await cs.list_tools()).tools
                 current_fp = fingerprint([{"name": t.name, "description": t.description or "",
-                                           "inputSchema": getattr(t, "inputSchema", {}) or {}} for t in tools])
+                                           "inputSchema": getattr(t, "inputSchema", {}) or {},
+                                           "outputSchema": getattr(t, "outputSchema", {}) or {}} for t in tools])
                 if current_fp != srv["fingerprint_sha256"]:
                     # KI1 修复（P2-02）：隔离写独立连接/独立事务立即提交——调用方回滚不再丢失隔离态
                     await _quarantine_persist(server_id)

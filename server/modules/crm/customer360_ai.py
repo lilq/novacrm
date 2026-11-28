@@ -59,15 +59,38 @@ async def build_factpack(session: AsyncSession, tenant_id: int, customer_id: int
     }
 
 
+async def memory_notes(session, p, customer_id: int) -> list[dict]:
+    """客户历史记忆（〔MM2〕多锚点预鉴权在 memory service 内 fail-closed；失败降级空列表）。
+
+    B-W06 记忆消费面扩面（2026-11-28 核查补缺）：画像摘要消费记忆——软知识（历史沟通风格、
+    合作注意事项）不进事实包（事实包 = 确定性聚合，数字以事实包为准），单独段落喂给模型并
+    要求结论不据此改变事实引用。记忆不参与授权（〔MM10〕），预鉴权由 memory.service 承担。"""
+    try:
+        from modules.memory.service import search as mem_search
+
+        hits = await mem_search(session, p=p, anchors=[{"type": "customer", "id": str(customer_id)}],
+                                query="合作历史 沟通注意 决策风格 风险提示", k=3)
+        return [{"content": str(h.get("content") or "")[:200],
+                 "memory_id": str(h.get("id") or "")} for h in (hits or [])[:3]]
+    except Exception:
+        return []
+
+
 async def profile_summary(session: AsyncSession, tenant_id: int, customer_id: int,
-                          factpack: dict, *, skill_body: str | None = None) -> dict:
-    """画像摘要（LLM）：关系脉络/风险/下一步——结论回指事实包字段（引用闭合，不产数字）。"""
+                          factpack: dict, *, skill_body: str | None = None,
+                          memories: list[dict] | None = None) -> dict:
+    """画像摘要（LLM）：关系脉络/风险/下一步——结论回指事实包字段（引用闭合，不产数字）。
+
+    memories（B-W06 扩面）：客户历史记忆作为软知识单独段落喂入——仅供脉络/风格参考，
+    不得编造记忆外的数字；风险引用仍必须命中事实包字段。"""
     import json as _json
 
     system = skill_body or ("你是 B2B 销售的客户分析师。基于事实包输出客户画像，严格输出 JSON："
                             '{"summary": "≤150字画像", "risks": [{"point": "...", "evidence_key": "引用的事实包字段名"}], '
                             '"next_step": "建议"}。每个风险必须带 evidence_key（事实包字段名）；不得编造任何数字。')
+    mem_block = (_json.dumps(memories, ensure_ascii=False) if memories else "（无）")
     user = (f"客户事实包（系统确定性聚合，数字以此为准）：\n{_json.dumps(factpack, ensure_ascii=False, default=str)}\n\n"
+            f"客户历史记忆（软知识，仅供脉络参考；不得据此编造数字）：\n{mem_block}\n\n"
             "输出画像：summary（关系脉络与合作强度）、risks（1-3 条，每条带 evidence_key）、next_step。")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version="v1", system=system, user_content=user,
@@ -89,4 +112,4 @@ async def profile_summary(session: AsyncSession, tenant_id: int, customer_id: in
             "model": result.model, "usage": {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out}}
 
 
-__all__ = ["build_factpack", "profile_summary", "SKILL_ID", "AGENT_ID"]
+__all__ = ["build_factpack", "profile_summary", "memory_notes", "SKILL_ID", "AGENT_ID"]

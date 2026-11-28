@@ -47,10 +47,13 @@ def test_registry_loaded_and_specs_full_fields():
     specs = {s["id"]: s for s in reg.list_specs()}
     assert set(specs) >= {"crm.task.create", "crm.activity.create", "crm.opportunity.update"}
     l1_ops = {"crm.task.create"}  # 首个 L1 试点（设计 §5.10 CW→L1，2026-11-27 拍板；G2 五条把关）
+    # 派生层豁免（设计 v2.2 §6.13 / ADR-046）：ai.derived.write 只写 AI 自己的结论表（不触碰
+    # 业务字段、可重算、不需撤销），红线约束的是「业务写自动化」——派生写不属于该面
+    derived_exempt = {"ai.derived.write"}
     for s in specs.values():
         # 红线（ADR-005，I1「不开 AUTO_WRITE」）按试点面收窄表达：除已过 GATE-2 的 L1 试点 op 外，
         # 注册表任何工具都不得是 AUTO_WRITE（新开 L1 域必须走「试点评估 + auto_write.yaml 白名单 + 名册升级」程序）
-        if s["id"] not in l1_ops:
+        if s["id"] not in l1_ops | derived_exempt:
             assert s["effect"] in ("CONFIRM_WRITE", "READ"), s["id"]
         assert s["idempotency"].get("key") == "run_id+tool+args_hash"
         if s["effect"] == "CONFIRM_WRITE":

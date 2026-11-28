@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
+import { AiBadge, DegradedNotice } from "./aiui";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -92,9 +93,10 @@ export default function CopilotDialog({
             {ask.isPending ? "路由解析中…" : "让助手规划"}
           </button>
           {resp && <span className="text-xs text-gray-400">
-            路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}{resp.degraded ? "（模型不可用已降级）" : ""}
+            路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}
             {resp.replayed ? " · 同内容重放" : ""}
           </span>}
+          {resp?.degraded && <DegradedNotice reason="模型不可用——本轮为规则兜底（关键词意图分类），产出仍走人工确认" fallbackNote="模型恢复后可重新发起" />}
         </div>
 
         {err && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{err}</div>}
@@ -112,6 +114,7 @@ export default function CopilotDialog({
           <div key={a.action_id} className="border rounded-lg p-3 text-sm space-y-2">
             <div className="flex items-center gap-2">
               <span className="font-medium text-gray-700">{TOOL_LABEL[a.tool_id] ?? a.tool_id}</span>
+              <AiBadge />
               <span className="text-[10px] text-gray-400">{a.tool_id} · {a.effect}</span>
               {decided[a.action_id] && (
                 <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : decided[a.action_id] === "execution_failed" ? "text-red-600" : "text-gray-500"}`}>

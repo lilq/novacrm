@@ -50,7 +50,8 @@ def system_prompt() -> str:
     )
 
 
-async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note: str | None = None):
+async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note: str | None = None,
+                       trace_id: str | None = None):
     """调 LLM 生成 SQL（经 infra 网关，100% 过 Gateway）；返回 (llm_result, 解析后的 dict)。"""
     today = datetime.now(UTC).date().isoformat()
     user = f"今天是 {today}。业务问题：{question}"
@@ -59,7 +60,7 @@ async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
                                    user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                    agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
-                                   state_truncated=False)  # 〔MM45〕判定类调用：问题与语义层完整给出
+                                   state_truncated=False, trace_id=trace_id)  # 〔MM45〕判定类调用：问题与语义层完整给出
     return result, (parse_json_object(result.content) or {})
 
 
@@ -169,6 +170,10 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         raise ValueError("问题长度须为 4–500 字")
     t0 = time.perf_counter()
     run_id = new_id()
+    # B-G03 三处同值（2026-11-28 核查修复）：run 层生成 → agent_runs/llm_calls/OTel 同值
+    from infra.otel import new_trace_id
+
+    run_trace_id = new_trace_id()
 
     # ── C-R06 SMQ 优先路径：模型只出语义查询 → 确定性编译（无 SQL 通道；失败回退直出 SQL 老路径）──
     # 审计三件齐（SMQ + 编译 SQL + guard 判定同存）：smq_raw 记模型语义输出、guard_verdict 记安全层结论
@@ -191,6 +196,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
             user_content=f"用户问题：{question}\n\n可用视图与列口径：\n{schema_text()}",
             temperature=0.0, max_tokens=500, response_json=True,
             agent_id=AGENT_ID, skill_version=SKILL_VERSION, state_truncated=False,
+            trace_id=run_trace_id,
         )
         smq_raw = smq_llm.content
         smq = parse_smq(smq_raw)
@@ -199,7 +205,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         turns = 1
     except Exception as exc:  # SmqError/网关异常均回退直出 SQL 老路径（降级显式：note 记录）
         note_smq = f"SMQ 回退：{type(exc).__name__}"
-        llm, data = await generate_sql(p.tenant_id, question, run_id)
+        llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id)
         sql_raw, note = data.get("sql"), str(data.get("note") or "") + f"｜{note_smq}"
         rewritten = None
     if rewritten:
@@ -218,7 +224,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         rejected = str(exc.reason)
         guard_verdict = {"verdict": "rejected", "reason": rejected}
         if str(sql_raw).strip():
-            llm, data = await generate_sql(p.tenant_id, question, run_id, retry_note=rejected)
+            llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id, retry_note=rejected)
             turns = 2
             sql_raw, note = data.get("sql"), str(data.get("note") or "")
             try:
@@ -253,7 +259,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     latency = int((time.perf_counter() - t0) * 1000)
     streak = await _streak(p.tenant_id, p.user_id, rejected is not None)
     return {
-        "run_id": run_id, "question": question, "sql_original": sql_raw, "note": note,
+        "run_id": run_id, "trace_id": run_trace_id, "question": question, "sql_original": sql_raw, "note": note,
         "sql": rewritten if rejected is None else None, "tables": tables if rejected is None else [],
         "rejected_reason": rejected, "turns": turns,
         "smq_raw": smq_raw, "guard": guard_verdict, "explain": explain_summary,  # C-R06 审计三件

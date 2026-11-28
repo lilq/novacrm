@@ -2,6 +2,7 @@
  * I6 双端 1:1：图片走 /ai/ocr（EXIF 剥离 + RapidOCR），语音走 /ai/voice/transcribe（ff_asr 门控，
  * 自托管 ASR 不外发云端）；OCR 文本回填文本框进入同一 AI 录入链路（拍照建档）。 */
 import { useState } from "react";
+import { AiBadge } from "./aiui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 
@@ -185,7 +186,8 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
         )}
         {result && (
           <>
-            <div className="text-xs text-gray-400 bg-gray-50 rounded px-3 py-2">
+            <div className="text-xs text-gray-400 bg-gray-50 rounded px-3 py-2 flex items-center gap-2">
+              <AiBadge />
               大模型解析完成：{result.tokens.in}/{result.tokens.out} tokens · {result.latency_ms}ms · 端点 {result.endpoint} · 证据等级 {result.evidence_tier}
             </div>
             <div className="border rounded divide-y">

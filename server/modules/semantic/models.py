@@ -27,6 +27,10 @@ class SemanticMetric(Base, TenantMixin, AuditMixin):
     description: Mapped[str] = mapped_column(String(512), nullable=False)
     status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 0草稿/1生效
     updater_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 迁移有、ORM 曾漏（2026-11-27 对齐）
+    # maker-checker 暂存（j2a7c4e9b5d1）：published 行修改先存 pending_change、pending_by 记提交人，
+    # 另一人确认（review_metric approve）才落正式列——2026-11-28 核查修复方向倒置
+    pending_change: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    pending_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class SemanticDim(Base, TenantMixin, AuditMixin):
