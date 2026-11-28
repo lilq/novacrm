@@ -265,3 +265,57 @@ async def test_plan_stale_fields():
         await s.commit()
         with pytest.raises(PlanStale):
             await _check_field_stale(s, row)
+
+
+@pytest.mark.asyncio
+async def test_plan_maker_checker_risk_graded():
+    """maker-checker 分级（2026-11-28 裁决）：低风险弱值写（task.create）委托人本人可验收；
+    高风险 op（stage.advance/lead.establish）维持「确认人 ≠ 发起人」双签。"""
+    from datetime import UTC, datetime, timedelta
+
+    from ai.ledger import AiPlan
+    from ai.plan_service import PlanError, accept_plan
+    from infra.db import tenant_session
+    from infra.snowflake import new_id
+
+    tid = 945101
+
+    async def _mk(op: str):
+        async with tenant_session(tid) as s:
+            row = AiPlan(id=new_id(), tenant_id=tid, agent_id="m0_copilot", op=op,
+                         target_type="crm_opportunity", target_id="888",
+                         diff={"args": {"title": "委托任务"}}, reason="r", status="pending",
+                         expires_at=datetime.now(UTC) + timedelta(hours=2),
+                         creator_id=1, creator_name="发起人")
+            s.add(row)
+            await s.commit()
+            return row.id
+
+    principal = type("P", (), {"user_id": 1, "tenant_id": tid, "data_scope": 3,
+                               "roles": {"tenant_admin"}, "caller_tokens": []})()
+
+    # 低风险：委托人本人确认 → 通过（accepted）
+    low_id = await _mk("task.create")
+    async with tenant_session(tid) as s:
+        row = await s.get(AiPlan, low_id)
+        principal_ = type("P", (), {"user_id": 1, "tenant_id": tid, "data_scope": 3,
+                                    "roles": {"tenant_admin"}, "caller_tokens": [],
+                                    "realname": "发起人", "sid": "s", "membership_id": 1})()
+        try:
+            out = await accept_plan(s, row, 1, "发起人", principal_, single_admin=False)
+            assert out["status"] == "accepted"
+        except Exception as exc:
+            # 执行前置重判可能因 target 不存在抛 blocked——只要不是 maker-checker 文案即分级生效
+            assert "确认人 ≠ 发起人" not in str(exc), f"低风险 op 不应触发 maker-checker：{exc}"
+        await s.rollback()
+
+    # 高风险：本人确认 → maker-checker 拦（多成员租户）
+    high_id = await _mk("stage.advance")
+    async with tenant_session(tid) as s:
+        row = await s.get(AiPlan, high_id)
+        principal_ = type("P", (), {"user_id": 1, "tenant_id": tid, "data_scope": 3,
+                                    "roles": {"tenant_admin"}, "caller_tokens": [],
+                                    "realname": "发起人", "sid": "s", "membership_id": 1})()
+        with pytest.raises(PlanError, match="确认人 ≠ 发起人"):
+            await accept_plan(s, row, 1, "发起人", principal_, single_admin=False)
+        await s.rollback()

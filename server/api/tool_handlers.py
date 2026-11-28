@@ -11,6 +11,8 @@ handler 只负责确定性执行（提案确认后的写）；effect/rbac/幂等
 from __future__ import annotations
 
 import json
+import re
+
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -27,14 +29,29 @@ ISO_KEYS = ("deadline", "next_time", "estimate_bid_date", "tender_opening_time")
 _OBJ_MODELS = {1: CrmLead, 2: CrmCustomer, 3: CrmOpportunity}
 
 
+_CN_DATE_RE = re.compile(
+    r"(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
+
+
 def _parse_iso(v: str | None) -> datetime | None:
+    """时间参数解析。AI 抽取的日期常是中文形态（「2026年12月5日」）——确定性归一由代码做
+    （规则守不变式：解析容错归规则，判断归模型）；归一失败仍要求 ISO 8601。"""
     if not v:
         return None
+    text = str(v).strip()
     try:
-        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except ValueError as exc:
-        raise ValueError(f"时间格式非法：{v}（需 ISO 8601）") from exc
+    except ValueError:
+        pass
+    m = _CN_DATE_RE.search(text)
+    if m:
+        y = int(m.group(1)) if m.group(1) else datetime.now(timezone.utc).year
+        try:
+            return datetime(y, int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    raise ValueError(f"时间格式非法：{v}（需 ISO 8601，如 2026-12-05）")
 
 
 async def _ensure_obj_visible(ctx: ToolCallContext, activity_type: int, obj_id: int) -> None:
