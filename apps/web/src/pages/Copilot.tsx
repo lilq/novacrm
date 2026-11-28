@@ -106,7 +106,12 @@ export default function CopilotDialog({
         )}
         {resp?.status === "failed" && (
           <div className="text-sm text-red-700 bg-red-50 rounded px-3 py-2">
-            产出未通过验收（已打回一次）：{(resp.reject_reasons ?? []).join("；")} —— 已升级人工
+            产出未通过验收（已打回一次）：
+            {resp.clarify ?? "请更具体地描述你的意图（对象 + 动作 + 内容）后重试。"}
+            {(resp.reject_reasons ?? []).length > 0 && (
+              <span className="block mt-1 text-xs opacity-70">验收明细：{(resp.reject_reasons ?? []).join("；")}</span>
+            )}
+            {" "}—— 已升级人工
           </div>
         )}
 

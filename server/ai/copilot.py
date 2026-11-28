@@ -87,7 +87,11 @@ def system_prompt(catalog: list[dict]) -> str:
         "1) evidence 必须逐字来自用户原文；args 的每个取值必须来自原文或 context，不得编造\n"
         "2) 意图不明确 → intents=[] 并给出 clarify；宁可不猜\n"
         "3) 涉金额/投标要素等关键值，必须在原文中有对应字面\n"
-        "4) 只输出 JSON，不要解释"
+        "4) 只输出 JSON，不要解释\n"
+        "5) 内容型字段（crm.record.create 的 content、crm.activity.create 的 content、"
+        "crm.lead.create 的 remark 等）若用户原文未写明具体内容 → intents=[] 并在 clarify 中"
+        "反问（例：请描述这次跟进的具体内容——做了什么、客户说了什么）；"
+        "**禁止把项目名/时间等既有信息拼凑成内容字段**——验收会把拼凑判为幻觉并打回"
     )
 
 
@@ -218,6 +222,21 @@ def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], conte
                     continue
                 problems.append(f"intent#{i} args.{k} 未在原文/上下文中接地（grounding 抽查失败）")
     return problems
+
+
+def _human_guidance(problems: list[str]) -> str:
+    """验收失败的行动指引（人类可读）：reject_reasons 是技术明细（审计口径），
+    用户需要的是「为什么不行 + 我该补充什么」。按问题类型映射，不逐字翻译黑话。"""
+    joined = "；".join(problems)
+    if "grounding" in joined and any(k in joined for k in ("memo", "content", "remark")):
+        return ("AI 需要具体的跟进内容才能记录——你现在的描述里只有对象与时间，没有写明这次跟进做了什么。"
+                "请补充内容（如：客户关注什么、达成了什么、下一步是什么）后重试。")
+    if "citations" in joined or "回指" in joined:
+        return ("AI 给出的依据与你的原文不符（可能拼凑了原文没有的内容），已被验收拦截。"
+                "请更具体地描述——写明对象、动作与内容，AI 将按你的原文提取。")
+    if "grounding" in joined:
+        return ("AI 提案里有原文/上下文中没有的取值，已被验收拦截。请补充或修正相关描述后重试。")
+    return "产出未通过验收：请更具体地描述你的意图（对象 + 动作 + 内容）后重试。"
 
 
 def _align_ctx_args(it: dict, context: dict | None) -> dict | None:
@@ -422,7 +441,8 @@ async def run_copilot(
                     ))
                     await session.flush()
                     return {"run_id": str(run_id), "status": "failed", "actions": [], "restricted": [],
-                            "clarify": clarify, "reject_reasons": problems, "classify_mode": classify_mode, "degraded": degraded}
+                            "clarify": clarify or _human_guidance(problems), "reject_reasons": problems,
+                            "classify_mode": classify_mode, "degraded": degraded}
 
     if not intents and not clarify:
         clarify = "没看懂你想要的动作（建任务/写跟进/补全投标要素？），请补充说明。"
