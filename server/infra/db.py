@@ -48,21 +48,77 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _build_connect_args(settings) -> dict:  # noqa: ANN001
+    """SQL 超时与连接预算（2026-12 容量修复）。
+
+    - statement_timeout：普通业务 SQL 上限，避免统计信息失真时一条 SQL 无限占用连接
+    - idle_in_transaction_session_timeout：回收忘记 commit 的事务（LLM 场景由调用方先提交释放）
+    - application_name：pg_stat_activity 可直接定位是哪个进程的角色
+    - psycopg 用 options 字符串；asyncpg 用 server_settings（两者不通用）
+    """
+    stmt = int(settings.db_statement_timeout_ms)
+    idle = int(settings.db_idle_in_transaction_timeout_ms)
+    app_name = f"novacrm-{settings.role}"
+    if "+asyncpg" in settings.database_url:
+        return {"server_settings": {
+            "statement_timeout": str(stmt),
+            "idle_in_transaction_session_timeout": str(idle),
+            "application_name": app_name,
+        }}
+    return {"options": (f"-c statement_timeout={stmt} "
+                        f"-c idle_in_transaction_session_timeout={idle} "
+                        f"-c application_name={app_name}")}
+
+
 def get_engine(override_connect_args: dict | None = None) -> AsyncEngine:
     """override_connect_args：门禁脚本等场景的快速失败（如 {"timeout": 5}）——
     仅在首次创建引擎时生效；显式传参的调用方负责自行 dispose（不走全局单例复用语义）。"""
     global _engine
     if _engine is None:
-        kwargs: dict = {"pool_pre_ping": True, "pool_size": 10}
+        settings = get_settings()
+        connect_args = _build_connect_args(settings)
         if override_connect_args:
-            kwargs["connect_args"] = override_connect_args
-        _engine = create_async_engine(get_settings().database_url, **kwargs)
+            connect_args = {**connect_args, **override_connect_args}
+        kwargs: dict = {
+            "pool_pre_ping": True,
+            "pool_size": int(settings.db_pool_size),
+            "max_overflow": int(settings.db_max_overflow),
+            "pool_timeout": float(settings.db_pool_timeout),
+            "pool_recycle": int(settings.db_pool_recycle),
+            "connect_args": connect_args,
+        }
+        _engine = create_async_engine(settings.database_url, **kwargs)
     elif override_connect_args:
         # 已有全局引擎时不再重建：调用方（门禁脚本）通常紧跟 dispose，
         # 这里提示而不是静默忽略，避免「以为加了超时」。
         import warnings
         warnings.warn("get_engine(override_connect_args=...) 在引擎已创建时不生效", stacklevel=2)
     return _engine
+
+
+def pool_stats() -> dict:
+    """连接池即时状态（/metrics 与 /health/ready 用），不触发建连。"""
+    if _engine is None:
+        return {"size": 0, "checkedout": 0, "checkedin": 0, "overflow": 0}
+    pool = _engine.pool
+    out = {"size": 0, "checkedout": 0, "checkedin": 0, "overflow": 0}
+    try:
+        out["size"] = int(pool.size())
+    except Exception:
+        pass
+    try:
+        out["checkedout"] = int(pool.checkedout())
+    except Exception:
+        pass
+    try:
+        out["checkedin"] = int(pool.checkedin())
+    except Exception:
+        pass
+    try:
+        out["overflow"] = int(pool.overflow())
+    except Exception:
+        pass
+    return out
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

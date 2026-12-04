@@ -112,6 +112,54 @@ def get_object_raw(storage_key: str) -> bytes | None:
         return None
 
 
+def object_exists(storage_key: str) -> bool:
+    """下载路由用：先判存在再开流式响应（S3 用 head_object，本地直接 stat）。"""
+    if storage_key.startswith("local:"):
+        return os.path.isfile(storage_key[6:])
+    client = _s3()
+    if client is None:
+        return False
+    try:
+        client.head_object(Bucket=get_settings().s3_bucket, Key=storage_key)
+        return True
+    except Exception:
+        return False
+
+
+def iter_object(storage_key: str, chunk_size: int = 1024 * 1024):
+    """分块读取对象（下载路由用）：避免大文件整包进 API 进程内存。
+
+    调用方须先用 object_exists 判存；S3 响应体在 finally 中关闭，防止连接泄漏。
+    """
+    if storage_key.startswith("local:"):
+        try:
+            with open(storage_key[6:], "rb") as f:
+                while True:
+                    chunk = f.read(chunk_size)
+                    if not chunk:
+                        break
+                    yield chunk
+        except OSError:
+            return
+        return
+    client = _s3()
+    if client is None:
+        return
+    body = None
+    try:
+        resp = client.get_object(Bucket=get_settings().s3_bucket, Key=storage_key)
+        body = resp["Body"]
+        yield from body.iter_chunks(chunk_size)
+    except Exception:
+        return
+    finally:
+        if body is not None:
+            try:
+                body.close()
+            except Exception:
+                pass
+
+
 def presign_get(storage_key: str, tier: str = "default") -> str | None:
     """预签名 GET（5/15/60min 三档）；本地模式或 S3 无对外端点时返回 None（调用方回落受限路由）。"""
     ttl = PRESIGN_TTL.get(tier, PRESIGN_TTL["default"])

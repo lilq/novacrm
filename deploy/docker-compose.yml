@@ -250,6 +250,7 @@ services:
       dockerfile: Dockerfile
     image: novacrm-api:i0
     container_name: novacrm-api
+    mem_limit: 4g  # 上传整包读入 + 本地 embedding 模型：限制峰值，防止 OOM 拖垮宿主
     # dev 口径：源码挂载（热更新；生产为镜像内置）+ 本地 embedding 模型只读挂载（I3）
     volumes:
       - ../server:/app
@@ -265,7 +266,7 @@ services:
       HTTP_PROXY: http://172.30.0.10:8080
       HTTPS_PROXY: http://172.30.0.10:8080
       # 内部服务流量不走代理（smokescreen 拒绝私网段）
-      NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,doc-convert,clamav,file-worker,172.30.0.10,172.30.0.1,172.31.0.1,host.docker.internal,192.168.5.253   # I6 补内网服务名（doc-convert/clamav/file-worker——禁走 egress）
+      NO_PROXY: localhost,127.0.0.1,postgres-primary,valkey,seaweedfs,api,egress-proxy,doc-convert,clamav,file-worker,langfuse-web,172.30.0.10,172.30.0.1,172.31.0.1,host.docker.internal,192.168.5.253   # I6 补内网服务名（doc-convert/clamav/file-worker/langfuse-web——禁走 egress）
       DNS_RESOLVER: 172.30.0.11
       NOVA_DOCPARSE_PADDLE: "1"   # C-R04:PaddleOCR 3.7+PP-StructureV3 版面引擎(包已装,探针 package=True;显式启用——评审 P1-03 口径)
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
@@ -273,8 +274,9 @@ services:
       NOVA_DOC_CONVERT_URL: http://doc-convert:8092   # I6〔T101〕DOCX→PDF 唯一路径（仅内网）
       # B-G03 OTel 导出（2026-11-28 核查修复：此前 compose 无此 env，otel.py 拿不到端点 →
       # Langfuse 只见容器不见 trace）。未配置（默认空）= 不导出、行为同前；起 langfuse profile
-      # 后在 .env 配 NOVA_OTEL_ENDPOINT=http://langfuse-web:3001/api/public/otel 与
+      # 后在 .env 配 NOVA_OTEL_ENDPOINT=http://langfuse-web:3000/api/public/otel 与
       # NOVA_OTEL_BASIC=<public_key:secret 的 base64> 即通（otel.py 静默降级口径不变）。
+      # 注意：3001 是宿主机映射端口，容器网络内 langfuse-web 监听 3000。
       NOVA_OTEL_ENDPOINT: ${NOVA_OTEL_ENDPOINT:-}
       NOVA_OTEL_BASIC: ${NOVA_OTEL_BASIC:-}
     depends_on:
@@ -307,13 +309,16 @@ services:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
       - uploaddata:/app/var/uploads   # 与 api / file-worker 同卷（本地兜底存储跨容器一致）
-    command: ["taskiq", "worker", "worker.main:broker"]
+    command: ["taskiq", "worker", "worker.main:broker", "--max-async-tasks", "8"]
     env_file: ../.env
     environment:
       <<: *nova_app_env
       NOVA_ROLE: worker
       NOVA_MACHINE_ID: "2"
       TASKIQ_QUEUE: interactive
+      # 连接预算：worker 并发 8 ≤ pool 5+overflow 5；多进程叠加后仍低于 PG max_connections
+      NOVA_DB_POOL_SIZE: "5"
+      NOVA_DB_MAX_OVERFLOW: "5"
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -340,13 +345,15 @@ services:
       - uploaddata:/app/var/uploads
     # B-W04 三档：监听 standard_broker（队列 standard）——此前误用默认 broker，
     # standard 队列无人消费、TaskCard 积压（触发器巡检验收实证后修正）
-    command: ["taskiq", "worker", "worker.main:standard_broker"]
+    command: ["taskiq", "worker", "worker.main:standard_broker", "--max-async-tasks", "4"]
     env_file: ../.env
     environment:
       <<: *nova_app_env
       NOVA_ROLE: worker
       NOVA_MACHINE_ID: "4"
       TASKIQ_QUEUE: standard
+      NOVA_DB_POOL_SIZE: "5"
+      NOVA_DB_MAX_OVERFLOW: "5"
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -366,13 +373,15 @@ services:
       - /home/lileiqiang/models:/models:ro
       - uploaddata:/app/var/uploads
     # B-W04 三档：监听 batch_broker（队列 batch；巡检类批量任务不抢 interactive）
-    command: ["taskiq", "worker", "worker.main:batch_broker"]
+    command: ["taskiq", "worker", "worker.main:batch_broker", "--max-async-tasks", "2"]
     env_file: ../.env
     environment:
       <<: *nova_app_env
       NOVA_ROLE: worker
       NOVA_MACHINE_ID: "5"
       TASKIQ_QUEUE: batch
+      NOVA_DB_POOL_SIZE: "5"
+      NOVA_DB_MAX_OVERFLOW: "5"
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -439,6 +448,8 @@ services:
       NOVA_MACHINE_ID: "3"
       NOVA_ASR_LOCAL_MODEL: /models/models--Systran--faster-whisper-base   # 离线模型发现（/models 只读挂载；禁触网下载）
       NOVA_CLAMAV_ADDR: "clamav:3310"
+      NOVA_DB_POOL_SIZE: "5"
+      NOVA_DB_MAX_OVERFLOW: "5"
     # 内存硬上限 3GB / 2 核：单个恶意/超大文件的解析失败不得拖垮宿主（防解析型 DoS）
     mem_limit: 3g
     cpus: 2
@@ -464,6 +475,8 @@ services:
       <<: *nova_app_env
       NOVA_ROLE: scheduler
       NOVA_MACHINE_ID: "3"
+      NOVA_DB_POOL_SIZE: "5"
+      NOVA_DB_MAX_OVERFLOW: "5"
     depends_on:
       postgres-primary:
         condition: service_healthy

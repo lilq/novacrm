@@ -36,24 +36,21 @@ async def run_trigger_task(tenant_id: int, card: dict) -> dict:
     if not decision.allowed:
         return {"ok": False, "reason": decision.reason}
 
-    # B-G03：每次触发一个 span 导出 OTLP→Langfuse（问题清单 B-P0-4——「每次触发 start span，
-    # 链到触发事件源」）；trace_id 与后续 LLM 调用无关（触发 span 是事件源，LLM span 挂网关侧）
-    from infra.otel import new_trace_id, start_detached_span
+    # B-G03：每次触发一个 run span 导出 OTLP→Langfuse（问题清单 B-P0-4——「每次触发 start span，
+    # 链到触发事件源」）；run_span 会把当前 span 放进 ContextVar，网关发起的 LLM 调用自动继承
+    # 同一 trace 并挂为子 span（不再出现「触发 trace 与 LLM trace 各一条」）
+    from infra.otel import mark_span_error, run_span
 
-    trace_id = new_trace_id()
-    span = start_detached_span("trigger.task", trace_id, {
+    async with run_span("trigger.task", {
         "novacrm.rule_id": rule_id, "novacrm.agent_id": agent_id, "novacrm.skill_id": skill_id,
         "novacrm.strength": strength, "novacrm.tenant_id": int(tenant_id),
         "novacrm.event": str(card.get("event") or payload.get("event") or ""),
-    })
-    try:
-        return await _run_trigger_task_inner(tenant_id, card, span)
-    except Exception as exc:
-        span.set_attribute("error.type", type(exc).__name__)
-        span.set_attribute("error.message", str(exc)[:200])
-        raise
-    finally:
-        span.end()
+    }) as span:
+        try:
+            return await _run_trigger_task_inner(tenant_id, card, span)
+        except Exception as exc:
+            mark_span_error(span, exc)
+            raise
 
 
 async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
@@ -107,6 +104,9 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
                                               "memory_id": str(m.get("id") or "")} for m in _mem[:3]]
             except Exception as exc:  # 记忆消费失败 → 评估仍基于确定性事实包（降级不静默在日志面）
                 await log.awarning("trigger memory context degraded", skill=skill_id, error=str(exc))
+        # 释放数据库连接后再做 LLM/文档解析：此前事务一直持有到推理结束，LLM 慢调用（最长
+        # 120s）会把连接池占满；只读事实包先提交不影响后续写（RLS GUC 由 after_begin 重绑）。
+        await session.commit()
         # D-03「合同附件上传 → 条款初筛」专用执行分支：拉附件文本 → docparse → 条款初筛（RAG+词表）
         if skill_id == "contract.clause_screen":
             value, confidence, degraded = await _contract_screen_task(

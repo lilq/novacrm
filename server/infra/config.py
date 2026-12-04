@@ -13,6 +13,14 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://novacrm_app:novacrm_dev_pw@localhost:5432/novacrm"
     migration_url: str = ""  # B-W04 对账作业的 owner 通道（NOVA_MIGRATION_URL；空则退 database_url）
+    # 连接池预算（2026-12 容量修复）：单进程 pool_size+max_overflow 必须纳入多进程总预算，
+    # 否则 api + 三档 worker + file-worker + scheduler 叠加可超过 PostgreSQL max_connections。
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_timeout: float = 5.0       # 拿不到连接快速失败（默认 30s 会让请求堆积）
+    db_pool_recycle: int = 1800
+    db_statement_timeout_ms: int = 5000          # 普通业务 SQL 上限（NL2SQL 仍更严格 5s）
+    db_idle_in_transaction_timeout_ms: int = 120000  # 兜底回收泄漏事务，不与 LLM 120s 超时冲突
     valkey_url: str = "redis://localhost:6379/0"
     s3_endpoint: str = "http://localhost:8333"
     s3_access_key: str = "nova"

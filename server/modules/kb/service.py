@@ -193,7 +193,7 @@ async def ingest_document(
     chunks = split_chunks(content)
     if not chunks:
         raise KbError("切分后无有效内容块（文档过短或纯标题）")
-    vectors = _chunks_to_vectors(chunks)
+    vectors = await asyncio.to_thread(_chunks_to_vectors, chunks)
     state = "proposed" if space_key in REVIEW_REQUIRED_SPACES else "active"
     principals = _tenant_principals(tenant_id)
 
@@ -309,7 +309,7 @@ async def update_document(
     chunks = split_chunks(content)
     if not chunks:
         raise KbError("切分后无有效内容块（文档过短或纯标题）")
-    vectors = _chunks_to_vectors(chunks)
+    vectors = await asyncio.to_thread(_chunks_to_vectors, chunks)
 
     old_version = doc.doc_version
     new_version = old_version + 1
