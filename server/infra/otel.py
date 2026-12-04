@@ -159,7 +159,12 @@ def _init():
         except Exception:
             sampler = None
         provider = TracerProvider(resource=resource, sampler=sampler) if sampler else TracerProvider(resource=resource)
-        endpoint = os.environ.get("NOVA_OTEL_ENDPOINT", "")
+        endpoint = os.environ.get("NOVA_OTEL_ENDPOINT", "").rstrip("/")
+        if endpoint and not endpoint.endswith("/v1/traces"):
+            # OTLPSpanExporter(endpoint=...) 是完整 URL 语义（不自动拼 ingest 路径）：
+            # 兼容 base 路径配置口径（http://langfuse-web:3000/api/public/otel），
+            # 实际 POST 目标须为 <base>/v1/traces——2026-12-04 端到端验收实证 404 后补拼。
+            endpoint += "/v1/traces"
         if endpoint:
             try:
                 # OTLP HTTP 导出（Langfuse v3 原生端点 /api/public/otel；鉴权经 Basic 公钥:密钥）
@@ -290,7 +295,13 @@ def start_detached_span(name: str, trace_id_hex: str, attributes: dict | None = 
     if parent is not None and not isinstance(parent, _NoopSpan) and span_trace_id(parent) == trace_id_hex:
         ctx = trace.set_span_in_context(parent)
     else:
-        span_ctx = trace.SpanContext(trace_id=tid, span_id=_random_span_id(), is_remote=False)
+        # trace_flags 必须显式置 SAMPLED：SpanContext 构造默认 flags=0（未采样），
+        # ParentBased 采样器据此把本 span 判死——detached span 全部静默不导出
+        # （2026-12-04 端到端验收实证：BSP force_flush 成功但 Langfuse 无 trace）。
+        from opentelemetry.trace import TraceFlags
+
+        span_ctx = trace.SpanContext(trace_id=tid, span_id=_random_span_id(), is_remote=False,
+                                     trace_flags=TraceFlags(TraceFlags.SAMPLED))
         ctx = trace.set_span_in_context(trace.NonRecordingSpan(span_ctx))
     span_kind = trace.SpanKind.CLIENT if kind == "client" else trace.SpanKind.INTERNAL
     return provider.get_tracer("novacrm.ai").start_span(

@@ -131,6 +131,9 @@ services:
       CLICKHOUSE_USER: langfuse
       CLICKHOUSE_PASSWORD: ${NOVA_LANGFUSE_CH_PW:-langfuse_pw}
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      # SeaweedFS 无泛域名解析：S3 SDK 须用 path-style（bucket 走路径不走主机名）——
+      # 2026-12-04 端到端验收实证：virtual-hosted 风格拼 langfuse.seaweedfs DNS 不存在，ingest 500
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
       LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${NOVA_S3_ACCESS_KEY}
       LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${NOVA_S3_SECRET_KEY}
       LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://seaweedfs:8333
@@ -163,6 +166,9 @@ services:
       CLICKHOUSE_USER: langfuse
       CLICKHOUSE_PASSWORD: ${NOVA_LANGFUSE_CH_PW:-langfuse_pw}
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      # SeaweedFS 无泛域名解析：S3 SDK 须用 path-style（bucket 走路径不走主机名）——
+      # 2026-12-04 端到端验收实证：virtual-hosted 风格拼 langfuse.seaweedfs DNS 不存在，ingest 500
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
       LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${NOVA_S3_ACCESS_KEY}
       LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${NOVA_S3_SECRET_KEY}
       LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://seaweedfs:8333
