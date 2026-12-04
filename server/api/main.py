@@ -39,7 +39,9 @@ async def lifespan(app: FastAPI):
     yield
     from infra.db import dispose_engine
     from infra.cache import close_valkey
+    from infra.otel import shutdown_otel
 
+    shutdown_otel()  # flush 最后一批 span，避免 BatchSpanProcessor 退出时丢数据
     await dispose_engine()
     await close_valkey()
     log.info("api stopped")

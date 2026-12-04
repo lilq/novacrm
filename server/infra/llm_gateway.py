@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -24,32 +25,67 @@ from infra.log import get_logger
 from infra.snowflake import new_id
 
 
+def _capture_trace_content(call_data_class) -> bool:
+    """内容采集闸（AI_DESIGN §10.3）：默认开启，L3+ 不采集正文，环境开关可整体关闭。
+
+    trace 明文只进自托管 ClickHouse，且入站前经 otel.redact_text 掩码手机号/证件号/银行卡。
+    """
+    if os.environ.get("NOVA_OTEL_CAPTURE_CONTENT", "1") != "1":
+        return False
+    try:
+        return int(call_data_class if call_data_class is not None else 2) <= 2
+    except (TypeError, ValueError):
+        return True
+
+
 def _llm_span(fn):
     """B-G03 span 埋点（问题清单 B-P0-4）：每次 LLM 调用一个 gen_ai span 导出 OTLP→Langfuse。
 
     装饰器形态避免给调用主体整体缩进：trace_id 在装饰器生成后以参数注入内层（三处同值），
     请求侧属性取 kwargs、响应侧属性取 LlmResult；任何 return/raise 路径都 end（未 end 的
-    span 不会被导出，等于没埋）。规范无 gen_ai.usage.cost——成本回记账层（otel.py 头注）。"""
+    span 不会被导出，等于没埋）。规范无 gen_ai.usage.cost——成本回记账层（otel.py 头注）。
+
+    2026-12 修复：
+    - trace_id 优先取当前 run span（run_span 上下文），否则新生成——多个 LLM 调用可归入同一 trace
+    - 补 tenant_id / session.id / data_class，Langfuse 才可按租户切片与按 run 聚合
+    - 补 gen_ai.operation.name / langfuse.observation.type=generation，Langfuse 渲染为 generation
+    - 内容采集受 call_data_class 与 NOVA_OTEL_CAPTURE_CONTENT 双闸控制，统一脱敏截断
+    - 异常统一 set_status(ERROR)，否则 Langfuse 会显示成功
+    """
 
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
-        from infra.otel import new_trace_id, start_detached_span
+        from infra.otel import (current_trace_id, mark_span_error, new_trace_id,
+                                redact_text, start_detached_span)
 
-        tid = kwargs.pop("trace_id", None) or new_trace_id()
-        span = start_detached_span("gen_ai.chat", tid, {
+        tid = kwargs.pop("trace_id", None) or current_trace_id() or new_trace_id()
+        run_id = str(kwargs.get("run_id") or "")
+        attrs = {
             "gen_ai.system": "novacrm",
+            "gen_ai.operation.name": "chat",
             "gen_ai.request.model": str(kwargs.get("model") or ""),
             "gen_ai.request.max_tokens": int(kwargs.get("max_tokens") or 0),
+            "gen_ai.request.temperature": float(kwargs.get("temperature") or 0.0),
             "endpoint_id": str(kwargs.get("endpoint_id") or ""),
             "route_key": str(kwargs.get("route_key") or ""),
             "agent_id": str(kwargs.get("agent_id") or ""),
-            "novacrm.run_id": str(kwargs.get("run_id") or ""),
-        })
+            "novacrm.run_id": run_id,
+            "novacrm.tenant_id": str(kwargs.get("tenant_id") or ""),
+            "novacrm.data_class": str(kwargs.get("call_data_class") or ""),
+            "langfuse.observation.type": "generation",
+            "langfuse.session.id": run_id,
+        }
+        capture = _capture_trace_content(kwargs.get("call_data_class"))
+        span = start_detached_span("gen_ai.chat", tid, attrs, kind="client")
+        if capture:
+            span.set_attribute("langfuse.observation.input", json.dumps({
+                "system": redact_text(kwargs.get("system")),
+                "user": redact_text(kwargs.get("user_content")),
+            }, ensure_ascii=False))
         try:
             result = await fn(*args, trace_id=tid, **kwargs)
         except Exception as exc:
-            span.set_attribute("error.type", type(exc).__name__)
-            span.set_attribute("error.message", str(exc)[:200])
+            mark_span_error(span, exc)
             span.end()
             raise
         span.set_attribute("gen_ai.usage.input_tokens", int(result.tokens_in))
@@ -57,6 +93,8 @@ def _llm_span(fn):
         span.set_attribute("gen_ai.response.latency_ms", int(result.latency_ms))
         span.set_attribute("novacrm.cost", float(result.cost or 0.0))
         span.set_attribute("novacrm.degraded", bool(result.degraded))
+        if capture:
+            span.set_attribute("langfuse.observation.output", redact_text(result.content))
         span.end()
         return result
 
@@ -71,30 +109,49 @@ def _llm_span_stream(fn):
 
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
-        from infra.otel import new_trace_id, start_detached_span
+        from infra.otel import (current_trace_id, mark_span_error, new_trace_id,
+                                redact_text, start_detached_span)
 
-        tid = kwargs.pop("trace_id", None) or new_trace_id()
-        span = start_detached_span("gen_ai.chat_stream", tid, {
+        tid = kwargs.pop("trace_id", None) or current_trace_id() or new_trace_id()
+        run_id = str(kwargs.get("run_id") or "")
+        attrs = {
             "gen_ai.system": "novacrm",
+            "gen_ai.operation.name": "chat",
             "gen_ai.request.model": str(kwargs.get("model") or ""),
             "endpoint_id": str(kwargs.get("endpoint_id") or ""),
             "route_key": str(kwargs.get("route_key") or ""),
             "agent_id": str(kwargs.get("agent_id") or ""),
-            "novacrm.run_id": str(kwargs.get("run_id") or ""),
-        })
+            "novacrm.run_id": run_id,
+            "novacrm.tenant_id": str(kwargs.get("tenant_id") or ""),
+            "novacrm.data_class": str(kwargs.get("call_data_class") or ""),
+            "langfuse.observation.type": "generation",
+            "langfuse.session.id": run_id,
+        }
+        capture = _capture_trace_content(kwargs.get("call_data_class"))
+        span = start_detached_span("gen_ai.chat_stream", tid, attrs, kind="client")
+        if capture:
+            span.set_attribute("langfuse.observation.input", json.dumps({
+                "system": redact_text(kwargs.get("system")),
+                "user": redact_text(kwargs.get("user_content")),
+            }, ensure_ascii=False))
         first_token_ms = None
+        final_content: str | None = None
         try:
             async for item in fn(*args, trace_id=tid, **kwargs):
-                if isinstance(item, dict) and item.get("first_token_ms") is not None:
-                    first_token_ms = item["first_token_ms"]
+                if isinstance(item, dict):
+                    if item.get("first_token_ms") is not None:
+                        first_token_ms = item["first_token_ms"]
+                    if item.get("final") and item.get("content") is not None:
+                        final_content = str(item["content"])
                 yield item
         except Exception as exc:
-            span.set_attribute("error.type", type(exc).__name__)
-            span.set_attribute("error.message", str(exc)[:200])
+            mark_span_error(span, exc)
             raise
         finally:
             if first_token_ms is not None:
                 span.set_attribute("gen_ai.response.first_token_ms", int(first_token_ms))
+            if capture and final_content is not None:
+                span.set_attribute("langfuse.observation.output", redact_text(final_content))
             span.end()
 
     return wrapper
@@ -384,10 +441,10 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
     run_id = run_id or new_id()
     # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——由 _llm_span 装饰器
-    # 生成并注入（span 与记账行同 trace）；直调兜底生成（测试桩场景）
-    from infra.otel import new_trace_id
+    # 生成并注入（span 与记账行同 trace）；直调兜底取当前 run span，最后才新生成（测试桩场景）
+    from infra.otel import current_trace_id, new_trace_id
 
-    trace_id = trace_id or new_trace_id()
+    trace_id = trace_id or current_trace_id() or new_trace_id()
     t0 = time.perf_counter()
 
     payload: dict[str, Any] = {

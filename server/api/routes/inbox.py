@@ -121,6 +121,8 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
         {"t": principal.tenant_id, "u": uid})).all()
     agg = {r.kind: int(r.n) for r in rows}
     items = [{"kind": k, "count": v} for k, v in agg.items() if v]
+    # 聚合是只读的：先结束事务释放连接，再调 LLM（最长 120s）——否则并发摘要会把连接池占满
+    await session.commit()
 
     from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
     from infra.quota import QuotaExceeded

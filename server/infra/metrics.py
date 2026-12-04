@@ -184,9 +184,25 @@ def render_snapshot(snap: dict) -> list[str]:
     return out
 
 
+def render_db_pool() -> str:
+    """连接池指标（容量修复）：池耗尽前就能在 Prometheus 看到 checkedout/size 逼近 1。"""
+    try:
+        from infra.db import pool_stats
+
+        s = pool_stats()
+    except Exception:
+        return ""
+    return "\n".join([
+        _gauge("nova_db_pool_size", s["size"]),
+        _gauge("nova_db_pool_checkedout", s["checkedout"]),
+        _gauge("nova_db_pool_checkedin", s["checkedin"]),
+        _gauge("nova_db_pool_overflow", s["overflow"]),
+    ]) + "\n"
+
+
 async def render_all() -> str:
     """进程内指标 + 数据库快照；快照失败不影响进程内指标输出，以 nova_metrics_db_up=0 暴露。"""
-    parts = [render_process()]
+    parts = [render_process(), render_db_pool()]
     try:
         from sqlalchemy import text
 

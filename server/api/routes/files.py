@@ -10,10 +10,13 @@
 """
 from __future__ import annotations
 
+import asyncio
+import os
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,11 +25,14 @@ from infra import storage
 from infra.db import provide_session
 from infra.ocr import strip_exif
 from infra.snowflake import new_id
-from infra.upload_gate import GateResult, run_gate
+from infra.upload_gate import GateResult, check_size, run_gate
 from modules.identity.service import PrincipalContext
 from modules.kb.models import SysFile
 
 from ..deps import actor_of, require_principal
+
+# 上传并发闸（2026-12 内存修复）：大文件整包读入 + ZIP 解压都在内存，不限并发会 OOM。
+_UPLOAD_SEM = asyncio.Semaphore(int(os.environ.get("NOVA_UPLOAD_CONCURRENCY", "4")))
 
 router = APIRouter(tags=["files"])
 
@@ -83,33 +89,41 @@ async def upload_file(purpose: str = Form("attach"),
     if purpose not in ALLOWED_PURPOSE:
         raise _file_err("COMMON.INVALID", [f"非法 purpose={purpose}（{sorted(ALLOWED_PURPOSE)}）"])
     uid, uname = actor_of(principal)
-    raw = await file.read()
-    if not raw:
-        raise _file_err("COMMON.INVALID", ["空文件"])
     name = file.filename or "file.bin"
     mime = file.content_type
-
-    # 七步闸门（①大小 ②三重判定+用途×类型 ③ZIP/PDF ④ClamAV 同步）
-    gate: GateResult = await run_in_threadpool(run_gate, name, mime, raw, purpose)
-    if gate.decision == "reject":
-        await _audit_file(session, principal.tenant_id, (uid, uname), "file.reject", 0,
-                          {"name": name, "reasons": gate.reasons, "purpose": purpose})
-        await session.commit()
-        raise _file_err("FILE.REJECTED", gate.reasons)
-
-    # ⑤ 落盘（S3 私有桶/本地兜底）+ sys_file
-    # 拍照建档入口先剥 EXIF/GPS（TECH §1.2bis 图像元数据处理）：手机照片的定位与设备信息
-    # 不随名片/文件照片进桶（PRD 轨迹最小化同向）。无 EXIF 的图原样放行，不做有损重编码。
-    if purpose == "ocr_card" and gate.doc_type in ("png", "jpg", "jpeg"):
-        stripped = await run_in_threadpool(strip_exif, raw, gate.doc_type)
-        if stripped is not raw:  # 被重编码为 JPEG：内容类型与扩展名同步，避免自造「类型不一致」
-            raw, mime = stripped, "image/jpeg"
-            if name.lower().endswith(".png"):
-                name = name[:-4] + ".jpg"
+    # 先按声明大小快速拒绝，避免为超限文件分配整块内存（file.size 由 Starlette 填充）
+    if file.size is not None:
+        issues = check_size(int(file.size), purpose)
+        if issues:
+            raise _file_err("FILE.REJECTED", issues)
     file_id = new_id()
-    key, sha = await run_in_threadpool(
-        storage.put_object, principal.tenant_id, file_id, raw,
-        purpose="tenant-upload", original_name=name)
+
+    # 整包读取 + ZIP 解压 + 落盘都吃内存：限制并发，避免多上传把 API 进程顶到 OOM。
+    async with _UPLOAD_SEM:
+        raw = await file.read()
+        if not raw:
+            raise _file_err("COMMON.INVALID", ["空文件"])
+
+        # 七步闸门（①大小 ②三重判定+用途×类型 ③ZIP/PDF ④ClamAV 同步）
+        gate: GateResult = await run_in_threadpool(run_gate, name, mime, raw, purpose)
+        if gate.decision == "reject":
+            await _audit_file(session, principal.tenant_id, (uid, uname), "file.reject", 0,
+                              {"name": name, "reasons": gate.reasons, "purpose": purpose})
+            await session.commit()
+            raise _file_err("FILE.REJECTED", gate.reasons)
+
+        # ⑤ 落盘（S3 私有桶/本地兜底）+ sys_file
+        # 拍照建档入口先剥 EXIF/GPS（TECH §1.2bis 图像元数据处理）：手机照片的定位与设备信息
+        # 不随名片/文件照片进桶（PRD 轨迹最小化同向）。无 EXIF 的图原样放行，不做有损重编码。
+        if purpose == "ocr_card" and gate.doc_type in ("png", "jpg", "jpeg"):
+            stripped = await run_in_threadpool(strip_exif, raw, gate.doc_type)
+            if stripped is not raw:  # 被重编码为 JPEG：内容类型与扩展名同步，避免自造「类型不一致」
+                raw, mime = stripped, "image/jpeg"
+                if name.lower().endswith(".png"):
+                    name = name[:-4] + ".jpg"
+        key, sha = await run_in_threadpool(
+            storage.put_object, principal.tenant_id, file_id, raw,
+            purpose="tenant-upload", original_name=name)
     quarantined = bool(gate.quarantined) or gate.decision == "quarantine"
     row = SysFile(
         id=file_id, tenant_id=principal.tenant_id,
@@ -199,20 +213,20 @@ async def file_content(file_id: int,
                        session: AsyncSession = Depends(provide_session),
                        principal: PrincipalContext = Depends(require_principal)):
     """受限下载（attachment + nosniff；本地模式兜底）。"""
-    from fastapi import Response
     from urllib.parse import quote
 
     row = await _load_file(session, principal.tenant_id, file_id)
     if row.quarantined:
         raise _file_err("FILE.QUARANTINED", ["隔离区文件不可下载（安全闸门）"], status=403)
-    raw = await run_in_threadpool(storage.get_object_raw, row.storage_key or f"local:{row.storage_path}")
-    if raw is None:
+    key = row.storage_key or f"local:{row.storage_path}"
+    if not await run_in_threadpool(storage.object_exists, key):
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
     # RFC 5987：中文文件名走 filename*（HTTP 头仅 latin-1）；ASCII fallback 兼容旧客户端
     name = (row.file_name or "file.bin").replace('"', "'").replace("\r", " ").replace("\n", " ")
     ascii_fb = name.encode("ascii", "ignore").decode() or "download.bin"
-    return Response(
-        content=raw, media_type="application/octet-stream",
+    # 流式响应：大文件不再整包读入 API 进程内存（此前 get_object_raw 会把整个对象载入）
+    return StreamingResponse(
+        storage.iter_object(key), media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename=\"{ascii_fb}\"; filename*=UTF-8''{quote(name)}",
                  "X-Content-Type-Options": "nosniff"})
 

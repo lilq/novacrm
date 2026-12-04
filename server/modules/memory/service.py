@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -230,7 +231,8 @@ async def _embed(values: list[str]) -> list[list[float] | None]:
 
         if not emb.is_available() or not values:
             return [None] * len(values)
-        return [list(map(float, v)) for v in emb.embed_texts(values)]
+        vectors = await asyncio.to_thread(emb.embed_texts, values)
+        return [list(map(float, v)) for v in vectors]
     except Exception as exc:
         log.warning(f"memory embedding unavailable: {exc}")
         return [None] * len(values)
