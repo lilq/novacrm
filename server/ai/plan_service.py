@@ -92,10 +92,22 @@ AUTO_APPLY_OPS, PILOT_TENANTS = _load_auto_write_config()
 # 首个 L1 试点 = a3_project（任务/跟进域 owner，2026-11-27 升级 AUTO_WRITE + G2 证据见名册注释）；
 # 未映射 op 的 auto apply 保持 caller 的 agent_id（M0=READ 继续压死——扩 L1 域必须先走名册升级）
 AUTO_APPLY_AGENT: dict[str, str] = {
+    # 任务/跟进/录入域 → a3_project（max_effect=AUTO_WRITE，允许 READ/CW/AW）
     "task.create": "a3_project",
     "record.create": "a3_project",
+    "record.update": "a3_project",
     "comment.create": "a3_project",
     "task.recordOutcome": "a3_project",
+    "mail.draft": "a3_project",
+    # 立项/阶段/撞单域 → a2_establish（CONFIRM_WRITE）
+    "lead.establish": "a2_establish",
+    "stage.advance": "a2_establish",
+    "collision.apply": "a2_establish",
+    # 投标/赢输单域 → a5_bid（CONFIRM_WRITE）
+    "bid_request.submit": "a5_bid",
+    "report.submit": "a5_bid",
+    # 配置域 → a9_ops（CONFIRM_WRITE）
+    "config.write": "a9_ops",
 }
 
 
@@ -133,6 +145,85 @@ TOOL_OP: dict[str, str] = {}
 for _op, _tool in OP_TOOL.items():
     if _tool:
         TOOL_OP.setdefault(_tool, _op)
+# 2026-12-05 修复：copilot 目录里的工具必须有自己的 op 归属，不能一律回落到 record.create
+# （否则 lead.create/mail.draft/report.submit 的 Plan 会被错误地按 activity.create 执行）。
+TOOL_OP.update({
+    "crm.lead.create": "record.create",
+    "crm.lead.update": "record.update",
+    "crm.opportunity.stage": "stage.advance",
+    "mail.draft": "mail.draft",
+    "report.submit": "report.submit",
+})
+
+
+def plan_tool_id(row: AiPlan) -> str | None:
+    """Plan 的实际执行工具：优先 diff.tool_call.tool_id（copilot 单轨），旧行回落 op 映射。
+
+    不能用 OP_TOOL[op] 反推工具：多个工具共享 op（record.create），反查会把 lead.create
+    的提案执行成 activity.create；且 mail.draft/report.submit/stage.advance 的 OP_TOOL 为 None。
+    """
+    diff = row.diff if isinstance(row.diff, dict) else {}
+    tool_call = diff.get("tool_call") if isinstance(diff.get("tool_call"), dict) else {}
+    return tool_call.get("tool_id") or OP_TOOL.get(row.op)
+
+
+def _tool_skill_constraints(tool_id: str) -> tuple[Effect, set[str]] | None:
+    """按 SKILL.md tools_allow 解析工具的能力上限（M0 编排场景的 SKILL 源）。
+
+    - 工具未被任何技能声明 → None（SKILL 源未启用，沿用平台声明档）
+    - 有技能声明 → 取**最严** max_effect + 白名单收窄到该工具本身
+      （M0 的 router.classify 是编排技能，tools_allow 为空，不参与工具能力来源；
+       若直接执行某技能的 Plan，则走 run 技能自身的 max_effect/tools_allow）。
+    """
+    from ai.skill_loader import load_skills
+
+    try:
+        skills = load_skills()
+    except Exception:  # SKILL 目录损坏：不在此处放大为执行失败；其余四源仍生效
+        return None
+    matches: list[Effect] = []
+    for sk in skills.values():
+        if tool_id in (sk.tools_allow or []):
+            try:
+                matches.append(Effect(sk.max_effect))
+            except ValueError:
+                continue
+    if not matches:
+        return None
+    cap = min(matches, key=lambda e: EFFECT_ORDER[e.value])
+    return cap, {tool_id}
+
+
+async def _plan_overlay(session: AsyncSession, row: AiPlan) -> tuple[dict, str | None]:
+    """Plan 执行/确认时的生效 overlay（agent 级 + run 技能级）；返回 (overlay, 技能名)。"""
+    skill_name = None
+    if row.run_id:
+        run_skill = (await session.execute(
+            select(AgentRun.skill).where(
+                AgentRun.id == row.run_id, AgentRun.tenant_id == row.tenant_id))).first()
+        skill_name = run_skill.skill if run_skill else None
+    overlay = await effective_overlay(session, row.tenant_id, row.agent_id or "m0_copilot", skill_name)
+    return overlay or {}, skill_name
+
+
+def _check_plan_overlay(row: AiPlan, tool_id: str | None, overlay: dict) -> None:
+    """D25 执行期 overlay 收窄：disable / max_effect / tighten.tools.deny 都必须重新生效。"""
+    if overlay.get("disable"):
+        raise PlanBlocked("租户/Agent overlay 已停用（disable）——Plan 不得执行")
+    if not tool_id:
+        return
+    try:
+        spec = get_registry().get(tool_id)
+    except ToolError as exc:
+        raise PlanBlocked(f"Plan 的执行工具不可用：{exc}") from exc
+    cap = overlay.get("max_effect")
+    if cap and EFFECT_ORDER[spec.effect.value] > EFFECT_ORDER.get(str(cap), 99):
+        raise PlanBlocked(f"overlay max_effect={cap} 低于工具 {tool_id} 的 {spec.effect.value}（OVERLAY_CAP）")
+    deny = set(((overlay.get("tighten") or {}).get("tools.deny") or []))
+    if tool_id in deny:
+        raise PlanBlocked(f"overlay tighten.tools.deny 禁止 {tool_id}（OVERLAY_DENY）")
+
+
 # 自动执行落库的目标表（撤销软删用）——跟进落 crm_activity、任务落 crm_task
 TOOL_UNDO_TABLE = {"crm.task.create": "crm_task", "crm.activity.create": "crm_activity"}
 UNDO_WINDOW_DEFAULT_H = 72   # 撤销窗口默认 72h（租户可配 24h–7d）
@@ -444,16 +535,22 @@ async def _recheck_preconditions(session: AsyncSession, row: AiPlan, principal) 
         await check_kill_switch(_flag_checker, tenant_id=row.tenant_id)
     except KillSwitchActive as exc:
         raise PlanBlocked("AI 全局止血生效，Plan 暂停执行（KILL.RUNNING）") from exc
-    # 功能权限重判（执行主体=确认人）：op 映射工具的 required_permission
-    tool_id = OP_TOOL.get(row.op)
+    # 功能权限重判（执行主体=确认人）：实际执行工具的 required_permission
+    tool_id = plan_tool_id(row)
     if tool_id:
-        spec = get_registry().get(tool_id)
+        try:
+            spec = get_registry().get(tool_id)
+        except ToolError as exc:
+            raise PlanBlocked(f"Plan 的执行工具不可用：{exc}") from exc
         if not rbac_has(principal.permissions, spec.required_permission):
             raise PlanBlocked(f"确认人已无 {spec.required_permission} 权限（重判不通过）")
-    # 写档 Effect 重判（global_forbidden 不可越）
-    decision: Decision = declare_effect(f"plan.{row.op}", Effect.CONFIRM_WRITE)
+    # D25：租户/Agent overlay 的 disable/max_effect/tools.deny 在执行前重新生效
+    overlay, _skill_name = await _plan_overlay(session, row)
+    _check_plan_overlay(row, tool_id, overlay)
+    # 写档 Effect 重判（global_forbidden 不可越）：用实际工具名，避免 op 别名绕过红线
+    decision: Decision = declare_effect(tool_id or f"plan.{row.op}", Effect.CONFIRM_WRITE)
     if decision.effect is Effect.FORBIDDEN:
-        raise PlanBlocked(f"op {row.op} 已列入 global_forbidden（重判不通过）")
+        raise PlanBlocked(f"工具/op {tool_id or row.op} 已列入 global_forbidden（重判不通过）")
 
 
 async def _check_field_stale(session: AsyncSession, row: AiPlan) -> None:
@@ -570,17 +667,35 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
 
     execution_failed 通知 on_behalf 与创建人（WS/通知随批次补）；重试走新 Plan，不复活本条〔AI51〕。
     """
-    tool_id = OP_TOOL.get(row.op)
+    # 实际执行工具从 diff.tool_call 解析（不能用 OP_TOOL 反推：record.create 对应多个工具）
+    tool_id = plan_tool_id(row)
     # agent cap 不注入：Plan 执行主体 = 确认人（accept 的 maker-checker 已把关）；
     # 「Agent 能力」源约束的是 Agent 的自动写（maybe_auto_apply / 触发器），非人工确认执行
     ctx = ToolCallContext(
         run_id=row.run_id or new_id(), tenant_id=row.tenant_id,
         user_id=principal.user_id, permissions=principal.permissions,
         caller_tokens=list(principal.caller_tokens), data_scope=principal.data_scope,
-        realname=principal.realname,
+        realname=principal.realname, on_behalf=row.on_behalf, plan_id=row.id,
+        taint=int(row.taint or 0),
     )
+    # D25：overlay 在确认/执行两处都必须重新生效（disable/max_effect/tools.deny）
+    try:
+        overlay, _skill_name = await _plan_overlay(session, row)
+        ctx.overlay_max = overlay.get("max_effect")
+        ctx.overlay_deny_tools = set((overlay.get("tighten") or {}).get("tools.deny") or [])
+        _check_plan_overlay(row, tool_id, overlay)
+    except PlanBlocked as exc:
+        row.status = "blocked"
+        row.error = str(exc)[:400]
+        await session.flush()
+        await _audit(session, row.tenant_id, action="plan.blocked",
+                     actor_id=principal.user_id, actor_name=principal.realname,
+                     target_id=str(row.id), after={"op": row.op, "tool_id": tool_id, "error": row.error})
+        raise
     # SKILL 源：Plan 所属 run 的 skill 上限 + tools_allow（人工确认不豁免技能声明——
     # 否则「技能只读」的提案被确认后仍可执行越权写工具）。
+    # M0 编排技能（router.classify）tools_allow 为空：回落到「声明该工具的子技能」上限，
+    # 否则 M0 的 READ 上限会把所有已确认写 Plan 压成 SKILL_CAP（2026-12-05 修复）。
     try:
         if row.run_id:
             from ai.skill_registry import resolve_skill
@@ -592,8 +707,24 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
                 _resolved = await resolve_skill(session, row.tenant_id, _run_skill.skill,
                                                 version=_run_skill.skill_version,
                                                 agent_id=None)
-                ctx.skill_max_effect = Effect(_resolved.max_effect)
-                ctx.skill_tools_allow = set(_resolved.tools_allow)
+                run_tools = set(_resolved.tools_allow or [])
+                if run_tools:
+                    if tool_id and tool_id not in run_tools:
+                        raise PlanBlocked(f"skill {_run_skill.skill} 未声明工具 {tool_id}（SKILL.TOOL_NOT_ALLOWED）")
+                    ctx.skill_max_effect = Effect(_resolved.max_effect)
+                    ctx.skill_tools_allow = run_tools
+                elif tool_id:
+                    constraints = _tool_skill_constraints(tool_id)
+                    if constraints:
+                        ctx.skill_max_effect, ctx.skill_tools_allow = constraints
+    except PlanBlocked as exc:
+        row.status = "blocked"
+        row.error = str(exc)[:400]
+        await session.flush()
+        await _audit(session, row.tenant_id, action="plan.blocked",
+                     actor_id=principal.user_id, actor_name=principal.realname,
+                     target_id=str(row.id), after={"op": row.op, "tool_id": tool_id, "error": row.error})
+        raise
     except Exception as exc:  # noqa: BLE001 — skill 加载失败不阻断已确认 Plan；tool 声明档仍是硬顶
         from ai.skill_registry import SkillNotAvailable
 
@@ -602,7 +733,7 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
             raise
         log.warning("plan skill cap load failed", plan=str(row.id), error=str(exc))
     if tool_id is None:
-        # 非工具类 op（stage.advance/record.update/config.write）的确定性执行器尚未接入——
+        # op 无工具映射且旧行未带 diff.tool_call（如 stage.advance 的系统驱动路径）——
         # fail-closed 标 execution_failed，绝不假标 executed（「AI 只提案 + 确定性代码执行」红线）
         row.status = "execution_failed"
         row.error = f"op={row.op} 的确定性执行器未接入（占位分支禁止假执行）"
@@ -613,9 +744,13 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
                      actor_id=principal.user_id, actor_name=principal.realname,
                      target_id=str(row.id), after={"op": row.op, "error": row.error})
         return {"plan_id": str(row.id), "status": "execution_failed", "error": row.error}
-    args = dict(row.diff.get("args") or row.diff.get("tool_call", {}).get("args") or {})
+    diff = row.diff if isinstance(row.diff, dict) else {}
+    args = dict(diff.get("args") if "args" in diff else (diff.get("tool_call") or {}).get("args") or {})
     try:
-        result = await get_registry().call(ctx, tool_id, args)
+        _tool_spec = get_registry().get(tool_id)
+        # 人确认执行：AUTO_WRITE 工具按 CONFIRM_WRITE 请求（只走人确认路径，不再自动写）
+        _requested = Effect.CONFIRM_WRITE if _tool_spec.effect is Effect.AUTO_WRITE else _tool_spec.effect
+        result = await get_registry().call(ctx, tool_id, args, requested_effect=_requested)
     except ToolPermDenied as exc:
         row.status = "execution_failed"
         row.error = str(exc)[:400]
@@ -656,11 +791,19 @@ def undo_window_hours(tenant_undo_h: int | None) -> int:
 async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int | None,
                            agent_id: str, on_behalf: int | None, op: str, args: dict,
                            proposed_by: int, proposed_name: str, ff_auto_write: bool,
-                           overlay: dict, ctx: "ToolCallContext", undo_window_h: int | None = None) -> dict | None:
-    """auto_applied 分支（G2-4）：op ∈ 低风险白名单 ∧ ff_auto_write ∧ overlay 未禁用 ∧ autonomy=L1。
+                           overlay: dict, ctx: "ToolCallContext", undo_window_h: int | None = None,
+                           tool_id: str | None = None) -> dict | None:
+    """auto_applied 分支（G2-4）：op ∈ 低风险白名单 ∧ ToolSpec=AUTO_WRITE ∧ ff_auto_write
+    ∧ overlay 未禁用 ∧ autonomy=L1。
 
-    命中：直接确定性执行（registry.call），ai_action 记 auto_applied + undo_payload + undo_deadline。
-    未命中返回 None（调用方回落产 Plan 提案）。
+    命中：直接确定性执行（registry.call(require_auto_write=True)），ai_action 记 auto_applied
+    + undo_payload + undo_deadline。未命中返回 None（调用方回落产 Plan 提案）。
+
+    2026-12-05 修复（GATE-2 绕过）：此前只看 op 白名单，record.create/comment.create 的
+    ToolSpec 仍是 CONFIRM_WRITE，会被直接执行——人确认闸被跳过；且 lead.create 与
+    activity.create 共享 record.create，反查 OP_TOOL 会执行错工具。现在必须：
+    ① 提案工具与 op 的官方映射一致；② 工具声明档确为 AUTO_WRITE；③ call 层再校验定级未被
+    taint/overlay/skill 压档（require_auto_write）。
     """
     if not ff_auto_write or op not in AUTO_APPLY_OPS:
         return None
@@ -671,8 +814,17 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
         return None
     if overlay.get("autonomy") not in (None, "L1"):
         return None
-    tool_id = OP_TOOL.get(op)
-    if tool_id is None:
+    expected_tool = OP_TOOL.get(op)
+    actual_tool = tool_id or expected_tool
+    if actual_tool is None or actual_tool != expected_tool:
+        return None
+    try:
+        spec = get_registry().get(actual_tool)
+    except ToolError:
+        return None
+    if spec.effect is not Effect.AUTO_WRITE:
+        # L1 候选面里仍有 CW 工具（record.create/comment.create/task.recordOutcome）——
+        # 未升级 ToolSpec 前一律人确认，绝不因 op 在白名单就执行
         return None
     # Agent 能力源（B-W01 权威四源）在此生效：auto_apply = **子 Profile** 的自动写——
     # agents.yaml「M0 不持写工具（READ），写由子 Profile 的 skill 判定」：判定链主体按
@@ -680,7 +832,7 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     # 未映射的 op 保持 caller 的 agent_id（READ 名册继续压死——新增 L1 域必须走名册升级，不给代码留旁路）
     ctx.agent_id = AUTO_APPLY_AGENT.get(op, agent_id)
     try:
-        result = await get_registry().call(ctx, tool_id, args)
+        result = await get_registry().call(ctx, actual_tool, args, require_auto_write=True)
     except ToolError:
         return None  # 自动执行失败静默回落为 Plan 提案（人确认路径兜底）
     from ai.ledger import AiAction
@@ -688,14 +840,14 @@ async def maybe_auto_apply(session: AsyncSession, *, tenant_id: int, run_id: int
     aid = new_id()
     session.add(AiAction(
         id=aid, tenant_id=tenant_id, run_id=run_id, kind="copilot",
-        target_type=tool_id.split(".")[1],
-        diff={"tool_call": {"tool_id": tool_id, "args": args}},
+        target_type=actual_tool.split(".")[1],
+        diff={"tool_call": {"tool_id": actual_tool, "args": args}},
         evidence={"auto_applied": True, "op": op, "overlay": overlay},
         status="auto_applied", proposed_by=proposed_by,
-            undo_payload={"op": op, "tool_id": tool_id,
+            undo_payload={"op": op, "tool_id": actual_tool,
                       # 目标表 + 落库时的乐观锁版本：撤销按「仍是他落下时的那一版」条件回滚，
                       # 后续有人改过即 UNDO.CONFLICT（TECH〔T18〕步骤 2）
-                      "table": TOOL_UNDO_TABLE.get(tool_id),
+                      "table": TOOL_UNDO_TABLE.get(actual_tool),
                       "result": {k: str(v) for k, v in result.items() if k in ("task_id", "activity_id", "version")}},
         creator_id=proposed_by, creator_name=proposed_name,
     ))

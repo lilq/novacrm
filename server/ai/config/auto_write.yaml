@@ -4,6 +4,8 @@
 # 口径：
 #   - auto_apply_ops：允许 AUTO_WRITE（G2-4 低风险）的 op 清单。**文件缺失或清单为空 = 全人工确认**
 #     （fail-closed：把 op 从清单删掉即回人工路径，无需改代码、无需发版）
+#   - op 进白名单只是必要条件：实际执行还要求 ToolSpec.effect=AUTO_WRITE，且 taint/overlay/skill
+#     未把定级压到 CONFIRM_WRITE（record.create/comment.create 当前仍是 CW，故仍走人确认）。
 #   - pilot_tenants：试点租户 id 白名单。**非名单内租户即使 ff_auto_write 开启也不自动执行**（A-08
 #     验收「非试点租户 L1 开启 = 0」）；租户 id 用字符串（雪花 id 过 2^53）
 #   - overlay / autonomy / GATE-2 五条判定仍在 plan_service（本文件只承载白名单语义）

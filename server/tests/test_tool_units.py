@@ -12,7 +12,7 @@ import pytest
 from ai.copilot import _grounded, _keyword_classify, _verify_intents
 from ai.policy.kernel import Effect
 from ai.policy.rbac import has as rbac_has
-from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolCallContext,
+from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolBusy, ToolCallContext,
                                ToolPermDenied, ToolTimeout, ToolUpstream,
                                ToolRegistry, get_registry)
 
@@ -35,7 +35,10 @@ def _stub_valkey(monkeypatch):
 
 
 def _ctx(perms: dict | None = None, scope: int = 3) -> ToolCallContext:
-    return ToolCallContext(run_id=1, tenant_id=1, user_id=1,
+    # run_id 每次唯一：DB 幂等账本按 run_id 隔离，复用 1 会让不同用例互相重放
+    from infra.snowflake import new_id
+
+    return ToolCallContext(run_id=new_id(), tenant_id=1, user_id=1,
                            permissions=perms if perms is not None else {"crm": ["read", "write"]},
                            caller_tokens=["p:t:1"], data_scope=scope)
 
@@ -83,8 +86,11 @@ def test_registry_loaded_and_specs_full_fields():
 
     contract = {e["id"]: e for e in load_tool_registry()}
     assert contract["sql.ro_query"]["max_effect_cap"] == "READ"
-    for tid, entry in contract.items():  # 任何工具的声明档都不得超过其上限
-        assert entry["max_effect_cap"] is None or entry["effect"] in ("READ", entry["max_effect_cap"]), tid
+    from ai.contracts import EFFECT_ORDER
+
+    for tid, entry in contract.items():  # 任何工具的声明档都不得超过其上限（风险序）
+        cap = entry["max_effect_cap"]
+        assert cap is None or EFFECT_ORDER[entry["effect"]] <= EFFECT_ORDER[cap], tid
 
 
 # ---------------- rbac ----------------
@@ -105,34 +111,50 @@ def test_decide_denies_without_permission():
     assert not d.allowed and "PERM_DENIED" in d.reason
 
 
-def test_decide_skill_cap_read_blocks_write_tool():
-    """回归 F2：skill 上限 READ 时写工具必须被拒（SKILL_CAP）。
+def test_decide_skill_cap_blocks_more_autonomous_tool():
+    """skill 上限按风险序收窄：READ < CONFIRM_WRITE < AUTO_WRITE < FORBIDDEN。
 
-    修复前 decide 返回 allowed=True 的 CONFIRM_WRITE——上限压档闸形同虚设。"""
+    关键回归（2026-12-05）：旧序把 AUTO_WRITE 排在 CONFIRM_WRITE 前，导致
+    cap=CONFIRM_WRITE 的技能/Agent **放行 AUTO_WRITE**（自动写越权），
+    而 cap=AUTO_WRITE 反而拒绝 CONFIRM_WRITE 工具（功能不可用）。"""
     reg = ToolRegistry()
     reg.load()
-    spec = reg.get("crm.activity.create")  # 仍为 CONFIRM_WRITE（L1 试点仅 crm.task.create）
-    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                          caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.READ)
-    d = reg.decide(ctx, spec)
-    assert not d.allowed and d.effect is Effect.FORBIDDEN and d.reason == "SKILL_CAP"
-    # cap=AUTO_WRITE < 工具档 CONFIRM_WRITE：同样拒（上限只降不升）
-    ctx2 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.AUTO_WRITE)
-    d2 = reg.decide(ctx2, spec)
-    assert not d2.allowed and d2.reason == "SKILL_CAP"
-    # L1 试点工具（声明档 AUTO_WRITE）：cap=READ 仍拒（AW(1) > READ(0)）；cap=AW 恰等于声明档 → 放行
-    spec_l1 = reg.get("crm.task.create")
-    d3 = reg.decide(ctx, spec_l1)
-    assert not d3.allowed and d3.reason == "SKILL_CAP"
-    ctx3 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.AUTO_WRITE)
-    assert reg.decide(ctx3, spec_l1).allowed
-    # cap 不低于工具档时不受影响；无 cap 时维持声明档
-    ctx3 = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                           caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.CONFIRM_WRITE)
-    assert reg.decide(ctx3, spec).allowed
-    assert reg.decide(_ctx(), spec).allowed
+    spec_cw = reg.get("crm.activity.create")  # CONFIRM_WRITE
+    spec_aw = reg.get("crm.task.create")      # AUTO_WRITE（L1 试点）
+
+    def _ctx_with(cap: Effect) -> ToolCallContext:
+        return ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                               caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=cap)
+
+    # READ cap：任何写档都拒
+    for s in (spec_cw, spec_aw):
+        d = reg.decide(_ctx_with(Effect.READ), s)
+        assert not d.allowed and d.reason == "SKILL_CAP"
+    # CONFIRM_WRITE cap：允许 CW（人确认写），拒绝 AW（自动写）
+    assert reg.decide(_ctx_with(Effect.CONFIRM_WRITE), spec_cw).allowed
+    d_aw = reg.decide(_ctx_with(Effect.CONFIRM_WRITE), spec_aw)
+    assert not d_aw.allowed and d_aw.reason == "SKILL_CAP", "CW cap 不得放行 AUTO_WRITE"
+    # AUTO_WRITE cap：允许 CW 与 AW
+    assert reg.decide(_ctx_with(Effect.AUTO_WRITE), spec_cw).allowed
+    assert reg.decide(_ctx_with(Effect.AUTO_WRITE), spec_aw).allowed
+    # 无 cap / 恰等声明档：放行
+    assert reg.decide(_ctx(), spec_cw).allowed
+    assert reg.decide(_ctx(), spec_aw).allowed
+
+
+def test_agent_cap_cw_does_not_allow_auto_write():
+    """Agent 能力源同样按风险序：a1_lead(CW) 不得执行 AUTO_WRITE；a3_project(AW) 可执行 CW/AW。"""
+    reg = ToolRegistry()
+    reg.load()
+    spec_aw = reg.get("crm.task.create")
+    ctx_cw = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                             caller_tokens=[], data_scope=3, agent_id="a1_lead")
+    d = reg.decide(ctx_cw, spec_aw)
+    assert not d.allowed and d.reason == "AGENT_CAP"
+    ctx_aw = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
+                             caller_tokens=[], data_scope=3, agent_id="a3_project")
+    assert reg.decide(ctx_aw, spec_aw).allowed
+    assert reg.decide(ctx_aw, reg.get("crm.activity.create")).allowed
 
 
 async def _noop(ctx, args):
@@ -203,6 +225,128 @@ def test_consecutive_fail_blacklists_tool_for_run():
     assert "crm.task.create" in ctx.blacklisted
     with pytest.raises(ToolBlacklisted):
         asyncio.run(reg.call(ctx, "crm.task.create", {"title": "again"}))
+
+
+def test_args_normalize_and_type_fail_closed():
+    """参数归一与 fail-closed：整数串→整数、'false'→False；缺失/非法类型不落到业务层。"""
+    reg = ToolRegistry()
+    reg.load()
+    seen: dict = {}
+
+    async def fake(ctx, args):
+        seen.update(args)
+        return {"flag_key": args["flag_key"], "enabled": args["enabled"]}
+
+    reg.register_handler("config.write", fake)
+    ctx = _ctx(perms={"config": ["write"]})
+    out = asyncio.run(reg.call(ctx, "config.write", {"flag_key": "ff_rag", "enabled": "false"}))
+    assert out["enabled"] is False and seen["enabled"] is False, "布尔串必须归一，否则 bool('false')=True"
+    with pytest.raises(ToolBadArgs):
+        asyncio.run(reg.call(ctx, "config.write", {"flag_key": "ff_rag"}))
+    with pytest.raises(ToolBadArgs):
+        asyncio.run(reg.call(ctx, "config.write", {"flag_key": "ff_rag", "enabled": "yes"}))
+    # 整数声明收到数字串 → 归一后进入 handler
+    reg2 = ToolRegistry()
+    reg2.load()
+
+    async def fake2(ctx, args):
+        seen.update(args)
+        return {"activity_id": "1"}
+
+    reg2.register_handler("crm.activity.create", fake2)
+    ctx_crm = _ctx()  # 默认权限含 crm.read/write
+    asyncio.run(reg2.call(ctx_crm, "crm.activity.create", {
+        "activity_type": "2", "activity_type_id": "123", "content": "跟进"}))
+    assert seen["activity_type"] == 2 and seen["activity_type_id"] == 123
+
+
+def test_overlay_deny_and_cap_applied_at_call():
+    """D25：overlay 的 tools.deny 与 max_effect 在执行入口同样生效（不只提案判定）。"""
+    reg = _fresh_registry(_noop)
+    ctx = _ctx()
+    ctx.overlay_deny_tools = {"crm.task.create"}
+    with pytest.raises(ToolPermDenied, match="OVERLAY_DENY"):
+        asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}))
+    ctx2 = _ctx()
+    ctx2.overlay_max = Effect.READ
+    with pytest.raises(ToolPermDenied, match="OVERLAY_CAP"):
+        asyncio.run(reg.call(ctx2, "crm.task.create", {"title": "t"}))
+
+
+def test_taint_downgrade_never_auto_executes():
+    """污点闸：taint≥3 把 AUTO_WRITE 压到 CONFIRM_WRITE 后，L1 自动执行必须回落到人确认。"""
+    calls: list[dict] = []
+
+    async def fake(ctx, args):
+        calls.append(dict(args))
+        return {"task_id": "1"}
+
+    reg = _fresh_registry(fake)  # crm.task.create 声明档 AUTO_WRITE
+    ctx = _ctx()
+    ctx.taint = 3
+    with pytest.raises(ToolPermDenied, match="不得自动执行"):
+        asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}, require_auto_write=True))
+    assert calls == [], "压档后不得自动执行"
+    # 人确认原语：显式按 CONFIRM_WRITE 请求 → 允许执行
+    asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"},
+                         requested_effect=Effect.CONFIRM_WRITE))
+    assert calls == [{"title": "t"}]
+
+
+def test_handler_tool_error_not_wrapped_as_upstream():
+    """handler 抛 ToolBadArgs 必须保持 422 语义，不能被包装成 TOOL.UPSTREAM_ERROR（502）。"""
+    async def bad(ctx, args):
+        raise ToolBadArgs("参数不合法")
+
+    reg = _fresh_registry(bad)
+    with pytest.raises(ToolBadArgs):
+        asyncio.run(reg.call(_ctx(), "crm.task.create", {"title": "t"}))
+
+
+def test_read_field_policies_hidden_masked():
+    """D4 字段治理：READ 结果按 field_policies 统一执行 hidden/masked（模型看不到原值）。"""
+    reg = ToolRegistry()
+    reg.load()
+
+    async def fake(ctx, args):
+        return {"items": [{"project_name": "秘密项目", "intent_amount": 123456, "status": 1}]}
+
+    reg.register_handler("crm.lead.read", fake)
+    reg._tools["crm.lead.read"].field_policies = {
+        "project_name": "hidden", "intent_amount": "masked", "status": "visible"}
+    out = asyncio.run(reg.call(_ctx(perms={"crm": ["read"]}), "crm.lead.read", {}))
+    item = out["items"][0]
+    assert "project_name" not in item
+    assert item["intent_amount"] == 120000.0
+    assert item["status"] == 1
+
+
+def test_concurrency_lock_busy_fails_closed(monkeypatch):
+    """concurrency.lock_scope 生效：锁被占用 → TOOL.BUSY（可重试），不执行 handler。"""
+    import ai.tools.registry as reg_mod
+
+    class _Locked:
+        async def set(self, *a, **kw):
+            return False
+
+        async def eval(self, *a, **kw):
+            return 0
+
+        async def delete(self, *a, **kw):
+            return 0
+
+    calls: list = []
+
+    async def fake(ctx, args):
+        calls.append(args)
+        return {"task_id": "1"}
+
+    reg = _fresh_registry(fake)
+    reg._tools["crm.task.create"].concurrency = {"lock_scope": "tenant", "wait_ms": 0}
+    monkeypatch.setattr(reg_mod, "get_valkey", lambda: _Locked())
+    with pytest.raises(ToolBusy, match="锁被占用"):
+        asyncio.run(reg.call(_ctx(), "crm.task.create", {"title": "t"}))
+    assert calls == []
 
 
 def test_large_result_spills_to_disk_with_summary():

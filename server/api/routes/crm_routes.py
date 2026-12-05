@@ -863,7 +863,7 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
             raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["提案缺少 tool_call，无法执行"]})
         from datetime import datetime, timezone
 
-        from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolError,
+        from ai.tools.registry import (ToolBadArgs, ToolBlacklisted, ToolBusy, ToolError,
                                        ToolNotFound, ToolPermDenied, ToolTimeout,
                                        ToolCallContext, get_registry)
         from infra.snowflake import new_id as _nid
@@ -874,35 +874,75 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
             data_scope=principal.data_scope, realname=principal.realname,
         )
         # B-W01：SKILL 源生产赋值——提案所属 run 的 skill（如 project.capture@v1）的 max_effect
-        # 作为执行上限（run 无 skill（M0 copilot 提案）→ 该源显式未启用）
+        # 作为执行上限；M0 编排技能（router.classify，tools_allow 为空）回落到声明该工具的子技能，
+        # 否则 M0 的 READ 上限会让所有已确认写动作执行失败（2026-12-05 修复）。
+        _tool_spec = None
         try:
+            from ai.contracts import EFFECT_ORDER
+            from ai.policy.kernel import Effect as _Eff
+            from ai.plan_service import _tool_skill_constraints, effective_overlay
+            from ai.skill_registry import SkillNotAvailable, resolve_skill
+
             _run = (await session.execute(
                 select(AgentRun.skill, AgentRun.skill_version)
                 .where(AgentRun.id == row.run_id))).first()
+            _run_skill = _run.skill if _run else None
+            overlay = await effective_overlay(session, principal.tenant_id, "m0_copilot", _run_skill)
+            deny = set(((overlay.get("tighten") or {}).get("tools.deny") or []))
+            if overlay.get("disable") or tool_id in deny:
+                raise HTTPException(status_code=403, detail={
+                    "code": "TOOL.PERM_DENIED",
+                    "message": "租户/Agent overlay 已停用该动作或工具（不重试）"})
+            _tool_spec = get_registry().get(tool_id)
+            cap = overlay.get("max_effect")
+            if cap and EFFECT_ORDER[_tool_spec.effect.value] > EFFECT_ORDER.get(str(cap), 99):
+                raise HTTPException(status_code=403, detail={
+                    "code": "TOOL.PERM_DENIED",
+                    "message": f"overlay max_effect={cap} 低于工具 {tool_id} 的 {_tool_spec.effect.value}"})
+            ctx.overlay_max = cap
+            ctx.overlay_deny_tools = deny
             if _run and _run.skill:
-                from ai.policy.kernel import Effect as _Eff
-                from ai.skill_registry import SkillNotAvailable, resolve_skill
-
                 try:
                     _spec = await resolve_skill(session, principal.tenant_id, _run.skill,
                                                 version=_run.skill_version)
                 except SkillNotAvailable:
                     raise  # W3：技能已隔离/关闭 → 已确认动作也不执行（fail-closed）
-                ctx.skill_max_effect = _Eff(_spec.max_effect)
-                ctx.skill_tools_allow = set(_spec.tools_allow)
+                run_tools = set(_spec.tools_allow or [])
+                if run_tools:
+                    if tool_id not in run_tools:
+                        raise HTTPException(status_code=403, detail={
+                            "code": "TOOL.PERM_DENIED",
+                            "message": f"skill {_run.skill} 未声明工具 {tool_id}"})
+                    ctx.skill_max_effect = _Eff(_spec.max_effect)
+                    ctx.skill_tools_allow = run_tools
+                else:
+                    constraints = _tool_skill_constraints(tool_id)
+                    if constraints:
+                        ctx.skill_max_effect, ctx.skill_tools_allow = constraints
             # agent cap 不在此注入：确认执行的主体 = 确认人（非 Agent 自动写）；M0 的 READ cap
             # 在 copilot.maybe_auto_apply 分支生效（agents.yaml「M0 不持写工具」的运行期落点）
         except SkillNotAvailable:
             raise
+        except HTTPException:
+            raise
         except Exception:
             pass  # skill 加载失败不阻塞确认执行（cap 源退化为未启用；tool 声明档仍是硬顶）
         try:
-            result = await get_registry().call(ctx, tool_id, args)
+            # 人确认执行：AUTO_WRITE 工具按 CONFIRM_WRITE 请求（不再视为自动写）
+            from ai.policy.kernel import Effect as _RequestedEffect
+
+            if _tool_spec is None:
+                _tool_spec = get_registry().get(tool_id)
+            _requested = (_RequestedEffect.CONFIRM_WRITE
+                          if _tool_spec.effect is _RequestedEffect.AUTO_WRITE else _tool_spec.effect)
+            result = await get_registry().call(ctx, tool_id, args, requested_effect=_requested)
         except ToolPermDenied as exc:
             # §4.3：权限拒绝是正确行为不是故障——可读受限回执，不重试
             row.status = "failed"; row.error = str(exc); row.modifier_id, row.modifier_name = uid, uname
             await session.commit()
             raise HTTPException(status_code=403, detail={"code": "TOOL.PERM_DENIED", "message": str(exc)}) from exc
+        except ToolBusy as exc:
+            raise HTTPException(status_code=409, detail={"code": "TOOL.BUSY", "message": str(exc)}) from exc
         except ToolBlacklisted as exc:
             raise HTTPException(status_code=409, detail={"code": "TOOL.BLACKLISTED", "message": str(exc)}) from exc
         except ToolNotFound as exc:

@@ -159,7 +159,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
-      properties: {contact_id: {type: string}, customer_id: {type: string}, keyword: {type: string}}
+      properties: {contact_id: {type: string}, customer_id: {type: string}, keyword: {type: string}, limit: {type: integer}}
     result_schema:
       properties: {items: {type: array}}
     audit: {record_effect_decided: true}
@@ -439,6 +439,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [project_name]
       properties: {project_name: {type: string}, customer_name: {type: string}, intent_amount: {type: number}, memo: {type: string}}
     result_schema:
       properties: {lead_id: {type: string}}
@@ -460,6 +461,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [lead_id]
       properties: {lead_id: {type: string}, customer_name: {type: string}, estimate_bid_date: {type: string}}
     result_schema:
       properties: {customer_id: {type: string}, opportunity_id: {type: string}}
@@ -481,6 +483,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [lead_id]
       properties: {lead_id: {type: string}, status: {type: integer}, note: {type: string}}
     result_schema:
       properties: {lead_id: {type: string}}
@@ -502,6 +505,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [opp_id, stage_code]
       properties: {opp_id: {type: string}, stage_code: {type: string}}
     result_schema:
       properties: {opp_id: {type: string}, stage_code: {type: string}}
@@ -523,6 +527,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [biz_type, biz_id]
       properties: {biz_type: {type: string}, biz_id: {type: string}}
     result_schema:
       properties: {instance_id: {type: string}}
@@ -544,6 +549,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [instance_id]
       properties: {instance_id: {type: string}, reason: {type: string}}
     result_schema:
       properties: {instance_id: {type: string}}
@@ -565,6 +571,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [opp_id, target_tenant_id]
       properties: {opp_id: {type: string}, target_tenant_id: {type: string}, reason: {type: string}}
     result_schema:
       properties: {request_id: {type: string}}
@@ -586,6 +593,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [opp_id]
       properties: {opp_id: {type: string}, tender_name: {type: string}}
     result_schema:
       properties: {request_id: {type: string}}
@@ -607,6 +615,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [opp_id, rtype]
       properties: {opp_id: {type: string}, rtype: {type: integer}, summary: {type: string}}
     result_schema:
       properties: {report_id: {type: string}}
@@ -628,6 +637,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [flag_key, enabled]
       properties: {flag_key: {type: string}, enabled: {type: boolean}}
     result_schema:
       properties: {flag_key: {type: string}, enabled: {type: boolean}}
@@ -670,6 +680,7 @@ tools:
     queue_class: interactive
     max_result_bytes: 1048576
     args_schema:
+      required: [task_id, outcome]
       properties: {task_id: {type: string}, outcome: {type: integer}, note: {type: string}}
     result_schema:
       properties: {task_id: {type: string}}
@@ -737,12 +748,11 @@ tools:
     description: 经两段授权闸调用平台预审 MCP 源的只读工具（试点：nova-demo-intel）
     effect: READ
     effect_source: code
-    effect_policy:
-      max_effect_cap: CONFIRM_WRITE   # 外部内容 Effect 硬上限〔D24〕——overlay/租户配置不可升
+    effect_policy: {}
     required_permission: mcp.call
     trust_class: external             # 外部来源——污点消费规则（TOOLS §7.5）
-    result_provenance: external
-    max_effect_cap: CONFIRM_WRITE
+    result_provenance: mixed          # 外部结果逐 item 带 source_trust（TOOLS §6.3 D19）
+    max_effect_cap: CONFIRM_WRITE     # 外部内容 Effect 硬上限〔D24〕——overlay/租户配置不可升
     protected_fields: []
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}

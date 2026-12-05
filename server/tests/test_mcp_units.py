@@ -9,16 +9,19 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 
 async def _seed(session, server_id: int, *, transport="streamable_http", status="approved",
-                grant=True, fp="aa" * 32):
+                grant=True, fp="aa" * 32, allowed_tools: list[str] | None = None):
     from infra.snowflake import new_id
     from sqlalchemy import text
 
+    tools = allowed_tools if allowed_tools is not None else ["x"]
     await session.execute(text(
         "INSERT INTO ai_mcp_server (id, name, endpoint_url, transport, fingerprint_sha256, "
-        "scope, status, reviewer_id) VALUES (:i, :n, :u, :tr, :fp, '{tools}', :st, 1) "
-        "ON CONFLICT (id) DO UPDATE SET transport=:tr, status=:st, fingerprint_sha256=:fp"),
+        "scope, allowed_tools, status, reviewer_id) "
+        "VALUES (:i, :n, :u, :tr, :fp, '{tools}', :allowed, :st, 1) "
+        "ON CONFLICT (id) DO UPDATE SET transport=:tr, status=:st, fingerprint_sha256=:fp, "
+        "allowed_tools=:allowed"),
         {"i": server_id, "n": f"srv{server_id}", "u": "http://mcp.internal/sse", "tr": transport,
-         "fp": fp, "st": status})
+         "fp": fp, "st": status, "allowed": tools})
     if grant:
         await session.execute(text(
             "INSERT INTO ai_mcp_tenant_grant (id, tenant_id, server_id, granted_by) "
@@ -47,6 +50,20 @@ async def test_unauthorized_calls_are_zero(db_ready):
         await _seed(s, 820004, status="quarantined")
         with pytest.raises(McpError):
             await call_tool(s, tenant_id=970000, server_id=820004, tool_name="x", arguments={})
+
+
+async def test_tool_allowlist_fail_closed(db_ready):
+    """工具级 allowlist：空 = 全拒；未登记工具 = 拒；且都在联网前拦截。"""
+    from infra.db import tenant_session
+    from infra.mcp_client import call_tool
+
+    async with tenant_session(970000) as s:
+        await _seed(s, 820006, allowed_tools=[])
+        with pytest.raises(McpError, match="allowed_tools"):
+            await call_tool(s, tenant_id=970000, server_id=820006, tool_name="company_info", arguments={})
+        await _seed(s, 820007, allowed_tools=["company_info"])
+        with pytest.raises(McpError, match="allowlist"):
+            await call_tool(s, tenant_id=970000, server_id=820007, tool_name="bid_notice_list", arguments={})
 
 
 async def test_stdio_transport_rejected(db_ready):

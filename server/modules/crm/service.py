@@ -91,6 +91,12 @@ async def create_lead(session: AsyncSession, tenant_id: int, actor: tuple[int, s
     m_cipher = encrypt_field(tenant_id, mobile) if mobile else None
     m_hash = blind_index(tenant_id, mobile) if mobile else None
     m_mask = mask_mobile(mobile) if mobile else None
+    # 线索模型无 customer_name/memo 列（立项前仅暂存）：进 ext，立项时由 establish_lead 读取
+    ext = dict(payload.get("ext") or {})
+    if payload.get("customer_name"):
+        ext["customer_name"] = str(payload["customer_name"])[:255]
+    if payload.get("memo"):
+        ext["memo"] = str(payload["memo"])[:1000]
     lead = CrmLead(
         id=new_id(), tenant_id=tenant_id,
         lead_unique_code=code, project_name=payload["project_name"],
@@ -103,7 +109,7 @@ async def create_lead(session: AsyncSession, tenant_id: int, actor: tuple[int, s
         telephone=payload.get("telephone"), email=payload.get("email"), wechat=payload.get("wechat"),
         industry=payload.get("industry"), project_type=payload.get("project_type"),
         tender_code=payload.get("tender_code"), estimate_bid_date=payload.get("estimate_bid_date"),
-        status=0, creator_id=uid, creator_name=uname,
+        status=0, ext=ext, creator_id=uid, creator_name=uname,
     )
     session.add(lead)
     await session.flush()
@@ -147,6 +153,7 @@ async def establish_lead(
     actor: tuple[int, str],
     customer_name: str | None = None,
     social_credit_code: str | None = None,
+    estimate_bid_date: datetime | None = None,
 ) -> tuple[CrmCustomer, CrmContact, CrmOpportunity]:
     """立项事务：一个事务生成 客户+联系人+商机，回填链路（TECH §4.1〔R27〕）。I0 手动确认。"""
     uid, uname = actor
@@ -156,7 +163,8 @@ async def establish_lead(
     if lead.status == 4:
         raise ValidationError("无效线索不可立项")
 
-    customer_name = customer_name or lead.project_name
+    # 建线索时 customer_name 暂存于 lead.ext（模型无该列）；立项时优先用显式值
+    customer_name = customer_name or (lead.ext or {}).get("customer_name") or lead.project_name
     # 查重：同租户同名客户（部分唯一索引 deleted_at IS NULL；I7 接集团查重）
     dup = (
         await session.execute(
@@ -209,7 +217,8 @@ async def establish_lead(
         project_name=lead.project_name, customer_id=customer.id,
         tender_code=lead.tender_code, owner_user_id=lead.owner_user_id or uid,
         stage_template_id=template.id if template else None, stage_code=stage_code,
-        estimate_amount=lead.intent_amount, estimate_bid_date=lead.estimate_bid_date,
+        estimate_amount=lead.intent_amount,
+        estimate_bid_date=estimate_bid_date or lead.estimate_bid_date,
         lead_id=lead.id, creator_id=uid, creator_name=uname,
     )
 

@@ -200,7 +200,8 @@ def main() -> int:
         registered_ids = {t["id"] for t in load_tool_registry()}
         all_skills = load_skills()
         agents = {a["id"]: a for a in load_agents()}
-        effect_rank = {"READ": 0, "CONFIRM_WRITE": 1, "AUTO_WRITE": 2, "FORBIDDEN": 3}
+        # 上限/宽松序（与 ai.contracts.EFFECT_ORDER 同源）：FORBIDDEN < READ < CW < AW
+        effect_rank = {"FORBIDDEN": 0, "READ": 1, "CONFIRM_WRITE": 2, "AUTO_WRITE": 3}
 
         # agent → skill 引用必须可解析（精确 @version；禁止名册宣称不存在的技能）
         for aid, a in agents.items():
