@@ -75,6 +75,22 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
 
             ctx.skill_max_effect = Effect(_spec.max_effect)
             ctx.skill_tools_allow = set(_spec.tools_allow)
+        # D25：overlay 收窄在问数执行期同样生效（disable / tools.deny / max_effect）
+        from ai.plan_service import effective_overlay
+
+        _overlay = await effective_overlay(session, principal.tenant_id, "a7_analyst",
+                                           nl.SKILL_TAG)
+        from ai.contracts import EFFECT_ORDER
+
+        _deny = set(((_overlay.get("tighten") or {}).get("tools.deny") or []))
+        _cap = _overlay.get("max_effect")
+        if _overlay.get("disable") or "sql.ro_query" in _deny or (
+                _cap and EFFECT_ORDER["READ"] > EFFECT_ORDER.get(str(_cap), 99)):
+            raise HTTPException(status_code=403, detail={
+                "code": "TOOL.PERM_DENIED",
+                "message": "租户/Agent overlay 已停用问数工具（不重试）"})
+        ctx.overlay_max = _overlay.get("max_effect")
+        ctx.overlay_deny_tools = _deny
         try:
             result = await get_registry().call(ctx, "sql.ro_query", {"sql": plan["sql"]})
             status, error = "ok", None

@@ -309,7 +309,7 @@ def _validate_patch(spec: SkillSpec, patch: dict) -> dict:
         value = str(patch["max_effect"]).upper()
         if value not in EFFECT_ORDER:
             raise SkillRegistryError("SKILL.OVERLAY_INVALID", f"max_effect 非法：{value}")
-        # FORBIDDEN 是「完全禁止」档（EFFECT_ORDER 里 rank 最大但不是放宽），永远可加严；
+        # FORBIDDEN 是「完全禁止」档（EFFECT_ORDER 里 rank 最小 = 最严），永远可加严；
         # 其余档只允许 ≤ 平台声明（CONFIRM_WRITE→READ 可，READ→CONFIRM_WRITE 不可）。
         if value != "FORBIDDEN" and (
                 spec.max_effect == "FORBIDDEN"

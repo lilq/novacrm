@@ -44,7 +44,9 @@ def test_min_effect_capability_intersection():
 
     assert _min_effect(Effect.CONFIRM_WRITE, Effect.READ) is Effect.READ
     assert _min_effect(Effect.READ, Effect.CONFIRM_WRITE) is Effect.READ
-    assert _min_effect(Effect.CONFIRM_WRITE, Effect.AUTO_WRITE) is Effect.AUTO_WRITE
+    # 风险序：CONFIRM_WRITE（人确认写）比 AUTO_WRITE（自动写）更保守，交集取 CW
+    assert _min_effect(Effect.CONFIRM_WRITE, Effect.AUTO_WRITE) is Effect.CONFIRM_WRITE
+    assert _min_effect(Effect.AUTO_WRITE, Effect.CONFIRM_WRITE) is Effect.CONFIRM_WRITE
     # FORBIDDEN 是「禁止」不是一种权限级别：参与任何组合一律压为 FORBIDDEN
     assert _min_effect(Effect.CONFIRM_WRITE, Effect.FORBIDDEN) is Effect.FORBIDDEN
     assert _min_effect(Effect.FORBIDDEN, Effect.READ) is Effect.FORBIDDEN
@@ -97,6 +99,22 @@ def test_b01_four_sources_each_enforce_independently():
     assert declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=True,
                           skill_max=Effect.CONFIRM_WRITE,
                           overlay_max=Effect.CONFIRM_WRITE).effect is Effect.CONFIRM_WRITE
+
+
+def test_effect_order_cap_is_risk_monotonic():
+    """cap 单调性回归（2026-12-05）：CONFIRM_WRITE cap 必须拒绝 AUTO_WRITE（自动写越权），
+    而 AUTO_WRITE cap 允许 CONFIRM_WRITE（人确认写风险更低）。"""
+    from ai.policy.kernel import declare_effect
+
+    blocked = declare_effect("crm.x", Effect.AUTO_WRITE, rbac_ok=True,
+                             skill_max=Effect.CONFIRM_WRITE)
+    assert blocked.effect is Effect.FORBIDDEN and blocked.reason == "SKILL_CAP"
+    allowed = declare_effect("crm.x", Effect.CONFIRM_WRITE, rbac_ok=True,
+                             skill_max=Effect.AUTO_WRITE)
+    assert allowed.effect is Effect.CONFIRM_WRITE
+    # overlay / agent 同语义
+    assert declare_effect("crm.x", Effect.AUTO_WRITE, overlay_max=Effect.CONFIRM_WRITE).effect is Effect.FORBIDDEN
+    assert declare_effect("crm.x", Effect.AUTO_WRITE, agent_max=Effect.CONFIRM_WRITE).effect is Effect.FORBIDDEN
 
 
 def test_b01_sources_none_means_not_engaged():

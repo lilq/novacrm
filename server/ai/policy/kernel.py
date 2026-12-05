@@ -39,12 +39,12 @@ class Decision:
 
 
 def _min_effect(a: Effect, b: Effect) -> Effect:
-    """取最小权限（能力交集）：任一源 FORBIDDEN → FORBIDDEN；否则取能力最弱档（order 较小）。
+    """取更保守档（能力交集）：任一源 FORBIDDEN → FORBIDDEN；否则取更严档（order 较小）。
 
-    为什么 FORBIDDEN 要单列：EFFECT_ORDER 把它编为最大值（终态优先级），但它不是一种
-    「权限级别」而是「禁止」——按能力集排序它是空集（最严），必须压过一切组合。
-    反例（修复前）：_min_effect(CONFIRM_WRITE, cap=READ) 返回 CONFIRM_WRITE——
-    skill/overlay 上限只降不升的口径（〔S32〕/〔D39〕）完全压不住写档，属权限升级缺口。
+    EFFECT_ORDER 是上限/宽松序：FORBIDDEN < READ < CONFIRM_WRITE < AUTO_WRITE。
+    FORBIDDEN 单列：它不是「权限级别」而是「禁止」——必须压过一切组合。
+    反例（修复前）：旧序把 AUTO_WRITE 排在 CONFIRM_WRITE 前，cap=CONFIRM_WRITE 会放行
+    AUTO_WRITE（自动写越权）；新序下 CW 比 AW 严，cap=CW 对 AUTO_WRITE 请求即拒。
     """
     if a is Effect.FORBIDDEN or b is Effect.FORBIDDEN:
         return Effect.FORBIDDEN
@@ -60,12 +60,12 @@ def check_global_forbidden(op: str, requested: Effect) -> Decision:
 
 
 def _cap_source(requested: Effect, cap: Effect | str | None, source: str) -> Decision:
-    """上限源（skill / overlay）：None = 未启用该源（原样放行，不参与压档）；
-    否则按「只降不升」语义判定：声明档超过 cap → FORBIDDEN。
+    """上限源（skill / overlay / agent）：None = 未启用该源（原样放行，不参与压档）；
+    否则按「只降不升」语义判定：请求档比 cap 更宽松（order 更大）→ FORBIDDEN。
 
-    cap 语义 = 允许的效果上限：超 cap 即拒（不是把 CONFIRM_WRITE 降成 AUTO_WRITE 放行——
-    那是风险升级不是降级，fail-closed；ADR-041 修复先例同口径）。放行时 Decision.effect
-    = requested（对聚合取最小是恒等元，不改变其它源的结论）。"""
+    cap 语义 = 允许的最高风险档：超 cap 即拒（不是把 AUTO_WRITE 降成 CONFIRM_WRITE 放行——
+    自动写降级必须由**调用层**回落到 Plan 人确认，不能在判定层静默当成 CW 执行）。
+    放行时 Decision.effect = requested（对聚合取最小是恒等元，不改变其它源的结论）。"""
     if cap is None:
         return Decision(requested)
     if not isinstance(cap, Effect):

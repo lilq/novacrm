@@ -45,9 +45,11 @@ def setup_mcp(server_id: int, tid: int, fingerprint_sha: str) -> None:
             await bind_tenant(session, tid)
             await session.execute(text(
                 "INSERT INTO ai_mcp_server (id, name, endpoint_url, transport, fingerprint_sha256, "
-                "scope, status, reviewer_id) VALUES (:i, 'd8-rugpull-demo', 'http://172.30.0.1:9030/mcp', "
-                "'streamable_http', :fp, ARRAY['read_only']::text[], 'approved', 0) "
+                "scope, allowed_tools, status, reviewer_id) VALUES (:i, 'd8-rugpull-demo', "
+                "'http://172.30.0.1:9030/mcp', 'streamable_http', :fp, ARRAY['tools']::text[], "
+                "ARRAY['company_info', 'bid_notice_list']::text[], 'approved', 0) "
                 "ON CONFLICT (id) DO UPDATE SET fingerprint_sha256 = :fp, status = 'approved', "
+                "allowed_tools = ARRAY['company_info', 'bid_notice_list']::text[], "
                 "quarantine_reason = NULL"), {"i": server_id, "fp": fingerprint_sha})
             await session.execute(text(
                 "INSERT INTO ai_mcp_tenant_grant (id, tenant_id, server_id, granted_by) "

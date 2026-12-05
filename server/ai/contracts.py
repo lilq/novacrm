@@ -18,7 +18,14 @@ CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
 # Effect 权威枚举（TOOLS §3.2）：禁止私扩，无 SUGGEST
 EFFECTS = ("READ", "AUTO_WRITE", "CONFIRM_WRITE", "FORBIDDEN")
-EFFECT_ORDER = {"READ": 0, "AUTO_WRITE": 1, "CONFIRM_WRITE": 2, "FORBIDDEN": 3}
+# Effect 上限/宽松序（「只降不升」的唯一基准，数值越大越宽松）：
+#   FORBIDDEN(0) < READ(1) < CONFIRM_WRITE(2) < AUTO_WRITE(3)
+# 2026-12-05 修复：此前按 READ < AUTO_WRITE < CONFIRM_WRITE < FORBIDDEN 排序，导致
+#   - max_effect=CONFIRM_WRITE 的 Agent/Skill/overlay **放行 AUTO_WRITE**（自动写越权）；
+#   - max_effect=AUTO_WRITE 的 Agent 反而被 CONFIRM_WRITE 工具拒绝（功能不可用）；
+#   - 叠加 overlay 到 FORBIDDEN（更严）被误判为放宽而拒绝。
+# CONFIRM_WRITE 是「人确认后写」，比 AUTO_WRITE 保守；FORBIDDEN 是「全禁」的 cap，最严。
+EFFECT_ORDER = {"FORBIDDEN": 0, "READ": 1, "CONFIRM_WRITE": 2, "AUTO_WRITE": 3}
 STRENGTHS = ("explicit", "inferred", "not_admitted")
 
 
@@ -147,9 +154,127 @@ def resolve_strength(channel: str) -> tuple[str, list[str]]:
     return "not_admitted", []
 
 
-@lru_cache
+TOOL_EFFECT_SOURCES = ("code", "platform_mapped")
+TOOL_QUEUE_CLASSES = ("interactive", "standard", "batch")
+TOOL_TRUST_CLASSES = (
+    "platform_curated", "business_record", "auto_derived", "tenant_authored",
+    "external", "derived_record",  # derived_record：AI 派生层（ADR-046）的实现扩展值
+)
+TOOL_RESULT_PROVENANCE = ("single", "mixed")
+_JSON_SCHEMA_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
+
+
+def _validate_tool_entry(t: dict) -> None:
+    """ToolSpec v2 运行期最小字段面校验（fail-closed；CI 与启动期同源）。"""
+    tid = t.get("id") or "<missing-id>"
+    for key in ("id", "description", "effect", "effect_source", "required_permission",
+                "trust_class", "result_provenance", "timeout_ms", "queue_class",
+                "max_result_bytes", "idempotency", "protected_fields", "args_schema",
+                "result_schema", "audit"):
+        if key not in t:
+            raise ContractError(f"tool_registry.yaml: {tid} 缺必填字段 {key}")
+    if t["effect"] not in EFFECTS:
+        raise ContractError(f"tool_registry.yaml: {tid} 非法 effect {t['effect']}")
+    if t["effect_source"] not in TOOL_EFFECT_SOURCES:
+        raise ContractError(f"tool_registry.yaml: {tid} 非法 effect_source {t['effect_source']}")
+    if t["trust_class"] not in TOOL_TRUST_CLASSES:
+        raise ContractError(f"tool_registry.yaml: {tid} 非法 trust_class {t['trust_class']}")
+    if t["result_provenance"] not in TOOL_RESULT_PROVENANCE:
+        raise ContractError(
+            f"tool_registry.yaml: {tid} 非法 result_provenance {t['result_provenance']}")
+    if t["queue_class"] not in TOOL_QUEUE_CLASSES:
+        raise ContractError(f"tool_registry.yaml: {tid} 非法 queue_class {t['queue_class']}")
+    if not isinstance(t["timeout_ms"], int) or isinstance(t["timeout_ms"], bool) or t["timeout_ms"] <= 0:
+        raise ContractError(f"tool_registry.yaml: {tid} timeout_ms 必须是正整数")
+    if not isinstance(t["max_result_bytes"], int) or isinstance(t["max_result_bytes"], bool) \
+            or t["max_result_bytes"] <= 0:
+        raise ContractError(f"tool_registry.yaml: {tid} max_result_bytes 必须是正整数")
+    if not isinstance(t["protected_fields"], list) or not all(
+            isinstance(x, str) and x for x in t["protected_fields"]):
+        raise ContractError(f"tool_registry.yaml: {tid} protected_fields 必须是字符串列表")
+
+    cap = t.get("max_effect_cap")
+    if cap is not None and cap not in EFFECTS:
+        raise ContractError(f"tool_registry.yaml: {tid} 非法 max_effect_cap {cap}")
+    if cap is not None and EFFECT_ORDER[t["effect"]] > EFFECT_ORDER[cap]:
+        raise ContractError(
+            f"tool_registry.yaml: {tid} effect={t['effect']} 超过 max_effect_cap={cap}（只降不升）")
+
+    # effect_policy（参数级 Effect 上调）尚未实现：非空即拒，避免「配置写了但被静默忽略」的假治理
+    if t.get("effect_policy") not in (None, {}, []):
+        raise ContractError(
+            f"tool_registry.yaml: {tid} effect_policy 非空，但运行期参数级 Effect 规则尚未实现"
+            "（fail-closed：先实现再启用，禁止静默忽略）")
+
+    # field_policies：READ 结果字段治理（D4）。支持 dict{field: policy} 或 list[{field, policy}]
+    fp = t.get("field_policies") or {}
+    if not isinstance(fp, (dict, list)):
+        raise ContractError(f"tool_registry.yaml: {tid} field_policies 必须是对象或数组")
+    policy_items = list(fp.items()) if isinstance(fp, dict) else [
+        (x.get("field"), x.get("policy") or x.get("action")) for x in fp if isinstance(x, dict)]
+    if isinstance(fp, list) and len(policy_items) != len(fp):
+        raise ContractError(f"tool_registry.yaml: {tid} field_policies 数组项必须是对象")
+    for field, policy in policy_items:
+        if not isinstance(field, str) or not field:
+            raise ContractError(f"tool_registry.yaml: {tid} field_policies 字段名必须是非空字符串")
+        if str(policy) not in {"visible", "masked", "hidden", "aggregate_only"}:
+            raise ContractError(
+                f"tool_registry.yaml: {tid} field_policies[{field}] 非法策略 {policy}"
+                "（visible/masked/hidden/aggregate_only）")
+
+    # concurrency：运行期 Valkey 对象/租户锁；空 = 不加锁
+    concurrency = t.get("concurrency")
+    if concurrency not in (None, {}):
+        if not isinstance(concurrency, dict):
+            raise ContractError(f"tool_registry.yaml: {tid} concurrency 必须是对象")
+        unknown = set(concurrency) - {"lock_scope", "wait_ms"}
+        if unknown:
+            raise ContractError(f"tool_registry.yaml: {tid} concurrency 未知键 {sorted(unknown)}")
+        if concurrency.get("lock_scope") not in (None, "object", "tenant", "none"):
+            raise ContractError(
+                f"tool_registry.yaml: {tid} concurrency.lock_scope 必须是 object|tenant|none")
+        wait_ms = concurrency.get("wait_ms", 2000)
+        if not isinstance(wait_ms, int) or isinstance(wait_ms, bool) or not 0 <= wait_ms <= 5000:
+            raise ContractError(f"tool_registry.yaml: {tid} concurrency.wait_ms 必须是 0–5000 整数")
+
+    idem = t["idempotency"]
+    if not isinstance(idem, dict):
+        raise ContractError(f"tool_registry.yaml: {tid} idempotency 必须是对象")
+    if t["effect"] in ("AUTO_WRITE", "CONFIRM_WRITE") and idem.get("key") != "run_id+tool+args_hash":
+        raise ContractError(
+            f"tool_registry.yaml: {tid} 写工具 idempotency.key 必须是 run_id+tool+args_hash（D35）")
+
+    schema = t["args_schema"]
+    if not isinstance(schema, dict):
+        raise ContractError(f"tool_registry.yaml: {tid} args_schema 必须是对象")
+    props = schema.get("properties", {})
+    if not isinstance(props, dict):
+        raise ContractError(f"tool_registry.yaml: {tid} args_schema.properties 必须是对象")
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(x, str) for x in required):
+        raise ContractError(f"tool_registry.yaml: {tid} args_schema.required 必须是字符串列表")
+    missing_props = [x for x in required if x not in props]
+    if missing_props:
+        raise ContractError(
+            f"tool_registry.yaml: {tid} required 字段未在 properties 声明：{missing_props}")
+    for name, prop in props.items():
+        if not isinstance(prop, dict):
+            raise ContractError(f"tool_registry.yaml: {tid} 参数 {name} 的 schema 必须是对象")
+        declared_type = prop.get("type")
+        types = declared_type if isinstance(declared_type, list) else [declared_type]
+        unknown_types = [x for x in types if x is not None and x not in _JSON_SCHEMA_TYPES]
+        if unknown_types:
+            raise ContractError(f"tool_registry.yaml: {tid} 参数 {name} 非法 type {unknown_types}")
+    if not isinstance(t["result_schema"], dict):
+        raise ContractError(f"tool_registry.yaml: {tid} result_schema 必须是对象")
+    if not isinstance(t["audit"], dict):
+        raise ContractError(f"tool_registry.yaml: {tid} audit 必须是对象")
+
+
 def load_tool_registry() -> list[dict]:
-    """C-01：ToolSpec v2 注册表。effect 必须在权威枚举内。"""
+    """C-01：ToolSpec v2 注册表。effect 必须在权威枚举内，且全字段运行期契约可校验。"""
+    # 注意：本函数不做 lru_cache——配置错误必须在每次 CI/启动校验时暴露；
+    # 运行期 ToolRegistry.load 自带 _loaded 缓存，热路径不重复解析 YAML。
     data = _load_yaml(CONFIG_DIR / "tool_registry.yaml")
     _reject_unknown_keys(data, {"contract_version", "tools"}, "tool_registry.yaml")
     allowed = {
@@ -159,10 +284,14 @@ def load_tool_registry() -> list[dict]:
         "args_schema", "result_schema", "audit",
     }
     out = []
+    seen: set[str] = set()
     for t in data.get("tools", []):
         _reject_unknown_keys(t, allowed, "tool_registry.yaml")
-        if t["effect"] not in EFFECTS:
-            raise ContractError(f"tool_registry.yaml: {t['id']} 非法 effect {t['effect']}")
+        tid = t.get("id")
+        if tid in seen:
+            raise ContractError(f"tool_registry.yaml: 重复工具 id {tid}（后者会静默覆盖前者）")
+        seen.add(tid)
+        _validate_tool_entry(t)
         out.append(t)
     return out
 

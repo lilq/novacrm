@@ -62,8 +62,8 @@ async def _quarantine_persist(server_id: int) -> None:
 async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int) -> dict:
     """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。"""
     row = (await session.execute(text(
-        "SELECT s.id, s.name, s.endpoint_url, s.transport, s.fingerprint_sha256, s.scope, s.status, "
-        "s.quarantine_reason "
+        "SELECT s.id, s.name, s.endpoint_url, s.transport, s.fingerprint_sha256, s.scope, "
+        "s.allowed_tools, s.status, s.quarantine_reason "
         "FROM ai_mcp_server s JOIN ai_mcp_tenant_grant g ON g.server_id = s.id "
         "WHERE s.id = :sid AND g.tenant_id = :t AND g.revoked_at IS NULL "
         "AND s.status = 'approved' LIMIT 1"),
@@ -83,6 +83,15 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
     srv = await _granted_server(session, tenant_id, server_id)
     if srv["transport"] != "streamable_http":
         raise McpError(f"仅 streamable_http 合法（〔D33〕禁 stdio；发现 {srv['transport']}）")
+    # 平台预审声明的能力面必须包含 tools；只授权 resources/prompts 的 server 不得被当工具源调用
+    if "tools" not in set(srv.get("scope") or []):
+        raise McpError(f"MCP server {server_id} 预审 scope 未包含 tools（当前 {srv.get('scope')}），拒绝工具调用")
+    # 逐工具 allowlist（fail-closed）：空 = 平台尚未逐工具预审，任何工具都不得调用
+    allowed_tools = set(srv.get("allowed_tools") or [])
+    if not allowed_tools:
+        raise McpError(f"MCP server {server_id} 未登记 allowed_tools（平台须逐工具预审；空 = 全拒）")
+    if tool_name not in allowed_tools:
+        raise McpError(f"工具 {tool_name} 不在 server {server_id} 的预审 allowlist（{sorted(allowed_tools)}）")
 
     from mcp.client.streamable_http import streamable_http_client
     from mcp import ClientSession

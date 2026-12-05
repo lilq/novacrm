@@ -39,7 +39,8 @@ ROUTE_KEY = "router.classify"  # A-04：M0 意图分类（生产代码只引用�
 # SKILL 源严重序（kernel Effect 枚举的放宽方向）——cap 取「允许该工具的所有 skill 中最宽松上限」：
 # M0 编排 run 是多个 skill 的组合面，取最严会把未被某 skill 引用的合法用途误伤；SKILL.md 的
 # max_effect 本身即治理签署值，最宽松者已足够收窄（SKILLS §7.2 tools_allow ⊆ 注册表已有机检）。
-_EFFECT_ORDER = ["READ", "AUTO_WRITE", "CONFIRM_WRITE", "FORBIDDEN"]
+# 上限/宽松序与 ai.contracts.EFFECT_ORDER 同源：FORBIDDEN < READ < CONFIRM_WRITE < AUTO_WRITE
+_EFFECT_ORDER = ["FORBIDDEN", "READ", "CONFIRM_WRITE", "AUTO_WRITE"]
 
 
 def _tool_skill_caps() -> dict[str, "Effect"]:
@@ -360,6 +361,9 @@ async def run_copilot(
             continue
         if spec["effect"] not in ("CONFIRM_WRITE", "AUTO_WRITE"):
             continue  # READ 工具（如 I7 的 sql.ro_query）不进 M0 的意图提案目录——它们不是「写意图」
+        if spec["id"] == "ai.derived.write":
+            # 派生层写入是 Skill/触发器专用通道（AUTO_WRITE 豁免 GATE-2）；M0 自由文本不得直接产派生行
+            continue
         if source_channel_inferred:
             continue  # G1-2：inferred 渠道永不产写意图（admission 硬闸，运行期判定见上方 resolve_strength）
         if not rbac_has(permissions, spec["required_permission"]):
@@ -484,6 +488,10 @@ async def run_copilot(
     except Exception as exc:  # flag/overlay 查询失败按关闭处理（提案制兜底，fail-safe）
         log.awarning("auto_write flag/overlay lookup failed, fallback to plan", error=str(exc))
         ff_auto_write = False
+    # D25：overlay 的 Effect 上限与工具黑名单随 ctx 进入 registry.call 的执行期判定
+    # （此前只在提案判定用 overlay_max；自动执行分支传的 ctx 没有 overlay，收窄被绕过）
+    ctx.overlay_max = overlay.get("max_effect")
+    ctx.overlay_deny_tools = set(((overlay.get("tighten") or {}).get("tools.deny") or []))
     current_values = {}
     from ai.plan_service import AUTO_APPLY_AGENT  # 名册「写由子 Profile 判定」的域映射
     tool_skill_caps = _tool_skill_caps()  # B-R08 后 SKILL 源启用（tools_allow 反向索引）
@@ -500,7 +508,16 @@ async def run_copilot(
             op_probe = TOOL_OP.get(spec.id)
             ctx.agent_id = AUTO_APPLY_AGENT.get(op_probe, AGENT_ID)
             ctx.skill_max_effect = tool_skill_caps.get(spec.id)
-            decision = reg.decide(ctx, spec, overlay_max=overlay.get("max_effect"))
+            # 产提案 = 人确认路径：AUTO_WRITE 工具按 CONFIRM_WRITE 请求（skill max_effect=CONFIRM_WRITE
+            # 的技能因此仍能提案；真正自动执行由 maybe_auto_apply 按声明档单独判定，两闸不混用）
+            from ai.policy.kernel import Effect as _Effect
+
+            _proposal_effect = (_Effect.CONFIRM_WRITE if spec.effect is _Effect.AUTO_WRITE
+                                else spec.effect)
+            decision = reg.decide(ctx, spec, overlay_max=overlay.get("max_effect"),
+                                  requested_effect=_proposal_effect)
+            # 无害归一后再校验（模型常把 id 写成数字、把布尔写成 "false"）——提案与执行同口径
+            it["args"] = reg._normalize_args(spec, it.get("args") or {})
             reg._validate_args(spec, it.get("args") or {})  # 参数级收紧：不可执行的建议不配成为提案
         except (ToolNotFound, ToolError) as exc:
             restricted.append({"tool_id": it.get("tool_id"), "reason": f"{getattr(exc, 'code', 'TOOL.ERROR')}: {exc}"})
@@ -547,7 +564,7 @@ async def run_copilot(
         auto = await maybe_auto_apply(
             session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, on_behalf=None,
             op=op, args=args, proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
-            ff_auto_write=ff_auto_write, overlay=overlay, ctx=ctx,
+            ff_auto_write=ff_auto_write, overlay=overlay, ctx=ctx, tool_id=spec.id,
         )
         if auto:
             actions.append({"action_id": auto["action_id"], "tool_id": spec.id,
@@ -568,6 +585,7 @@ async def run_copilot(
             reason=it.get("evidence"), proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
             current_values=current_values, skill_version=skill_version,
             model=(llm_result.model if llm_result else None),
+            taint=int(ctx.taint or 0),
         )
         actions.append({"action_id": plan["plan_id"], "tool_id": spec.id, "description": spec.description,
                         "args": args, "evidence": it.get("evidence"), "status": "proposed",
