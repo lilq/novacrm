@@ -23,10 +23,16 @@ from .models import SysDept, SysMembership, SysMembershipRole, SysRole, SysTenan
 
 BUILTIN_ROLES = [
     {"code": "tenant_admin", "name": "租户管理员", "data_scope": 3, "permissions": {"*": ["*"]}},
-    {"code": "sales_manager", "name": "销售经理", "data_scope": 2, "permissions": {"crm": ["read", "write"], "report": ["read"]}},
-    {"code": "sales_rep", "name": "销售代表", "data_scope": 1, "permissions": {"crm": ["read", "write"]}},
-    {"code": "bid_head", "name": "投标部负责人", "data_scope": 2, "permissions": {"bid": ["read", "write"], "crm": ["read"]}},
-    {"code": "bid_staff", "name": "投标人员", "data_scope": 1, "permissions": {"bid": ["read", "write"]}},
+    # KB 权限：所有角色可检索（kb.search 工具 required_permission=kb.read）；经理/投标负责人可建档与审核
+    # （AI 的 kb.write 提案同样落待审区，权限不因 AI 绕过 maker-checker）
+    {"code": "sales_manager", "name": "销售经理", "data_scope": 2,
+     "permissions": {"crm": ["read", "write"], "report": ["read"], "kb": ["read", "write", "review"]}},
+    {"code": "sales_rep", "name": "销售代表", "data_scope": 1,
+     "permissions": {"crm": ["read", "write"], "kb": ["read"]}},
+    {"code": "bid_head", "name": "投标部负责人", "data_scope": 2,
+     "permissions": {"bid": ["read", "write"], "crm": ["read"], "kb": ["read", "write", "review"]}},
+    {"code": "bid_staff", "name": "投标人员", "data_scope": 1,
+     "permissions": {"bid": ["read", "write"], "kb": ["read"]}},
 ]
 
 ACTOR_TYPE_RULE = 3
@@ -133,13 +139,23 @@ async def seed_default_stage_template(session: AsyncSession, tenant_id: int) -> 
 
 
 async def seed_builtin_roles(session: AsyncSession, tenant_id: int) -> None:
-    """内置 5 角色（builtin=1，不可删）；支持复制后裁剪（builtin=0）。"""
+    """内置 5 角色（builtin=1，不可删）；支持复制后裁剪（builtin=0）。
+
+    已存在的 builtin 角色按当前代码定义**同步** permissions/data_scope——内置角色是代码资产，
+    租户定制走「复制后裁剪」；不同步会让新增能力（如 KB 读写）在老租户永远不可用。
+    """
     rows = (await session.execute(select(SysRole).where(SysRole.tenant_id == tenant_id))).scalars().all()
-    existing = {r.code for r in rows}
+    by_code = {r.code: r for r in rows}
     for spec in BUILTIN_ROLES:
-        if spec["code"] in existing:
-            continue
-        session.add(SysRole(id=new_id(), tenant_id=tenant_id, code=spec["code"], name=spec["name"], builtin=1, data_scope=spec["data_scope"], permissions=spec["permissions"], creator_id=0, creator_name="system"))
+        row = by_code.get(spec["code"])
+        if row is None:
+            session.add(SysRole(id=new_id(), tenant_id=tenant_id, code=spec["code"], name=spec["name"],
+                                builtin=1, data_scope=spec["data_scope"], permissions=spec["permissions"],
+                                creator_id=0, creator_name="system"))
+        elif row.builtin:
+            row.name = spec["name"]
+            row.data_scope = spec["data_scope"]
+            row.permissions = spec["permissions"]
 
 
 async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int) -> PrincipalContext | None:
@@ -182,7 +198,8 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
             dept_path = dept.path
 
     # caller_tokens 闭包（服务端算，客户端不可传入；TECH §7〔T40〕/TOOLS §4.4）
-    tokens = [f"p:t:{tenant_id}", f"p:m:{ms.id}", "p:x"]
+    # p:u 是「个人」令牌：个人知识空间（manual_upload）按用户隔离，不能只靠 p:t 租户令牌。
+    tokens = [f"p:t:{tenant_id}", f"p:m:{ms.id}", f"p:u:{user_id}", "p:x"]
     tokens += [f"p:r:{code}" for code in roles]
     if dept_path and dept_path != "/":
         for seg in [p for p in dept_path.split("/") if p]:

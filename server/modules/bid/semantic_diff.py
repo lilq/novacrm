@@ -62,7 +62,8 @@ def _clause_ids(text: str) -> set[str]:
 
 
 async def impact_summary(old_text: str, new_text: str, *, tenant_id: int,
-                         skill_body: str | None = None) -> dict:
+                         skill_body: str | None = None, skill_version: str = "v1",
+                         skill_data_class: int | None = None) -> dict:
     """影响归纳（LLM）：改动对废标风险与评分项的影响——只归纳，不重复 diff 原文。"""
     diff = structural_diff(old_text, new_text)
     removed_clauses = _clause_ids(old_text or "") - _clause_ids(new_text or "")
@@ -77,8 +78,9 @@ async def impact_summary(old_text: str, new_text: str, *, tenant_id: int,
             f"被删除的条款号（系统检测）：{sorted(removed_clauses) or '无'}\n\n"
             "输出影响归纳（1-5 条）。")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
-                                   response_json=True, max_tokens=500, temperature=0.2)
+                                   skill_version=skill_version, system=system, user_content=user,
+                                   response_json=True, max_tokens=500, temperature=0.2,
+                                   call_data_class=skill_data_class)
     parsed = parse_json_object(result.content) or {}
     impacts = []
     for it in (parsed.get("impact") or [])[:5]:

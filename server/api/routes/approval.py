@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
+from infra.log import get_logger
 from infra.snowflake import new_id
 from modules.approval.models import ApprovalInstance, ApprovalTask
 from modules.approval.service import (ApprovalError, apply_biz_result, configure_flow, decide_approval,
@@ -179,6 +180,14 @@ async def decide_route(instance_id: int, body: DecideBody,
     except ApprovalError as exc:
         raise _appr_err(exc) from exc
     await session.commit()
+    # 审批终态 → KB 先例自动归档（先例 RAG 的数据源；事务提交后入队，失败不回滚审批）
+    if result.get("status") in (1, 2):
+        try:
+            from worker.main import kb_precedent_ingest
+
+            await kb_precedent_ingest.kiq(principal.tenant_id, instance_id)
+        except Exception as exc:  # noqa: BLE001 — 队列不可用不阻断审批；先例可后续补录
+            get_logger("approval").warning("precedent enqueue failed", error=str(exc))
     return {"code": "OK", "data": result}
 
 

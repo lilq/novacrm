@@ -188,17 +188,60 @@ def main() -> int:
     # B-W02 两条差集断言（SKILLS §7.2「未注册即发版失败」的机检）：
     #   ①每个 SKILL.md 的 tools_allow ⊆ 注册表 ids；②PLAN_OPS 16 op 每项在 OP_TOOL 有键
     #   （值 None = 显式留痕——合法，但必须有键，不允许「缺失」这种静默降级）。
+    #   2026-12-05 补：Skill ↔ Agent 双向一致性 + max_effect ≤ agent 上限（此前 agents.yaml
+    #   可声明不存在的 skill、skill 声明的 agent 也可不列它——名册与实际能力长期漂移）。
     try:
         if str(SERVER) not in sys.path:
             sys.path.insert(0, str(SERVER))
+        from ai.agents_registry import load_agents
         from ai.contracts import load_tool_registry
         from ai.skill_loader import load_skills
 
         registered_ids = {t["id"] for t in load_tool_registry()}
-        for sid, spec in load_skills().items():
+        all_skills = load_skills()
+        agents = {a["id"]: a for a in load_agents()}
+        effect_rank = {"READ": 0, "CONFIRM_WRITE": 1, "AUTO_WRITE": 2, "FORBIDDEN": 3}
+
+        # agent → skill 引用必须可解析（精确 @version；禁止名册宣称不存在的技能）
+        for aid, a in agents.items():
+            for ref in a["skills"]:
+                if ref not in all_skills:
+                    problems.append(f"agents.yaml: {aid} 引用未注册 skill {ref}（SKILLS §7.2）")
+
+        # 代码里的 get_skill/resolve_skill("literal") 必须可解析（拼写错误/删技能后遗留调用点 → CI 红）。
+        # 只扫生产目录（tests 故意引用未注册 skill 做失败断言；docstring 示例不算调用点）。
+        import re as _re
+
+        base_names = {k.split("@", 1)[0] for k in all_skills}
+        code_refs: set[str] = set()
+        _skill_call = _re.compile(
+            r"(?:get_skill|resolve_skill|try_resolve_skill)\(\s*(?:[^,\n]*,\s*){0,3}[\"']([a-z0-9_.]+)[\"']")
+        for sub in ("ai", "modules", "api", "worker"):
+            for py in (SERVER / sub).rglob("*.py"):
+                try:
+                    for m in _skill_call.finditer(py.read_text(encoding="utf-8", errors="replace")):
+                        code_refs.add(m.group(1))
+                except OSError:
+                    continue
+        unknown_refs = code_refs - base_names
+        if unknown_refs:
+            problems.append(f"代码 get_skill/resolve_skill 引用未注册 skill {sorted(unknown_refs)}（SKILLS §7.2）")
+
+        for sid, spec in all_skills.items():
             unknown = set(spec.tools_allow or []) - registered_ids
             if unknown:
                 problems.append(f"skill {sid}: tools_allow 引用未注册工具 {sorted(unknown)}（SKILLS §7.2）")
+            # skill → agent 双向一致 + 安全上限
+            for aid in spec.agents:
+                agent = agents.get(aid)
+                if agent is None:
+                    problems.append(f"skill {sid}: 声明未登记 agent {aid}（agents.yaml）")
+                    continue
+                if sid not in agent["skills"]:
+                    problems.append(f"skill {sid}: 声明 agent {aid} 未在 agents.yaml 的 skills 中列出（双向不一致）")
+                if effect_rank.get(spec.max_effect, 99) > effect_rank.get(agent["max_effect"], 99):
+                    problems.append(
+                        f"skill {sid}: max_effect={spec.max_effect} 超过 agent {aid} 上限 {agent['max_effect']}")
             # B-R08：golden ≥20 例/skill（G1-3；仅 execution_mode=normal——observe=准备态；
             # needs_review=true 的占位行不计入有效例数）
             if spec.execution_mode != "normal":

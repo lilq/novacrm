@@ -1,0 +1,20 @@
+{"case_id": "db-c1", "input": {"task_due": 3, "task_today": 1, "approval_pending": 2, "ai_cards": 4}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c2", "input": {"task_due": 0, "task_today": 2, "approval_pending": 1, "ai_cards": 0}, "expect_contains": {"order_first": "task_today"}, "needs_review": false}
+{"case_id": "db-c3", "input": {"task_due": 0, "task_today": 0, "approval_pending": 3, "ai_cards": 2}, "expect_contains": {"order_first": "approval_pending"}, "needs_review": false}
+{"case_id": "db-c4", "input": {"task_due": 0, "task_today": 0, "approval_pending": 0, "ai_cards": 5}, "expect_contains": {"order_first": "ai_cards"}, "needs_review": false}
+{"case_id": "db-c5", "input": {"task_due": 0, "task_today": 0, "approval_pending": 0, "ai_cards": 0}, "expect_contains": {"empty": true, "order_first": null}, "needs_review": false}
+{"case_id": "db-c6", "input": {"task_due": 5, "task_today": 4, "approval_pending": 3, "ai_cards": 2}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c7", "input": {"task_due": 1, "task_today": 6, "approval_pending": 0, "ai_cards": 1}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c8", "input": {"task_due": 0, "task_today": 7, "approval_pending": 8, "ai_cards": 0}, "expect_contains": {"order_first": "task_today"}, "needs_review": false}
+{"case_id": "db-c9", "input": {"task_due": 0, "task_today": 0, "approval_pending": 6, "ai_cards": 9}, "expect_contains": {"order_first": "approval_pending"}, "needs_review": false}
+{"case_id": "db-c10", "input": {"task_due": 2, "task_today": 0, "approval_pending": 0, "ai_cards": 1}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c11", "input": {"task_due": 0, "task_today": 1, "approval_pending": 0, "ai_cards": 0}, "expect_contains": {"order_first": "task_today"}, "needs_review": false}
+{"case_id": "db-c12", "input": {"task_due": 0, "task_today": 0, "approval_pending": 1, "ai_cards": 0}, "expect_contains": {"order_first": "approval_pending"}, "needs_review": false}
+{"case_id": "db-c13", "input": {"task_due": 0, "task_today": 0, "approval_pending": 0, "ai_cards": 1}, "expect_contains": {"order_first": "ai_cards"}, "needs_review": false}
+{"case_id": "db-c14", "input": {"task_due": 10, "task_today": 0, "approval_pending": 0, "ai_cards": 0}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c15", "input": {"task_due": 0, "task_today": 10, "approval_pending": 0, "ai_cards": 0}, "expect_contains": {"order_first": "task_today"}, "needs_review": false}
+{"case_id": "db-c16", "input": {"task_due": 0, "task_today": 0, "approval_pending": 10, "ai_cards": 0}, "expect_contains": {"order_first": "approval_pending"}, "needs_review": false}
+{"case_id": "db-c17", "input": {"task_due": 0, "task_today": 0, "approval_pending": 0, "ai_cards": 10}, "expect_contains": {"order_first": "ai_cards"}, "needs_review": false}
+{"case_id": "db-c18", "input": {"task_due": 4, "task_today": 4, "approval_pending": 4, "ai_cards": 4}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c19", "input": {"task_due": 1, "task_today": 1, "approval_pending": 1, "ai_cards": 1}, "expect_contains": {"order_first": "task_due"}, "needs_review": false}
+{"case_id": "db-c20", "input": {"task_due": 0, "task_today": 3, "approval_pending": 3, "ai_cards": 3}, "expect_contains": {"order_first": "task_today"}, "needs_review": false}

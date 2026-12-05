@@ -357,7 +357,7 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
     B-P0-1 答案层消费：检索命中 → 经 kb.answer 合成**带引用答案**（grounded_answer）——
     skill 调用返回「答案 + 引用 chunk + 充分性判定」，不是检索结果列表（问题清单验收原话）。
     检索层拒绝（τ）/答案层拒答（sufficiency/模型自评）→ answer=None + refused=true。"""
-    from modules.kb.answer import answer as kb_answer
+    from modules.kb.answer import answer as synthesize_answer
     from modules.kb.service import search as kb_search
 
     query = str(args.get("query") or "")
@@ -378,7 +378,9 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
         ans: dict = {"answer": None, "citations": [], "refused": False, "degraded": False}
         if bool(args.get("synthesize", True)):
             try:
-                ans = await kb_answer.answer(s, ctx.tenant_id, ctx.user_id, query, hits)
+                # 此前把函数 `answer` 当模块用（kb_answer.answer）→ AttributeError + 静默降级，
+                # kb.search 工具永远只回检索列表；此处直接调用答案层函数。
+                ans = await synthesize_answer(s, ctx.tenant_id, ctx.user_id, query, hits)
             except Exception as exc:
                 await _kb_log.awarning("kb.search answer degraded", error=str(exc))
                 ans = {"answer": None, "citations": [], "refused": False, "degraded": True,
@@ -388,6 +390,30 @@ async def _kb_search(ctx: ToolCallContext, args: dict) -> dict:
             "refused": bool(out.get("refused") or ans.get("refused")),
             "answer_degraded": bool(ans.get("degraded")),
             "notice": "检索结果仅供参考；与业务数据冲突时以业务数据为准"}
+
+
+async def _kb_write(ctx: ToolCallContext, args: dict) -> dict:
+    """kb.write：AI 知识建档提案（A4/A5 整理的知识、先例、竞对结论）。
+
+    口径（BUILD_ARCHITECTURE §7.2）：一律 `proposed` 待审——AI 不直接让知识生效；
+    source_trust=auto_derived（排名降权、逐条可追溯）；审核仍走 maker-checker（作者≠审核人）。
+    """
+    from modules.kb.service import ingest_document
+
+    space_key = str(args.get("space_key") or "corp_manual")
+    title = str(args.get("title") or "").strip()[:255]
+    content = str(args.get("content") or "").strip()
+    if not title:
+        raise ValueError("kb.write：title 必填")
+    if len(content) < 30:
+        raise ValueError("kb.write：content 过短（≥30 字符）")
+    async with tenant_session(ctx.tenant_id) as s:
+        out = await ingest_document(
+            s, ctx.tenant_id, (ctx.user_id, ctx.realname),
+            space_key=space_key, title=title, content=content, doc_type="md",
+            source_trust="auto_derived", force_state="proposed",
+        )
+    return {**out, "notice": "AI 建档已入待审区；需另一成员审核通过后才参与检索"}
 
 
 async def _mcp_call(ctx: ToolCallContext, args: dict) -> dict:
@@ -438,6 +464,11 @@ async def _mail_draft(ctx: ToolCallContext, args: dict) -> dict:
     except Exception as exc:  # 证据检索降级：草稿照常落卡（evidence=NULL 显式无引用）
         await _kb_log.awarning("mail.draft kb evidence degraded", error=str(exc))
     async with tenant_session(ctx.tenant_id) as s:
+        # 同租户同 kind 的旧草稿先清掉：ai_derived 有 active 唯一约束
+        # （uq_ai_derived_active_obj_kind）——此前第二次 mail.draft 直接 500（重复键）。
+        await s.execute(_t(
+            "DELETE FROM ai_derived WHERE tenant_id = :t AND obj_type = 'mail_draft' "
+            "AND obj_id = 0 AND kind = 'mail.draft'"), {"t": ctx.tenant_id})
         await s.execute(_t(
             "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, "
             "confidence, skill_id, agent_id, actor_type, creator_id, creator_name) "
@@ -555,6 +586,7 @@ HANDLERS.update({
                                      ["opp_id", "rtype", "status"], owner_col=None),
     "config.read": _config_read,
     "kb.search": _kb_search,
+    "kb.write": _kb_write,
     "mcp.call": _mcp_call,  # C-W02 试点（两段闸+指纹在 infra.mcp_client；污点降级在此层）
     # CW（有确定性 service 的先绑定；其余 ToolSpec 已注册、handler 随 B-W03）
     "crm.lead.create": _lead_create,

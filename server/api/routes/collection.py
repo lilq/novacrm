@@ -156,14 +156,16 @@ async def intel_brief_api(body: IntelBriefBody, session: AsyncSession = Depends(
     if not items:
         return {"code": "OK", "data": {"brief": "", "signals": [], "sources": [],
                                        "note": "池内暂无可摘要条目——先经采集入池"}}
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("intel.scan").body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "intel.scan",
+                                    agent_id="a4_intel")
+    skill_body = _spec.body if _spec else None
     uid, uname = actor_of(principal)
     try:
-        out = await intel_brief(session, principal.tenant_id, items, skill_body=skill_body)
+        out = await intel_brief(session, principal.tenant_id, items, skill_body=skill_body,
+                                skill_version=_spec.version if _spec else "unknown",
+                                skill_data_class=_spec.max_data_class if _spec else None)
     except LlmUnavailable as exc:
         raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
     # 摘要落派生层（同 kind 覆盖；卡片随 Inbox 通道由前端拉取）
@@ -174,10 +176,11 @@ async def intel_brief_api(body: IntelBriefBody, session: AsyncSession = Depends(
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, 'collection', 0, 'intel.brief', CAST(:v AS jsonb), CAST(:ev AS jsonb), "
-        "0.8, 'intel.scan', 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        "0.8, 'intel.scan', :sv, :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id,
          "v": json.dumps({"brief": out["brief"], "signals": out["signals"]}, ensure_ascii=False, default=str),
          "ev": json.dumps({"sources": out["sources"]}, ensure_ascii=False, default=str),
+         "sv": _spec.version if _spec else "unknown",
          "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
          "c": uid, "cn": uname})
     await session.commit()
@@ -192,14 +195,16 @@ class ScreenBody(BaseModel):
 async def screen_clauses(body: ScreenBody, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
     """合同条款初筛（§5.3；触发矩阵新增「合同附件上传」行的消费面）：条款标注（只读）。"""
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("contract.clause_screen").body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "contract.clause_screen",
+                                    agent_id="a4_intel")
+    skill_body = _spec.body if _spec else None
     try:
         out = await screen_contract_clauses(session, principal.tenant_id, body.contract_text,
-                                            skill_body=skill_body)
+                                            skill_body=skill_body,
+                                            skill_version=_spec.version if _spec else "unknown",
+                                            skill_data_class=_spec.max_data_class if _spec else None)
     except LlmUnavailable as exc:
         raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
     return {"code": "OK", "data": {"ai_generated": True, **out}}

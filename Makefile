@@ -15,7 +15,12 @@ ifeq ($(wildcard $(PY)),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
-.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap
+.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate
+
+# 本地模型与 reranker 联调凭据（可用环境覆盖；生产档由 .env/密钥管理注入）
+RAG_LLM_KEY ?= nova-dev-local-key
+RAG_RERANK_KEY ?= nova-dev-rerank-key
+RAG_EMBED_MODEL_PATH ?= /home/lileiqiang/models/Qwen/Qwen3-Embedding-0.6B
 
 gate: static-checks unit-tests
 	@echo "== gate: PASS（静态机检 + 单测；完整门禁跑 make gate-full）=="
@@ -72,7 +77,7 @@ bootstrap:
 
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────
 
-gate-full: gate deps-check loop-engineering probe-db schema-check gov-baseline db-tests golden gate-e2e stream-e2e
+gate-full: gate deps-check loop-engineering probe-db schema-check gov-baseline db-tests golden rag-gate gate-e2e stream-e2e
 	@echo "== gate-full: PASS =="
 
 # P2-06：依赖导入自检（运行 venv 与 requirements.txt 漂移 → 门禁红而非运行时 500）
@@ -104,6 +109,22 @@ gate-e2e:
 	@curl -sf --max-time 4 -o /dev/null http://127.0.0.1/healthz || \
 	  { echo "gate-e2e: FAIL —— API 经 nginx :80 不可达（compose 栈未启动？）"; exit 1; }
 	$(PY) tools/e2e/gate_e2e_test.py
+
+# RAG 质量门禁（AI_KB_DESIGN §8.2）：Recall@8 ≥0.85、引用正确率 ≥0.95（fail-closed）。
+# 真模型前置：主模型 8088 + reranker 8090 都必须在线，rerank 降级即判失败（不伪造通过）。
+rag-gate:
+	@curl -sf --max-time 4 --noproxy '*' -H "Authorization: Bearer $(RAG_LLM_KEY)" \
+	  http://172.30.0.1:8088/v1/models > /dev/null || \
+	  { echo "rag-gate: FAIL —— 主模型 172.30.0.1:8088 不在线（llama-server）"; exit 1; }
+	@curl -sf --max-time 4 --noproxy '*' -H "Authorization: Bearer $(RAG_RERANK_KEY)" \
+	  http://172.30.0.1:8090/health > /dev/null || \
+	  { echo "rag-gate: FAIL —— reranker 172.30.0.1:8090 不在线（rerank_degraded 不得伪造通过）"; exit 1; }
+	cd server && env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+	  NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  NOVA_EMBED_MODEL_PATH=$(RAG_EMBED_MODEL_PATH) \
+	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) \
+	  NOVA_RERANK_URL=http://172.30.0.1:8090 NOVA_RERANK_KEY=$(RAG_RERANK_KEY) \
+	  $(PY) scripts/rag_gate.py --min-recall 0.85 --min-citation 0.95
 
 stream-e2e:
 	$(PY) tools/e2e/stream_e2e_test.py

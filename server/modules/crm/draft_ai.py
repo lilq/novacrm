@@ -67,7 +67,8 @@ async def memory_preferences(session: AsyncSession, p, customer_id: int | None) 
 
 
 async def draft_message(session: AsyncSession, tenant_id: int, *, scene: str, factpack: dict,
-                        memories: list[dict], tone: str = "专业", skill_body: str | None = None) -> dict:
+                        memories: list[dict], tone: str = "专业", skill_body: str | None = None,
+                        skill_version: str = "v1", skill_data_class: int | None = None) -> dict:
     """起草（LLM）：事实包 + 记忆偏好 + 语气 → 草稿（subject/body）；引用 = 事实包键与记忆 id。"""
     import json as _json
 
@@ -80,8 +81,9 @@ async def draft_message(session: AsyncSession, tenant_id: int, *, scene: str, fa
             f"语气：{tone}\n事实包（数字以此为准）：\n{_json.dumps(factpack, ensure_ascii=False, default=str)}\n"
             f"客户偏好记忆：\n{_json.dumps(memories, ensure_ascii=False)}\n\n起草消息。")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
-                                   response_json=True, max_tokens=700, temperature=0.4)
+                                   skill_version=skill_version, system=system, user_content=user,
+                                   response_json=True, max_tokens=700, temperature=0.4,
+                                   call_data_class=skill_data_class)
     parsed = parse_json_object(result.content) or {}
     return {"subject": str(parsed.get("subject") or "")[:200], "body": str(parsed.get("body") or "")[:2000],
             "references": {"factpack_keys": sorted(factpack.keys()),

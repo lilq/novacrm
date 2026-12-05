@@ -1,0 +1,44 @@
+---
+skill_id: memory.extract
+version: v1
+domain: crm
+agents: [a8_coach]
+tools_allow: []
+max_effect: CONFIRM_WRITE
+autonomy_default: L0
+execution_mode: normal
+queue_class: batch
+data_classes: [L1, L2]
+context_budget_tokens: 4000
+acceptance:
+  golden_min: 20
+  evidence_verbatim_min: 1.0
+description: 记忆候选抽取（从成员拜访/沟通原文提炼软知识；只产候选，落库由确定性校验 a–g 决定）
+author: nova-core
+approved_by: pending-review
+---
+
+# rubric（记忆抽取：只找字段表达不了的软知识，evidence 必须逐字来自原文）
+
+输入 = 成员提供的拜访/沟通原文 + 可锚定对象（customer/project）。输出严格 JSON：
+`{"candidates":[{"mem_key":"<键>","value_text":"<一句话，≤80字>",
+"evidence":["<原文逐字片段>"],"anchor_refs":[{"type":"customer|project","id":"<对象id>"}]}]}`。
+
+判定维度：
+1. **只产可写的键**：`mem_key` 只能取组装层动态给出的键白名单（不同部署的 writers 可能不同）；
+   白名单外的键一律不产出。
+2. **软知识边界**：业务字段能表达的内容（决策角色、金额、日期、阶段）不要入记忆；
+   只提炼偏好、沟通习惯、承诺、决策链叙述等字段表达不了的信息。
+3. **逐字证据**：每条候选至少 1 条 `evidence`，必须逐字来自原文（代码校验，不改写）。
+4. **不编造**：`value_text` 不得引入原文没有的事实；不得含手机号/证件号/邮箱（源头脱敏）。
+5. **数量与锚点**：最多 5 条；`anchor_refs` 只能用成员给出的对象 id；无值得记的内容输出空数组。
+6. **宁缺毋滥**：原文是纯业务流水（报价/进度/金额）时输出 `{"candidates":[]}`。
+
+**硬约束（代码，模型不可越过）**：模型只产候选；`modules.memory.service` 的确定性校验 a–g
+决定能否落库（同 run 幂等）；模型不可用 → 任务失败、不落任何记忆（不写空记忆占位）。
+
+# acceptance
+
+- golden 20 例：候选键命中 + evidence 逐字命中；纯业务文本 → 空候选
+- 隐私：候选文本不得含手机号/证件号/邮箱（代码扫描兜底）
+- 降级：LLM 不可用 → run 失败（status=2），不落半成品记忆

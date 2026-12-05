@@ -277,6 +277,10 @@ services:
       NOVA_DOCPARSE_PADDLE: "1"   # C-R04:PaddleOCR 3.7+PP-StructureV3 版面引擎(包已装,探针 package=True;显式启用——评审 P1-03 口径)
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
       NOVA_LLM_LOCAL_KEY: nova-dev-local-key
+      # 本地 reranker（Qwen3-Reranker-0.6B @ llama.cpp --rerank）；llama-server 带 --api-key 时
+      # 未带 Authorization 会 401 → 检索静默降级为 RRF 序。key 与启动参数保持一致。
+      NOVA_RERANK_URL: http://172.30.0.1:8090
+      NOVA_RERANK_KEY: nova-dev-rerank-key
       NOVA_DOC_CONVERT_URL: http://doc-convert:8092   # I6〔T101〕DOCX→PDF 唯一路径（仅内网）
       # B-G03 OTel 导出（2026-11-28 核查修复：此前 compose 无此 env，otel.py 拿不到端点 →
       # Langfuse 只见容器不见 trace）。未配置（默认空）= 不导出、行为同前；起 langfuse profile

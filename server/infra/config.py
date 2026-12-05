@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     env: str = "dev"  # dev / staging / prod
     role: str = "api"  # api / worker / scheduler
 
+    # 平台运营白名单（W3 Skill 状态机/发布）：逗号分隔 user_id。
+    # 不引入 platform_admin 租户角色——避免租户管理员通过 /org/members 自授跨租户权限。
+    platform_admin_ids: str = ""
+
     database_url: str = "postgresql+psycopg://novacrm_app:novacrm_dev_pw@localhost:5432/novacrm"
     migration_url: str = ""  # B-W04 对账作业的 owner 通道（NOVA_MIGRATION_URL；空则退 database_url）
     # 连接池预算（2026-12 容量修复）：单进程 pool_size+max_overflow 必须纳入多进程总预算，

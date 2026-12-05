@@ -21,8 +21,18 @@ log = get_logger("kb.answer")
 
 # 充分性词面阈值：命中 chunk 与问题的关键词重叠比例低于此 → 判定「检索结果不足以作答」
 SUFFICIENCY_OVERLAP_MIN = 0.12
+# 领域同义词归一（词面判定用）：开票/开具 → 发票；收款 → 回款（知识库语料多用「回款/发票」）
+_QUERY_SYNONYMS = (("开票", "发票"), ("开具", "发票"), ("收款", "回款"))
+# 语义支撑阈值（独立于检索层 τ=0.35）：向量 top1 余弦 ≥0.55 时允许进入模型自评，
+# 避免「开票/收款」这类词面差异把正确召回误判为无关（模型仍可用 insufficient 拒答）。
+SUFFICIENCY_COSINE_MIN = 0.55
 MAX_CONTEXT_CHUNKS = 6   # 喂给模型的 chunk 上限（context_budget 约 12k 内）
-_CHUNK_CHARS = 700       # 每 chunk 最多带的字符数
+_CHUNK_CHARS = 1800      # 每 chunk 最多带的字符数（检索层已回 text；quote 仅作 UI 摘要）
+
+
+def _chunk_text(hit: dict) -> str:
+    """答案层取完整 chunk 文本；兼容只有 quote 的旧调用/缓存。"""
+    return str(hit.get("text") or hit.get("quote") or "")
 
 
 def _keywords(q: str) -> set[str]:
@@ -35,20 +45,29 @@ def _keywords(q: str) -> set[str]:
     return out
 
 
+def _normalized_query(q: str) -> str:
+    text = q or ""
+    for src, dst in _QUERY_SYNONYMS:
+        text = text.replace(src, dst)
+    return text
+
+
 def sufficiency(query: str, hits: list[dict]) -> bool:
     """独立充分性判定（答案层自有，不复用 TAU）：命中与问题的词面重叠判断。
 
     规则（确定性，可单测）：任一 hit 的（关键词命中数 / 问题关键词数）≥ SUFFICIENCY_OVERLAP_MIN
-    → 充分；否则拒答。这不是语义判定而是「检索是否关联到问题」的底线检查——语义层面由
-    模型自评（insufficient → 拒答）补足。
+    → 充分；或任一命中向量余弦 ≥ SUFFICIENCY_COSINE_MIN（语义支撑，独立于检索 τ）→ 交模型自评；
+    否则拒答。语义层面最终由模型自评（insufficient → 拒答）补足。
     """
     if not hits:
         return False
-    kws = _keywords(query)
+    kws = _keywords(_normalized_query(query))
+    if any((h.get("cosine") or 0.0) >= SUFFICIENCY_COSINE_MIN for h in hits):
+        return True
     if not kws:
         return True  # 无法词面判断（纯虚词问题）→ 交给模型自评
     for h in hits:
-        text = (h.get("quote") or "") + (h.get("title") or "")
+        text = _chunk_text(h) + (h.get("title") or "")
         overlap = sum(1 for k in kws if k in text) / len(kws)
         if overlap >= SUFFICIENCY_OVERLAP_MIN:
             return True
@@ -59,14 +78,37 @@ def _build_context(hits: list[dict]) -> tuple[str, list[dict]]:
     """命中 → 带编号的上下文块（供模型引用；引用编号 = [n]）。"""
     parts, numbered = [], []
     for i, h in enumerate(hits[:MAX_CONTEXT_CHUNKS], start=1):
-        label = f"[{i}] {h.get('title') or '未命名'}（{h.get('space_key') or ''}）："
-        text = (h.get("quote") or "")[:_CHUNK_CHARS]
+        label = (f"[{i}] {h.get('title') or '未命名'}（{h.get('space_key') or ''}"
+                 f" · {h.get('source_trust') or 'tenant_authored'}）：")
+        text = _chunk_text(h)[:_CHUNK_CHARS]
         parts.append(f"{label}\n{text}")
         numbered.append({"n": i, "hit": h})
     return "\n\n".join(parts), numbered
 
 
 _VERIFY_RE = re.compile(r"\[(\d+)\]")
+
+
+def _norm_ws(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+def _cited_probe_ok(sentence: str, chunk_text: str) -> bool:
+    """引用句逐字回指：取句尾连续原文片段（20/12/8 字），任一命中即通过。
+
+    为什么不是整句严格等值：模型常在短句前补主语/标题词（如「幕墙铝型材应采用 6063-T5」
+    比原文多「幕墙」），整句比对会把**真实引用**误判为未验证；这里要求至少 8 个连续字符
+    逐字出现在对应 chunk（空白归一），仍能拦住改写/编造（机器可判、可单测）。
+    """
+    probe = _norm_ws(sentence)
+    body = _norm_ws(chunk_text)
+    if not probe:
+        return True
+    for n in (20, 12, 8):
+        if len(probe) >= n and probe[-n:] in body:
+            return True
+    return len(probe) < 8 and probe in body
+
 
 
 async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[dict],
@@ -82,8 +124,12 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
                 "degraded": False, "model": None}
 
     context, numbered = _build_context(hits)
+    # 本次 prompt 的聚合密级：命中里取最大（网关按端点 data_class_max 再拒一次；L4 已在检索层剔除）
+    call_dc = max([int(h.get("data_class") or 2) for h in hits] or [2])
     system = (
         "你是 NovaCRM 知识库的问答助手。**只依据给定的资料块回答**，每个事实句尾标注来源编号 [n]。"
+        "引用句必须逐字摘自对应资料块的连续原文，不要改写、不要补标题或主语前缀；"
+        "无法逐字引用时不要标注 [n]。"
         "资料不足以回答时输出 JSON {\"insufficient\": true}。"
         "不要编造资料里没有的内容；不要输出资料外的知识。"
         "回答用简体中文，纯文本，句尾带 [n] 引用编号。只输出 JSON："
@@ -99,6 +145,7 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
                 user_content=user, temperature=0.1, max_tokens=900,
                 agent_id="m0_copilot", skill_version="v1",
                 response_json=True, require_serving=require_serving, state_truncated=False,
+                call_data_class=call_dc,
             )
         except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
             await log.awarning("answer degraded (llm unavailable)", error=str(exc))
@@ -126,17 +173,20 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
             if not m:
                 continue
             n = int(m.group(1))
-            chunk_text = numbered[n - 1]["hit"].get("quote") or ""
-            probe = sentence[:m.start()].strip()[-20:]
-            if probe and probe not in chunk_text:
+            chunk_text = _chunk_text(numbered[n - 1]["hit"])
+            if not _cited_probe_ok(sentence[:m.start()], chunk_text):
                 unverified.append(n)
         if unverified and attempt == 1:
             retry_note = f"引用 [n]={sorted(set(unverified))} 的句子在对应资料块中找不到原文（引用必须逐字来自资料）"
             continue
         citations = [{"n": n, "chunk_id": numbered[n - 1]["hit"].get("chunk_id"),
                       "doc_id": numbered[n - 1]["hit"].get("doc_id"),
+                      "doc_version": numbered[n - 1]["hit"].get("doc_version"),
                       "seq": numbered[n - 1]["hit"].get("seq"),
                       "title": numbered[n - 1]["hit"].get("title"),
+                      "space_key": numbered[n - 1]["hit"].get("space_key"),
+                      "heading_path": numbered[n - 1]["hit"].get("heading_path") or [],
+                      "source_trust": numbered[n - 1]["hit"].get("source_trust"),
                       "verified": n not in unverified} for n in cited]
         return {"answer": answer_text, "citations": citations, "refused": False,
                 "refuse_reason": None,

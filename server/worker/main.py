@@ -126,9 +126,31 @@ async def run_rules_for_tenant(tenant_id: int) -> list[dict]:
     return [{"rule": r.rule_code, "affected": r.affected, "ok": r.ok} for r in results]
 
 
+@standard_broker.task
+async def kb_precedent_ingest(tenant_id: int, instance_id: int) -> dict:
+    """审批终态 → KB 先例（AI_KB_DESIGN §3.4；确定性模板，非 LLM）。
+
+    在 API 事务提交后入队；worker 独立会话写入，失败不影响审批结果（先例可重跑）。
+    """
+    _ensure_repo_on_path()
+    from infra.db import tenant_session
+    from infra.log import get_logger
+    from modules.kb.precedent import ingest_approval_precedent
+
+    log = get_logger("kb-precedent-task")
+    try:
+        async with tenant_session(tenant_id) as session:
+            return await ingest_approval_precedent(session, tenant_id, instance_id)
+    except Exception as exc:  # noqa: BLE001 — 先例归档失败不回滚审批；记录后人工/重跑补齐
+        log.error("kb precedent ingest failed", tenant_id=tenant_id,
+                  instance_id=instance_id, error=str(exc), exc_info=True)
+        return {"ok": False, "reason": str(exc)[:200]}
+
+
 @file_broker.task
 async def run_bid_pipeline_task(tenant_id: int, request_id: int, run_key: str,
                                 materials: dict, skill_body: str | None = None,
+                                skill_version: str = "v1", skill_data_class: int | None = None,
                                 person: list | tuple | None = None) -> dict:
     """标书起草管道异步执行（P2-08 / §7.12：API 只入队即返，长任务（多轮 LLM）在 file-worker 跑）。
 
@@ -141,6 +163,7 @@ async def run_bid_pipeline_task(tenant_id: int, request_id: int, run_key: str,
     async with tenant_session(tenant_id) as session:
         deps = Deps(session=session, tenant_id=tenant_id, run_key=run_key,
                     materials=materials, skill_body=skill_body,
+                    skill_version=skill_version, skill_data_class=skill_data_class,
                     person=tuple(person) if person else (0, "pipeline-worker"))
         out = await run_bid_pipeline(deps)
         await session.commit()  # 节点产物落库（草稿区〔R16〕）
@@ -160,9 +183,16 @@ async def parse_bid_doc(tenant_id: int, tender_doc_id: str) -> dict:
     _ensure_repo_on_path()
     from modules.bid.extract import extract_tender, mark_parse_failed
 
+    async def _do(session):
+        from ai.skill_registry import resolve_skill
+
+        resolved = await resolve_skill(session, tenant_id, "bid.extract", agent_id="a5_bid")
+        return await extract_tender(session, tenant_id, int(tender_doc_id),
+                                    skill_body=resolved.body, skill_version=resolved.version,
+                                    skill_data_class=resolved.max_data_class)
+
     return await _run_isolated(
-        lambda session: extract_tender(session, tenant_id, int(tender_doc_id)),
-        tenant_id=tenant_id, what="招标文件解析",
+        _do, tenant_id=tenant_id, what="招标文件解析",
         on_fail=lambda session, reason: mark_parse_failed(session, tenant_id, int(tender_doc_id), reason))
 
 
@@ -178,6 +208,59 @@ async def recheck_quarantined(tenant_id: int, file_id: str) -> dict:
 
 
 @file_broker.task
+async def kb_doc_parse(tenant_id: int, run_key: str, file_id: int, doc_type: str,
+                       space_key: str, title: str, data_class: int,
+                       actor_id: int = 0, actor_name: str = "kb-pipeline") -> dict:
+    """知识文档解析段（AI_KB_DESIGN §4.2 第 2–3 段；file-worker 解析隔离）。
+
+    成功后把嵌入段投递到 standard 队列（解析与 embedding 分离，各自排队互不阻塞）；
+    投递失败显式写 failed 节点——否则客户端轮询会永远停在「处理中」。
+    """
+    _ensure_repo_on_path()
+    from modules.kb import ingest_pipeline as pipe
+
+    result = await _run_isolated(
+        lambda session: pipe.parse_stage(session, tenant_id, run_key=run_key, file_id=file_id,
+                                         doc_type=doc_type, actor=(actor_id, actor_name)),
+        tenant_id=tenant_id, what="知识文档解析",
+        on_fail=lambda session, reason: pipe.mark_failed(
+            session, tenant_id, run_key, pipe.NODE_PARSE, reason))
+    if not result.get("ok"):
+        return result
+    from api.routes.files import _try_enqueue
+
+    enqueued = await _try_enqueue(kb_doc_embed.kiq(
+        tenant_id, run_key, file_id, doc_type, space_key, title, data_class, actor_id, actor_name))
+    if not enqueued:
+        from infra.db import tenant_session
+
+        async with tenant_session(tenant_id) as s2:
+            await pipe.mark_failed(s2, tenant_id, run_key, pipe.NODE_EMBED,
+                                   "嵌入任务入队失败（队列不可用），请重试")
+            await s2.commit()
+        return {"ok": False, "reason": "QUEUE.UNAVAILABLE", **result}
+    return result
+
+
+@standard_broker.task
+async def kb_doc_embed(tenant_id: int, run_key: str, file_id: int, doc_type: str,
+                       space_key: str, title: str, data_class: int,
+                       actor_id: int = 0, actor_name: str = "kb-pipeline") -> dict:
+    """知识文档嵌入段（切分 + embedding + 入库；standard 队列，不占解析隔离队列）。"""
+    _ensure_repo_on_path()
+    from modules.kb import ingest_pipeline as pipe
+
+    return await _run_isolated(
+        lambda session: pipe.embed_stage(
+            session, tenant_id, run_key=run_key, file_id=file_id, space_key=space_key,
+            title=title, doc_type=doc_type, data_class=data_class,
+            actor=(actor_id, actor_name)),
+        tenant_id=tenant_id, what="知识文档嵌入",
+        on_fail=lambda session, reason: pipe.mark_failed(
+            session, tenant_id, run_key, pipe.NODE_EMBED, reason))
+
+
+@file_broker.task
 async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = None,
                            ref_id: str | None = None) -> dict:
     """语音转写（I6 骨架 + C-R02 扩展；asr 路由档：FunASR/faster-whisper 自托管 → 不可用即挂起不落云）。
@@ -189,17 +272,20 @@ async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = 
     from modules.crm.voice_notes import transcribe_and_summarize
     from modules.kb.file_review import mark_stage_failed
 
-    skill_body = None
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("task.debrief").body
-    except Exception:  # skill 未注册/加载失败 → voice_notes 内联 prompt 兜底（行为不回退）
-        skill_body = None
+    resolved_version = "v1"
+
+    async def _do(session):
+        nonlocal resolved_version
+        from ai.skill_registry import resolve_skill
+
+        resolved = await resolve_skill(session, tenant_id, "task.debrief", agent_id="a3_project")
+        resolved_version = resolved.version
+        return await transcribe_and_summarize(session, tenant_id, int(file_id), ref_type, ref_id,
+                                              skill_body=resolved.body, skill_version=resolved.version,
+                                              skill_data_class=resolved.max_data_class)
 
     result = await _run_isolated(
-        lambda session: transcribe_and_summarize(session, tenant_id, int(file_id), ref_type, ref_id,
-                                                 skill_body=skill_body),
-        tenant_id=tenant_id, what="语音转写",
+        _do, tenant_id=tenant_id, what="语音转写",
         on_fail=lambda session, reason: mark_stage_failed(session, tenant_id, file_id, reason))
     if not result.get("ok") or result.get("replayed"):
         return result
@@ -208,7 +294,8 @@ async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = 
     try:
         proposed = await _run_isolated(
             lambda session: _propose_action_items(session, tenant_id, int(file_id), ref_type, ref_id,
-                                                  result.get("action_items") or []),
+                                                  result.get("action_items") or [],
+                                                  skill_version=resolved_version),
             tenant_id=tenant_id, what="行动项提案")
         result["plan_ids"] = proposed
     except Exception as exc:
@@ -221,7 +308,7 @@ async def transcribe_voice(tenant_id: int, file_id: str, ref_type: str | None = 
 
 async def _propose_action_items(session, tenant_id: int, file_id: int,
                                 ref_type: str | None, ref_id: str | None,
-                                items: list[dict]) -> list[int]:
+                                items: list[dict], *, skill_version: str = "v1") -> list[int]:
     """行动项 → task.create Plan 提案（C-R02；CW——人确认后执行 crm.task.create）。
 
     去重（两层）：①同源——同 voice_file 已有 task.create 提案（任意态）且内容相同 → 跳过；
@@ -256,7 +343,7 @@ async def _propose_action_items(session, tenant_id: int, file_id: int,
             diff={"tool_call": {"tool_id": "crm.task.create", "args": args}},
             reason=f"语音纪要行动项（来源逐字：{(it.get('quote') or '')[:60]}）",
             proposed_by=(creator.id if creator else 0), proposed_name="voice_notes",
-            current_values=None, skill_version="v1")
+            current_values=None, skill_version=skill_version)
         plan_ids.append(plan["plan_id"])
     return plan_ids
 
@@ -277,6 +364,7 @@ async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, a
 
     from ai.gateway import KillSwitchActive, check_kill_switch
     from ai.ledger import AgentRun
+    from ai.skill_registry import resolve_skill
     from infra.db import tenant_session
     from infra.log import get_logger
     from modules.identity.service import is_flag_on, resolve_membership
@@ -314,8 +402,12 @@ async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, a
                 principal = await resolve_membership(session, user_id, tenant_id)
                 if principal is None:
                     return await _finish(2, "MEMBERSHIP.NOT_FOUND")
+                resolved = await resolve_skill(session, tenant_id, "memory.extract",
+                                               agent_id=AUTHOR_AGENT)
                 cands = await extract_candidates(tenant_id=tenant_id, run_id=int(run_id), text=text,
-                                                 anchors=anchors, require_serving=require_serving)
+                                                 anchors=anchors, require_serving=require_serving,
+                                                 skill_body=resolved.body, skill_version=resolved.version,
+                                                 skill_data_class=resolved.max_data_class)
                 stats = await commit_candidates(session, p=principal, run_id=int(run_id), author_agent=AUTHOR_AGENT,
                                                sources=[{"kind": "member", "text": text}], source_taint=source_taint,
                                                candidates=cands)

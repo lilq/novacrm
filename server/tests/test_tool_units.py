@@ -42,6 +42,20 @@ def _ctx(perms: dict | None = None, scope: int = 3) -> ToolCallContext:
 
 # ---------------- 契约注册表 ----------------
 
+def test_skill_tools_allow_blocks_unlisted_tool():
+    """skill.tools_allow 非空 = 白名单：Plan/确认执行不得绕过技能声明调用其它工具。"""
+    reg = ToolRegistry()
+
+    async def fake(ctx, args):
+        return {"ok": True}
+
+    reg.register_handler("crm.task.create", fake)
+    ctx = _ctx(scope=3)
+    ctx.skill_tools_allow = {"crm.lead.create"}
+    with pytest.raises(ToolPermDenied, match="TOOL_NOT_ALLOWED"):
+        asyncio.run(reg.call(ctx, "crm.task.create", {}))
+
+
 def test_registry_loaded_and_specs_full_fields():
     reg = get_registry()
     specs = {s["id"]: s for s in reg.list_specs()}

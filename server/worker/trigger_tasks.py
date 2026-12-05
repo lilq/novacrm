@@ -8,6 +8,7 @@ inferred 硬闸（§6.14-4）：strength=inferred 的任务**禁止任何业务�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 
 from sqlalchemy import select, text
@@ -62,8 +63,17 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
     skill_id = card["skill_id"]
     strength = card["strength"]
     payload = card.get("payload") or {}
-
+    # skill 版本/执行档：observe = 影子档（判定链全跑；业务写只落 ai_observed_action）。
+    # READ 技能没有业务写，观察行仍记录（G4 对比报告需要），建议卡照常产出。
     async with tenant_session(tenant_id, **{"app.trigger_task": 1}) as session:
+        from ai.skill_registry import SkillNotAvailable, try_resolve_skill
+
+        try:
+            skill_spec = await try_resolve_skill(session, tenant_id, skill_id, agent_id=agent_id)
+        except SkillNotAvailable as exc:  # W3：隔离/租户关闭/无 active → 本次触发不跑
+            await log.awarning("trigger skill unavailable", skill=skill_id, code=exc.code)
+            return {"ok": False, "reason": exc.code, "skill": skill_id}
+        skill_version = skill_spec.version if skill_spec else "unknown"
         facts = await _fact_pack(session, rule_id, payload, tenant_id)
         # B-P0-1/B-R05 答案层消费：审批预审的先例 RAG（kb.precedent）——以**审批人投影**读取，
         # 检索命中经 kb.answer 合成带引用摘要进事实包（推理带证据，卡片可回指先例原文）
@@ -112,10 +122,33 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
             value, confidence, degraded = await _contract_screen_task(
                 session, tenant_id, facts, int(payload.get("file_id") or 0))
         else:
-            value, confidence, degraded = await _infer(tenant_id, agent_id, skill_id, facts)
+            value, confidence, degraded = await _infer(tenant_id, agent_id, skill_id, facts,
+                                                       skill_spec=skill_spec)
         obj_type, obj_id = facts.get("obj_type", "unknown"), facts.get("obj_id", 0)
         span.set_attribute("novacrm.degraded", bool(degraded))
         span.set_attribute("novacrm.obj_type", str(obj_type))
+
+        # observe 影子档（SKILLS §7.4）：判定链/推理全跑，业务写只落 ai_observed_action。
+        # 当前 observe 技能均为 READ（无业务写）——仍记录观察行供 G4 对比，建议卡照常产出；
+        # 若未来出现写侧 observe 技能，则跳过派生层/卡片，保证「零业务副作用」。
+        observe = skill_spec is not None and skill_spec.execution_mode == "observe"
+        if observe:
+            from ai.ledger import AiObservedAction
+
+            session.add(AiObservedAction(
+                id=new_id(), tenant_id=tenant_id, agent_id=agent_id, skill=skill_id,
+                skill_version=skill_version, op=f"trigger.{skill_id}",
+                intended_effect=skill_spec.max_effect, effect_decided="READ",
+                args_digest=hashlib.sha256(json.dumps(
+                    {"rule": rule_id, "obj_type": obj_type, "obj_id": str(obj_id),
+                     "conclusion": value.get("conclusion")}, ensure_ascii=False,
+                    default=str).encode()).hexdigest()[:32],
+                args_sample={"rule_id": rule_id, "obj_type": obj_type, "obj_id": str(obj_id),
+                             "conclusion": value.get("conclusion")},
+                would_require_plan=skill_spec.max_effect != "READ"))
+            if skill_spec.max_effect != "READ":
+                await session.commit()
+                return {"ok": True, "rule": rule_id, "degraded": degraded, "observed": True}
 
         # 派生层写入（ADR-047：AUTO_WRITE 豁免 GATE-2；可重算覆盖——同对象同 kind 唯一）
         from modules.semantic.models import SemanticMetric  # noqa: F401  # 占位避免误删 import
@@ -131,7 +164,7 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
             ":rid, :m, 2, 0, 'trigger')"),
             {"id": new_id(), "t": tenant_id, "ot": obj_type, "oid": int(obj_id or 0), "k": skill_id,
              "v": json.dumps(value, ensure_ascii=False), "e": json.dumps(facts.get("evidence", {}), ensure_ascii=False),
-             "c": confidence, "sid": skill_id, "sv": "v1", "aid": agent_id, "rid": None, "m": None})
+             "c": confidence, "sid": skill_id, "sv": skill_version, "aid": agent_id, "rid": None, "m": None})
 
         # Inbox 卡片（建议卡；同一对象同时最多一张待决卡片——PRD §5.1）
         title = f"AI 评估：{facts.get('title') or obj_type}"
@@ -142,7 +175,7 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
                      category="ai_card", title=title, content=body,
                      ref={"obj_type": obj_type, "obj_id": str(obj_id)})
         await session.commit()
-    return {"ok": True, "rule": rule_id, "degraded": degraded}
+    return {"ok": True, "rule": rule_id, "degraded": degraded, "observed": observe}
 
 
 async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -> dict:
@@ -372,7 +405,8 @@ async def _fact_pack(session, rule_id: str, payload: dict, tenant_id: int = 0) -
     return facts
 
 
-async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict) -> tuple[dict, float | None, bool]:
+async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict,
+                 *, skill_spec=None) -> tuple[dict, float | None, bool]:
     """推理：模型可用 → skill rubric 推理（结构化结论+证据+置信）；不可用 → 规则占位卡（显式降级）。
 
     SKILL.md body 即 system 提示（B-R08 生产线产物）；输出 JSON {conclusion, reason, next_step, score?}。
@@ -384,12 +418,13 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict) -> t
     fallback = ({"conclusion": "规则占位：模型暂不可用，建议人工复核",
                  "reason": "LLM unavailable", "next_step": "人工查看对象详情"},
                 None, True)
-    try:
-        from ai.skill_loader import get_skill
-
-        spec = get_skill(skill_id)
-        system = spec.body or f"你是 {agent_id} 的评估助手。"
-    except Exception:
+    version = "unknown"
+    call_dc: int | None = None
+    if skill_spec is not None:
+        system = skill_spec.body or f"你是 {agent_id} 的评估助手。"
+        version = skill_spec.version
+        call_dc = skill_spec.max_data_class
+    else:
         system = f"你是 {agent_id} 的评估助手。"
 
     system += ('\n输出 JSON：{"conclusion": "...", "reason": "...", "next_step": "...", '
@@ -399,7 +434,8 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict) -> t
     try:
         result = await chat_completion(
             tenant_id=tenant_id, route_key="*.evaluate", system=system, user_content=user,
-            temperature=0.2, max_tokens=700, agent_id=agent_id, skill_version="v1",
+            temperature=0.2, max_tokens=700, agent_id=agent_id, skill_version=version,
+            call_data_class=call_dc,
             state_truncated=False, pool_wait_s=30,
             kind="scheduled")  # OPS §3.3：巡检推理归 platform_scheduled 成本池，不计租户配额
     except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
@@ -454,12 +490,15 @@ async def _contract_screen_task(session, tenant_id: int, facts: dict, file_id: i
         ext = (sf["file_name"] or "").rsplit(".", 1)[-1].lower() or "pdf"
         doc = await _aio.to_thread(parse_layout, raw, ext, tenant_id)
         text = doc.to_markdown()[:30000]
-        try:
-            from ai.skill_loader import get_skill
-            body = get_skill("contract.clause_screen").body
-        except Exception:
-            body = None
-        out = await screen_contract_clauses(session, tenant_id, text, skill_body=body)
+        from ai.skill_registry import try_resolve_skill
+
+        spec = await try_resolve_skill(session, tenant_id, "contract.clause_screen",
+                                       agent_id="a4_intel")
+        out = await screen_contract_clauses(
+            session, tenant_id, text,
+            skill_body=spec.body if spec else None,
+            skill_version=spec.version if spec else "v1",
+            skill_data_class=spec.max_data_class if spec else None)
         highs = [c for c in out.get("clauses", []) if c.get("risk") == "high"]
         return {"conclusion": f"条款初筛完成：{out.get('total_clauses', 0)} 条中 {len(highs)} 条高风险"
                               f"（summary: {out.get('summary', '')[:120]}）",

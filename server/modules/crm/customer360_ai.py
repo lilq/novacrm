@@ -78,7 +78,9 @@ async def memory_notes(session, p, customer_id: int) -> list[dict]:
 
 async def profile_summary(session: AsyncSession, tenant_id: int, customer_id: int,
                           factpack: dict, *, skill_body: str | None = None,
-                          memories: list[dict] | None = None) -> dict:
+                          memories: list[dict] | None = None,
+                          skill_version: str = "v1",
+                          skill_data_class: int | None = None) -> dict:
     """画像摘要（LLM）：关系脉络/风险/下一步——结论回指事实包字段（引用闭合，不产数字）。
 
     memories（B-W06 扩面）：客户历史记忆作为软知识单独段落喂入——仅供脉络/风格参考，
@@ -93,8 +95,9 @@ async def profile_summary(session: AsyncSession, tenant_id: int, customer_id: in
             f"客户历史记忆（软知识，仅供脉络参考；不得据此编造数字）：\n{mem_block}\n\n"
             "输出画像：summary（关系脉络与合作强度）、risks（1-3 条，每条带 evidence_key）、next_step。")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
-                                   response_json=True, max_tokens=600, temperature=0.3)
+                                   skill_version=skill_version, system=system, user_content=user,
+                                   response_json=True, max_tokens=600, temperature=0.3,
+                                   call_data_class=skill_data_class)
     parsed = parse_json_object(result.content)
     if parsed is None:
         raise ValueError("画像输出不是合法 JSON")

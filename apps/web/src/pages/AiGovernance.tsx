@@ -35,6 +35,17 @@ interface PlanRow {
 interface AutoAction {
   id: string; tool_id: string | null; status: string; args: Record<string, unknown> | null; time: string;
 }
+interface SkillRow {
+  skill_id: string; version: string; domain: string; agents: string[]; status: string;
+  gray_tenants: string[]; quarantine_reason: string | null; superseded_by: string | null; time: string;
+}
+interface SkillOverlayRow {
+  id: string; skill_id: string; base_version: string; overlay_schema_version: number;
+  patch: Record<string, unknown>; state: string; compatible: boolean;
+  compatibility_reason: string | null; proposed_by: string; confirmed_by: string | null;
+  cooling_until: string | null; effective_from: string | null; rebased_to: string | null;
+  audit_note: string | null; time: string;
+}
 const PLAN_STATUS: Record<string, [string, string]> = {
   pending: ["待确认", "bg-amber-100 text-amber-700"], accepted: ["已接受", "bg-blue-100 text-blue-700"],
   modified: ["已修改", "bg-blue-100 text-blue-700"], rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
@@ -46,17 +57,22 @@ export default function AiGovernance() {
   const qc = useQueryClient();
   const [msg, setMsg] = useState<string | null>(null);
   const [ovForm, setOvForm] = useState({ agent_id: "m0_copilot", max_effect: "CONFIRM_WRITE", autonomy: "observe", disable: false, note: "" });
+  const [skillForm, setSkillForm] = useState({ key: "", status: "active", disable: false, max_effect: "", note: "" });
 
   const overview = useQuery({ queryKey: ["gov-overview"], queryFn: () => api.get<Overview>("/ai/gov/overview") });
   const overlays = useQuery({ queryKey: ["gov-overlays"], queryFn: () => api.get<OverlayRow[]>("/ai/gov/overlays") });
   const observe = useQuery({ queryKey: ["gov-observe"], queryFn: () => api.get<ObserveRow[]>("/ai/gov/observe") });
   const plans = useQuery({ queryKey: ["gov-plans"], queryFn: () => api.get<{ plans: PlanRow[]; auto_actions: AutoAction[] }>("/ai/gov/plans") });
+  const registry = useQuery({ queryKey: ["skill-registry"], queryFn: () => api.get<SkillRow[]>("/ai/skills/registry") });
+  const skillOverlays = useQuery({ queryKey: ["skill-overlays"], queryFn: () => api.get<SkillOverlayRow[]>("/ai/skills/overlays") });
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["gov-overview"] });
     void qc.invalidateQueries({ queryKey: ["gov-overlays"] });
     void qc.invalidateQueries({ queryKey: ["gov-plans"] });
     void qc.invalidateQueries({ queryKey: ["ai-actions"] });
+    void qc.invalidateQueries({ queryKey: ["skill-registry"] });
+    void qc.invalidateQueries({ queryKey: ["skill-overlays"] });
   };
 
   const proposeOv = useMutation({
@@ -89,9 +105,47 @@ export default function AiGovernance() {
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "操作失败"),
   });
 
+  // W3 技能生命周期：平台状态迁移（平台运营白名单）+ 租户 overlay（只收窄/双人确认）
+  const skillPair = () => {
+    const i = skillForm.key.lastIndexOf("@");
+    return i > 0 ? [skillForm.key.slice(0, i), skillForm.key.slice(i + 1)] : ["", ""];
+  };
+  const changeSkillStatus = useMutation({
+    mutationFn: () => {
+      const [sid, ver] = skillPair();
+      return api.post(`/ai/skills/registry/${sid}/versions/${ver}/status`,
+        { status: skillForm.status, reason: skillForm.note || null });
+    },
+    onSuccess: () => { setMsg("技能状态已更新（active/gray 唯一性由 DB 兜底）"); refresh(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "状态变更失败（需平台运营白名单）"),
+  });
+  const proposeSkillOverlay = useMutation({
+    mutationFn: () => {
+      const [sid] = skillPair();
+      const patch: Record<string, unknown> = {};
+      if (skillForm.disable) patch.disable = true;
+      if (skillForm.max_effect) patch.max_effect = skillForm.max_effect;
+      return api.post("/ai/skills/overlays", { skill_id: sid, patch, note: skillForm.note || null });
+    },
+    onSuccess: () => { setMsg("技能 overlay 已发起（待另一位管理员确认；单管理员 24h 冷却）"); refresh(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "发起失败"),
+  });
+  const confirmSkillOverlay = useMutation({
+    mutationFn: (id: string) => api.post(`/ai/skills/overlays/${id}/confirm`, {}),
+    onSuccess: () => { setMsg("技能 overlay 已生效（运行期 resolve_skill 立即按新约束装配）"); refresh(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "确认失败"),
+  });
+  const suspendSkillOverlay = useMutation({
+    mutationFn: (id: string) => api.post(`/ai/skills/overlays/${id}/suspend`, { note: "治理台暂停" }),
+    onSuccess: () => { setMsg("技能 overlay 已暂停（恢复走重新确认）"); refresh(); },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : "暂停失败"),
+  });
+
   const ov = overview.data?.data;
   const pc = ov?.plan_counts ?? {};
   const ovl = overlays.data?.data;
+  const skillRows = registry.data?.data ?? [];
+  const skOverlays = skillOverlays.data?.data ?? [];
   const effective = (overlays.data as unknown as { effective?: Record<string, unknown> } | undefined)?.effective;
   const undoRateBad = ov?.undo_rate != null && ov.undo_rate > ov.g2_5_threshold;
 
@@ -276,6 +330,96 @@ export default function AiGovernance() {
           </div>
           <div className="text-[10px] text-gray-400">
             机检口径：开启 ff_auto_write / 配 autonomy=L1 时服务端校验窗口，未达成返回 GATE2.NOT_SATISFIED 并留痕审计。
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow p-4 space-y-2">
+        <div className="text-sm font-medium text-gray-600">
+          W3 技能生命周期（active/gray/deprecated/quarantined · 租户 overlay 只收窄 · 运行期 resolve_skill 立即生效）
+        </div>
+        <div className="flex flex-wrap gap-2 items-center text-xs">
+          <select className="border rounded px-2 py-1 min-w-[240px]" value={skillForm.key}
+            onChange={(e) => setSkillForm({ ...skillForm, key: e.target.value })}>
+            <option value="">选择技能版本…</option>
+            {skillRows.map((r) => (
+              <option key={`${r.skill_id}@${r.version}`} value={`${r.skill_id}@${r.version}`}>
+                {r.skill_id}@{r.version} · {r.status}
+              </option>
+            ))}
+          </select>
+          <select className="border rounded px-2 py-1" value={skillForm.status}
+            onChange={(e) => setSkillForm({ ...skillForm, status: e.target.value })}>
+            {["active", "gray", "candidate", "deprecated", "quarantined"].map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <button className="border border-gray-300 rounded px-2 py-1" disabled={!skillForm.key || changeSkillStatus.isPending}
+            onClick={() => changeSkillStatus.mutate()}>提交状态（平台运营）</button>
+          <span className="text-gray-300">|</span>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={skillForm.disable}
+            onChange={(e) => setSkillForm({ ...skillForm, disable: e.target.checked })} />disable</label>
+          <select className="border rounded px-2 py-1" value={skillForm.max_effect}
+            onChange={(e) => setSkillForm({ ...skillForm, max_effect: e.target.value })}>
+            <option value="">max_effect 不变</option>
+            {["READ", "AUTO_WRITE", "CONFIRM_WRITE", "FORBIDDEN"].map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <input className="border rounded px-2 py-1 flex-1" placeholder="原因/备注（可选）" value={skillForm.note}
+            onChange={(e) => setSkillForm({ ...skillForm, note: e.target.value })} />
+          <button className="bg-blue-600 text-white rounded px-3 py-1"
+            disabled={!skillForm.key || (!skillForm.disable && !skillForm.max_effect) || proposeSkillOverlay.isPending}
+            onClick={() => proposeSkillOverlay.mutate()}>发起租户 overlay</button>
+        </div>
+        <div className="grid grid-cols-2 gap-4 text-xs">
+          <div>
+            <div className="text-gray-400 mb-1">平台状态（读面对租户管理员开放；写面仅平台运营白名单）</div>
+            <div className="divide-y">
+              {skillRows.map((r) => (
+                <div key={`${r.skill_id}@${r.version}`} className="py-1.5 flex items-center gap-2">
+                  <span className="font-mono">{r.skill_id}@{r.version}</span>
+                  <span className={`rounded px-1.5 py-0.5 ${
+                    r.status === "active" ? "bg-green-100 text-green-700"
+                      : r.status === "gray" ? "bg-amber-100 text-amber-700"
+                        : r.status === "quarantined" ? "bg-red-100 text-red-700"
+                          : "bg-gray-100 text-gray-500"}`}>{r.status}</span>
+                  {r.gray_tenants.length > 0 && <span className="text-gray-400">灰度 {r.gray_tenants.length} 租户</span>}
+                  {r.quarantine_reason && <span className="text-red-500 truncate max-w-[180px]">{r.quarantine_reason}</span>}
+                  <span className="ml-auto text-gray-400">{fmtTime(r.time)}</span>
+                </div>
+              ))}
+              {!skillRows.length && <div className="py-4 text-gray-400 text-center">暂无技能注册记录</div>}
+            </div>
+          </div>
+          <div>
+            <div className="text-gray-400 mb-1">本租户技能 overlay（六键只降不升；确认人 ≠ 提交人）</div>
+            <div className="divide-y">
+              {skOverlays.map((r) => (
+                <div key={r.id} className="py-1.5 flex items-center gap-2">
+                  <span className="font-mono">{r.skill_id}@{r.base_version}</span>
+                  <span className="font-mono text-gray-500 truncate max-w-[160px]">{JSON.stringify(r.patch)}</span>
+                  <span className={`rounded px-1.5 py-0.5 ${
+                    r.state === "effective" ? "bg-green-100 text-green-700"
+                      : r.state === "pending_confirm" ? "bg-amber-100 text-amber-700"
+                        : r.state === "needs_reconfirm" ? "bg-orange-100 text-orange-700"
+                          : "bg-gray-100 text-gray-500"}`}>{r.state}</span>
+                  {!r.compatible && <span className="text-orange-600" title={r.compatibility_reason ?? ""}>不兼容</span>}
+                  {r.cooling_until && r.state === "pending_confirm" && (
+                    <span className="text-gray-400">冷却至 {fmtTime(r.cooling_until)}</span>)}
+                  <span className="ml-auto text-gray-400">{fmtTime(r.time)}</span>
+                  {(r.state === "pending_confirm" || r.state === "needs_reconfirm" || !r.compatible) && (
+                    <button className="text-green-700 border border-green-300 rounded px-2 py-0.5"
+                      disabled={confirmSkillOverlay.isPending}
+                      onClick={() => confirmSkillOverlay.mutate(r.id)}>确认</button>
+                  )}
+                  {r.state === "effective" && (
+                    <button className="text-red-600 border border-red-300 rounded px-2 py-0.5"
+                      disabled={suspendSkillOverlay.isPending}
+                      onClick={() => suspendSkillOverlay.mutate(r.id)}>暂停</button>
+                  )}
+                </div>
+              ))}
+              {!skOverlays.length && (
+                <div className="py-4 text-gray-400 text-center">暂无技能 overlay（disable/max_effect/tighten 可收窄本租户）</div>
+              )}
+            </div>
           </div>
         </div>
       </div>

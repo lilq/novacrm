@@ -62,11 +62,16 @@ def load_routes() -> tuple[dict[str, Any], ...]:
     return tuple(routes)
 
 
-def resolve_route(route_key: str, *, serving: str | None = None) -> dict[str, Any]:
-    """路由键 → 端点登记项（选择器：已登记 ∧ status=active ∧ serving ∧ 能力满足，按序取首个）。
+def resolve_candidates(route_key: str, *, serving: str | None = None,
+                       call_data_class: int | None = None) -> list[dict[str, Any]]:
+    """路由键 → 可用端点候选列表（按候选顺序，供网关做同能力 fallback）。
 
-    serving：调用方的 serving 要求（如 local_only 租户的 local）——候选逐一匹配，
-    无匹配即 RouteError（fail-closed，不静默换档）。
+    过滤口径与 resolve_route 一致：已登记 ∧ status=active ∧ serving ∧ 能力满足。
+    额外按本次调用的 `call_data_class` 过滤端点 `data_class_max`（密级闸，AI_DESIGN §8.4.1）：
+    - 超密级候选跳过，继续尝试后面的候选（例如本地档不够时换云端更高密级档）；
+    - 全部候选都被密级过滤 → RouteError（fail-closed，不允许"降密"到不满足的端点）。
+
+    返回值是只读引用（YAML 加载缓存），调用方不得修改。
     """
     route = next((r for r in load_routes() if r["route_key"] == route_key), None)
     if route is None:
@@ -74,6 +79,8 @@ def resolve_route(route_key: str, *, serving: str | None = None) -> dict[str, An
 
     endpoints = {e["endpoint_id"]: e for e in load_endpoints()}
     allow_dev = os.environ.get("NOVA_ENV", "dev") != "prod"
+    out: list[dict[str, Any]] = []
+    data_class_denied: list[str] = []
     for cid in route["candidates"]:
         ep = endpoints.get(cid)
         if ep is None:
@@ -87,10 +94,26 @@ def resolve_route(route_key: str, *, serving: str | None = None) -> dict[str, An
         missing = set(route.get("requires") or []) - set(ep.get("capabilities") or [])
         if missing:
             continue  # 能力不足：不伪造满足（〔AI78〕约束 1），交给下一候选
-        return ep
+        dcm = ep.get("data_class_max")
+        if call_data_class is not None and dcm is not None and int(call_data_class) > int(dcm):
+            data_class_denied.append(f"{cid}(max=L{dcm})")
+            continue
+        out.append(ep)
+    if out:
+        return out
+    if data_class_denied:
+        raise RouteError(
+            f"路由 {route_key} 无满足密级的端点：call_data_class=L{call_data_class}，"
+            f"超限候选 {data_class_denied}（AI_DESIGN §8.4.1 fail-closed）")
     raise RouteError(
         f"路由 {route_key} 无可用端点（候选 {route['candidates']}；"
         f"serving={serving}；当前登记 {sorted(endpoints)}）")
+
+
+def resolve_route(route_key: str, *, serving: str | None = None,
+                  call_data_class: int | None = None) -> dict[str, Any]:
+    """路由键 → 首个可用端点（兼容入口；fallback 执行由网关消费 resolve_candidates）。"""
+    return resolve_candidates(route_key, serving=serving, call_data_class=call_data_class)[0]
 
 
 def ctx_window_for(route_key: str) -> int:

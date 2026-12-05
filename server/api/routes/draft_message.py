@@ -45,9 +45,13 @@ async def draft_message_api(body: DraftBody, session: AsyncSession = Depends(pro
     if body.scene == "payment_remind" and not body.receivable_id:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
                                                      "message": "催收话术须提供 receivable_id"})
+    # check_kill_switch 的 flag_checker 契约为 (tenant_id, key) 位置参数——
+    # 此前 lambda **kw 只收关键字参数，收到位置实参即 TypeError → /ai/draft-message 全量 500。
+    async def _flag_checker(tenant_id, key):
+        return await is_flag_on(tenant_id, key)
+
     try:
-        await check_kill_switch(lambda **kw: is_flag_on(kw.get("tenant_id"), "ff_kill_switch"),
-                                tenant_id=principal.tenant_id)
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
@@ -60,14 +64,15 @@ async def draft_message_api(body: DraftBody, session: AsyncSession = Depends(pro
     else:
         factpack = dict(body.context)
     memories = await memory_preferences(session, principal, body.customer_id)
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill(SKILL_ID).body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    spec = await try_resolve_skill(session, principal.tenant_id, SKILL_ID, agent_id=AGENT_ID)
+    skill_body = spec.body if spec else None
     try:
         out = await draft_message(session, principal.tenant_id, scene=body.scene, factpack=factpack,
-                                  memories=memories, tone=body.tone, skill_body=skill_body)
+                                  memories=memories, tone=body.tone, skill_body=skill_body,
+                                  skill_version=spec.version if spec else "unknown",
+                                  skill_data_class=spec.max_data_class if spec else None)
         degraded = False
     except (LlmUnavailable, ValueError):
         out = fallback_template(body.scene, factpack)  # 模板降级显式（ADR-033 不静默）
@@ -89,7 +94,8 @@ async def draft_message_api(body: DraftBody, session: AsyncSession = Depends(pro
          "cf": 0.0 if degraded else 0.8, "sk": SKILL_ID, "ag": AGENT_ID, "rid": new_id(),
          "m": out.get("model"), "c": uid, "cn": uname})
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID, skill=SKILL_ID,
-                         skill_version="v1", trigger="web_ui", queue_class="interactive",
+                         skill_version=spec.version if spec else "unknown",
+                         trigger="web_ui", queue_class="interactive",
                          status=1, turns=1, tokens_in=out.get("usage", {}).get("tokens_in") or 0,
                          tokens_out=out.get("usage", {}).get("tokens_out") or 0,
                          model=out.get("model"), endpoint_id=None, latency_ms=None, first_token_ms=None,

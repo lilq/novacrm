@@ -36,7 +36,7 @@ DIMENSIONS = {
 
 
 async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity,
-                 rtype: int) -> tuple[str, list[dict], bool]:
+                 rtype: int, caller_tokens: list[str] | None = None) -> tuple[str, list[dict], bool]:
     """聚合本项目事实素材；返回 (素材文本, citations, 素材是否被裁)。只喂事实，标注「无数据」让模型留空。
 
     素材按条数/字数硬裁（报价 5 条、标书各 300 字、跟进 10 条各 80 字）；是否真的裁掉了内容须如实
@@ -105,6 +105,31 @@ async def _gather(session: AsyncSession, tenant_id: int, opp: CrmOpportunity,
             cites.append({"field": "competitor", "evidence": info.competitor})
         if info.evaluate:
             lines.append("业主评价：" + info.evaluate)
+
+    # 知识库先例/竞对/标书参考（KB §3.1 precedent 源）：把历史同类结论带进复盘，
+    # 检索失败不阻断（素材缺失可见，报告仍需人工归档）。
+    try:
+        from modules.kb.service import search as kb_search
+
+        kb_out = await kb_search(
+            session, tenant_id=tenant_id, user_id=0,
+            query=f"{opp.project_name} {'中标' if rtype == 1 else '失标'} 复盘 先例 竞对",
+            space_keys=["precedent", "competitor", "bid_lib"], k=5,
+            caller_tokens=caller_tokens,
+        )
+        kb_hits = kb_out.get("hits") or []
+        if kb_hits:
+            lines.append("知识库先例/竞对参考：")
+            for h in kb_hits:
+                text = (h.get("text") or h.get("quote") or "")
+                cut = cut or len(text) > 240
+                lines.append(f"- {h.get('title') or '未命名'}：{text[:240]}")
+                cites.append({"field": "reason", "evidence": f"KB：{h.get('title')}",
+                              "kind": "kb", "chunk_id": h.get("chunk_id"),
+                              "doc_version": h.get("doc_version"),
+                              "source_trust": h.get("source_trust")})
+    except Exception as exc:
+        log.warning("win-loss kb search degraded: %s", exc)
     return "\n".join(lines), cites, cut
 
 
@@ -117,8 +142,15 @@ _DIM_KEYS = {k for dims in DIMENSIONS.values() for k, _ in dims}
 
 
 async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: int,
-                                rtype: int, actor: tuple[int, str]) -> CrmWinLossReport:
-    """AI 起草分析报告 → status=0 草稿（不回写 report_archived——归档必须人工确认）。"""
+                                rtype: int, actor: tuple[int, str],
+                                caller_tokens: list[str] | None = None,
+                                skill_body: str | None = None,
+                                skill_version: str = "v1",
+                                skill_data_class: int | None = None) -> CrmWinLossReport:
+    """AI 起草分析报告 → status=0 草稿（不回写 report_archived——归档必须人工确认）。
+
+    skill_body/skill_version 由组装层注入（模块层不 import ai）；skill 正文是唯一 rubric 通道。
+    """
     from modules.crm.service import ValidationError, get_opportunity
 
     if rtype not in (1, 2):
@@ -126,18 +158,20 @@ async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: i
     opp = await get_opportunity(session, tenant_id, opp_id)
     if opp.end_type is not None:
         raise ValidationError("商机已处于终态，不可再起草报告")
-    material, cites, state_cut = await _gather(session, tenant_id, opp, rtype)
+    material, cites, state_cut = await _gather(session, tenant_id, opp, rtype, caller_tokens)
     dims = "\n".join(f"- {k}: {label}" for k, label in DIMENSIONS[rtype])
     label = "中标" if rtype == 1 else "失标"
     result = await chat_completion(
-        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
-        system=("你是投标复盘分析师：只输出 JSON，只基于给定事实起草，素材没有的维度写"
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
+        system=(skill_body or
+                "你是投标复盘分析师：只输出 JSON，只基于给定事实起草，素材没有的维度写"
                 "「（素材缺失，请人工补充）」，禁止编造报价数字与竞对信息。"),
         user_content=(f"以下是一段{label}复盘的事实素材：\n\n{material}\n\n"
                       f"按维度起草{label}分析报告：\n{dims}\n\n"
                       '输出 JSON：{"summary": "一句话纪要（≥30字）", "price_review": "...", '
                       '"qualification": "...", "technology": "...", "competitor": "...", "reason": "..."}'),
         response_json=True, max_tokens=2500, temperature=0.3, pool_wait_s=POOL_WAIT_S,
+        call_data_class=skill_data_class,
         state_truncated=state_cut)  # 〔MM45〕素材被裁须记账：模型基于残缺事实起草复盘
     parsed = parse_json_object(result.content)
     if not parsed or not (parsed.get("summary") or "").strip():

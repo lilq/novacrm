@@ -51,7 +51,8 @@ def system_prompt() -> str:
 
 
 async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note: str | None = None,
-                       trace_id: str | None = None):
+                       trace_id: str | None = None, skill_version: str = SKILL_VERSION,
+                       skill_data_class: int | None = None):
     """调 LLM 生成 SQL（经 infra 网关，100% 过 Gateway）；返回 (llm_result, 解析后的 dict)。"""
     today = datetime.now(UTC).date().isoformat()
     user = f"今天是 {today}。业务问题：{question}"
@@ -59,7 +60,8 @@ async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note
         user += f"\n\n上一版 SQL 未通过安全校验：{retry_note}\n请只改用允许的视图与函数后重新输出（仍只输出 JSON）。"
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
                                    user_content=user, temperature=0.0, max_tokens=900, response_json=True,
-                                   agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
+                                   agent_id=AGENT_ID, skill_version=skill_version, run_id=run_id,
+                                   call_data_class=skill_data_class,
                                    state_truncated=False, trace_id=trace_id)  # 〔MM45〕判定类调用：问题与语义层完整给出
     return result, (parse_json_object(result.content) or {})
 
@@ -163,8 +165,13 @@ async def _semantic_conflict_hit(session, tenant_id: int, sql: str) -> dict | No
     return None
 
 
-async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict:
-    """主入口：生成 → 校验（不过则带原因重试一次）→ EXPLAIN 预检 → 由调用方经工具注册表执行。"""
+async def ask(session: AsyncSession, p: PrincipalContext, question: str, *,
+              skill_body: str | None = None, skill_version: str = SKILL_VERSION,
+              skill_data_class: int | None = None) -> dict:
+    """主入口：生成 → 校验（不过则带原因重试一次）→ EXPLAIN 预检 → 由调用方经工具注册表执行。
+
+    skill_body/skill_version/data_class 由路由层从 SKILL 注册表注入（modules 不 import ai）；
+    未注册时退回内联 prompt + catalog.SKILL_VERSION（行为不回退）。"""
     question = (question or "").strip()
     if not 4 <= len(question) <= MAX_QUESTION:
         raise ValueError("问题长度须为 4–500 字")
@@ -182,20 +189,22 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     llm, data, sql_raw, note, rewritten, tables, turns = None, {}, None, "", None, [], 1
     smq_raw: str | None = None
     try:
+        smq_system = skill_body or (
+            "你是语义查询编译器的前端。把用户问题转成 SMQ 语义查询 JSON："
+            '{"view": "v_nl_opportunity|v_nl_customer|v_nl_lead|v_nl_contract|v_nl_receivable'
+            '|v_nl_activity|v_nl_task|v_nl_member|v_crm_quote_visible", '
+            '"metrics": ["count 或 sum:列 或 avg:列"], "group_by": ["列"], '
+            '"filters": [{"column": "列", "op": "=|!=|>|>=|<|<=|in|like", "value": ...}], '
+            '"time_range": {"column": "时间列", "from": "...", "to": "..."}, '
+            '"order_by": {"column": "列", "dir": "desc"}, "limit": 100}。'
+            "列名必须用资料里给的列；聚合在 metrics 里表达（sum:金额列 / avg:率列 / count）。"
+            "只输出 JSON。")
         smq_llm = await chat_completion(
-            tenant_id=p.tenant_id, route_key="qa.nl2sql", system=(
-                "你是语义查询编译器的前端。把用户问题转成 SMQ 语义查询 JSON："
-                '{"view": "v_nl_opportunity|v_nl_customer|v_nl_lead|v_nl_contract|v_nl_receivable'
-                '|v_nl_activity|v_nl_task|v_nl_member|v_crm_quote_visible", '
-                '"metrics": ["count 或 sum:列 或 avg:列"], "group_by": ["列"], '
-                '"filters": [{"column": "列", "op": "=|!=|>|>=|<|<=|in|like", "value": ...}], '
-                '"time_range": {"column": "时间列", "from": "...", "to": "..."}, '
-                '"order_by": {"column": "列", "dir": "desc"}, "limit": 100}。'
-                "列名必须用资料里给的列；聚合在 metrics 里表达（sum:金额列 / avg:率列 / count）。"
-                "只输出 JSON。"),
+            tenant_id=p.tenant_id, route_key=ROUTE_KEY, system=smq_system,
             user_content=f"用户问题：{question}\n\n可用视图与列口径：\n{schema_text()}",
             temperature=0.0, max_tokens=500, response_json=True,
-            agent_id=AGENT_ID, skill_version=SKILL_VERSION, state_truncated=False,
+            agent_id=AGENT_ID, skill_version=skill_version, call_data_class=skill_data_class,
+            state_truncated=False,
             trace_id=run_trace_id,
         )
         smq_raw = smq_llm.content
@@ -205,7 +214,8 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         turns = 1
     except Exception as exc:  # SmqError/网关异常均回退直出 SQL 老路径（降级显式：note 记录）
         note_smq = f"SMQ 回退：{type(exc).__name__}"
-        llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id)
+        llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id,
+                                       skill_version=skill_version, skill_data_class=skill_data_class)
         sql_raw, note = data.get("sql"), str(data.get("note") or "") + f"｜{note_smq}"
         rewritten = None
     if rewritten:
@@ -224,7 +234,9 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
         rejected = str(exc.reason)
         guard_verdict = {"verdict": "rejected", "reason": rejected}
         if str(sql_raw).strip():
-            llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id, retry_note=rejected)
+            llm, data = await generate_sql(p.tenant_id, question, run_id, trace_id=run_trace_id,
+                                           retry_note=rejected, skill_version=skill_version,
+                                           skill_data_class=skill_data_class)
             turns = 2
             sql_raw, note = data.get("sql"), str(data.get("note") or "")
             try:
@@ -260,6 +272,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str) -> dict
     streak = await _streak(p.tenant_id, p.user_id, rejected is not None)
     return {
         "run_id": run_id, "trace_id": run_trace_id, "question": question, "sql_original": sql_raw, "note": note,
+        "skill_version": skill_version,
         "sql": rewritten if rejected is None else None, "tables": tables if rejected is None else [],
         "rejected_reason": rejected, "turns": turns,
         "smq_raw": smq_raw, "guard": guard_verdict, "explain": explain_summary,  # C-R06 审计三件

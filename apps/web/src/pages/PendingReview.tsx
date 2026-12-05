@@ -18,6 +18,22 @@ interface DocDetail {
   chunks: { seq: number; text: string; heading_path: string[]; block_kind: number }[];
 }
 
+interface Advice {
+  deterministic: {
+    data_class_current: number; data_class_detected: number; data_class_suggested: number;
+    data_class_label: string; data_class_reasons: string[];
+    sensitive: { category: string; level: number; count: number; samples: string[] }[];
+    duplicates: { doc_id: string; title: string; space_key: string; state: string; reason: string; score: number }[];
+    chunk_count: number; chars: number;
+  };
+  ai: {
+    summary: string; key_points: string[]; risk_flags: string[];
+    suggested_space?: string | null; suggested_data_class?: number | null;
+    confidence?: number | null; ai_generated: boolean;
+  } | null;
+  degraded: boolean; degraded_reason?: string | null; model?: string | null;
+}
+
 const SPACE_LABELS: Record<string, string> = {
   corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
   competitor: "竞对情报", manual_upload: "个人上传",
@@ -30,6 +46,18 @@ export default function PendingReview() {
   const [rejecting, setRejecting] = useState<Doc | null>(null);
   const [note, setNote] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [advice, setAdvice] = useState<{ doc: Doc; data: Advice | null; loading: boolean; error?: string } | null>(null);
+
+  const loadAdvice = async (d: Doc) => {
+    if (advice?.doc.id === d.id && !advice.error) { setAdvice(null); return; }  // 再点收起
+    setAdvice({ doc: d, data: null, loading: true });
+    try {
+      const r = await api.post<Advice>(`/kb/documents/${d.id}/review-advice`, {});
+      setAdvice({ doc: d, data: r.data, loading: false });
+    } catch (e) {
+      setAdvice({ doc: d, data: null, loading: false, error: e instanceof ApiError ? e.message : "AI 建议生成失败" });
+    }
+  };
 
   // 审核决策要有内容依据（maker-checker 不是只看标题）：展开即拉取全文 chunk 序列
   const detail = useQuery({
@@ -97,6 +125,8 @@ export default function PendingReview() {
                     <button className="text-blue-700 border border-blue-300 rounded px-2 py-1 text-xs hover:bg-blue-50"
                       onClick={() => { setPreviewId(previewId === d.id ? null : d.id); setMsg(null); }}>
                       {previewId === d.id ? "收起" : "看内容"}</button>
+                    <button className="text-purple-700 border border-purple-300 rounded px-2 py-1 text-xs hover:bg-purple-50"
+                      onClick={() => loadAdvice(d)}>AI 建议</button>
                     <button className="text-green-700 border border-green-300 rounded px-2 py-1 text-xs hover:bg-green-50 disabled:opacity-40"
                       disabled={review.isPending}
                       onClick={() => review.mutate({ id: d.id, decision: "approve" })}>批准</button>
@@ -130,6 +160,60 @@ export default function PendingReview() {
           <div className="p-8 text-sm text-gray-400 text-center">没有待审文档（competitor/policy 空间入库会到这里）</div>
         )}
       </div>
+
+      {advice && (
+        <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 text-sm space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="font-medium text-purple-900">
+              AI 审核建议《{advice.doc.title}》<span className="text-xs font-normal text-purple-500 ml-2">仅辅助，不改变状态（maker-checker 不变）</span>
+            </div>
+            <button className="text-xs text-purple-500 hover:underline" onClick={() => setAdvice(null)}>收起</button>
+          </div>
+          {advice.loading && <div className="text-purple-700">生成中（本地模型）…</div>}
+          {advice.error && <div className="text-red-600">{advice.error}</div>}
+          {advice.data && (
+            <>
+              {advice.data.degraded && (
+                <div className="text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                  {advice.data.degraded_reason ?? "模型不可用，仅确定性建议"}
+                </div>
+              )}
+              {advice.data.ai && (
+                <div className="space-y-1">
+                  <div className="text-gray-800">{advice.data.ai.summary}</div>
+                  {advice.data.ai.key_points.length > 0 && (
+                    <div className="text-xs text-gray-600">要点：{advice.data.ai.key_points.join("；")}</div>
+                  )}
+                  {advice.data.ai.risk_flags.length > 0 && (
+                    <div className="text-xs text-red-600">风险：{advice.data.ai.risk_flags.join("；")}</div>
+                  )}
+                  {advice.data.ai.suggested_space && (
+                    <div className="text-xs text-gray-500">建议空间：{SPACE_LABELS[advice.data.ai.suggested_space] ?? advice.data.ai.suggested_space}
+                      {advice.data.ai.suggested_data_class ? ` · 建议密级 L${advice.data.ai.suggested_data_class}` : ""}</div>
+                  )}
+                  {advice.data.ai.ai_generated && <div className="text-[11px] text-gray-400">摘要由 AI 生成，请以正文为准</div>}
+                </div>
+              )}
+              <div className="text-xs text-gray-600">
+                密级：当前 L{advice.data.deterministic.data_class_current} · 检测 L{advice.data.deterministic.data_class_detected} ·
+                建议 <span className="font-medium">{advice.data.deterministic.data_class_label}</span>
+                {advice.data.deterministic.data_class_reasons.length > 0 && `（${advice.data.deterministic.data_class_reasons.join("、")}）`}
+                <span className="text-gray-400 ml-2">正文 {advice.data.deterministic.chars} 字 · {advice.data.deterministic.chunk_count} 块</span>
+              </div>
+              {advice.data.deterministic.sensitive.length > 0 ? (
+                <div className="text-xs text-red-600">
+                  疑似敏感：{advice.data.deterministic.sensitive.map((s) => `${s.category} ×${s.count}（${s.samples.join("、")}）`).join("；")}
+                </div>
+              ) : <div className="text-xs text-green-700">未命中敏感信息词表</div>}
+              {advice.data.deterministic.duplicates.length > 0 && (
+                <div className="text-xs text-amber-700">
+                  疑似重复：{advice.data.deterministic.duplicates.map((x) => `${x.title}（${x.reason}）`).join("；")}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {rejectedItems.length > 0 && (
         <div className="bg-white rounded-lg shadow">

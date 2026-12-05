@@ -63,9 +63,9 @@ APP（apps/mobile：React Native，功能主场，与 PC 双端 1:1，与 web �
    PostgreSQL 16 + pgvector（+ pg_jieba 中文分词）
    Valkey（缓存/队列/配额/限流）
    SeaweedFS（附件/大结果）
-   LiteLLM（模型出口；I1 起）
+   自研 LLM Gateway（应用内 `infra/llm_gateway`；ADR-048 移除 LiteLLM）
         │
-   云 LLM API / 本地 vLLM（按迭代）
+   云 LLM API / 本地 vLLM / 开发档 llama-server（按迭代）
 ```
 
 > **第十八轮更正（ADR-026）**：v0.4 的拓扑把前端画成「`PC Web（React 19）` + 独立的 `Next.js / React` 一层」。**Next.js 未在 TECH §1.1/§1.2 与 OPS §1.2 登记**，PRD §6 客户端形态定案是「PC Web = React 19 SPA」，TECH §9 的载体是 `apps/web`（React 19 + Vite + TS）。按本文自己对 Caddy 使用的同一条原则（**未登记即不可引入**，TECH 原则 10 + `check_manifest.py` 差集断言），SSR 框架不能出现在施工图里；已删。同时补 `ws/` 与 `pg_jieba` 两项 design 已登记的载体（v0.4 的 I3 写了"关键词混合"却没写分词器，中文不分词时关键词路基本失效，TECH〔T63〕）。
@@ -79,7 +79,7 @@ APP（apps/mobile：React Native，功能主场，与 PC 双端 1:1，与 web �
 | 入口 | nginx、api | — |
 | 执行 | worker、scheduler | worker 按三档拆分 |
 | 数据 | postgres、valkey、seaweedfs | postgres 热备、ClickHouse |
-| 模型 | litellm、云 LLM API | vllm、tei、doc-parse、doc-convert、asr |
+| 模型 | 自研 LLM Gateway（应用内 `infra/llm_gateway`；ADR-048 移除 LiteLLM）、云 LLM API | vllm、tei、doc-parse、doc-convert、asr |
 | 安全 | **egress-proxy（出站默认拒绝，I0 起——第十八轮从 I8 前移，GATE-0 第 1 条）**、应用内认证/限流/审计 | openbao、clamav、file-worker |
 | 观测/评测 | 应用日志 + `agent_runs`/`ai_eval_gate` | otel、prometheus/alertmanager、grafana/loki、langfuse、ai-eval-sandbox |
 | 决策器 | 轻量 LLM 档 + 规则 | vllm（structured，默认）/ sglang（仅 vLLM 不支持的权重架构）；kev.serve 作为生产 runner **降为备选**；`decision-serve` 仅作**服务名**保留（runner = vLLM structured / SGLang 按需）〔T111/E54/AI87〕。**查表字段按本文施工口径 = `ai_model_endpoint.serving`（以 T111 文字为准，TRACEABILITY §9-1）**；TECH §6 DDL 把 `serving` 定义在 `decision_model_registry` 且枚举含 `kev-serve(备选)`，该归属冲突属设计侧待澄清项，本表不再混用两处字段名 |
@@ -89,7 +89,7 @@ APP（apps/mobile：React Native，功能主场，与 PC 双端 1:1，与 web �
 >
 > **第十六轮同步说明（v0.3）**：①上一轮登记的 `docs/design/**` 指针缺口已关闭——11 份设计文档已归位 `docs/design/`（用户 2026-11-18 拍板，ADR-015），§1 的权威清单自此有效；②`BUILD_TRACEABILITY.md` / `BUILD_DECISIONS.md` 已补建，上一轮登记的文件缺口同步关闭；③「决策器」行措辞由「kev.serve 已废止」回调为「**降为备选**」：TECH 原文是「不再需要 kev.serve」且 serving 枚举仍保留 `kev-serve(备选)`，「废止」超出原文；④**新登记一处设计文档自身矛盾**：T111 文字写「由 `ai_model_endpoint.serving` 字段决定」，但 TECH §6 DDL（自称表结构唯一事实源）把 `serving` 定义在 `decision_model_registry` 上——施工**以 T111 文字口径为准**（N178：T90 新增 `ai_model_endpoint` 即为取代第十二轮写在 `decision_model_registry.serving` 的旧枚举），矛盾已登记 `BUILD_TRACEABILITY.md` §9 待设计侧下轮澄清；另 OPS §1.2 decision-serve 行（〔O52〕）仍残留第十二轮「kev→自带 kev.serve」旧口径未随 〔O64〕 更新，引用时以 O64/T111/AI87 为准。
 
-**v1 常驻服务目标：6–8 个**：nginx、api、worker、postgres、valkey、seaweedfs、**egress-proxy（I0 起，出站默认拒绝的实现载体〔O13/O24〕）**、litellm（I1 起）。（Caddy 未在 TECH §1.2 / OPS §1.2 登记，按「未登记即不可引入」原则不入部署清单，仅可作开发机本地反代。egress-proxy 从"后续"提到 I0 会让 I0 服务数到 7，仍在 §11 的 ≤8 预算内，**不新写 ADR 例外**。）
+**v1 常驻服务目标：6–8 个**：nginx、api、worker、postgres、valkey、seaweedfs、**egress-proxy（I0 起，出站默认拒绝的实现载体〔O13/O24〕）**。（自研 LLM Gateway 是应用内组件，不占常驻服务；ADR-048 已移除 LiteLLM。Caddy 未在 TECH §1.2 / OPS §1.2 登记，按「未登记即不可引入」原则不入部署清单，仅可作开发机本地反代。egress-proxy 从"后续"提到 I0 会让 I0 服务数到 7，仍在 §11 的 ≤8 预算内，**不新写 ADR 例外**。）
 
 ---
 
@@ -488,7 +488,7 @@ MCP 只是 `Tool` 的一种 adapter，不改变内核。
 
 ```text
 docker compose --profile core up     # I0：nginx/api/worker/postgres/valkey/seaweedfs/**egress-proxy**
-docker compose --profile ai up       # I1：+ litellm
+docker compose --profile ai up       # I1：+ 模型相关组件（云模型经出站代理；本地载体按部署形态）
 docker compose --profile kb up       # I3：+ tei（可选）
 docker compose --profile docs up     # I6：+ doc-parse/doc-convert/asr/file-worker/clamav
 docker compose --profile full up     # I8：+ observability/langfuse/clickhouse/openbao/...
@@ -547,7 +547,7 @@ docker compose --profile full up     # I8：+ observability/langfuse/clickhouse/
 | EVAL 专项 | 红线 + golden + `ai_eval_gate` | Langfuse/ClickHouse I8；**G1–G4 的触发面与阈值见 CONTRACTS §3.5**；G3 fail-closed 属 PRD〔R67〕的 **W2** 判据、build 推 I8（第十八轮补登 TRACEABILITY §6-13） |
 | **SKILLS 专项**（v0.4 无此行，属矩阵漏项） | `SKILL.md` 正文 + frontmatter 契约；`ai_skill`/`ai_skill_overlay`；状态机 draft→candidate→gray→active→deprecated→retired（+quarantined）；§6.2 发版门禁（golden ≥20、judge ≥0.8 且 κ≥0.6、回归 ≥95%、成本 ≤上版×1.3、`author ≠ approved`）；§8.1 overlay 六键白名单 + §8.2 maker-checker；§7.4 `observe` 第四态 | **正文与 lint I1（GATE-1 第 3 条）**；表与灰度/回滚全流程 I8；overlay 整体 I8+（原文 W3，与 PRD〔R61〕"治理自助晚于机制一个波次"同口径）；长文本禁入 overlay → 走 KB |
 | SECURITY 专项 | 认证/限流/审计/上传/移动端 | 完整基线 I8（**W1/W2 口径有意后移，ADR-013/020**） |
-| OPS §1.2 | 27 服务清单 | v1 6–8 个；按 profile 加（27 为 build 归并口径，注记见 TRACEABILITY §5）；APP 不计入常驻服务；**prod 副本数是约束而非建议**（api 2、worker 2+2+1、litellm 2、egress-proxy 2、vLLM 2 且生产 ≥2 副本） |
+| OPS §1.2 | 27 服务清单 | v1 6–8 个；按 profile 加（27 为 build 归并口径，注记见 TRACEABILITY §5）；APP 不计入常驻服务；**prod 副本数是约束而非建议**（api 2、worker 2+2+1、egress-proxy 2、vLLM 2 且生产 ≥2 副本；自研 LLM Gateway 随 api/worker 进程，不单列副本） |
 | **TECH §10** | 存量迁移策略、〔T16〕语义参照+DDL 重写、〔T55〕一期不迁移清单、〔O12④〕治理列分版本顺序 | **I0-M 轨道**（ADR-022）；v0.4 之前该章在 build 中无任何落点 |
 | **OPS §4/§5/§6/§7** | 指标分层与 30+ 条告警阈值、备份与 RPO/RTO、出站管控、SLO 与故障分级、AI-P0/P1/P2 事件响应与季度三剧本演练 | **告警规则清单 I7 落**（此前无落点）；出站 I0；演练与举证包 I8–I9；演练通过与否纳入当期发布评审（OPS §7.1 原文） |
 | **TECH §7/§8 + PRD §6** | 三档响应形态、错误码命名空间、WS 事件与补发、`render()`/`convert()` 导出契约、APP 离线写范围 | `BUILD_CONTRACTS.md` §3.10；**APP 与 PC 共用同一套契约，I0/I2 起按档实现** |

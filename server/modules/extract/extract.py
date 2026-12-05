@@ -176,7 +176,9 @@ def normalize_fields(kind: str, parsed: dict, text: str) -> tuple[dict, list[dic
     return fields, [], dropped
 
 
-async def run_extract(session, tenant_id: int, kind: str, text: str, *, skill_body: str | None = None) -> dict:
+async def run_extract(session, tenant_id: int, kind: str, text: str, *,
+                      skill_body: str | None = None, skill_version: str = "v1",
+                      skill_data_class: int | None = None) -> dict:
     """主入口：LLM 抽取 → 归一 + 证据校验 → 代码校验器 → 置信与待审判定。
 
     text 由调用方经 docparse 解析得到（本模块不重复解析；C-R04 交付的解析层在前）。"""
@@ -184,8 +186,9 @@ async def run_extract(session, tenant_id: int, kind: str, text: str, *, skill_bo
         raise ValueError(f"kind {kind} 不在抽取清单：{sorted(SCHEMAS)}")
     system, user = build_prompt(kind, text, skill_body)
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
+                                   skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=1600, temperature=0.1,
+                                   call_data_class=skill_data_class,
                                    state_truncated=len(text) > 6000)  # 〔MM45〕超长截断留痕
     parsed = parse_json_object(result.content)
     if parsed is None:

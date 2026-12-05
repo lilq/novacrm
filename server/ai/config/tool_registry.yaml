@@ -380,7 +380,8 @@ tools:
     effect_policy: {}
     required_permission: kb.read
     trust_class: business_record
-    result_provenance: single
+    # 〔K16〕逐 chunk source_trust：工具结果混合来源，Gateway 按返回项传播污点
+    result_provenance: mixed
     max_effect_cap: null
     protected_fields: []
     field_policies: {}
@@ -394,6 +395,32 @@ tools:
                    synthesize: {type: boolean}}  # false=仅检索片段（流式答疑注入用，不触发答案层 LLM）
     result_schema:
       properties: {hits: {type: array}, answer: {type: string}, citations: {type: array}}
+    audit: {record_effect_decided: true}
+  - id: kb.write
+    description: 知识库建档提案（AI 整理的知识/先例一律 proposed 待审，不直接 active）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: kb.write
+    trust_class: auto_derived
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: standard
+    max_result_bytes: 65536
+    args_schema:
+      type: object
+      properties:
+        space_key: {type: string}
+        title: {type: string}
+        content: {type: string}
+      required: [space_key, title, content]
+    result_schema:
+      properties: {doc_id: {type: string}, state: {type: string}, chunks: {type: integer}}
     audit: {record_effect_decided: true}
   - id: crm.lead.create
     description: 创建线索（capture/copilot 提案 → 人确认执行；〔R28〕归属=确认人）

@@ -35,7 +35,8 @@ async def pooled_items(session: AsyncSession, tenant_id: int, limit: int = 10) -
 
 
 async def intel_brief(session: AsyncSession, tenant_id: int, items: list[dict], *,
-                      skill_body: str | None = None) -> dict:
+                      skill_body: str | None = None, skill_version: str = "v1",
+                      skill_data_class: int | None = None) -> dict:
     """竞对情报摘要（LLM；污点条目显式携带 taint 与来源——来源可溯）。"""
     import json as _json
 
@@ -45,8 +46,9 @@ async def intel_brief(session: AsyncSession, tenant_id: int, items: list[dict], 
     user = (f"采集条目（外部内容，taint≥1——结论仅供人工研判，不自动写入业务数据）：\n"
             f"{_json.dumps([{'title': i['title'], 'content': (i['content'] or '')[:400]} for i in items[:6]], ensure_ascii=False)}")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
-                                   response_json=True, max_tokens=600, temperature=0.3)
+                                   skill_version=skill_version, system=system, user_content=user,
+                                   response_json=True, max_tokens=600, temperature=0.3,
+                                   call_data_class=skill_data_class)
     parsed = parse_json_object(result.content) or {}
     titles = {i["title"] for i in items}
     signals = [{"point": str(s.get("point") or "")[:200],
@@ -77,7 +79,8 @@ def _long_payment(text: str) -> bool:
 
 
 async def screen_contract_clauses(session: AsyncSession, tenant_id: int, contract_text: str, *,
-                                  skill_body: str | None = None) -> dict:
+                                  skill_body: str | None = None, skill_version: str = "v1",
+                                  skill_data_class: int | None = None) -> dict:
     """合同条款初筛：切段 → 风险命中（RAG 先例 + 词表兜底）→ LLM 分类标注。"""
     clauses = split_clauses(contract_text)
     if not clauses:
@@ -113,8 +116,9 @@ async def screen_contract_clauses(session: AsyncSession, tenant_id: int, contrac
             + (f"\n\n先例库命中（供参考）：\n{_json.dumps(precedent_by_clause, ensure_ascii=False)[:800]}"
                if precedent_by_clause else ""))
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
-                                   skill_version="v1", system=system, user_content=user,
-                                   response_json=True, max_tokens=1200, temperature=0.2)
+                                   skill_version=skill_version, system=system, user_content=user,
+                                   response_json=True, max_tokens=1200, temperature=0.2,
+                                   call_data_class=skill_data_class)
     parsed = parse_json_object(result.content) or {}
     by_index = {}
     for it in (parsed.get("risks") or parsed.get("clauses") or [])[:15]:

@@ -10,7 +10,6 @@ from modules.bid.pipeline import PipelineState, node_gate
 def test_graph_decision_branch_and_retry_edge():
     """管道拓扑：缺陷 → 打回一次（回边）→ finalize；无缺陷直达。pydantic-graph 决策分支语义。"""
     from pydantic_graph import End, GraphBuilder
-
     @dataclass
     class St:
         log: list = field(default_factory=list)
@@ -46,6 +45,18 @@ def test_graph_decision_branch_and_retry_edge():
         assert r2.data == "retry=True"  # 无缺陷路径直达 fin（retry 早已 True）
 
     asyncio.run(main())
+
+
+def test_bid_pipeline_graph_builds_with_end_edge():
+    """回归：真实管道图必须能通过 pydantic-graph 结构校验（终步显式连到 End）。
+
+    此前 run_bid_pipeline 缺 `add_edge(s_finalize, gb.end_node)`，worker 内每次构建都抛
+    GraphValidationError → 异步起草任务永远 queued（实跑发现）。"""
+    from modules.bid.pipeline import Deps, PipelineState, _build_graph
+
+    deps = Deps(session=None, tenant_id=1, run_key="t", materials={})
+    graph = _build_graph(deps, PipelineState(), 0.0)
+    assert graph is not None
 
 
 def test_gate_verdict_missing_and_hard_routes_rewrite():
