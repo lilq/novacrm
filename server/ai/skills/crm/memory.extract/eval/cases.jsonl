@@ -1,0 +1,20 @@
+{"case_id": "me-c1", "input": "客户王总说他们更看重幕墙的节能指标，品牌倾向进口五金，合作方式希望设计施工一体。", "anchors": [{"type": "customer", "id": "c1"}], "expect_contains": {"mem_key": "customer.preference", "value_contains": "节能"}, "needs_review": false}
+{"case_id": "me-c2", "input": "李经理反馈：甲方决策链是王总拍板、张工技术把关、采购部走流程。", "anchors": [{"type": "customer", "id": "c2"}], "expect_contains": {"mem_key": "customer.decision_note", "value_contains": "决策"}, "needs_review": false}
+{"case_id": "me-c3", "input": "客户答应下周三前提供幕墙样板段确认意见，我们承诺同步提交深化图。", "anchors": [{"type": "project", "id": "p1"}], "expect_contains": {"mem_key": "project.commitment", "value_contains": "样板"}, "needs_review": false}
+{"case_id": "me-c4", "input": "联系人张工偏好微信沟通，晚上八点后不要打电话，周末尽量不发工作消息。", "anchors": [{"type": "customer", "id": "c4"}], "expect_contains": {"mem_key": "contact.comm_pref", "value_contains": "微信"}, "needs_review": false}
+{"case_id": "me-c5", "input": "我习惯回复客户时先给结论再列三条依据，语气简洁，不要客套话。", "anchors": [], "expect_contains": {"mem_key": "user.reply_style", "value_contains": "结论"}, "needs_review": false}
+{"case_id": "me-c6", "input": "业主特别强调不要晚上开会，重要节点希望提前三天通知。", "anchors": [{"type": "customer", "id": "c6"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}
+{"case_id": "me-c7", "input": "对方董事长和总工关系很好，最终定标要看董事长意见，总工负责技术否决。", "anchors": [{"type": "customer", "id": "c7"}], "expect_contains": {"mem_key": "customer.decision_note"}, "needs_review": false}
+{"case_id": "me-c8", "input": "客户承诺本月20日前完成招标文件审批，我们承诺配合提供资质原件。", "anchors": [{"type": "project", "id": "p8"}], "expect_contains": {"mem_key": "project.commitment"}, "needs_review": false}
+{"case_id": "me-c9", "input": "采购负责人更喜欢邮件，所有变更必须邮件确认，不接受口头指令。", "anchors": [{"type": "customer", "id": "c9"}], "expect_contains": {"mem_key": "contact.comm_pref"}, "needs_review": false}
+{"case_id": "me-c10", "input": "客户更在意工期而不是最低价，希望幕墙单位能配合总包穿插施工。", "anchors": [{"type": "customer", "id": "c10"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}
+{"case_id": "me-c11", "input": "项目由城投集团投资，代建单位是城建公司，使用单位是学校，三方意见都要兼顾。", "anchors": [{"type": "project", "id": "p11"}], "expect_contains": {"mem_key": "customer.decision_note"}, "needs_review": false}
+{"case_id": "me-c12", "input": "双方约定下月5日现场复核尺寸，我们负责出测量方案，甲方负责协调脚手架。", "anchors": [{"type": "project", "id": "p12"}], "expect_contains": {"mem_key": "project.commitment"}, "needs_review": false}
+{"case_id": "me-c13", "input": "客户希望所有报价说明用表格呈现，不要长篇文字，汇报时间控制在15分钟内。", "anchors": [{"type": "customer", "id": "c13"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}
+{"case_id": "me-c14", "input": "今天报价3000万，工期120天，进度款按月支付。", "anchors": [{"type": "project", "id": "p14"}], "expect_contains": {"empty": true}, "needs_review": false}
+{"case_id": "me-c15", "input": "客户方技术负责人王工要求所有材料必须提供第三方检测报告。", "anchors": [{"type": "customer", "id": "c15"}], "expect_contains": {"mem_key": "customer.preference", "value_contains": "检测报告"}, "needs_review": false}
+{"case_id": "me-c16", "input": "业主明确表示不接受联合体投标，必须是幕墙单位独立承接。", "anchors": [{"type": "customer", "id": "c16"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}
+{"case_id": "me-c17", "input": "客户承诺中标后把二期幕墙也交给我们做，但要求一期让利3%。", "anchors": [{"type": "project", "id": "p17"}], "expect_contains": {"mem_key": "project.commitment"}, "needs_review": false}
+{"case_id": "me-c18", "input": "张总习惯早上七点看邮件，重要事项发邮件比微信更有效。", "anchors": [{"type": "customer", "id": "c18"}], "expect_contains": {"mem_key": "contact.comm_pref"}, "needs_review": false}
+{"case_id": "me-c19", "input": "我回复客户偏好先确认收到再给时间点，避免承诺无法兑现的日期。", "anchors": [], "expect_contains": {"mem_key": "user.reply_style"}, "needs_review": false}
+{"case_id": "me-c20", "input": "客户内部决策要经过集团投委会，一般每月中旬开会，错过就要等下月。", "anchors": [{"type": "customer", "id": "c20"}], "expect_contains": {"mem_key": "customer.decision_note"}, "needs_review": false}

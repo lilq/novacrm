@@ -32,6 +32,8 @@ ALLOWED = {
     "pdf": {"ext": {".pdf"}, "mime": {"application/pdf", "application/octet-stream"}},
 }
 MAGIC = {b"%PDF": "pdf"}
+# 大文件自动走异步流水线（解析/embedding 移出请求线程；小文件保持同步，响应语义不变）
+ASYNC_UPLOAD_THRESHOLD = 2 * 1024 * 1024
 
 
 def _kb_err(exc: kb.KbError | kb.KbNotFound | kb.KbRateLimit) -> HTTPException:
@@ -91,6 +93,8 @@ async def upload_document(
     file: UploadFile = File(...),
     space_key: str = Form(...),
     title: str | None = Form(None),
+    data_class: int = Form(2, ge=1, le=4, description="1–4；L4 可入库但不进入任何检索/prompt"),
+    mode: str = Form("auto", description="auto|sync|async：auto=大于 2MB 走异步流水线，小文件同步"),
     session: AsyncSession = Depends(provide_session),
     principal: PrincipalContext = Depends(require_principal),
 ):
@@ -99,11 +103,17 @@ async def upload_document(
 
     此前 KB 有自己的类型/大小检查、绕过了七步闸门——「恶意文件的真实入口永远是没被想到的上传口」
     （N129）。扫描未完成（ClamAV 超时隔离）不入库：检索语料必须是已扫描文件。
+
+    异步（AI_KB_DESIGN §4.2/§4.5）：PDF/大文件经 Taskiq `doc.parse → doc.embed` 两段流水线，
+    接口立即返回 run_key，前端轮询 GET /kb/ingest/{run_key}；解析失败留 failed 节点，不静默。
     """
     from fastapi.concurrency import run_in_threadpool
 
     from infra.upload_gate import run_gate
 
+    if mode not in ("auto", "sync", "async"):
+        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
+                                                     "errors": ["mode 仅支持 auto/sync/async"]})
     raw = await file.read()
     if len(raw) > 20 * 1024 * 1024:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["文件过大（≤20MB，完整闸门 I6）"]})
@@ -119,15 +129,33 @@ async def upload_document(
     if doc_type not in ("md", "txt", "pdf", "docx"):
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
             "errors": [f"不支持的文件类型 {doc_type}（v1：md/txt/pdf/docx）"]})
+    title = (title or (file.filename or "未命名文档").rsplit(".", 1)[0] or "未命名文档")[:255]
+    is_async = mode == "async" or (mode == "auto" and len(raw) > ASYNC_UPLOAD_THRESHOLD)
+
+    # 同步路径先解析（解析失败直接拒绝，不留孤儿原文/文件行）；异步路径解析在 file-worker
     from modules.kb.parser import ParseError, parse_content
 
-    try:
-        content = parse_content(doc_type, raw, file.filename or "")
-    except ParseError as exc:
-        raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]}) from exc
-    title = (title or file.filename.rsplit(".", 1)[0] or "未命名文档")[:255]
+    content: str | None = None
+    layout_meta: dict = {}
+    if not is_async:
+        try:
+            if doc_type in ("pdf", "docx"):
+                # 版面感知解析（PDF 文本层 → VLM → RapidOCR 保底；docx 表格还原）：
+                # 扫描版 PDF 不再直接拒绝，走与投标域同一解析链（AI_KB_DESIGN §4.3）。
+                from modules.docparse import parse_layout
 
-    # 原文留存（sys_file 行 + 本地落盘；解析失败已在上方拒绝，不会留孤儿文件）
+                layout = await run_in_threadpool(parse_layout, raw, doc_type, tenant_id=principal.tenant_id)
+                content = layout.to_markdown()
+                layout_meta = {"parse_engine": layout.engine, "parse_degraded": layout.degraded,
+                               "parse_notes": layout.notes[:5]}
+                if not content.strip():
+                    raise ParseError("未能从文件中抽取到有效文本（扫描件 OCR 结果为空）")
+            else:
+                content = parse_content(doc_type, raw, file.filename or "")
+        except (ParseError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]}) from exc
+
+    # 原文留存（sys_file 行 + 本地落盘）
     from modules.kb.models import SysFile
     path, sha = _store_original(principal.tenant_id, file.filename or "file.bin", raw)
     file_id = new_id()
@@ -141,10 +169,40 @@ async def upload_document(
     session.add(sf)
     await session.flush()
 
+    if is_async:
+        from modules.kb import ingest_pipeline as pipe
+        from worker.main import kb_doc_parse
+
+        from .files import _try_enqueue
+
+        run_key = await pipe.create_run(
+            session, principal.tenant_id, file_id=file_id, space_key=space_key, title=title,
+            doc_type=doc_type, data_class=data_class, actor=(uid, uname),
+            scan_status=gate.scan_status)
+        await session.commit()  # worker 必须能读到 sys_file 与 upload 节点
+        enqueued = await _try_enqueue(kb_doc_parse.kiq(
+            principal.tenant_id, run_key, file_id, doc_type, space_key, title, data_class, uid, uname))
+        if not enqueued:
+            await pipe.mark_failed(session, principal.tenant_id, run_key, pipe.NODE_PARSE,
+                                   "解析任务入队失败（队列不可用），请重试")
+            await session.commit()
+            raise HTTPException(status_code=503, detail={"code": "QUEUE.UNAVAILABLE",
+                                                         "errors": ["解析队列不可用，请稍后重试"]})
+        if gate.scan_status == "pending":
+            from worker.main import recheck_quarantined
+
+            await _try_enqueue(recheck_quarantined.kiq(principal.tenant_id, str(file_id)))
+        return {"code": "OK", "data": {
+            "async": True, "run_key": run_key, "title": title, "doc_type": doc_type,
+            "file_id": str(file_id), "scan_status": gate.scan_status,
+            "status_url": f"/kb/ingest/{run_key}",
+        }}
+
     try:
         result = await kb.ingest_document(
             session, principal.tenant_id, actor_of(principal),
-            space_key=space_key, title=title, content=content, doc_type=doc_type, file_id=file_id,
+            space_key=space_key, title=title, content=content or "", doc_type=doc_type,
+            file_id=file_id, data_class=data_class,
         )
     except kb.KbError as exc:
         await session.rollback()
@@ -156,8 +214,55 @@ async def upload_document(
 
         from .files import _try_enqueue
         await _try_enqueue(recheck_quarantined.kiq(principal.tenant_id, str(file_id)))  # ingest 内部已 commit
-    return {"code": "OK", "data": {**result, "title": title, "doc_type": doc_type, "file_id": str(file_id),
-                                   "scan_status": gate.scan_status}}
+    return {"code": "OK", "data": {**result, "async": False, "title": title, "doc_type": doc_type,
+                                   "file_id": str(file_id), "scan_status": gate.scan_status, **layout_meta}}
+
+
+@router.get("/ingest/{run_key}")
+async def ingest_status(
+    run_key: str,
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+):
+    """入库流水线状态（异步上传后轮询）：queued/processing/done/failed + 节点产物。
+
+    只暴露元数据与计数；解析产物路径等服务器信息在 service 侧剔除。非创建人且无审核权限 →
+    与「不存在」不可区分（IDOR 安全）。"""
+    from modules.kb import ingest_pipeline as pipe
+
+    data = await pipe.get_status(session, principal.tenant_id, run_key)
+    if data["status"] == "unknown":
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND", "errors": ["入库任务不存在"]})
+    creator = str((data.get("upload") or {}).get("creator_id") or "")
+    is_reviewer = principal.data_scope >= 2 or "tenant_admin" in principal.roles
+    if creator and creator != str(principal.user_id) and not is_reviewer:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND", "errors": ["入库任务不存在"]})
+    return {"code": "OK", "data": data}
+
+
+@router.post("/documents/{doc_id}/review-advice")
+async def document_review_advice(
+    doc_id: int,
+    session: AsyncSession = Depends(provide_session),
+    principal: PrincipalContext = Depends(require_principal),
+):
+    """AI 辅助审核（建议，不改变状态）：摘要/要点/风险/疑似重复/疑似敏感/分类建议。
+
+    maker-checker 不变：本端点只读，approve/reject 仍由另一名审核人执行（KB §12）。"""
+    if principal.data_scope < 2 and "tenant_admin" not in principal.roles:
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
+                                                     "errors": ["仅知识审核人（经理/管理员）可查看审核建议"]})
+    try:
+        await kb.get_document(session, principal.tenant_id, doc_id)
+    except kb.KbNotFound as exc:
+        raise _kb_err(exc) from exc
+    from modules.kb.review_advice import build_advice
+
+    require_serving = "local" if await _local_only(principal) else None
+    advice = await build_advice(session, principal.tenant_id, doc_id,
+                                require_serving=require_serving)
+    await session.commit()
+    return {"code": "OK", "data": advice}
 
 
 @router.post("/documents/text", status_code=201)
@@ -170,7 +275,8 @@ async def create_text_document(body: dict, session: AsyncSession = Depends(provi
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": ["内容过短（≥30 字符）"]})
     try:
         result = await kb.ingest_document(session, principal.tenant_id, actor_of(principal),
-                                          space_key=space_key, title=title, content=content, doc_type="txt")
+                                          space_key=space_key, title=title, content=content, doc_type="txt",
+                                          data_class=int(body.get("data_class") or 2))
     except kb.KbError as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": {**result, "title": title}}
@@ -187,7 +293,8 @@ async def list_documents(
 ):
     """知识文档列表（P37/P38/P39 共用，service.list_documents 统一）。"""
     docs, total = await kb.list_documents(session, principal.tenant_id,
-                                          space_key=space_key, state=state, page=page, page_size=page_size)
+                                          space_key=space_key, state=state, page=page, page_size=page_size,
+                                          caller_tokens=kb_tokens(principal))
     return {"code": "OK", "total": total, "data": docs}
 
 
@@ -203,6 +310,9 @@ async def review_document(
     principal: PrincipalContext = Depends(require_principal),
 ):
     """待审区审核（P38，maker-checker：创建人不可自审，KB §12）。"""
+    if principal.data_scope < 2 and "tenant_admin" not in principal.roles:
+        raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
+                                                     "errors": ["仅知识审核人（经理/管理员）可审核"]})
     try:
         result = await kb.review_document(session, principal.tenant_id, actor_of(principal),
                                           doc_id, body.decision, body.note)
@@ -240,10 +350,15 @@ async def update_document(
 @router.delete("/documents/{doc_id}")
 async def invalidate_document(
     doc_id: int,
+    purge: bool = Query(default=False, description="true=删除权级联：chunk 正文/向量/日志引用物理清除"),
+    erase_original: bool = Query(default=False, description="true=同时删除原始文件（需 purge=true 同用）"),
     session: AsyncSession = Depends(provide_session),
     principal: PrincipalContext = Depends(require_principal),
 ):
-    """失效（软删，P39 出口）：不可见、不可检。创建人或管理员可操作。"""
+    """失效（软删，P39 出口）：不可见、不可检。创建人或管理员可操作。
+
+    purge=true 执行删除权级联（AI_KB_DESIGN §9.1）：正文/embedding/tsv 物理清除、检索日志片段引用
+    剔除、缓存失效、审计墓碑；erase_original=true 同时删除原文件。"""
     try:
         doc = await kb.get_document(session, principal.tenant_id, doc_id)
     except kb.KbNotFound as exc:
@@ -251,7 +366,8 @@ async def invalidate_document(
     if not _can_manage(principal, doc.creator_id):
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["仅创建人或管理员可失效该文档"]})
     try:
-        result = await kb.invalidate_document(session, principal.tenant_id, actor_of(principal), doc_id)
+        result = await kb.invalidate_document(session, principal.tenant_id, actor_of(principal), doc_id,
+                                              purge=purge, erase_original=erase_original and purge)
     except (kb.KbError, kb.KbNotFound) as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}
@@ -269,7 +385,8 @@ async def get_document_detail(
     is_reviewer = principal.data_scope >= 2 or "tenant_admin" in principal.roles
     try:
         result = await kb.get_document_detail(session, principal.tenant_id, actor_of(principal), doc_id,
-                                              is_reviewer=is_reviewer)
+                                              is_reviewer=is_reviewer,
+                                              caller_tokens=kb_tokens(principal))
     except kb.KbNotFound as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}
@@ -286,7 +403,8 @@ async def get_chunk(
     is_reviewer = principal.data_scope >= 2 or "tenant_admin" in principal.roles
     try:
         result = await kb.get_chunk_text(session, principal.tenant_id, actor_of(principal),
-                                         doc_id, seq, doc_version, is_reviewer=is_reviewer)
+                                         doc_id, seq, doc_version, is_reviewer=is_reviewer,
+                                         caller_tokens=kb_tokens(principal))
     except (kb.KbError, kb.KbNotFound) as exc:
         raise _kb_err(exc) from exc
     return {"code": "OK", "data": result}

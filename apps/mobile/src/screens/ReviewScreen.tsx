@@ -16,6 +16,18 @@ interface DocDetail {
   chunks: { seq: number; text: string; heading_path: string[] | null; block_kind: number }[];
 }
 
+interface Advice {
+  deterministic: {
+    data_class_current: number; data_class_detected: number; data_class_suggested: number;
+    data_class_label: string; data_class_reasons: string[];
+    sensitive: { category: string; level: number; count: number; samples: string[] }[];
+    duplicates: { doc_id: string; title: string; reason: string; score: number }[];
+    chunk_count: number; chars: number;
+  };
+  ai: { summary: string; key_points: string[]; risk_flags: string[]; ai_generated: boolean } | null;
+  degraded: boolean; degraded_reason?: string | null;
+}
+
 const SPACE_LABELS: Record<string, string> = {
   corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
   competitor: "竞对情报", manual_upload: "个人上传",
@@ -29,6 +41,16 @@ export default function ReviewScreen() {
   const [note, setNote] = useState("");
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [preview, setPreview] = useState<DocDetail | "loading" | null>(null);
+  const [advice, setAdvice] = useState<{ doc: Doc; data: Advice | null; loading: boolean; error?: string } | null>(null);
+
+  const loadAdvice = async (d: Doc) => {
+    setAdvice({ doc: d, data: null, loading: true });
+    try {
+      setAdvice({ doc: d, data: await apiPost<Advice>(`/kb/documents/${d.id}/review-advice`, {}), loading: false });
+    } catch (e) {
+      setAdvice({ doc: d, data: null, loading: false, error: e instanceof ApiError ? e.message : "AI 建议生成失败" });
+    }
+  };
 
   const togglePreview = async (d: Doc) => {
     if (previewId === d.id) { setPreviewId(null); setPreview(null); return; }
@@ -107,6 +129,9 @@ export default function ReviewScreen() {
               <TouchableOpacity style={[styles.btn, styles.view]} onPress={() => togglePreview(item)}>
                 <Text style={[styles.btnText, { color: "#2563eb" }]}>{previewId === item.id ? "收起" : "看内容"}</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={[styles.btn, styles.advice]} onPress={() => loadAdvice(item)}>
+                <Text style={[styles.btnText, { color: "#7e22ce" }]}>AI 建议</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={[styles.btn, styles.approve]} onPress={() => approve(item)} disabled={busy}>
                 <Text style={styles.btnText}>批准</Text>
               </TouchableOpacity>
@@ -132,6 +157,57 @@ export default function ReviewScreen() {
           ))}
         </ScrollView>
       )}
+
+      <Modal visible={!!advice} transparent animationType="slide" onRequestClose={() => setAdvice(null)}>
+        <View style={styles.modalMask}>
+          <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 4 }}>
+            <Text style={styles.modalTitle}>AI 审核建议《{advice?.doc.title}》</Text>
+            <Text style={styles.aiHint}>仅辅助，不改变状态（maker-checker 不变）</Text>
+            {advice?.loading && <Text style={styles.hint}>生成中（本地模型）…</Text>}
+            {advice?.error ? <Text style={{ color: "#dc2626", fontSize: 12 }}>{advice.error}</Text> : null}
+            {advice?.data && (
+              <>
+                {advice.data.degraded && (
+                  <Text style={styles.degraded}>{advice.data.degraded_reason ?? "模型不可用，仅确定性建议"}</Text>
+                )}
+                {advice.data.ai && (
+                  <>
+                    <Text style={styles.aiSummary}>{advice.data.ai.summary}</Text>
+                    {advice.data.ai.key_points.length > 0 && (
+                      <Text style={styles.aiMeta}>要点：{advice.data.ai.key_points.join("；")}</Text>
+                    )}
+                    {advice.data.ai.risk_flags.length > 0 && (
+                      <Text style={[styles.aiMeta, { color: "#dc2626" }]}>风险：{advice.data.ai.risk_flags.join("；")}</Text>
+                    )}
+                    {advice.data.ai.ai_generated && <Text style={styles.aiHint}>摘要由 AI 生成，请以正文为准</Text>}
+                  </>
+                )}
+                <Text style={styles.aiMeta}>
+                  密级：当前 L{advice.data.deterministic.data_class_current} · 检测 L{advice.data.deterministic.data_class_detected} ·
+                  建议 {advice.data.deterministic.data_class_label}
+                  {advice.data.deterministic.data_class_reasons.length > 0 && `（${advice.data.deterministic.data_class_reasons.join("、")}）`}
+                </Text>
+                <Text style={styles.aiMeta}>
+                  正文 {advice.data.deterministic.chars} 字 · {advice.data.deterministic.chunk_count} 块
+                </Text>
+                <Text style={[styles.aiMeta, { color: advice.data.deterministic.sensitive.length ? "#dc2626" : "#16a34a" }]}>
+                  {advice.data.deterministic.sensitive.length > 0
+                    ? `疑似敏感：${advice.data.deterministic.sensitive.map((s) => `${s.category}×${s.count}`).join("、")}`
+                    : "未命中敏感信息词表"}
+                </Text>
+                {advice.data.deterministic.duplicates.length > 0 && (
+                  <Text style={[styles.aiMeta, { color: "#b45309" }]}>
+                    疑似重复：{advice.data.deterministic.duplicates.map((x) => `${x.title}（${x.reason}）`).join("；")}
+                  </Text>
+                )}
+              </>
+            )}
+            <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb", marginTop: 10 }]} onPress={() => setAdvice(null)}>
+              <Text style={{ textAlign: "center", color: "#374151" }}>关闭</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </Modal>
 
       <Modal visible={!!rejecting} transparent animationType="slide" onRequestClose={() => setRejecting(null)}>
         <View style={styles.modalMask}>
@@ -167,6 +243,7 @@ const styles = StyleSheet.create({
   hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
   btn: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
   view: { borderWidth: 1, borderColor: "#93c5fd", backgroundColor: "#fff" },
+  advice: { borderWidth: 1, borderColor: "#d8b4fe", backgroundColor: "#fff" },
   approve: { backgroundColor: "#16a34a" },
   reject: { backgroundColor: "#dc2626" },
   btnText: { color: "#fff", fontSize: 12, fontWeight: "600" },
@@ -175,7 +252,11 @@ const styles = StyleSheet.create({
   chunkMeta: { fontSize: 10, color: "#9ca3af", marginBottom: 4 },
   chunkText: { fontSize: 12, color: "#374151", lineHeight: 18 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
+  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20, maxHeight: "80%" },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 6 },
+  aiHint: { fontSize: 10, color: "#9ca3af", marginBottom: 6 },
+  degraded: { fontSize: 12, color: "#b45309", backgroundColor: "#fffbeb", padding: 8, borderRadius: 8, marginBottom: 8 },
+  aiSummary: { fontSize: 13, color: "#111827", lineHeight: 19, marginBottom: 6 },
+  aiMeta: { fontSize: 11, color: "#4b5563", lineHeight: 17, marginBottom: 4 },
   input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
 });

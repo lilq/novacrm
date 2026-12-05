@@ -71,8 +71,12 @@ async def extract(body: ExtractBody, session: AsyncSession = Depends(provide_ses
         raise _err(memory.MemoryError("锚定对象不存在或不在你的数据范围内", "MEMORY.REJECTED"))
     uid, uname = actor_of(principal)
     run_id = new_id()
+    from ai.skill_registry import resolve_skill
+
+    mem_skill = await resolve_skill(session, principal.tenant_id, "memory.extract",
+                                    agent_id="a8_coach")
     session.add(AgentRun(id=run_id, tenant_id=principal.tenant_id, agent_id="a8_coach", skill="memory.extract",
-                         skill_version="v1", trigger="web_ui", queue_class="batch", status=0,
+                         skill_version=mem_skill.version, trigger="web_ui", queue_class="batch", status=0,
                          on_behalf=principal.membership_id, creator_id=uid, creator_name=uname,
                          context={"anchors": anchors, "source_chars": len(body.text)}))
     await session.commit()

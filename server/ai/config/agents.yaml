@@ -31,7 +31,7 @@ agents:
     first_avail_iteration: I1
     queue_class: standard
     max_effect: CONFIRM_WRITE # 附录 A：crm.lead.update（proposal）走 Plan
-    skills: [lead.evaluate@v1, lead.dedupe_suggest@v1]
+    skills: [lead.evaluate@v1]
     tools: []
     route_keys: ["*.evaluate"]
 
@@ -59,7 +59,8 @@ agents:
     # 白名单 4 低风险 op + 撤销率门禁 ≤15%（G2-5 出数后维持，超门禁按 §9.1 自动回滚）。
     # 运行期仍受 overlay 只降不升（G2-2）与非试点租户停用（A-08）双闸约束。
     max_effect: AUTO_WRITE
-    skills: [project.capture@v1]
+    skills: [project.capture@v1, mail.draft@v1, opp.evaluate@v1, opp.window_advice@v1, task.debrief@v1,
+             task.prepare@v1, project.daily_brief@v1]
     tools: [crm.lead.create]  # capture 提案确认经 registry 执行（当前经 Plan 单轨）
     route_keys: ["*.evaluate"]
 
@@ -71,7 +72,8 @@ agents:
     first_avail_iteration: I3
     queue_class: batch
     max_effect: CONFIRM_WRITE # 待审区写入为 CW（〔D24〕外部内容永不 AUTO_WRITE）
-    skills: [intel.scan@v1, contract.clause_screen@v1, doc.extract@v1, customer360.profile@v1]
+    skills: [intel.scan@v1, contract.clause_screen@v1, doc.extract@v1, customer360.profile@v1,
+             customer.profile@v1, customer.segment@v1, intel.competitor_profile@v1]
     tools: [mcp.call]         # C-W02 试点：两段闸+指纹钉扎的只读外部源调用
     route_keys: [doc.long, extract.batch]
 
@@ -83,7 +85,8 @@ agents:
     first_avail_iteration: I6
     queue_class: standard     # 抽取/起草为 worker 任务（interactive 不承载）
     max_effect: CONFIRM_WRITE # 写限草稿区〔R16〕；审定归人（global_forbidden）
-    skills: [bid.extract@v1, bid.draft@v1, win_loss.draft@v1]
+    skills: [bid.draft_section@v1, bid.parse_checklist@v1, bid.extract@v1, bid.quote_hint@v1,
+             semantic.diff@v1, win_loss.draft@v1]
     tools: []
     route_keys: [doc.long, "*.evaluate"]
 
@@ -95,7 +98,7 @@ agents:
     first_avail_iteration: I5
     queue_class: interactive
     max_effect: READ          # 预审只读（决定归人）
-    skills: [approval.pre_review@v1]
+    skills: [approval.pre_review@v1, approval.flow_draft@v1]
     tools: []
     route_keys: ["*.evaluate", "*.prepare"]
 
@@ -107,7 +110,8 @@ agents:
     first_avail_iteration: I7
     queue_class: interactive
     max_effect: READ          # 只读视图 + 强制 LIMIT；导出决定归人（global_forbidden）
-    skills: [qa.nl2sql@v1]
+    skills: [qa.nl2sql@v1, report.attribution@v1, report.weekly@v1, report.monthly_perf@v1,
+             group.material_brief@v1, insight.interpret@v1]
     tools: [sql.ro_query, report.read]
     route_keys: [qa.nl2sql, doc.long]
 
@@ -119,7 +123,7 @@ agents:
     first_avail_iteration: I1
     queue_class: standard     # 抽取归 batch？〔MM12〕记忆抽取归 batch 队列——现挂 worker 内存抽取队列，B-W04 三档后归位
     max_effect: CONFIRM_WRITE
-    skills: [memory.extract@v1]
+    skills: [memory.extract@v1, perf.comment_draft@v1]
     tools: [memory.search]
     route_keys: [chat.assistant, extract.batch]
 
@@ -131,6 +135,6 @@ agents:
     first_avail_iteration: I5
     queue_class: standard
     max_effect: CONFIRM_WRITE
-    skills: [ops.config_audit@v1, ops.onboard_guide@v1, insight.interpret@v1]
+    skills: [ops.config_audit@v1, ops.onboard_guide@v1]
     tools: []
     route_keys: ["*.prepare"]

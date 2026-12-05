@@ -49,8 +49,15 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中，问数暂不可用"}) from exc
     uid, uname = actor_of(principal)
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, nl.SKILL_TAG,
+                                    agent_id="a7_analyst")
     try:
-        plan = await nl.ask(session, principal, body.question)
+        plan = await nl.ask(session, principal, body.question,
+                            skill_body=_spec.body if _spec else None,
+                            skill_version=_spec.version if _spec else nl.SKILL_VERSION,
+                            skill_data_class=_spec.max_data_class if _spec else None)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "errors": [str(exc)]}) from exc
     except LlmUnavailable as exc:
@@ -63,6 +70,11 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
                               permissions=principal.permissions, caller_tokens=list(principal.caller_tokens),
                               data_scope=principal.data_scope, agent_id="a7_analyst",
                               realname=principal.realname)
+        if _spec is not None:
+            from ai.policy.kernel import Effect
+
+            ctx.skill_max_effect = Effect(_spec.max_effect)
+            ctx.skill_tools_allow = set(_spec.tools_allow)
         try:
             result = await get_registry().call(ctx, "sql.ro_query", {"sql": plan["sql"]})
             status, error = "ok", None
@@ -73,7 +85,7 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
     shown = rows[:nl.DISPLAY_ROWS]
     session.add(AgentRun(
         id=plan["run_id"], tenant_id=principal.tenant_id, agent_id=nl.AGENT_ID, skill=nl.SKILL_TAG,
-        skill_version=nl.SKILL_VERSION, trace_id=plan.get("trace_id"),
+        skill_version=plan.get("skill_version") or nl.SKILL_VERSION, trace_id=plan.get("trace_id"),
         trigger="web_ui", queue_class="interactive",
         status=1 if status == "ok" else 2, turns=plan["turns"], tokens_in=llm["tokens_in"], tokens_out=llm["tokens_out"],
         cost=(llm.get("cost") or 0),  # B-W04

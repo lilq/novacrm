@@ -27,7 +27,7 @@ from infra.snowflake import new_id
 log = get_logger("capture")
 
 SKILL_ID = "project.capture"
-SKILL_VERSION = "v1"
+SKILL_VERSION = "v1"  # 显式锁定：prompt 与 AgentRun 记录同版本（升级须评审后改此常量）
 ROUTE_KEY = "*.evaluate"  # A-04：结构化抽取走快档族（生产代码只引用路由键）
 
 REQUIRED_FIELDS = ("project_name", "customer_name")
@@ -41,12 +41,13 @@ class CaptureDecision:
     skill_version: str = SKILL_VERSION
 
 
-def _budget_check(system_tokens: int, user_tokens: int, ctx_window: int) -> tuple[bool, str]:
+def _budget_check(system_tokens: int, user_tokens: int, ctx_window: int,
+                  *, system_text: str | None = None) -> tuple[bool, str]:
     """G1-5 装配预算：指令 ≤30%、数据 ≤60%（基数 = ctx_window × 60%）；主对象字段被裁 → 拒跑。"""
     budget = int(ctx_window * 0.6)
     sys_cap = int(budget * 0.3)
     # 粗估：中文 1 字符 ≈ 0.6 token（Qwen tokenizer），此处按字符数 ×0.6 估算
-    est_system = int(len(system_prompt()) * 0.6)
+    est_system = int(len(system_text if system_text is not None else system_prompt()) * 0.6)
     if est_system > sys_cap:
         return False, f"SYSTEM 段超预算（{est_system} > {sys_cap} tokens）——按 G1-5 拒跑"
     return True, ""
@@ -73,8 +74,12 @@ async def run_capture(
 
     from infra.outbox import DomainEvent
 
-    # ---- 步骤 1：身份 + 注册校验（kill switch / skill 注册）----
-    skill = get_skill(SKILL_ID, SKILL_VERSION)  # 未注册 → SkillLintError
+    # ---- 步骤 1：身份 + 注册校验（kill switch / skill 注册 + W3 生命周期）----
+    from ai.skill_registry import resolve_skill
+
+    resolved = await resolve_skill(session, tenant_id, SKILL_ID, agent_id="a3_project")
+    skill = resolved.spec
+    skill_version = resolved.version
     # G0-4 全局止血：ff_kill_switch 开启 → 所有 AI 入口 KILL.RUNNING（rules/ 照常运行）
     from ai.gateway import KillSwitchActive, check_kill_switch
 
@@ -88,7 +93,8 @@ async def run_capture(
         raise ValueError("输入文本过短（≥10 字符）")
 
     # ---- 步骤 2：白名单与 Effect 定级（多源取最小：global_forbidden → skill.max_effect）----
-    decision = declare_effect(f"{SKILL_ID}.propose", Effect.CONFIRM_WRITE)
+    decision = declare_effect(f"{SKILL_ID}.propose", Effect.CONFIRM_WRITE,
+                              skill_max=resolved.max_effect)
     if not decision.allowed:
         raise PermissionError(f"判定 FORBIDDEN：{decision.reason}")
     # G1-2 admission 运行期判定（B-W01 收口——此前只有注释声明，无判定）：本入口固定 web_ui 渠道，
@@ -106,7 +112,8 @@ async def run_capture(
     # ---- G1-5 装配预算 ----
     from ai.routes_registry import ctx_window_for
 
-    ok, reason = _budget_check(0, len(raw_text), ctx_window_for(ROUTE_KEY))  # 〔AI78〕约束 3：预算基数 = 路由端点 ctx_window
+    ok, reason = _budget_check(0, len(raw_text), ctx_window_for(ROUTE_KEY),
+                               system_text=resolved.body)  # 〔AI78〕约束 3：预算基数 = 路由端点 ctx_window
     if not ok:
         raise RuntimeError(reason)
 
@@ -141,14 +148,14 @@ async def run_capture(
         tenant_id=tenant_id,
         route_key=ROUTE_KEY,
         require_serving=require_serving,
-        system=system_prompt(),
+        system=resolved.body,
         user_content=f"原始记录：\n{raw_text}\n\n请按 SKILL 规则输出 JSON。",
         temperature=0.1,
         max_tokens=1024,
         response_json=True,
         state_truncated=False,  # 〔MM45〕判定类调用：原始记录按上限校验、不裁剪
         agent_id="a3_project",
-        skill_version=SKILL_VERSION,
+        skill_version=skill_version,
         run_id=run_id,
         trace_id=run_trace_id,
     )
@@ -170,7 +177,7 @@ async def run_capture(
     # ---- 步骤 6：记账（agent_runs + ai_action proposed + outbox 事件）----
     session.add(AgentRun(
         id=run_id, tenant_id=tenant_id, agent_id="a3_project",
-        skill=SKILL_ID, skill_version=SKILL_VERSION,
+        skill=SKILL_ID, skill_version=skill_version,
         trace_id=run_trace_id,
         trigger=source_channel, queue_class=skill.queue_class,
         status=1, turns=1, tokens_in=result.tokens_in, tokens_out=result.tokens_out,

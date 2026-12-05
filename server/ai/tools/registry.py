@@ -103,6 +103,7 @@ class ToolCallContext:
     caller_tokens: list[str] = field(default_factory=list)
     data_scope: int = 1  # 行级数据范围（1 本人…）：handler 内判定的载体（默认最严）
     skill_max_effect: Effect | None = None  # skill ∩ tool 上限（判定链步骤 2 另一半）
+    skill_tools_allow: set[str] | None = None  # skill.tools_allow 非空时的工具白名单（None=未声明，不限制）
     agent_id: str = ""  # B-W01 Agent 能力源：agents.yaml 门禁的查询键（空 = 未启用该源）
     fail_counts: dict[str, int] = field(default_factory=dict)
     blacklisted: set[str] = field(default_factory=set)
@@ -213,6 +214,11 @@ class ToolRegistry:
         spec = self.get(tool_id)
         if tool_id in ctx.blacklisted:
             raise ToolBlacklisted(f"工具 {tool_id} 本次运行连续失败已达 {CONSECUTIVE_FAIL_LIMIT} 次，已拉黑（P1）")
+        # skill.tools_allow 非空 = 显式白名单（空列表沿用历史语义「未声明工具限制」，
+        # 避免把 READ 技能/空声明技能误伤；白名单一旦声明，越界调用即拒）。
+        if ctx.skill_tools_allow and tool_id not in ctx.skill_tools_allow:
+            raise ToolPermDenied(
+                f"{tool_id} 不在 skill tools_allow 内（SKILL.TOOL_NOT_ALLOWED；不重试）")
 
         decision = self.decide(ctx, spec)
         if not decision.allowed or decision.effect is Effect.FORBIDDEN:

@@ -28,7 +28,7 @@ from modules.bid.models import (BidDocSection, BidLedger, BidMember, BidRequest,
                                 BidTemplate, Performance, Qualify, Quote, TechDoc,
                                 TenderDoc, TenderingInfo)
 from modules.identity.models import SysUser
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, kb_tokens
 from modules.kb.models import SysFile
 
 from ..deps import actor_of, ensure_owner_visible, require_principal
@@ -422,8 +422,15 @@ async def draft_section(request_id: int, body: DraftSectionBody,
     _require_maker(principal, req)
     from modules.bid.draft import DraftUnavailable, draft_section as _draft
     from infra.llm_gateway import LlmUnavailable, LocalPoolFull
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "bid.draft_section",
+                                    agent_id="a5_bid")
     try:
-        out = await _draft(session, principal.tenant_id, req, body.section_type)
+        out = await _draft(session, principal.tenant_id, req, body.section_type,
+                           caller_tokens=kb_tokens(principal),
+                           skill_version=_spec.version if _spec else "unknown",
+                           skill_data_class=_spec.max_data_class if _spec else None)
     except (LlmUnavailable, DraftUnavailable) as exc:
         raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE", "message": str(exc)}) from exc
     except LocalPoolFull as exc:
@@ -451,11 +458,11 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
     from modules.bid.pipeline import PIPELINE_KIND
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("bid.draft_section").body
-    except Exception:  # skill 未注册 → 管道内联兜底 prompt（行为不回退）
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "bid.draft_section",
+                                    agent_id="a5_bid")
+    skill_body = _spec.body if _spec else None
     # 素材组装（确定性查询）：招标抽取的要求/评分标准 + 三库条目（资质/业绩/技术——I6 同源）
     extract = getattr(req, "extract_json", None) or {}
     requirements = ([str(r) for r in (extract.get("requirements") or extract.get("qualifications") or [])][:20]
@@ -483,6 +490,8 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
         tenant_id=principal.tenant_id, request_id=request_id, run_key=run_key,
         materials={"requirements": requirements, "criteria": criteria, "sources": sources},
         skill_body=skill_body,
+        skill_version=_spec.version if _spec else "unknown",
+        skill_data_class=_spec.max_data_class if _spec else None,
         person=[principal.user_id, principal.realname or f"成员{principal.user_id}"])
     await session.commit()
     return {"code": "OK", "data": {"kind": PIPELINE_KIND, "run_key": run_key, "status": "queued",
@@ -547,14 +556,16 @@ async def semantic_diff(body: SemanticDiffBody, session: AsyncSession = Depends(
     from infra.llm_gateway import LlmUnavailable
     from modules.bid import semantic_diff as sd
 
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("semantic.diff").body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "semantic.diff",
+                                    agent_id="a5_bid")
+    skill_body = _spec.body if _spec else None
     try:
         out = await sd.impact_summary(body.old_text, body.new_text, tenant_id=principal.tenant_id,
-                                      skill_body=skill_body)
+                                      skill_body=skill_body,
+                                      skill_version=_spec.version if _spec else "unknown",
+                                      skill_data_class=_spec.max_data_class if _spec else None)
     except LlmUnavailable as exc:
         # LLM 不可用：结构化 diff 是确定性产物——照给，影响归纳降级显式（不静默）
         out = {"diff": sd.structural_diff(body.old_text, body.new_text), "impacts": [],
@@ -577,11 +588,18 @@ async def quote_hint_api(request_id: int, body: QuoteHintBody | None = None,
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
     from modules.bid.quote_hint import quote_hint as _hint
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "bid.quote_hint",
+                                    agent_id="a5_bid")
     estimate = (body.estimate_amount if body and body.estimate_amount is not None
                 else getattr(req, "estimate_amount", None))
     out = await _hint(session, principal.tenant_id, estimate_amount=estimate,
                       project_name=getattr(req, "project_name", None) or f"投标申请#{request_id}",
-                      person=(principal.user_id, principal.realname or f"成员{principal.user_id}"))
+                      person=(principal.user_id, principal.realname or f"成员{principal.user_id}"),
+                      skill_body=_spec.body if _spec else None,
+                      skill_version=_spec.version if _spec else "unknown",
+                      skill_data_class=_spec.max_data_class if _spec else None)
     await session.commit()
     return {"code": "OK", "data": {"ai_generated": bool(out.get("ok")), **out}}
 

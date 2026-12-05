@@ -26,3 +26,4 @@ endpoints: []  # 生产端点（kind=prod）；当前 I1 开发档全部走 mode
 #     sha256: null
 #     model: deepseek-chat
 #     base_url: null        # 云端点由 NOVA_LLM_CLOUD_URL 注入
+#     api_key_env: NOVA_DEEPSEEK_KEY   # 多云端点各自密钥环境变量（缺省回退 NOVA_LLM_CLOUD_KEY）

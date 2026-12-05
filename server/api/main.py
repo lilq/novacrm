@@ -29,6 +29,17 @@ async def lifespan(app: FastAPI):
     # 生产不满足即拒绝启动；开发只告警。断言失败不能降级成「查得到全部」。
     rls = await assert_rls_ready()
     log.info("rls status", **rls)
+    # W3 Skill 注册表：把 Git 技能同步进 ai_skill（首次最高版本 active；后续新版本 candidate）。
+    # 迁移窗口/离线环境失败只告警——运行期 resolve_skill 会标记 legacy 回退 filesystem。
+    try:
+        from ai.skill_registry import sync_registry
+        from infra.db import get_session_factory
+
+        async with get_session_factory()() as _s:
+            synced = await sync_registry(_s)
+        log.info("skill registry synced", **synced)
+    except Exception as exc:  # noqa: BLE001 — 不因治理表未迁移阻断 API 启动
+        await log.awarning("skill registry sync skipped", error=str(exc))
     # 嵌入模型后台预热（线程池——同步 torch 加载不阻塞 loop；A-06/首字 SLA）：
     # 首个 KB 检索/答案层调用不再付 ~4s 冷加载
     import asyncio as _asyncio
@@ -82,6 +93,16 @@ def create_app() -> FastAPI:
         # 详情类 GET（线索/客户/商机）对不存在或他租户的 id 抛 NotFound，此前没有映射 → 500。
         # 越权与不存在必须同样表现为 404（GATE-1 G1-1 口径；I7 RLS 后跨租户 id 也走到这里）
         return JSONResponse(status_code=404, content={"detail": {"code": "COMMON.NOT_FOUND"}})
+
+    from ai.skill_registry import SkillNotAvailable
+
+    @app.exception_handler(SkillNotAvailable)
+    async def skill_not_available_handler(request, exc: SkillNotAvailable):
+        """Skill 生命周期/租户 overlay 的 fail-closed 出口（未 active/隔离/被关闭/待重确认）。"""
+        status = 404 if exc.code == "SKILL.NOT_FOUND" else 403
+        return JSONResponse(status_code=status,
+                            content={"detail": {"code": exc.code, "errors": [str(exc)],
+                                                **exc.detail}})
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request, exc: Exception):

@@ -34,10 +34,13 @@ def _percentile(sorted_vals: list[float], p: float) -> float:
 
 async def compute_quote_stats(session: AsyncSession, tenant_id: int, estimate_amount: float | None) -> dict:
     """历史报价统计（代码算术）：同租户已审定报价 → 金额分布 + 与商机预估价比率分布。"""
+    # 直接查 crm_quote（FORCE RLS）：视图 v_crm_quote_visible 未给应用角色 SELECT 权限
+    # （实测 permission denied），且无 tenant_id 列；已审定/已同步 = status ∈ (2,3)。
     rows = (await session.execute(text(
-        "SELECT amount, created_at FROM v_crm_quote_visible "
-        "WHERE tenant_id = :t AND status = 2 AND amount IS NOT NULL AND amount > 0 "
-        "ORDER BY created_at DESC LIMIT 30"),
+        "SELECT amount, gmt_create_time AS created_at FROM crm_quote "
+        "WHERE tenant_id = :t AND status IN (2, 3) "
+        "AND amount IS NOT NULL AND amount > 0 "
+        "ORDER BY gmt_create_time DESC LIMIT 30"),
         {"t": tenant_id})).mappings().all()
     amounts = [float(r["amount"]) for r in rows]
     ratios = ([round(a / estimate_amount, 4) for a in amounts
@@ -56,7 +59,9 @@ async def compute_quote_stats(session: AsyncSession, tenant_id: int, estimate_am
 
 
 async def quote_hint(session: AsyncSession, tenant_id: int, *, estimate_amount: float | None,
-                     project_name: str, person: tuple[int, str]) -> dict:
+                     project_name: str, person: tuple[int, str],
+                     skill_body: str | None = None, skill_version: str = "v1",
+                     skill_data_class: int | None = None) -> dict:
     """报价测算 hint：统计区间（代码）→ LLM 解读（策略建议，不产数字）→ CW 提案数据。
 
     返回 hint dict（含 stats 与 suggestion）；suggestion 由人确认（不直接落报价）。"""
@@ -73,17 +78,19 @@ async def quote_hint(session: AsyncSession, tenant_id: int, *, estimate_amount: 
         band_basis = "历史报价金额分位 P25–P75"
     try:
         result = await chat_completion(
-            tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
-            system="你是投标定价顾问。基于给定的统计区间（算术已由系统完成，不要重新计算或修改任何数字）"
-                   "给出定价策略解读，严格输出 JSON：{\"suggestion\": \"定价策略建议（≤200字）\", "
-                   "\"considerations\": [\"影响定价的因素\"]}。不编造区间外的数字。",
+            tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
+            system=(skill_body or
+                    "你是投标定价顾问。基于给定的统计区间（算术已由系统完成，不要重新计算或修改任何数字）"
+                    "给出定价策略解读，严格输出 JSON：{\"suggestion\": \"定价策略建议（≤200字）\", "
+                    "\"considerations\": [\"影响定价的因素\"]}。不编造区间外的数字。"),
             user_content=(f"项目：{project_name}\n预估额：{estimate_amount}\n"
                           f"历史样本：{stats['history_count']} 条\n"
                           f"候选区间：{band[0]}–{band[1]}（依据：{band_basis}）\n"
                           f"分位明细：P25={stats['p25']} P50={stats['p50']} P75={stats['p75']}\n"
                           "给出定价策略建议（报高/报低/贴近哪个分位，视竞争与得分导向）——"
                           "审定由报价审定人做（quote.approve 属人工，永不授予 AI）。"),
-            response_json=True, max_tokens=500, temperature=0.2)
+            response_json=True, max_tokens=500, temperature=0.2,
+            call_data_class=skill_data_class)
         parsed = parse_json_object(result.content) or {}
     except Exception as exc:  # LLM 不可用：区间照给（算术是代码产物），解读降级显式标记
         parsed = {"suggestion": "解读不可用——请直接参考候选区间与分位明细。", "considerations": []}

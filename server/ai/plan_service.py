@@ -27,7 +27,7 @@ from sqlalchemy import select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.contracts import EFFECT_ORDER
-from ai.ledger import AiAgentOverlay, AiObservedAction, AiPlan
+from ai.ledger import AgentRun, AiAgentOverlay, AiObservedAction, AiPlan
 from ai.policy.kernel import Decision, Effect, declare_effect
 from ai.policy.rbac import has as rbac_has
 from ai.tools.registry import ToolCallContext, ToolError, ToolPermDenied, get_registry
@@ -579,6 +579,28 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
         caller_tokens=list(principal.caller_tokens), data_scope=principal.data_scope,
         realname=principal.realname,
     )
+    # SKILL 源：Plan 所属 run 的 skill 上限 + tools_allow（人工确认不豁免技能声明——
+    # 否则「技能只读」的提案被确认后仍可执行越权写工具）。
+    try:
+        if row.run_id:
+            from ai.skill_registry import resolve_skill
+
+            _run_skill = (await session.execute(
+                select(AgentRun.skill, AgentRun.skill_version).where(
+                    AgentRun.id == row.run_id, AgentRun.tenant_id == row.tenant_id))).first()
+            if _run_skill and _run_skill.skill:
+                _resolved = await resolve_skill(session, row.tenant_id, _run_skill.skill,
+                                                version=_run_skill.skill_version,
+                                                agent_id=None)
+                ctx.skill_max_effect = Effect(_resolved.max_effect)
+                ctx.skill_tools_allow = set(_resolved.tools_allow)
+    except Exception as exc:  # noqa: BLE001 — skill 加载失败不阻断已确认 Plan；tool 声明档仍是硬顶
+        from ai.skill_registry import SkillNotAvailable
+
+        if isinstance(exc, SkillNotAvailable):
+            # W3：技能已隔离/被租户关闭/无 active 版本——已确认 Plan 也不得绕过生命周期
+            raise
+        log.warning("plan skill cap load failed", plan=str(row.id), error=str(exc))
     if tool_id is None:
         # 非工具类 op（stage.advance/record.update/config.write）的确定性执行器尚未接入——
         # fail-closed 标 execution_failed，绝不假标 executed（「AI 只提案 + 确定性代码执行」红线）

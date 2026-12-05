@@ -50,34 +50,49 @@ async def insight(kind: str, body: InsightBody, session: AsyncSession = Depends(
     if not await is_flag_on(principal.tenant_id, "ff_tools"):
         raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
     try:
-        await check_kill_switch(lambda **kw: is_flag_on(kw.get("tenant_id"), "ff_kill_switch"),
-                                tenant_id=principal.tenant_id)
+        async def _flag_checker(tenant_id, key):
+            return await is_flag_on(tenant_id, key)
+
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill(skill_id).body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    spec = await try_resolve_skill(session, principal.tenant_id, skill_id)
+    if spec is not None:
+        skill_body, skill_version = spec.body, spec.version
+        skill_data_class = spec.max_data_class
+    else:
+        skill_body, skill_version, skill_data_class = None, "unknown", None
 
     if kind == "approval_flow_draft":
         if len(body.request_nl.strip()) < 4:
             raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
                                                          "message": "请用一句话描述配置诉求（≥4 字）"})
         out = await d5.approval_flow_draft(session, principal.tenant_id, body.biz_type,
-                                           body.request_nl.strip(), skill_body=skill_body)
+                                           body.request_nl.strip(), skill_body=skill_body,
+                                           skill_version=skill_version,
+                                           skill_data_class=skill_data_class)
     elif kind == "perf_comment":
         if not body.member_name.strip():
             raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "message": "member_name 必填"})
-        out = await d5.perf_comment(session, principal.tenant_id, body.member_name.strip(), skill_body=skill_body)
+        out = await d5.perf_comment(session, principal.tenant_id, body.member_name.strip(),
+                                    skill_body=skill_body, skill_version=skill_version,
+                                    skill_data_class=skill_data_class)
     elif kind == "customer_segments":
-        out = await d5.customer_segments(session, principal.tenant_id)
+        out = await d5.customer_segments(session, principal.tenant_id,
+                                         skill_body=skill_body, skill_version=skill_version,
+                                         skill_data_class=skill_data_class)
     elif kind == "win_loss_attribution":
-        out = await d5.win_loss_attribution(session, principal.tenant_id)
+        out = await d5.win_loss_attribution(session, principal.tenant_id,
+                                            skill_body=skill_body, skill_version=skill_version,
+                                            skill_data_class=skill_data_class)
     else:  # group_material_brief
         gtid = body.group_tenant_id or principal.tenant_id
-        out = await d5.group_material_brief(session, gtid)
+        out = await d5.group_material_brief(session, gtid, skill_body=skill_body,
+                                            skill_version=skill_version,
+                                            skill_data_class=skill_data_class)
 
     uid, uname = actor_of(principal)
     payload = {k: v for k, v in out.items() if k not in ("usage", "model")}
@@ -89,15 +104,15 @@ async def insight(kind: str, body: InsightBody, session: AsyncSession = Depends(
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, :ot, :oid, :k, CAST(:v AS jsonb), CAST(:e AS jsonb), 0.85, "
-        ":sid, 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        ":sid, :sv, :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "ot": obj_type, "oid": obj_id, "k": f"insights.{kind}",
          "v": __import__("json").dumps(payload, ensure_ascii=False, default=str),
          "e": __import__("json").dumps({"hint": hint}, ensure_ascii=False),
-         "sid": skill_id, "ag": agent_id, "rid": new_id(), "m": out.get("model"),
+         "sid": skill_id, "sv": skill_version, "ag": agent_id, "rid": new_id(), "m": out.get("model"),
          "c": uid, "cn": uname})
     usage = out.get("usage") or {}
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=agent_id,
-                         skill=skill_id, skill_version="v1", trigger="web_ui",
+                         skill=skill_id, skill_version=skill_version, trigger="web_ui",
                          queue_class="interactive", status=1, turns=1,
                          tokens_in=usage.get("tokens_in") or 0, tokens_out=usage.get("tokens_out") or 0,
                          model=out.get("model"), endpoint_id=None, latency_ms=None, first_token_ms=None,

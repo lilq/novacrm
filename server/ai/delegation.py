@@ -50,12 +50,12 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
         raise ValueError("M0 是编排 hub——不自我委派（子任务直接由 M0 skill 执行）")
 
     from ai.policy.kernel import Effect, declare_effect
-    from ai.skill_loader import get_skill
+    from ai.skill_registry import resolve_skill
 
     decision = declare_effect(f"delegate.{card.skill_id}", Effect.READ)  # 委派产出 = 建议面（READ）
     if not decision.allowed:
         return {"ok": False, "reason": decision.reason}
-    skill = get_skill(card.skill_id)
+    resolved = await resolve_skill(session, tenant_id, card.skill_id, agent_id=card.target_agent)
 
     child_run_id = new_id()
     # B-G03 三处同值（2026-11-28 核查修复）：委派子 run 的 trace 与记账行同值
@@ -64,7 +64,7 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
     child_trace_id = new_trace_id()
     result = await chat_completion(
         tenant_id=tenant_id, route_key="*.evaluate", agent_id=card.target_agent,
-        skill_version="v1", system=skill.body,
+        skill_version=resolved.version, system=resolved.body,
         user_content=f"（来自 M0 的委派任务）\n{card.task_text}\n\n按 skill rubric 输出 JSON。",
         response_json=True, max_tokens=700, temperature=0.2,
         trace_id=child_trace_id,
@@ -75,7 +75,7 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
 
     session.add(AgentRun(
         id=child_run_id, tenant_id=tenant_id, agent_id=card.target_agent, skill=card.skill_id,
-        skill_version="v1", trace_id=child_trace_id,
+        skill_version=resolved.version, trace_id=child_trace_id,
         task_id=str(card.parent_run_id), trigger="delegate",
         origin="agent", parent_run_id=card.parent_run_id,
         queue_class="interactive", status=1, turns=1,

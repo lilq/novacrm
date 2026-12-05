@@ -21,6 +21,8 @@ const SPACES: [string, string][] = [
   ["corp_manual", "企业知识"],
   ["bid_lib", "标书库"],
   ["tech_lib", "技术库"],
+  ["policy", "制度库"],
+  ["precedent", "先例库"],
   ["competitor", "竞对情报"],
   ["manual_upload", "个人上传"],
 ];
@@ -71,20 +73,37 @@ export default function Knowledge() {
       form.append("file", file);
       form.append("space_key", space);
       const auth = (await import("@/stores/auth")).useAuthStore.getState();
-      const resp = await fetch(`/api/v1/kb/documents`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${auth.token}`, "X-Tenant-Id": String(auth.tenantId) },
-        body: form,
-      });
+      const headers = { Authorization: `Bearer ${auth.token}`, "X-Tenant-Id": String(auth.tenantId) };
+      const resp = await fetch(`/api/v1/kb/documents`, { method: "POST", headers, body: form });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         const msg = json?.detail?.errors?.[0] ?? json?.detail?.message ?? json?.code ?? `HTTP ${resp.status}`;
         throw new Error(typeof msg === "string" ? msg : "上传失败");
       }
-      return json.data as { chunks: number; duplicate: boolean; title: string; state?: string };
+      let data = json.data as { chunks?: number; duplicate?: boolean; title: string; state?: string; async?: boolean; run_key?: string };
+      if (data.async && data.run_key) {
+        // 异步流水线（>2MB）：轮询状态，把「解析中/嵌入中」真实反馈给上传者
+        const deadline = Date.now() + 180_000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const st = await fetch(`/api/v1/kb/ingest/${data.run_key}`, { headers });
+          const sj = await st.json().catch(() => ({}));
+          if (!st.ok) throw new Error(sj?.detail?.errors?.[0] ?? `状态查询失败 HTTP ${st.status}`);
+          const status = sj?.data?.status as string;
+          if (status === "done") {
+            const embed = (sj?.data?.nodes ?? []).filter((n: { node: string; status: string }) => n.node === "embed" && n.status === "ok").pop();
+            return { ...data, chunks: embed?.output?.chunks, state: embed?.output?.state, duplicate: embed?.output?.duplicate };
+          }
+          if (status === "failed") throw new Error(sj?.data?.failed?.error ?? "后台解析/嵌入失败");
+        }
+        throw new Error("后台处理超时（>3 分钟），请到文档列表确认或重试");
+      }
+      return data;
     },
     onSuccess: (d) => {
-      setMsg(d.state === "proposed" ? "已入待审区（竞对类内容需另一成员审核后才可检索）" : null);
+      setMsg(d.async
+        ? `《${d.title}》已入库（${d.chunks ?? 0} 块${d.state === "proposed" ? "，待审核" : ""}）`
+        : (d.state === "proposed" ? "已入待审区（竞对类内容需另一成员审核后才可检索）" : null));
       qc.invalidateQueries({ queryKey: ["kb-docs"] });
       qc.invalidateQueries({ queryKey: ["kb-pending-count"] });
     },
@@ -141,9 +160,9 @@ export default function Knowledge() {
           <button onClick={() => setShowText(true)} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">📝 粘贴文本入库</button>
           <button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
             className="bg-blue-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">
-            {upload.isPending ? "解析入库中…" : "📤 上传文档（md/txt/pdf）"}
+            {upload.isPending ? "解析入库中…" : "📤 上传文档（md/txt/pdf/docx）"}
           </button>
-          <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.pdf" className="hidden"
+          <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.pdf,.docx" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
         </div>
       </div>

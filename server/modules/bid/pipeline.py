@@ -54,6 +54,8 @@ class Deps:
     run_key: str                       # 业务键（bid_request:{id}）——断点续跑定位
     materials: dict                    # {requirements: [招标要求], criteria: [评分标准], sources: [{title, text}]}
     skill_body: str | None = None
+    skill_version: str = "v1"
+    skill_data_class: int | None = None
     person: tuple[int, str] = (0, "pipeline")
 
 
@@ -105,6 +107,7 @@ async def _llm_json(deps: Deps, system: str, user: str, *, max_tokens: int = 300
                     state_truncated: bool = False) -> dict:
     result = await chat_completion(
         tenant_id=deps.tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+        skill_version=deps.skill_version, call_data_class=deps.skill_data_class,
         system=system, user_content=user, response_json=True, max_tokens=max_tokens,
         temperature=0.3, pool_wait_s=120, state_truncated=state_truncated)
     parsed = parse_json_object(result.content)
@@ -249,16 +252,13 @@ async def node_rewrite(deps: Deps, state: PipelineState) -> dict:
     return await node_draft(deps, state, rewrite_hints=state.defects)
 
 
-async def run_bid_pipeline(deps: Deps) -> dict:
-    """管道主入口：断点续跑（落库产物重建 state）→ 图执行 → 草稿区产物。
+def _build_graph(deps: Deps, state: PipelineState, t0: float):
+    """构建图（拓扑单测入口）：draft→align→risk→gate→(rewrite→finalize | finalize)→End。
 
-    pydantic-graph 持久化边界（§2-1）：图内不做持久化，续跑由 _load_state_from_persist +
-    节点幂等跳过实现——同 run_key 重入不重跑已完成节点。"""
-    t0 = time.perf_counter()
+    终步必须显式 add_edge(s_finalize, gb.end_node)——pydantic-graph 结构校验会拒绝
+    「没有边到 End」的图；此前缺此边导致管道在 worker 内 100% 构建失败（异步任务永远 queued）。
+    """
     gb = GraphBuilder(name="bid_draft", state_type=PipelineState)
-
-    state = PipelineState()
-    await _load_state_from_persist(deps, state)
 
     async def s_draft(ctx):
         out = await node_draft(deps, ctx.state)
@@ -314,7 +314,19 @@ async def run_bid_pipeline(deps: Deps) -> dict:
     gb.add_edge(s3, s4)
     gb.add_edge(s4, dec)
     gb.add_edge(s5, s6)  # 打回修补后直接收尾（第二次仍缺陷如实放行人工审定）
-    graph = gb.build()
+    gb.add_edge(s6, gb.end_node)  # 结构校验：终步显式连到 End 节点
+    return gb.build()
+
+
+async def run_bid_pipeline(deps: Deps) -> dict:
+    """管道主入口：断点续跑（落库产物重建 state）→ 图执行 → 草稿区产物。
+
+    pydantic-graph 持久化边界（§2-1）：图内不做持久化，续跑由 _load_state_from_persist +
+    节点幂等跳过实现——同 run_key 重入不重跑已完成节点。"""
+    t0 = time.perf_counter()
+    state = PipelineState()
+    await _load_state_from_persist(deps, state)
+    graph = _build_graph(deps, state, t0)
     r = await graph.run(state=state)
     return r.data  # End.data = finalize 产物（草稿区，不落正式分册〔R16〕）
 

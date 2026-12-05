@@ -45,8 +45,10 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
         raise HTTPException(status_code=403, detail={"code": "AI.DISABLED",
                                                      "message": "AI 抽取未开启，请管理员在设置页开启"})
     try:
-        await check_kill_switch(lambda **kw: is_flag_on(kw.get("tenant_id"), "ff_kill_switch"),
-                                tenant_id=principal.tenant_id)
+        async def _flag_checker(tenant_id, key):
+            return await is_flag_on(tenant_id, key)
+
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
@@ -71,17 +73,19 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
     if not text.strip():
         raise HTTPException(status_code=422, detail={"code": "FILE.EMPTY",
                                                      "message": f"解析为空（engine={doc.engine}）——扫描件请确认 VLM/OCR 通道"})
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill("doc.extract").body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    spec = await try_resolve_skill(session, principal.tenant_id, "doc.extract",
+                                   agent_id="a4_intel")
+    skill_body = spec.body if spec else None
     uid, uname = actor_of(principal)
     import time as _time
 
     t0 = _time.perf_counter()
     try:
-        out = await run_extract(session, principal.tenant_id, body.kind, text, skill_body=skill_body)
+        out = await run_extract(session, principal.tenant_id, body.kind, text, skill_body=skill_body,
+                                skill_version=spec.version if spec else "unknown",
+                                skill_data_class=spec.max_data_class if spec else None)
     except (LlmUnavailable, ValueError) as exc:
         raise HTTPException(status_code=503 if isinstance(exc, LlmUnavailable) else 422,
                             detail={"code": "LLM.UNAVAILABLE" if isinstance(exc, LlmUnavailable) else "EXTRACT.INVALID",
@@ -96,15 +100,17 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, 'sys_file', :fid, :k, CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, "
-        "'doc.extract', 'v1', 'a4_intel', :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        "'doc.extract', :sv, 'a4_intel', :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "fid": body.file_id, "k": f"extract.{body.kind}",
          "v": json.dumps(out["fields"], ensure_ascii=False, default=str),
          "ev": json.dumps({k: v for k, v in out["fields"].items() if str(k).endswith("_evidence") and v},
                           ensure_ascii=False, default=str),
-         "cf": out["confidence"], "rid": new_id(), "m": out["model"], "c": uid, "cn": uname})
+         "cf": out["confidence"], "rid": new_id(), "m": out["model"], "c": uid, "cn": uname,
+         "sv": spec.version if spec else "unknown"})
     latency = int((_time.perf_counter() - t0) * 1000)
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id="a4_intel",
-                         skill="doc.extract", skill_version="v1", trigger="web_ui",
+                         skill="doc.extract", skill_version=spec.version if spec else "unknown",
+                         trigger="web_ui",
                          queue_class="interactive", status=1, turns=1,
                          tokens_in=out["usage"]["tokens_in"], tokens_out=out["usage"]["tokens_out"],
                          model=out["model"], endpoint_id=None, latency_ms=latency, first_token_ms=None,

@@ -65,18 +65,12 @@ async def run_delegate(body: DelegateBody, session: AsyncSession = Depends(provi
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
     uid, uname = actor_of(principal)
-    # P1-06：skill_version 从注册表读（此前写死 "v1"——目标 skill 升版后审计失真）；未入册兜底 unknown
-    try:
-        from ai.skill_loader import get_skill
-
-        skill_version = str(get_skill(body.skill_id).version or "unknown")
-    except Exception:
-        skill_version = "unknown"
+    # 父行是 M0 编排内部 run（delegate.hub@v1）；目标 skill 版本由 delegate() 写入 child 行
     parent_run_id = body.parent_run_id
     if parent_run_id is None:
         parent_run_id = new_id()
         session.add(AgentRun(id=parent_run_id, tenant_id=principal.tenant_id, agent_id="m0_copilot",
-                             skill="delegate.hub", skill_version=skill_version, trigger="web_ui",
+                             skill="delegate.hub", skill_version="v1", trigger="web_ui",
                              queue_class="interactive", status=0, turns=0, origin="user",
                              tool_calls=[], creator_id=uid, creator_name=uname))
         await session.flush()

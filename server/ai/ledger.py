@@ -131,6 +131,9 @@ class LlmCall(Base):
     call_data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
     # 〔MM45〕抽取/判定类调用的状态是否被静默裁过：True 裁过 / False 完整 / NULL 不裁决事实（生成类起草）
     state_truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # AI_DESIGN §8.3：降级不是异常路径，必须单独度量——fallback 生效的调用落 degraded 与原因
+    degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    degraded_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
 
 

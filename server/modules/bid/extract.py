@@ -141,13 +141,22 @@ def _extract_prompt(text: str) -> str:
     )
 
 
-async def llm_extract(text: str, tenant_id: int) -> tuple[dict, dict | None]:
-    """LLM 抽取；返回 (extract, usage)。LLM 不可用抛 LlmUnavailable（调用方标人工兜底）。"""
+async def llm_extract(text: str, tenant_id: int, *, skill_body: str | None = None,
+                      skill_version: str = "v1", skill_data_class: int | None = None
+                      ) -> tuple[dict, dict | None]:
+    """LLM 抽取；返回 (extract, usage)。LLM 不可用抛 LlmUnavailable（调用方标人工兜底）。
+
+    skill_body/skill_version 由组装层（worker）从 skill_loader 注入——模块层不 import ai
+    （BUILD §4 方向禁令）；正文进 system，版本/密级进 llm_calls 记账（避免写死 v1 / 漏报密级）。
+    """
+    system = (skill_body or
+              "你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容"
+              "（forbid_claim_without_grounding）。")
     result = await chat_completion(
-        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version="v1",
-        system="你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容（forbid_claim_without_grounding）。",
+        tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
+        system=system,
         user_content=_extract_prompt(text), response_json=True, max_tokens=2500, temperature=0.1,
-        pool_wait_s=POOL_WAIT_S,
+        pool_wait_s=POOL_WAIT_S, call_data_class=skill_data_class,
         state_truncated=len(text) > MAX_TEXT_CHARS,  # 〔MM45〕超长标书被中部截断：模型是在残缺文本上抽取
     )
     extract = parse_json_object(result.content)
@@ -202,7 +211,9 @@ async def _notify_reviewers(session: AsyncSession, tenant_id: int, req: BidReque
         pass  # 通知失败不阻断解析（低置信标记即兜底队列事实源）
 
 
-async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: int) -> dict:
+async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: int, *,
+                         skill_body: str | None = None, skill_version: str = "v1",
+                         skill_data_class: int | None = None) -> dict:
     """招标文档解析 + 抽取主流程（worker 任务执行体）。"""
     doc = (await session.execute(
         select(TenderDoc).where(TenderDoc.id == tender_doc_id, TenderDoc.tenant_id == tenant_id)
@@ -251,7 +262,9 @@ async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: i
         text = ocr_text  # OCR 置信合格 → 用 OCR 文本继续 LLM 抽取
 
     try:
-        extract, usage = await llm_extract(text, tenant_id)
+        extract, usage = await llm_extract(text, tenant_id, skill_body=skill_body,
+                                           skill_version=skill_version,
+                                           skill_data_class=skill_data_class)
         normalized, cites, missing = _norm_extract(extract)
         extract_json.update(normalized)
         extract_json["citations"] = cites

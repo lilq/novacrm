@@ -33,7 +33,7 @@ log = get_logger("copilot")
 
 AGENT_ID = "m0_copilot"
 SKILL_TAG = "router.classify"
-SKILL_VERSION = "v1"
+SKILL_VERSION = "v1"  # 显式锁定：prompt 与 AgentRun 记录同版本（升级须评审后改此常量）
 ROUTE_KEY = "router.classify"  # A-04：M0 意图分类（生产代码只引用路由键）
 
 # SKILL 源严重序（kernel Effect 枚举的放宽方向）——cap 取「允许该工具的所有 skill 中最宽松上限」：
@@ -151,7 +151,8 @@ def _parse_json(content: str) -> dict:
 
 async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict | None,
                         catalog: list[dict], retry_note: str | None = None,
-                        require_serving: str | None = None, trace_id: str | None = None):
+                        require_serving: str | None = None, trace_id: str | None = None,
+                        skill_version: str = SKILL_VERSION):
     user = f"用户输入：\n{text}\n\n页面上下文（可能为空）：{json.dumps(context or {}, ensure_ascii=False)}"
     if retry_note:
         user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
@@ -159,7 +160,7 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
         tenant_id=tenant_id, route_key=ROUTE_KEY,
         system=system_prompt(catalog), user_content=user,
         temperature=0.1, max_tokens=1200, response_json=True,
-        agent_id=AGENT_ID, skill_version=SKILL_VERSION, run_id=run_id,
+        agent_id=AGENT_ID, skill_version=skill_version, run_id=run_id,
         require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
         state_truncated=False,  # 〔MM45〕判定类调用：输入与页面上下文不裁剪（超预算走 G1-5 拒跑）
         trace_id=trace_id,  # B-G03 三处同值：run 层生成 → agent_runs/llm_calls/OTel 同值
@@ -317,6 +318,12 @@ async def run_copilot(
 
     await check_kill_switch(_flag_checker, tenant_id=tenant_id)
 
+    # W3 Skill 生命周期：M0 主技能也要过注册表（active/gray/隔离/租户 disable 均在此拦）
+    from ai.skill_registry import resolve_skill
+
+    resolved = await resolve_skill(session, tenant_id, SKILL_TAG, agent_id=AGENT_ID)
+    skill_version = resolved.version
+
     text = (text or "").strip()
     if len(text) < 10:
         raise ValueError("输入文本过短（≥10 字符）")
@@ -392,7 +399,7 @@ async def run_copilot(
     clarify: str | None = None
     llm_result = None
     try:
-        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving, trace_id=run_trace_id)
+        llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving, trace_id=run_trace_id, skill_version=skill_version)
         data = _parse_json(llm_result.content)
         intents = data.get("intents") or []
         clarify = data.get("clarify")
@@ -408,7 +415,8 @@ async def run_copilot(
             try:
                 llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, trace_id=run_trace_id,
                                                  catalog=catalog, retry_note="; ".join(problems)[:500],
-                                                 require_serving=require_serving)
+                                                 require_serving=require_serving,
+                                                 skill_version=skill_version)
                 data = _parse_json(llm_result.content)
                 intents = data.get("intents") or []
                 clarify = data.get("clarify")
@@ -429,7 +437,7 @@ async def run_copilot(
                     clarify = None
                 else:
                     session.add(AgentRun(
-                        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+                        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=skill_version,
                         trace_id=run_trace_id,
                         trigger=source_channel, queue_class="interactive",
                         status=2, turns=2,
@@ -510,7 +518,7 @@ async def run_copilot(
         if await _observe_on(session, tenant_id):
             await record_observed(
                 session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
-                skill_version=SKILL_VERSION, op=op, intended_effect=spec.effect.value,
+                skill_version=skill_version, op=op, intended_effect=spec.effect.value,
                 effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
                 denied_reason=None, model=(llm_result.model if llm_result else None),
                 overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
@@ -558,7 +566,7 @@ async def run_copilot(
             target_id=str(obj_id or args.get("opp_id") or args.get("related", {}).get("obj_id") or "") or None,
             diff={"tool_call": {"tool_id": spec.id, "args": args}},
             reason=it.get("evidence"), proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
-            current_values=current_values, skill_version=SKILL_VERSION,
+            current_values=current_values, skill_version=skill_version,
             model=(llm_result.model if llm_result else None),
         )
         actions.append({"action_id": plan["plan_id"], "tool_id": spec.id, "description": spec.description,
@@ -570,7 +578,7 @@ async def run_copilot(
 
     # 记账（agent_runs + tool_calls——I8 前从 agent_runs+ai_action 可重建调用链，ITERATIONS §7）
     session.add(AgentRun(
-        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=SKILL_VERSION,
+        id=run_id, tenant_id=tenant_id, agent_id=AGENT_ID, skill=SKILL_TAG, skill_version=skill_version,
         trace_id=run_trace_id,
         trigger=source_channel, queue_class="interactive",
         status=1, turns=(2 if classify_mode == "llm" and llm_result and degraded is False and len(tool_calls_record) else 1),

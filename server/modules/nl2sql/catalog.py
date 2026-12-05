@@ -8,7 +8,7 @@
 ROUTE_KEY = "qa.nl2sql"  # A-04：问数 SQL 生成（生产代码只引用路由键）
 AGENT_ID = "a7_analyst"
 SKILL_TAG = "qa.nl2sql"
-SKILL_VERSION = "v1"
+SKILL_VERSION = "v1"  # 兜底记录版本；路由优先注入注册表实际版本（api/routes/nl2sql.py）
 ROW_LIMIT = 1000        # 强制 LIMIT 1000（CONTRACTS §3.4）
 DISPLAY_ROWS = 200      # 返回给端上的行数上限（超出标 truncated，端上提示收窄条件）
 STATEMENT_TIMEOUT = "5s"

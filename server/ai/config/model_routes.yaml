@@ -4,8 +4,12 @@
 #   - **生产代码只引用路由键**（grep ENDPOINT_ID server/ = 0 的落点）；端点选择只能经本表，
 #     运行期禁止临场发明路由键或端点（〔AI54〕注① / 〔AI78〕约束 1）
 #   - requires 是该路由对端点的能力需求；解析时断言 requires ⊆ capabilities（CI 与运行期双检）
-#   - candidates 按序尝试：首个「已登记 ∧ status=active ∧ serving 匹配 ∧ 能力满足」的端点生效；
-#     kind=dev 端点在 NOVA_ENV=prod 时解析即拒（ADR-011：开发档证据 ≠ 生产证据）
+#   - candidates 按序尝试：网关先取首个「已登记 ∧ status=active ∧ serving 匹配 ∧ 能力满足
+#     ∧ data_class_max 覆盖本次密级」的端点；调用失败（超时/429 退避耗尽/5xx/连接拒绝）时
+#     自动尝试下一候选（能力门与密级门不放松），成功调用在 llm_calls 记 degraded=1 与原因。
+#     流式仅允许在首帧之前 fallback；已输出增量后禁止换端点（AI_DESIGN §8.4.3）。
+#   - 端点连续失败 3 次进入 60s 熔断（进程内；多副本由 I8 Valkey 接管），冷却期内跳过。
+#   - kind=dev 端点在 NOVA_ENV=prod 时解析即拒（ADR-011：开发档证据 ≠ 生产证据）
 #   - 当前生产端点为空（model_endpoints.yaml endpoints: []），所有路由在 dev 环境解析到开发档
 #     ep_qwen3_8b_local_dev（evidence_tier=smoke，ADR-011）；prod 环境首个 prod 端点登记后按
 #     AI_DESIGN §8.1 的主/fallback 链调整本表

@@ -181,8 +181,8 @@ def main() -> int:
     check("K18b 检索不泄漏旧版本（该文档命中全为 v2 且有命中）",
           bool(mine18) and all(h["doc_version"] == 2 for h in mine18),
           str([h["doc_version"] for h in mine18])[:80])
-    check("K18c 融合分字段 + rerank 降级显式标记",
-          bool(d18["hits"]) and "fused" in d18["hits"][0] and d18.get("rerank_degraded") is True,
+    check("K18c 融合分字段 + rerank 真实生效（未降级）",
+          bool(d18["hits"]) and "fused" in d18["hits"][0] and d18.get("rerank_degraded") is False,
           str(d18.get("rerank_degraded")))
     r = c.get(f"{BASE}/kb/documents/{doc_id}/chunks/1?doc_version=1", headers=H)
     check("K18d 旧版本可回看且带 [已过期] 标注", r.status_code == 200 and "已过期" in (r.json()["data"].get("stale_note") or ""),

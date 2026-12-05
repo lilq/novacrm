@@ -14,7 +14,7 @@ from infra.db import provide_session
 from modules.crm import service as crm
 from modules.crm.models import CrmLead, CrmOpportunity
 from ..deps import actor_of, ensure_owner_visible, require_principal
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, kb_tokens
 
 router = APIRouter(tags=["crm"])
 
@@ -221,16 +221,17 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
     factpack = await build_factpack(session, principal.tenant_id, customer_id)
     if not factpack:
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
-    try:
-        from ai.skill_loader import get_skill
-        skill_body = get_skill(SKILL_ID).body
-    except Exception:
-        skill_body = None
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, SKILL_ID, agent_id=AGENT_ID)
+    skill_body = _spec.body if _spec else None
     uid, uname = actor_of(principal)
     try:
         memories = await memory_notes(session, principal, customer_id)  # B-W06 记忆消费面扩面
         out = await profile_summary(session, principal.tenant_id, customer_id, factpack,
-                                    skill_body=skill_body, memories=memories)
+                                    skill_body=skill_body, memories=memories,
+                                    skill_version=_spec.version if _spec else "unknown",
+                                    skill_data_class=_spec.max_data_class if _spec else None)
     except (LlmUnavailable, ValueError) as exc:
         raise HTTPException(status_code=503 if isinstance(exc, LlmUnavailable) else 422,
                             detail={"code": "LLM.UNAVAILABLE" if isinstance(exc, LlmUnavailable) else "PROFILE.INVALID",
@@ -243,17 +244,19 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, 'crm_customer', :cid, 'customer.profile.summary', "
-        "CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, :sk, 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        "CAST(:v AS jsonb), CAST(:ev AS jsonb), :cf, :sk, :sv, :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "cid": customer_id,
          "v": json.dumps({"summary": out["summary"], "risks": out["risks"], "next_step": out["next_step"]},
                          ensure_ascii=False, default=str),
          "ev": json.dumps({"factpack": factpack,
                            "risks_evidence_keys": [r["evidence_key"] for r in out["risks"]]},
                           ensure_ascii=False, default=str),
-         "cf": 0.9, "sk": SKILL_ID, "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
+         "cf": 0.9, "sk": SKILL_ID, "sv": _spec.version if _spec else "unknown",
+         "ag": AGENT_ID, "rid": new_id(), "m": out["model"],
          "c": uid, "cn": uname})
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID, skill=SKILL_ID,
-                         skill_version="v1", trigger="web_ui", queue_class="interactive", status=1, turns=1,
+                         skill_version=_spec.version if _spec else "unknown", trigger="web_ui",
+                         queue_class="interactive", status=1, turns=1,
                          tokens_in=out["usage"]["tokens_in"], tokens_out=out["usage"]["tokens_out"],
                          model=out["model"], endpoint_id=None, latency_ms=None, first_token_ms=None,
                          degraded=False, tool_calls=[], creator_id=uid, creator_name=uname))
@@ -585,7 +588,15 @@ async def draft_win_loss_report(opp_id: int, body: ReportDraftBody,
     opp_existing = await crm.get_opportunity(session, principal.tenant_id, opp_id)
     ensure_owner_visible(principal, opp_existing.owner_user_id)
     try:
-        rep = await _draft(session, principal.tenant_id, opp_id, body.type, actor_of(principal))
+        from ai.skill_registry import try_resolve_skill
+
+        spec = await try_resolve_skill(session, principal.tenant_id, "win_loss.draft",
+                                       agent_id="a5_bid")
+        rep = await _draft(session, principal.tenant_id, opp_id, body.type, actor_of(principal),
+                           caller_tokens=kb_tokens(principal),
+                           skill_body=spec.body if spec else None,
+                           skill_version=spec.version if spec else "unknown",
+                           skill_data_class=spec.max_data_class if spec else None)
     except crm.ValidationError as exc:
         raise HTTPException(status_code=422, detail={"code": exc.code, "errors": exc.errors}) from exc
     except KillSwitchActive as exc:
@@ -866,13 +877,23 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
         # 作为执行上限（run 无 skill（M0 copilot 提案）→ 该源显式未启用）
         try:
             _run = (await session.execute(
-                select(AgentRun.skill).where(AgentRun.id == row.run_id))).scalar_one_or_none()
-            if _run:
-                from ai.skill_loader import get_skill
+                select(AgentRun.skill, AgentRun.skill_version)
+                .where(AgentRun.id == row.run_id))).first()
+            if _run and _run.skill:
                 from ai.policy.kernel import Effect as _Eff
-                ctx.skill_max_effect = _Eff(get_skill(_run).max_effect)
+                from ai.skill_registry import SkillNotAvailable, resolve_skill
+
+                try:
+                    _spec = await resolve_skill(session, principal.tenant_id, _run.skill,
+                                                version=_run.skill_version)
+                except SkillNotAvailable:
+                    raise  # W3：技能已隔离/关闭 → 已确认动作也不执行（fail-closed）
+                ctx.skill_max_effect = _Eff(_spec.max_effect)
+                ctx.skill_tools_allow = set(_spec.tools_allow)
             # agent cap 不在此注入：确认执行的主体 = 确认人（非 Agent 自动写）；M0 的 READ cap
             # 在 copilot.maybe_auto_apply 分支生效（agents.yaml「M0 不持写工具」的运行期落点）
+        except SkillNotAvailable:
+            raise
         except Exception:
             pass  # skill 加载失败不阻塞确认执行（cap 源退化为未启用；tool 声明档仍是硬顶）
         try:

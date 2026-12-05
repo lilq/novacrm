@@ -127,14 +127,26 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
     from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
     from infra.quota import QuotaExceeded
 
-    system = ("你是 NovaCRM 的日程助手。基于用户今日的工作聚合数据，输出「今日该处理什么、为什么」"
-              "的摘要 JSON：{\"summary\": \"2-3 句\", \"order\": [按优先级排序的 kind 列表], "
-              "\"reason\": \"排序理由（引用数字）\"}。只输出 JSON。")
+    from ai.skill_registry import try_resolve_skill
+
+    _spec = await try_resolve_skill(session, principal.tenant_id, "project.daily_brief",
+                                    agent_id="a3_project")
+    if _spec is not None:
+        system = _spec.body
+        _skill_version = _spec.version
+        _skill_dc = _spec.max_data_class
+    else:
+        _skill_version = "unknown"
+        _skill_dc = None
+        system = ("你是 NovaCRM 的日程助手。基于用户今日的工作聚合数据，输出「今日该处理什么、为什么」"
+                  "的摘要 JSON：{\"summary\": \"2-3 句\", \"order\": [按优先级排序的 kind 列表], "
+                  "\"reason\": \"排序理由（引用数字）\"}。只输出 JSON。")
     user = f"工作聚合：{json.dumps(items, ensure_ascii=False)}"
     try:
         result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
                                        system=system, user_content=user, temperature=0.2,
-                                       max_tokens=400, agent_id="a3_project", skill_version="v1",
+                                       max_tokens=400, agent_id="a3_project", skill_version=_skill_version,
+                                       call_data_class=_skill_dc,
                                        state_truncated=False)
         from infra.llm_json import parse_json_object
 

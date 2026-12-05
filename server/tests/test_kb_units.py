@@ -13,8 +13,10 @@ from modules.kb.service import (
     SOURCE_TRUST_WEIGHT,
     REFUSE_COSINE_TAU,
     TOP_K,
+    _default_source_trust,
     _fuse_score,
     _recency_days,
+    _space_principals,
     _token_fingerprint,
     _tsquery_tokens,
 )
@@ -63,6 +65,45 @@ def test_source_trust_weight_table():
     assert SOURCE_TRUST_WEIGHT["platform_curated"] == 1.0
     assert SOURCE_TRUST_WEIGHT["tenant_authored"] == 0.8
     assert SOURCE_TRUST_WEIGHT["external"] == 0.35
+
+
+def test_space_acl_isolates_personal_and_competitor():
+    """个人空间仅上传者；竞对仅管理层 + 上传者；企业/标书/技术/制度/先例租户公开。"""
+    tenant, creator = 7, 1001
+    assert _space_principals(tenant, "manual_upload", creator) == [f"p:u:{creator}"]
+    comp = _space_principals(tenant, "competitor", creator)
+    assert f"p:t:{tenant}" not in comp, "竞对不能挂租户令牌（&& 会退化成全员可见）"
+    assert set(comp) >= {"p:r:sales_manager", "p:r:tenant_admin", "p:r:bid_head", f"p:u:{creator}"}
+    for space in ("corp_manual", "bid_lib", "tech_lib", "policy", "precedent"):
+        assert _space_principals(tenant, space, creator) == [f"p:t:{tenant}"]
+
+
+def test_space_source_trust_defaults():
+    """竞对=external、先例=auto_derived，其余 tenant_authored（KB §6.1 排名权重输入）。"""
+    assert _default_source_trust("competitor") == "external"
+    assert _default_source_trust("precedent") == "auto_derived"
+    assert _default_source_trust("corp_manual") == "tenant_authored"
+
+
+def test_search_guards_include_data_class_and_full_text():
+    """检索必须带密级闸，且命中返回完整 chunk 文本（不能只给 160 字 quote）。"""
+    import inspect
+
+    import modules.kb.service as svc
+
+    src = inspect.getsource(svc.search)
+    assert "d.data_class <= :dc_max" in src and "c.data_class <= :dc_max" in src
+    assert '"text":' in src, "命中必须返回 text（答案层逐字引用）"
+
+
+def test_kb_tools_registry_contracts():
+    """kb.search 结果混合来源（〔K16〕）；kb.write 恒 CONFIRM_WRITE（AI 建档不走 AUTO_WRITE）。"""
+    from ai.contracts import load_tool_registry
+
+    tools = {t["id"]: t for t in load_tool_registry()}
+    assert tools["kb.search"]["result_provenance"] == "mixed"
+    assert tools["kb.write"]["effect"] == "CONFIRM_WRITE"
+    assert tools["kb.write"]["required_permission"] == "kb.write"
 
 
 def test_recency_days_bounds():
@@ -188,3 +229,92 @@ async def test_rerank_orders_by_tei_scores(monkeypatch):
     assert degraded is False
     # 分数按请求顺序（ranked = RRF 序 [乙,丙,甲]）对应：乙=0.2、丙=0.9、甲=0.5 → 排序 [丙,甲,乙]
     assert [c["row"]["text"] for c in ranked] == ["丙", "甲", "乙"], "应按 rerank 分数降序"
+
+
+# ── 批次 3：密级自动判定 / 删除权 / 异步流水线 ──────────────────────
+
+def test_data_class_classifier_only_escalates():
+    """词表/正则确定性判定：人工申报与检测取 max（只能上调，TOOLS〔D43〕）。"""
+    from modules.kb.classify import detect_data_class, effective_data_class, scan_sensitive
+
+    # 合法身份证（GB 11643 校验位）→ L4；未过校验的 18 位编号不误报
+    assert detect_data_class("身份证号 11010519491231002X")[0] == 4
+    assert detect_data_class("订单号 123456789012345678")[0] < 4
+    # Luhn 合法的银行卡 → L4
+    assert detect_data_class("卡号 4111111111111111")[0] == 4
+    # 报价/成本 → L3；手机号 → L3
+    assert detect_data_class("投标报价明细与成本测算")[0] == 3
+    assert detect_data_class("联系电话 13800138000")[0] == 3
+    # 只能上调：申报 L1 + 检测 L3 → L3；申报 L3 + 普通文本 → L3
+    assert effective_data_class(1, "投标报价明细")[0] == 3
+    assert effective_data_class(3, "普通内部资料")[0] == 3
+    # 敏感扫描返回掩码样例，不回传原文
+    hits = scan_sensitive("身份证 11010519491231002X 手机 13800138000")
+    assert {h["category"] for h in hits} >= {"身份证号", "手机号"}
+    assert all("*" in s for h in hits for s in h["samples"])
+
+
+def test_invalidate_supports_purge_cascade():
+    """删除权级联入口存在（正文/向量/日志引用/缓存/审计墓碑，KB §9.1）。"""
+    import inspect
+
+    import modules.kb.service as svc
+
+    src = inspect.getsource(svc.invalidate_document)
+    assert "purge" in inspect.signature(svc.invalidate_document).parameters
+    assert "embedding = NULL" in src and "tsv = NULL" in src
+    assert "kb.document.purge" in src and "kb_search_log" in src
+    assert "_invalidate_search_cache" in src
+
+
+def test_ingest_pipeline_hides_server_paths():
+    """流水线状态对外只给计数/元数据，解析产物路径不出服务端。"""
+    from modules.kb.ingest_pipeline import NODE_PARSE, _public_output, run_key_for
+
+    out = {"chars": 10, "parsed_path": "/app/var/uploads/1/parsed/x.md", "engine": "text"}
+    public = _public_output(NODE_PARSE, out)
+    assert "parsed_path" not in public and public["chars"] == 10
+    assert run_key_for(123) == "kb_ingest_123"
+
+
+def test_precedent_acl_anchors_approval_participants():
+    """先例可见集合锚定审批参与人（p:u/p:m），不再挂租户令牌（KB §3.4 / K4）。"""
+    import inspect
+
+    import modules.kb.precedent as prec
+
+    src = inspect.getsource(prec.ingest_approval_precedent)
+    assert "obj_principals=principals" in src
+    assert "p:u:" in src and "p:m:" in src
+    assert "p:t:" not in src, "先例不得挂租户令牌（会退化为租户全员可见）"
+
+
+def test_citation_probe_tolerates_short_prefix_but_rejects_paraphrase():
+    """引用逐字校验：短句前补主语/标题词仍按真实引用通过；改写/编造不通过。"""
+    from modules.kb.answer import _cited_probe_ok
+
+    chunk = "铝型材应采用 6063-T5，壁厚不小于 2.0mm。"
+    assert _cited_probe_ok("幕墙铝型材应采用 6063-T5", chunk)
+    assert not _cited_probe_ok("铝型材建议采用 6061-T6 牌号", chunk)
+    assert not _cited_probe_ok("玻璃必须使用普通单层玻璃", chunk)
+
+
+def test_sufficiency_synonyms_and_semantic_support():
+    """充分性：领域同义词归一（开票=发票/收款=回款）与语义余弦支撑（独立于检索 τ）。"""
+    from modules.kb.answer import sufficiency
+
+    hits = [{"text": "发票须在收到回款后开具；先票后款须审批特批。", "title": "回款与发票管理"}]
+    assert sufficiency("先开票后收款需要什么流程？", hits)
+    assert not sufficiency("量子计算在区块链共识中的应用前景如何", [{"text": "幕墙施工规范", "title": "幕墙"}])
+    assert sufficiency("完全不相关的字面问题", [{"text": "x", "title": "y", "cosine": 0.7}])
+
+
+def test_kb_search_tool_calls_answer_layer_function():
+    """回归：kb.search handler 必须直接调用答案层函数（此前把函数当模块 .answer → 静默降级）。"""
+    import inspect
+
+    import api.tool_handlers as th
+
+    src = inspect.getsource(th._kb_search)
+    assert "synthesize_answer(" in src
+    assert "kb_answer.answer(" not in src

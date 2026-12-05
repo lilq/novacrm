@@ -56,8 +56,10 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
     if not await is_flag_on(principal.tenant_id, "ff_tools"):
         raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
     try:
-        await check_kill_switch(lambda **kw: is_flag_on(kw.get("tenant_id"), "ff_kill_switch"),
-                                tenant_id=principal.tenant_id)
+        async def _flag_checker(tenant_id, key):
+            return await is_flag_on(tenant_id, key)
+
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
     except KillSwitchActive as exc:
         raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
                                                      "message": "AI 全局止血生效中"}) from exc
@@ -71,15 +73,17 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
         "AND gmt_create_time >= now() - interval '30 days'"), {"t": principal.tenant_id})).scalar() or 0)
     snapshot = {"flags": flags, "config_changes_30d": changes,
                 "undo_hours": 72, "precheck_risks": risks}
-    try:
-        from ai.skill_loader import get_skill
-        body = get_skill("ops.config_audit").body
-    except Exception:
-        body = None
+    from ai.skill_registry import try_resolve_skill
+
+    spec = await try_resolve_skill(session, principal.tenant_id, "ops.config_audit",
+                                   agent_id=AGENT_ID)
+    body, version, _dc = ((spec.body, spec.version, spec.max_data_class) if spec
+                          else (None, "unknown", None))
     import json as _json
 
     result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
-                                   agent_id=AGENT_ID, skill_version="v1",
+                                   agent_id=AGENT_ID, skill_version=version,
+                                   call_data_class=_dc,
                                    system=body or "你是配置审计助手：只输出 JSON。",
                                    user_content=f"配置快照与预检结果：\n{_json.dumps(snapshot, ensure_ascii=False)}\n"
                                                 "按 rubric 输出 JSON（risks 照录预检项，不发明新检测）。",
@@ -94,13 +98,13 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, 'tenant', 0, 'ops.config_audit', CAST(:v AS jsonb), CAST(:e AS jsonb), "
-        "0.85, 'ops.config_audit', 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        "0.85, 'ops.config_audit', :sv, :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id,
          "v": json.dumps(value, ensure_ascii=False, default=str),
          "e": json.dumps(snapshot, ensure_ascii=False, default=str),
-         "ag": AGENT_ID, "rid": new_id(), "m": result.model, "c": uid, "cn": uname})
+         "sv": version, "ag": AGENT_ID, "rid": new_id(), "m": result.model, "c": uid, "cn": uname})
     session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID,
-                         skill="ops.config_audit", skill_version="v1", trigger="web_ui",
+                         skill="ops.config_audit", skill_version=version, trigger="web_ui",
                          queue_class="batch", status=1, turns=1,
                          tokens_in=result.tokens_in, tokens_out=result.tokens_out,
                          model=result.model, endpoint_id=None, latency_ms=None, first_token_ms=None,
@@ -133,15 +137,17 @@ async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide
         (done if any(act in a for a in done_actions) else not_done).append(label)
     factpack = {"role": body.role, "done": done, "not_done": not_done,
                 "days_since_join": body.days_since_join}
-    try:
-        from ai.skill_loader import get_skill
-        body_text = get_skill("ops.onboard_guide").body
-    except Exception:
-        body_text = None
+    from ai.skill_registry import try_resolve_skill
+
+    spec = await try_resolve_skill(session, principal.tenant_id, "ops.onboard_guide",
+                                   agent_id=AGENT_ID)
+    body_text, version, _dc = ((spec.body, spec.version, spec.max_data_class) if spec
+                               else (None, "unknown", None))
     import json as _json
 
     result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
-                                   agent_id=AGENT_ID, skill_version="v1",
+                                   agent_id=AGENT_ID, skill_version=version,
+                                   call_data_class=_dc,
                                    system=body_text or "你是新人向导：只输出 JSON。",
                                    user_content=f"引导事实包：\n{_json.dumps(factpack, ensure_ascii=False)}\n"
                                                 "按 rubric 输出 JSON。",
@@ -156,10 +162,10 @@ async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide
         "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
         "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
         "gmt_create_time) VALUES (:id, :t, 'user', :u, 'ops.onboard_guide', CAST(:v AS jsonb), CAST(:e AS jsonb), "
-        "0.85, 'ops.onboard_guide', 'v1', :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
+        "0.85, 'ops.onboard_guide', :sv, :ag, :rid, :m, 'auto_derived', 2, :c, :cn, now())"),
         {"id": new_id(), "t": principal.tenant_id, "u": target_uid,
          "v": json.dumps(value, ensure_ascii=False, default=str),
          "e": json.dumps(factpack, ensure_ascii=False, default=str),
-         "ag": AGENT_ID, "rid": new_id(), "m": result.model, "c": uid, "cn": uname})
+         "sv": version, "ag": AGENT_ID, "rid": new_id(), "m": result.model, "c": uid, "cn": uname})
     await session.commit()
     return {"code": "OK", "data": {"ai_generated": True, **value, "factpack": factpack}}

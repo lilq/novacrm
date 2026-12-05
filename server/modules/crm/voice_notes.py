@@ -264,7 +264,8 @@ async def _resolve_ref(session: AsyncSession, tenant_id: int,
 
 async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_id: int,
                                    ref_type: str | None = None, ref_id: str | None = None,
-                                   *, skill_body: str | None = None) -> dict:
+                                   *, skill_body: str | None = None, skill_version: str = "v1",
+                                   skill_data_class: int | None = None) -> dict:
     """worker 任务执行体：转写 → 纪要 → 跟进时间线 + 行动项提案数据（C-R02）。
 
     任务改为提案语义：直接建 CrmTask（I6 行为）升级为 action_items 返回 → worker 组装层
@@ -315,7 +316,8 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
                   "speaker_count": len({s.get("speaker") for s in speakers}) if diarized else 0}
     try:
         result = await chat_completion(
-            tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a3_project", skill_version="v1",
+            tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a3_project",
+            skill_version=skill_version, call_data_class=skill_data_class,
             system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",
             user_content=_summarize_prompt(text, skill_body), response_json=True, max_tokens=1600,
             temperature=0.2, pool_wait_s=POOL_WAIT_S,

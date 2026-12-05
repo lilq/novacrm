@@ -37,6 +37,7 @@ interface Turn { q: string; resp: AskResp | null; error?: string }
 
 const SPACE_LABELS: Record<string, string> = {
   corp_manual: "企业知识", bid_lib: "标书库", tech_lib: "技术库",
+  policy: "制度库", precedent: "先例库",
   competitor: "竞对情报", manual_upload: "个人上传",
 };
 
