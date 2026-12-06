@@ -252,6 +252,10 @@ async def document_review_advice(
     if principal.data_scope < 2 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
                                                      "errors": ["仅知识审核人（经理/管理员）可查看审核建议"]})
+    from ..deps import ensure_ai_live
+
+    await _rag_on(principal)  # 知识 AI 能力开关（ff_rag）
+    await ensure_ai_live(principal)  # 审核建议会调模型：全局止血时必须拒绝
     try:
         await kb.get_document(session, principal.tenant_id, doc_id)
     except kb.KbNotFound as exc:
@@ -392,6 +396,50 @@ async def get_document_detail(
     return {"code": "OK", "data": result}
 
 
+@router.post("/documents/{doc_id}/graph/index")
+async def graph_index(doc_id: int, session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """V3-P2-2：为文档重建知识图谱边（确定性抽取，幂等；文档创建人或管理员）。"""
+    await _rag_on(principal)
+    from sqlalchemy import select as _select
+
+    from modules.kb.graph import index_chunks
+    from modules.kb.models import KbDocument
+
+    doc = (await session.execute(_select(KbDocument).where(
+        KbDocument.id == doc_id, KbDocument.tenant_id == principal.tenant_id,
+        KbDocument.deleted_at.is_(None)))).scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    if not _can_manage(principal, doc.creator_id):
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED"})
+    out = await index_chunks(session, principal.tenant_id, doc_id=doc_id, actor=actor_of(principal))
+    await session.commit()
+    return {"code": "OK", "data": out}
+
+
+@router.get("/documents/{doc_id}/graph/edges")
+async def graph_edges(doc_id: int, limit: int = 100,
+                      session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """文档图谱边（只读；文档创建人或管理员）。"""
+    await _rag_on(principal)
+    from sqlalchemy import select as _select
+
+    from modules.kb.graph import list_edges
+    from modules.kb.models import KbDocument
+
+    doc = (await session.execute(_select(KbDocument).where(
+        KbDocument.id == doc_id, KbDocument.tenant_id == principal.tenant_id,
+        KbDocument.deleted_at.is_(None)))).scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    if not _can_manage(principal, doc.creator_id):
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED"})
+    items = await list_edges(session, principal.tenant_id, doc_id=doc_id, limit=limit)
+    return {"code": "OK", "data": {"items": items}}
+
+
 @router.get("/documents/{doc_id}/chunks/{seq}")
 async def get_chunk(
     doc_id: int, seq: int, doc_version: int | None = Query(default=None),
@@ -431,6 +479,8 @@ async def kb_search(body: AskBody, session: AsyncSession = Depends(provide_sessi
 class AskAnswerBody(BaseModel):
     query: str = Field(min_length=2, max_length=500)
     space_key: str | None = Field(default=None, max_length=64)
+    # V3-P0-1：single = 既有单轮；agentic = 有界多跳（默认）。规划失败自动退回单轮并显式降级。
+    mode: str = Field(default="agentic", pattern="^(single|agentic)$")
 
 
 @router.post("/ask")
@@ -441,15 +491,56 @@ async def kb_ask(body: AskAnswerBody, session: AsyncSession = Depends(provide_se
     检索面（/search 语义不变）+ 答案面：引用逐字回指（〔AI4〕打回一次）、模型不可用降级
     返回检索列表（degraded 显式标记）；拒答走答案层独立判定（不复用检索 τ）。"""
     await _rag_on(principal)
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)  # 答案层会调模型；止血时拒绝（检索本身仍可经 /search 使用）
+    require_serving = "local" if await _local_only(principal) else None
+    if body.mode == "agentic":
+        # V3-P0-1：多跳检索；内部已写 agent_runs（轨迹），此处统一提交
+        from modules.kb import agentic as kb_agentic
+
+        try:
+            out = await kb_agentic.answer_agentic(
+                session, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                query=body.query, space_key=body.space_key,
+                caller_tokens=kb_tokens(principal), require_serving=require_serving)
+        except (kb.KbError, kb.KbNotFound, kb.KbRateLimit) as exc:
+            raise _kb_err(exc) from exc
+        result, answer_out, trace = out["search"], out["answer"], out["agentic"]
+        # 运行记账（api 层写 ai/，modules/ 保持分层）：轨迹评测/成本归因读这一行
+        from ai.ledger import AgentRun
+        from infra.snowflake import new_id
+
+        run_id = new_id()
+        session.add(AgentRun(
+            id=run_id, tenant_id=principal.tenant_id, agent_id="a4_intel",
+            skill="kb.agentic_answer", skill_version="v1", trigger="user",
+            queue_class="interactive", status=2 if trace.get("degraded") else 1,
+            turns=max(1, int(trace.get("rounds") or 1)),
+            tool_calls=trace.get("steps") or [], trace_id=trace.get("trace_id"),
+            tokens_in=int(trace.get("tokens_in") or 0),
+            tokens_out=int(trace.get("tokens_out") or 0),
+            model=trace.get("model"), latency_ms=int(result.get("latency_ms") or 0),
+            degraded=bool(trace.get("degraded")), error=trace.get("degraded_reason"),
+            creator_id=principal.user_id, creator_name=f"user:{principal.user_id}",
+        ))
+        trace["run_id"] = str(run_id)
+        await session.commit()
+        return {"code": "OK", "data": {**result, "answer": answer_out["answer"],
+                                       "citations": answer_out["citations"],
+                                       "answer_refused": answer_out["refused"],
+                                       "answer_refuse_reason": answer_out.get("refuse_reason"),
+                                       "answer_degraded": answer_out.get("degraded", False),
+                                       "answer_degraded_reason": answer_out.get("degraded_reason"),
+                                       "answer_model": answer_out.get("model"),
+                                       "agentic": trace}}
     try:
         result = await kb.search(session, principal.tenant_id, principal.user_id,
                                  body.query, space_key=body.space_key,
                                  caller_tokens=kb_tokens(principal))
     except (kb.KbError, kb.KbNotFound, kb.KbRateLimit) as exc:
         raise _kb_err(exc) from exc
-    from infra.config import get_settings
 
-    require_serving = "local" if await _local_only(principal) else None
     answer_out = await kb_answer.answer(session, principal.tenant_id, principal.user_id,
                                         body.query, result.get("hits") or [],
                                         require_serving=require_serving)
@@ -460,7 +551,8 @@ async def kb_ask(body: AskAnswerBody, session: AsyncSession = Depends(provide_se
                                    "answer_refuse_reason": answer_out.get("refuse_reason"),
                                    "answer_degraded": answer_out.get("degraded", False),
                                    "answer_degraded_reason": answer_out.get("degraded_reason"),
-                                   "answer_model": answer_out.get("model")}}
+                                   "answer_model": answer_out.get("model"),
+                                   "agentic": {"enabled": False, "mode": "single"}}}
 
 
 async def _local_only(principal) -> bool:

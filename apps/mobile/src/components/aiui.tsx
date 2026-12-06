@@ -114,7 +114,302 @@ export function SourcePanel({ rows }: { rows: { label: string; value: string; ok
   );
 }
 
+/** AI 调查依据（V3-P0-2：与 web AiEvidencePanel 1:1）。 */
+export interface InvestigationData {
+  rounds?: number;
+  tools?: { tool: string; ok?: boolean; n?: number }[];
+  sources?: { kind: string; doc_id?: number; seq?: number; id?: string }[];
+  confidence_before?: number | null;
+  confidence_after?: number | null;
+  used?: string;
+  degraded?: boolean;
+  reason?: string | null;
+}
+
+export function AiEvidencePanel({ investigation }: { investigation?: InvestigationData | null }) {
+  const [open, setOpen] = useState(false);
+  if (!investigation) return null;
+  const tools = investigation.tools ?? [];
+  const sources = investigation.sources ?? [];
+  if (!tools.length && !sources.length) return null;
+  const conf = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(2));
+  return (
+    <View testID="ai-evidence-panel" style={{ marginTop: 4 }}>
+      <Pressable onPress={() => setOpen(!open)}>
+        <Text style={s.agenticToggle}>AI 调查依据（{sources.length} 条）{open ? "▲" : "▼"}</Text>
+      </Pressable>
+      {open && (
+        <View style={s.agenticBody}>
+          <Text style={s.trajHint}>
+            第 {investigation.rounds ?? 1} 轮 · 置信度 {conf(investigation.confidence_before)} → {conf(investigation.confidence_after)}
+            {investigation.used === "second" ? "（采信复评）" : "（保留首轮）"}
+          </Text>
+          {tools.map((t, i) => (
+            <Text key={i} style={[s.agenticQuery, { color: t.ok === false ? "#dc2626" : "#4b5563" }]}>
+              {t.ok === false ? "✕" : "✓"} {t.tool} · {t.n ?? 0} 条
+            </Text>
+          ))}
+          {sources.map((src, i) => (
+            <Text key={i} style={s.agenticQuery}>
+              · {src.kind}{src.doc_id != null ? ` #${src.doc_id}` : ""}{src.seq != null ? ` chunk ${src.seq}` : ""}{src.id ? ` ${src.id}` : ""}
+            </Text>
+          ))}
+          {investigation.degraded ? (
+            <Text style={{ color: "#b45309", fontSize: 11 }}>调查降级：{investigation.reason ?? "证据不足"}</Text>
+          ) : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Agentic RAG 检索轨迹（V3-P0-1：与 web AgenticTrace 1:1）。 */
+export interface AgenticTraceData {
+  enabled: boolean;
+  rounds: number;
+  queries?: string[];
+  subqueries?: string[];
+  spaces?: string[];
+  sufficiency?: { passed: boolean; reason: string };
+  graph?: { neighbors?: { entity: string; relation: string; weight?: number }[] };
+  degraded?: boolean;
+  degraded_reason?: string | null;
+  trace_id?: string;
+}
+
+export function AgenticTrace({ trace }: { trace?: AgenticTraceData | null }) {
+  const [open, setOpen] = useState(false);
+  if (!trace?.enabled) return null;
+  const queries = trace.queries ?? trace.subqueries ?? [];
+  return (
+    <View testID="agentic-trace" style={{ marginTop: 4 }}>
+      <Pressable onPress={() => setOpen(!open)}>
+        <Text style={s.agenticToggle}>检索过程（{trace.rounds} 轮 · {queries.length} 次查询）{open ? "▲" : "▼"}</Text>
+      </Pressable>
+      {open && (
+        <View style={s.agenticBody}>
+          {trace.spaces && trace.spaces.length > 0 && (
+            <Text style={s.trajHint}>空间：{trace.spaces.join(" / ")}</Text>
+          )}
+          {queries.map((q, i) => (
+            <Text key={i} style={s.agenticQuery}>• {q}</Text>
+          ))}
+          {trace.sufficiency && (
+            <Text style={[s.agenticQuery, { color: trace.sufficiency.passed ? "#16a34a" : "#b45309" }]}>
+              充分性：{trace.sufficiency.passed ? "通过" : "未通过"}——{trace.sufficiency.reason}
+            </Text>
+          )}
+          {(trace.graph?.neighbors?.length ?? 0) > 0 && (
+            <Text style={s.trajHint}>关系图邻居：{trace.graph!.neighbors!.map((n) => `${n.entity}(${n.relation})`).join("、")}</Text>
+          )}
+          {trace.trace_id ? <Text style={s.trajHint}>trace：{trace.trace_id}</Text> : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** AG-UI 生成式 UI 渲染器（V3-P1-3：与 web AiUiRenderer 1:1，白名单组件）。 */
+export interface UiComponentSpec {
+  type?: string;
+  component: string;
+  props: Record<string, unknown>;
+}
+
+export function AiUiRenderer({ components }: { components?: UiComponentSpec[] | null }) {
+  if (!components?.length) return null;
+  const str = (v: unknown) => (v == null ? "" : String(v));
+  return (
+    <View testID="ai-ui-renderer" style={{ gap: 6 }}>
+      {components.map((c, idx) => {
+        const p = c.props || {};
+        if (c.component === "suggestion") {
+          return (
+            <View key={idx} style={s.uiCard}>
+              <Text style={s.uiTitle}>{str(p.title)}</Text>
+              {p.conclusion != null ? <Text style={s.uiText}>{str(p.conclusion)}</Text> : null}
+              {p.next_step != null ? <Text style={s.uiLink}>下一步：{str(p.next_step)}</Text> : null}
+            </View>
+          );
+        }
+        if (c.component === "plan") {
+          return (
+            <View key={idx} style={s.uiCard}>
+              <Text style={s.uiTitle}>待确认：{str(p.op)}</Text>
+              <Text style={s.uiText} numberOfLines={4}>{JSON.stringify(p.diff ?? {})}</Text>
+            </View>
+          );
+        }
+        if (c.component === "table") {
+          const headers = Array.isArray(p.headers) ? (p.headers as unknown[]) : [];
+          const rows = Array.isArray(p.rows) ? (p.rows as unknown[][]) : [];
+          return (
+            <View key={idx} style={s.uiCard}>
+              <Text style={s.uiTitle} numberOfLines={2}>{headers.map(str).join(" | ")}</Text>
+              {rows.slice(0, 10).map((row, ri) => (
+                <Text key={ri} style={s.uiText} numberOfLines={2}>{(Array.isArray(row) ? row : []).map(str).join(" | ")}</Text>
+              ))}
+            </View>
+          );
+        }
+        if (c.component === "form") {
+          const fields = Array.isArray(p.fields) ? (p.fields as Record<string, unknown>[]) : [];
+          return (
+            <View key={idx} style={s.uiCard}>
+              {fields.map((f, i) => <Text key={i} style={s.uiText}>{str(f.label || f.name)}{f.required ? " *" : ""}</Text>)}
+            </View>
+          );
+        }
+        if (c.component === "citations") {
+          const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+          return (
+            <View key={idx}>
+              {items.map((it, i) => <Text key={i} style={s.trajHint}>「{str(it.quote).slice(0, 80)}」{it.title ? ` —— ${str(it.title)}` : ""}</Text>)}
+            </View>
+          );
+        }
+        if (c.component === "timeline") {
+          const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+          return (
+            <View key={idx}>
+              {items.map((it, i) => <Text key={i} style={s.trajHint}>{str(it.time)} {str(it.title)} {str(it.detail)}</Text>)}
+            </View>
+          );
+        }
+        return null;
+      })}
+    </View>
+  );
+}
+
+/** 记忆关系时间线（V3-P1-2：与 web RelationTimeline 1:1）。 */
+export interface RelationEdge {
+  id?: string; from_type: string; from_id: string; relation: string;
+  to_type: string; to_id: string; valid_from?: string | null; valid_to?: string | null;
+  confidence?: number | null;
+}
+export function RelationTimeline({ edges }: { edges?: RelationEdge[] | null }) {
+  if (!edges?.length) return <Text style={s.trajHint}>暂无关系</Text>;
+  return (
+    <View testID="relation-timeline">
+      {edges.map((e, i) => (
+        <View key={e.id || i} style={s.uiCard}>
+          <Text style={s.uiText}>{e.from_type}:{e.from_id} --{e.relation}--→ {e.to_type}:{e.to_id}</Text>
+          {(e.valid_from || e.valid_to) ? (
+            <Text style={s.trajHint}>有效：{e.valid_from?.slice(0, 10) ?? "—"} ~ {e.valid_to?.slice(0, 10) ?? "至今"}</Text>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** 语义层血缘卡（V3-P1-5：与 web MetricLineage 1:1）。 */
+export interface LineageData {
+  metric: { name?: string; view?: string; column?: string; formula_sql?: string | null };
+  dimensions: { name?: string; column?: string }[];
+  terms: { name?: string; synonyms?: string[] }[];
+  views: string[];
+}
+export function MetricLineage({ data }: { data?: LineageData | null }) {
+  if (!data) return null;
+  return (
+    <View testID="metric-lineage" style={s.uiCard}>
+      <Text style={s.uiTitle}>{data.metric.name}（{data.metric.view}.{data.metric.column}）</Text>
+      {data.metric.formula_sql ? <Text style={s.trajHint}>{data.metric.formula_sql}</Text> : null}
+      <Text style={s.uiText}>维度：{data.dimensions.map((d) => d.name).filter(Boolean).join("、") || "—"}</Text>
+      <Text style={s.uiText}>术语：{data.terms.map((t) => `${t.name}(${(t.synonyms || []).join("/")})`).join("、") || "—"}</Text>
+      <Text style={s.trajHint}>依赖视图：{data.views.join("、") || "—"}</Text>
+    </View>
+  );
+}
+
+/** 成本面板（V3-P2-3：与 web CostPanel 1:1）。 */
+export interface CostData {
+  window_days: number;
+  total: { calls: number; cost: number; tokens_in: number; tokens_out: number };
+  by_model: { model: string; calls: number; cost: number; tokens_in: number; tokens_out: number }[];
+  by_route: { route_key: string; calls: number; cost: number }[];
+  note?: string;
+}
+export function CostPanel({ data }: { data?: CostData | null }) {
+  if (!data) return null;
+  return (
+    <View testID="cost-panel" style={s.uiCard}>
+      <Text style={s.trajHint}>近 {data.window_days} 天 · 调用 {data.total.calls} 次 · 成本 {data.total.cost} 单位</Text>
+      {data.by_model.slice(0, 6).map((m) => (
+        <Text key={m.model} style={s.uiText}>{m.model} · {m.calls} 次 · {m.cost} · tokens {m.tokens_in + m.tokens_out}</Text>
+      ))}
+      {data.note ? <Text style={s.trajHint}>{data.note}</Text> : null}
+    </View>
+  );
+}
+
+/** 轨迹质量面板（V3-P0-4：与 web TrajectoryPanel 1:1）。 */
+export interface TrajectoryData {
+  window_days: number;
+  runs: number;
+  turns_avg: number | null;
+  tool_calls: { total: number; ok: number; failed: number; success_rate: number | null };
+  degraded_rate: number | null;
+  evidence_coverage: number | null;
+  trace_consistency: number | null;
+  confidence_avg: number | null;
+  latency_p95_ms: number | null;
+  top_failures: { skill: string; error: string; n: number }[];
+  recent_failures: { run_id: string; skill: string | null; error: string; trace_id: string | null; time: string }[];
+  note?: string;
+}
+
+const pctOrDash = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+
+export function TrajectoryPanel({ data }: { data?: TrajectoryData | null }) {
+  if (!data) return null;
+  const rows: [string, string][] = [
+    ["运行数 / 平均轮数", `${data.runs} / ${data.turns_avg ?? "—"}`],
+    ["工具成功率", data.tool_calls.success_rate == null
+      ? "样本不足" : `${pctOrDash(data.tool_calls.success_rate)}（${data.tool_calls.ok}/${data.tool_calls.total}）`],
+    ["降级率", pctOrDash(data.degraded_rate)],
+    ["证据覆盖率", pctOrDash(data.evidence_coverage)],
+    ["trace 一致率", pctOrDash(data.trace_consistency)],
+    ["运行延迟 P95", data.latency_p95_ms == null ? "—" : `${data.latency_p95_ms} ms`],
+  ];
+  return (
+    <View testID="trajectory-panel" style={s.trajPanel}>
+      <Text style={s.trajHint}>近 {data.window_days} 天 · 轨迹来自 agent_runs.tool_calls</Text>
+      {rows.map(([k, v]) => (
+        <View key={k} style={s.trajRow}>
+          <Text style={s.trajKey}>{k}</Text>
+          <Text style={s.trajVal}>{v}</Text>
+        </View>
+      ))}
+      {data.top_failures.length > 0 && (
+        <View style={{ marginTop: 6 }}>
+          <Text style={s.trajHint}>Top 失败</Text>
+          {data.top_failures.map((f, i) => (
+            <Text key={i} style={s.trajFail}>{f.skill || "—"}：{f.error}（{f.n} 次）</Text>
+          ))}
+        </View>
+      )}
+      {data.note ? <Text style={s.trajHint}>{data.note}</Text> : null}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  uiCard: { backgroundColor: "#f9fafb", borderColor: "#eef2ff", borderWidth: 1, borderRadius: 8, padding: 8 },
+  uiTitle: { color: "#1f2937", fontSize: 13, fontWeight: "600" },
+  uiText: { color: "#4b5563", fontSize: 12, marginTop: 2 },
+  uiLink: { color: "#4f46e5", fontSize: 12, marginTop: 2 },
+  agenticToggle: { color: "#4f46e5", fontSize: 11 },
+  agenticBody: { backgroundColor: "#f9fafb", borderColor: "#f3f4f6", borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 3 },
+  agenticQuery: { color: "#4b5563", fontSize: 11, marginTop: 2 },
+  trajPanel: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
+  trajHint: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  trajRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 },
+  trajKey: { fontSize: 12, color: "#6b7280" },
+  trajVal: { fontSize: 12, color: "#111827", fontWeight: "600" },
+  trajFail: { fontSize: 11, color: "#dc2626", marginTop: 2 },
   badge: {
     alignSelf: "flex-start", backgroundColor: "#eef2ff", borderColor: "#c7d2fe", borderWidth: 1,
     borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2,

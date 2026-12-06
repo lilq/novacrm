@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
-import { AiBadge, DegradedNotice } from "@/pages/aiui";
+import { AgenticTrace, AgenticTraceData, AiBadge, DegradedNotice } from "@/pages/aiui";
 import { useAiStream } from "@/hooks/useAiStream";
 
 interface Hit {
@@ -28,6 +28,8 @@ interface AskResp {
   answer_degraded?: boolean;
   answer_degraded_reason?: string | null;
   answer_model?: string | null;
+  // V3-P0-1：深度检索轨迹（mode=agentic 时返回）
+  agentic?: AgenticTraceData | null;
 }
 interface ChunkFull {
   doc_id: string; title: string; doc_version: number; current_version: number;
@@ -48,6 +50,7 @@ export default function Ask() {
   const aiStream = useAiStream();
   const [q, setQ] = useState("");
   const [space, setSpace] = useState<string>("");
+  const [deep, setDeep] = useState(true); // V3-P0-1：深度检索（默认开；关闭走单轮）
   const [openHit, setOpenHit] = useState<string | null>(null);
   const [fullChunk, setFullChunk] = useState<Record<string, ChunkFull | "loading">>({});
   const [fbDone, setFbDone] = useState<Record<string, boolean>>({});
@@ -55,21 +58,23 @@ export default function Ask() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const ask = useMutation({
-    mutationFn: async (query: string) => {
-      // B-R01 答案层：/kb/ask = 检索（/search 同构返回）+ 带引用答案；模型不可用时
-      // 服务端降级 answer=null + answer_degraded=true（用户仍拿到检索列表，不静默）
-      const resp = await api.post<AskResp>("/kb/ask", { query, space_key: space || null });
+    mutationFn: async (v: { query: string; deep: boolean }) => {
+      // B-R01 答案层 + V3-P0-1：/kb/ask = 检索（/search 同构返回）+ 带引用答案；
+      // mode=agentic 时服务端做有界多跳并在 agentic 字段返回轨迹；失败自动退回单轮（显式降级）
+      const resp = await api.post<AskResp>("/kb/ask", {
+        query: v.query, space_key: space || null, mode: v.deep ? "agentic" : "single",
+      });
       return resp.data;
     },
-    onSuccess: (resp, query) => {
+    onSuccess: (resp, v) => {
       setKbDisabled(false);
-      setTurns((t) => [...t, { q: query, resp, time: new Date().toISOString() }]);
+      setTurns((t) => [...t, { q: v.query, resp, time: new Date().toISOString() }]);
       setQ("");
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 60);
     },
-    onError: (e, query) => {
+    onError: (e, v) => {
       if (e instanceof ApiError && e.code === "KB.DISABLED") setKbDisabled(true);
-      setTurns((t) => [...t, { q: query, resp: null, error: e instanceof ApiError ? e.message : "检索失败", time: new Date().toISOString() }]);
+      setTurns((t) => [...t, { q: v.query, resp: null, error: e instanceof ApiError ? e.message : "检索失败", time: new Date().toISOString() }]);
     },
   });
 
@@ -81,7 +86,7 @@ export default function Ask() {
       aiStream.ask(query);
       return;
     }
-    ask.mutate(q.trim());
+    ask.mutate({ query: q.trim(), deep });
   };
 
   // 引用回原文：展开时按 (doc_id, seq, version) 拉全文（服务端再鉴权；旧版带 [已过期] 标注）
@@ -121,6 +126,12 @@ export default function Ask() {
               <option value="">全部空间</option>
               {Object.entries(SPACE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
+          )}
+          {mode === "kb" && (
+            <label className="flex items-center gap-1 text-xs text-gray-600" title="多跳检索：问题分解→多次检索→充分性判定">
+              <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
+              深度检索
+            </label>
           )}
         </div>
       </div>
@@ -204,6 +215,15 @@ export default function Ask() {
                         )}
                       </div>
                     ) : null}
+                    {turn.resp.agentic?.enabled && (
+                      <div className="space-y-1">
+                        {turn.resp.agentic.degraded && (
+                          <DegradedNotice reason={turn.resp.agentic.degraded_reason}
+                            fallbackNote="已退回可用的单轮检索结果" />
+                        )}
+                        <AgenticTrace trace={turn.resp.agentic} />
+                      </div>
+                    )}
                     <div className="bg-white rounded-lg shadow border divide-y">
 
                   <div className="bg-white rounded-lg shadow border divide-y">

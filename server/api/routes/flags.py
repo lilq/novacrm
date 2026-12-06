@@ -34,6 +34,7 @@ I0_FLAG_KEYS = [
     "ff_pool_rules",  # I2 公海（附录 D；默认关闭，演示时开启）
     "ff_daily_brief",  # I2 每日简报（工作台 P01 增强）
     "ff_rag",  # I3 知识问答（附录 D；默认关闭）
+    "ff_ai_capture",  # I2/C 轨 AI 录入/抽取/起草/采集（capture、extract、draft-message、collection）
     "ff_tools",  # I4 工具化 Copilot（附录 D；默认关闭——M0 写意图只产提案卡）
     "ff_observe_shadow",  # I5 GATE-2：observe 影子档记录（默认开——写意图判定链留痕零副作用）
     "ff_commerce",  # I5 商务基础页（合同/回款/发票；默认关）

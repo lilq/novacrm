@@ -66,33 +66,37 @@ async def insight(kind: str, body: InsightBody, session: AsyncSession = Depends(
     else:
         skill_body, skill_version, skill_data_class = None, "unknown", None
 
-    if kind == "approval_flow_draft":
-        if len(body.request_nl.strip()) < 4:
-            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
-                                                         "message": "请用一句话描述配置诉求（≥4 字）"})
-        out = await d5.approval_flow_draft(session, principal.tenant_id, body.biz_type,
-                                           body.request_nl.strip(), skill_body=skill_body,
-                                           skill_version=skill_version,
-                                           skill_data_class=skill_data_class)
-    elif kind == "perf_comment":
-        if not body.member_name.strip():
-            raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "message": "member_name 必填"})
-        out = await d5.perf_comment(session, principal.tenant_id, body.member_name.strip(),
-                                    skill_body=skill_body, skill_version=skill_version,
-                                    skill_data_class=skill_data_class)
-    elif kind == "customer_segments":
-        out = await d5.customer_segments(session, principal.tenant_id,
-                                         skill_body=skill_body, skill_version=skill_version,
-                                         skill_data_class=skill_data_class)
-    elif kind == "win_loss_attribution":
-        out = await d5.win_loss_attribution(session, principal.tenant_id,
-                                            skill_body=skill_body, skill_version=skill_version,
-                                            skill_data_class=skill_data_class)
-    else:  # group_material_brief
-        gtid = body.group_tenant_id or principal.tenant_id
-        out = await d5.group_material_brief(session, gtid, skill_body=skill_body,
-                                            skill_version=skill_version,
-                                            skill_data_class=skill_data_class)
+    try:
+        if kind == "approval_flow_draft":
+            if len(body.request_nl.strip()) < 4:
+                raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID",
+                                                             "message": "请用一句话描述配置诉求（≥4 字）"})
+            out = await d5.approval_flow_draft(session, principal.tenant_id, body.biz_type,
+                                               body.request_nl.strip(), skill_body=skill_body,
+                                               skill_version=skill_version,
+                                               skill_data_class=skill_data_class)
+        elif kind == "perf_comment":
+            if not body.member_name.strip():
+                raise HTTPException(status_code=422, detail={"code": "COMMON.INVALID", "message": "member_name 必填"})
+            out = await d5.perf_comment(session, principal.tenant_id, body.member_name.strip(),
+                                        skill_body=skill_body, skill_version=skill_version,
+                                        skill_data_class=skill_data_class)
+        elif kind == "customer_segments":
+            out = await d5.customer_segments(session, principal.tenant_id,
+                                             skill_body=skill_body, skill_version=skill_version,
+                                             skill_data_class=skill_data_class)
+        elif kind == "win_loss_attribution":
+            out = await d5.win_loss_attribution(session, principal.tenant_id,
+                                                skill_body=skill_body, skill_version=skill_version,
+                                                skill_data_class=skill_data_class)
+        else:  # group_material_brief
+            gtid = body.group_tenant_id or principal.tenant_id
+            out = await d5.group_material_brief(session, gtid, skill_body=skill_body,
+                                                skill_version=skill_version,
+                                                skill_data_class=skill_data_class)
+    except LlmUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "LLM.UNAVAILABLE",
+                                                     "message": "模型暂不可用，请稍后重试"}) from exc
 
     uid, uname = actor_of(principal)
     payload = {k: v for k, v in out.items() if k not in ("usage", "model")}

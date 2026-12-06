@@ -418,6 +418,9 @@ async def draft_section(request_id: int, body: DraftSectionBody,
     """分册 AI 起草（PRD §5.10 AI 能力表）：带引用返回**草稿文本**，不落库——
     人审核编辑后经 POST /sections 保存才成正式版本；〔R43〕资信标自动排除过期/将过期资质。"""
     await _ff_bid_on(session, principal)
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
     from modules.bid.draft import DraftUnavailable, draft_section as _draft
@@ -455,6 +458,9 @@ async def pipeline_draft(request_id: int, session: AsyncSession = Depends(provid
     执行多轮 LLM 管道）——长任务不再占用 API worker、不再有网关超时风险。断点续跑保留：
     同 run_key 重入不重跑已完成节点；前端经 GET /pipeline/status 轮询产物。"""
     await _ff_bid_on(session, principal)
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
     from modules.bid.pipeline import PIPELINE_KIND
@@ -532,13 +538,23 @@ async def pipeline_status(request_id: int, session: AsyncSession = Depends(provi
                 final["risk_list"] = out["risk_list"]
             if r["node"] == "gate" and out.get("defects"):
                 final["defects"] = out["defects"]
+    ok_nodes = sum(1 for n in nodes if n.get("status") == "ok")
+    progress = round(min(1.0, ok_nodes / 6), 2)  # 六节点：draft/align/risk/gate/rewrite/finalize
     if final and final.get("sections"):
         return {"code": "OK", "data": {"run_key": run_key, "status": "done", "nodes": nodes,
-                                       "ai_generated": True,
+                                       "progress": 1.0, "resumable": False, "ai_generated": True,
                                        "note": "草稿区产物——审定由人（正式保存仍走 POST /sections）", **final}}
     return {"code": "OK", "data": {"run_key": run_key,
                                    "status": "running" if nodes else "queued",
-                                   "nodes": nodes, "note": "管道执行中（file-worker）——稍后再轮询"}}
+                                   "nodes": nodes, "progress": progress, "resumable": True,
+                                   "note": "管道执行中（file-worker）——稍后再轮询；失败可 resume 断点续跑"}}
+
+
+@router.post("/requests/{request_id}/pipeline/resume")
+async def pipeline_resume(request_id: int, session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """断点续跑（V3-P1-1）：同 run_key 重新入队，已完成节点由管道幂等跳过。"""
+    return await pipeline_draft(request_id, session, principal)
 
 
 class SemanticDiffBody(BaseModel):
@@ -553,6 +569,9 @@ async def semantic_diff(body: SemanticDiffBody, session: AsyncSession = Depends(
 
     只读返回（审定仍由人）；关键条款被删的 hard 预警由代码兜底（不依赖模型找全）。"""
     await _ff_bid_on(session, principal)
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
     from infra.llm_gateway import LlmUnavailable
     from modules.bid import semantic_diff as sd
 
@@ -585,6 +604,9 @@ async def quote_hint_api(request_id: int, body: QuoteHintBody | None = None,
                          principal: PrincipalContext = Depends(require_principal)):
     """C-R03 报价测算（算术由代码做——历史报价分位区间；LLM 只解读不产数字；审定=quote.approve 人工）。"""
     await _ff_bid_on(session, principal)
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
     req = await _load_request(session, principal, request_id)
     _require_maker(principal, req)
     from modules.bid.quote_hint import quote_hint as _hint

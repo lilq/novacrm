@@ -8,6 +8,7 @@ import React, { useCallback, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { CostData, CostPanel, TrajectoryData, TrajectoryPanel } from "../components/aiui";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 
@@ -349,12 +350,19 @@ interface QualityReport {
 
 export function AiQualityScreen() {
   const [r, setR] = useState<QualityReport | null>(null);
+  const [traj, setTraj] = useState<TrajectoryData | null>(null);
+  const [cost, setCost] = useState<CostData | null>(null);
   const [error, setError] = useState<string | null>(null);
   useFocusEffect(useCallback(() => {
     let alive = true;
     (async () => {
       try { const d = await apiGet<QualityReport>("/ai/quality/report"); if (alive) { setR(d); setError(null); } }
       catch (e2) { if (alive) setError(e2 instanceof ApiError ? e2.message : "加载失败"); }
+      // 轨迹质量失败不阻断质量承诺主面板（显式缺省，不伪造）
+      try { const t = await apiGet<TrajectoryData>("/ai/gov/trajectory?days=7"); if (alive) setTraj(t); }
+      catch { if (alive) setTraj(null); }
+      try { const c = await apiGet<CostData>("/ai/gov/cost?days=7"); if (alive) setCost(c); }
+      catch { if (alive) setCost(null); }
     })();
     return () => { alive = false; };
   }, []));
@@ -389,6 +397,14 @@ export function AiQualityScreen() {
             <Text style={S.meta}>派生层能力 {r.derived_coverage?.kinds ?? 0} 种 · 成本单位 {r.cost_units}</Text>
             {r.note ? <Text style={S.meta}>{r.note}</Text> : null}
           </View>
+          <View style={S.card}>
+            <Text style={S.cardTitle}>轨迹质量(V3-P0-4:评过程)</Text>
+          </View>
+          <TrajectoryPanel data={traj} />
+          <View style={S.card}>
+            <Text style={S.cardTitle}>成本与模型档位(V3-P2-3)</Text>
+          </View>
+          <CostPanel data={cost} />
           <View style={S.card}>
             <Text style={S.cardTitle}>承诺边界</Text>
             <Text style={S.meta}>只报事实与承诺项,不暴露 judge 分/评测用例/trace(评测保密口径 §7.8)。</Text>

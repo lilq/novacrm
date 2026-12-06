@@ -21,7 +21,9 @@ WEB_AIUI = REPO / "apps" / "web" / "src" / "pages" / "aiui.tsx"
 MOBILE_AIUI = REPO / "apps" / "mobile" / "src" / "components" / "aiui.tsx"
 
 # 双端组件清单（§7.10 约定集合；mobile 的 CitationList ≡ web 的 CitationChips）
-COMPONENTS = ["AiBadge", "DegradedNotice", "UndoCard", "CitationChips", "SourcePanel"]
+COMPONENTS = ["AiBadge", "DegradedNotice", "UndoCard", "CitationChips", "SourcePanel",
+              "TrajectoryPanel", "AgenticTrace", "AiEvidencePanel", "AiUiRenderer",
+              "RelationTimeline", "MetricLineage", "CostPanel"]
 NAME_ALIAS = {"CitationChips": "CitationList"}  # web 名 → mobile 名
 WEB_PAGES = sorted((REPO / "apps" / "web" / "src").rglob("*.tsx"))
 MOBILE_SCREENS = sorted((REPO / "apps" / "mobile" / "src").rglob("*.tsx"))

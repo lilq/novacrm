@@ -1,9 +1,9 @@
 /** 问一问（P02，双端 1:1）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40）。 */
 
 import React, { useRef, useState } from "react";
-import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Switch } from "react-native";
 import { apiGet, apiPost, ApiError, session } from "../api/client";
-import { AiBadge, CitationList, DegradedNotice, SourcePanel } from "../components/aiui";
+import { AgenticTrace, AgenticTraceData, AiBadge, CitationList, DegradedNotice, SourcePanel } from "../components/aiui";
 
 interface Hit {
   chunk_id: string; doc_id: string; doc_version: number; seq: number;
@@ -27,6 +27,8 @@ interface AskResp {
   answer_degraded?: boolean;
   answer_degraded_reason?: string | null;
   answer_model?: string | null;
+  // V3-P0-1：深度检索轨迹
+  agentic?: AgenticTraceData | null;
 }
 interface ChunkFull {
   doc_id: string; title: string; doc_version: number; current_version: number;
@@ -47,6 +49,7 @@ export default function AskScreen() {
   const [busy, setBusy] = useState(false);
   // C-R10 直答流式（双端 1:1）：POST /ai/copilot/chat 202 受理 + WS ai.stream.* 帧（AG-UI 语义，传输不变〔T12〕）
   const [mode, setMode] = useState<"kb" | "direct">("kb");
+  const [deep, setDeep] = useState(true); // V3-P0-1：深度检索（默认开）
   const [stream, setStream] = useState<{ status: string; text: string; error?: string }>({ status: "idle", text: "" });
   const wsRef = useRef<WebSocket | null>(null);
   const runRef = useRef<string | null>(null);
@@ -100,7 +103,7 @@ export default function AskScreen() {
     try {
       // B-R01 答案层（双端 1:1，与 PC Ask.tsx 同构）：/kb/ask = 检索 + 带引用答案；
       // 模型不可用时服务端降级 answer=null + answer_degraded（用户仍拿到检索列表，不静默）
-      const resp = await apiPost<AskResp>("/kb/ask", { query });
+      const resp = await apiPost<AskResp>("/kb/ask", { query, mode: deep ? "agentic" : "single" });
       turn.resp = resp;
       setKbDisabled(false);
     } catch (e) {
@@ -152,6 +155,12 @@ export default function AskScreen() {
               </TouchableOpacity>
             ))}
           </View>
+          {mode === "kb" && (
+            <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 10 }}>
+              <Text style={{ fontSize: 12, color: "#4b5563", marginRight: 8 }}>深度检索（多跳）</Text>
+              <Switch value={deep} onValueChange={setDeep} />
+            </View>
+          )}
           {mode === "direct" && (stream.status !== "idle" || stream.text) && (
             <View testID="ai-stream" style={{ marginBottom: 14 }}>
               <View style={styles.answerCard}>
@@ -217,6 +226,15 @@ export default function AskScreen() {
                         ]} />
                       </View>
                     ) : null}
+                    {t.resp.agentic?.enabled && (
+                      <View style={{ marginBottom: 8 }}>
+                        {t.resp.agentic.degraded && (
+                          <DegradedNotice reason={t.resp.agentic.degraded_reason}
+                            fallbackNote="已退回可用的单轮检索结果" />
+                        )}
+                        <AgenticTrace trace={t.resp.agentic} />
+                      </View>
+                    )}
                     {t.resp.hits.map((h) => (
                       <View key={h.chunk_id} style={styles.hitCard}>
                         <TouchableOpacity onPress={() => toggleHit(h)}>

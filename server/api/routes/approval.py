@@ -131,6 +131,35 @@ async def _user_names(session: AsyncSession, tenant_id: int, user_ids: set[int])
     return {uid: (realname or f"成员{uid}") for uid, realname in rows}
 
 
+async def _approval_opportunity(session: AsyncSession, tenant_id: int, instance_id: int) -> int | None:
+    """审批实例 → 关联商机（PRD #3「审批决定后」触发 A3 商机复评的上下文来源）。
+
+    contract 审批直接取合同 opp_id；receivables 审批经合同反查。目标/绩效类无商机返回 None。
+    """
+    from modules.crm.models import CrmContract, CrmReceivables
+
+    inst = (await session.execute(select(ApprovalInstance).where(
+        ApprovalInstance.id == instance_id,
+        ApprovalInstance.tenant_id == tenant_id))).scalar_one_or_none()
+    if inst is None:
+        return None
+    if inst.biz_type == "contract":
+        opp_id = (await session.execute(select(CrmContract.opp_id).where(
+            CrmContract.id == inst.biz_id, CrmContract.tenant_id == tenant_id))).scalar_one_or_none()
+        return int(opp_id) if opp_id else None
+    if inst.biz_type == "receivables":
+        contract_id = (await session.execute(select(CrmReceivables.contract_id).where(
+            CrmReceivables.id == inst.biz_id,
+            CrmReceivables.tenant_id == tenant_id))).scalar_one_or_none()
+        if not contract_id:
+            return None
+        opp_id = (await session.execute(select(CrmContract.opp_id).where(
+            CrmContract.id == contract_id,
+            CrmContract.tenant_id == tenant_id))).scalar_one_or_none()
+        return int(opp_id) if opp_id else None
+    return None
+
+
 async def _biz_details(session: AsyncSession, tenant_id: int, keys: set[tuple[str, int]]) -> dict:
     """单据摘要投影（approver_scope 白名单随 I7 完整 ACL；v1 金额/名称/编号）。"""
     from modules.crm.models import CrmContract, CrmReceivables
@@ -188,6 +217,18 @@ async def decide_route(instance_id: int, body: DecideBody,
             await kb_precedent_ingest.kiq(principal.tenant_id, instance_id)
         except Exception as exc:  # noqa: BLE001 — 队列不可用不阻断审批；先例可后续补录
             get_logger("approval").warning("precedent enqueue failed", error=str(exc))
+        # PRD #3「审批决定后」→ A3 商机复评：合同/回款审批结果会改变项目风险与阶段判断，
+        # 此前只有商机阶段变更一个触发入口，审批通过/拒绝后 A3 不会复评（AI 覆盖缺口）。
+        try:
+            opp_id = await _approval_opportunity(session, principal.tenant_id, instance_id)
+            if opp_id:
+                from ..trigger_bridge import dispatch_event
+
+                await dispatch_event("crm.approval.decided", principal.tenant_id,
+                                     {"obj_type": "crm_opportunity", "obj_id": opp_id,
+                                      "approval_status": result.get("status")})
+        except Exception as exc:  # noqa: BLE001 — 触发失败不阻断审批主流程（与先例归档同口径）
+            get_logger("approval").warning("approval decided trigger failed", error=str(exc))
     return {"code": "OK", "data": result}
 
 

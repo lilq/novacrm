@@ -10,8 +10,10 @@
 """
 
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Index, Integer, JSON, SmallInteger, String, Text, UniqueConstraint, text
+from sqlalchemy import (ARRAY, BigInteger, Boolean, DateTime, Index, Integer, JSON, Numeric, SmallInteger,
+                        String, Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -87,6 +89,28 @@ class KbChunk(Base, TenantMixin, AuditMixin):
     embed_profile: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 〔K33〕同档强一致
     source_trust: Mapped[str] = mapped_column(String(32), nullable=False, default="tenant_authored")
     data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
+
+
+class KbGraphEdge(Base, TenantMixin, AuditMixin):
+    """知识图谱边（V3-P2-2）：实体-关系-实体，供 Agentic RAG 多跳扩展。"""
+    __tablename__ = "kb_graph_edge"
+    __table_args__ = (
+        Index("ix_kb_graph_from", "tenant_id", "from_type", "from_id"),
+        Index("ix_kb_graph_to", "tenant_id", "to_type", "to_id"),
+        Index("uq_kb_graph_active", "tenant_id", "from_type", "from_id", "relation", "to_type", "to_id",
+              unique=True, postgresql_where=text("deleted_at IS NULL AND status = 1")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    from_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    relation: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    weight: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False, default=Decimal("0.500"))
+    source_doc_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source_chunk_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
 
 
 class KbSearchLog(Base):

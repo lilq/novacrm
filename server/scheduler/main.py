@@ -730,6 +730,8 @@ async def trigger_scan_job() -> dict:
     async with factory() as session:
         tenant_ids = (await session.execute(
             _select(SysTenant.id).where(SysTenant.status != 4))).scalars().all()
+    from api.trigger_bridge import dispatch_event
+
     for tid in tenant_ids:
         # tbl = 物理表名（ORM 类名 ≠ 表名——此前把类名拼进 SQL，UndefinedTable，
         # 增量巡检从未成功 dispatched=0；B-R02 验收实证后修正）
@@ -744,21 +746,27 @@ async def trigger_scan_job() -> dict:
                         f"SELECT id FROM {tbl} WHERE tenant_id = :t AND deleted_at IS NULL "
                         f"AND id > :last ORDER BY id LIMIT 200"), {"t": tid, "last": last_id})).scalars().all()
                     if rows:
-                        cards = match(event, {})
-                        # 逐对象 dispatch（PRD §5.1「一对象一待决卡」；执行体 _fact_pack 按单 obj_id
-                        # 装配事实包——此前一张卡塞全部 ids，事实包恒空、卡片无归属，B-R02 验收实证修正）
-                        for r in rows:
-                            for card in cards:
-                                card = dict(card)
-                                card["payload"] = {"obj_type": obj_type, "obj_id": int(r)}
-                                from worker.main import run_trigger_batch, run_trigger_std
-
-                                task = run_trigger_batch if card.get("queue_class") == "batch" else run_trigger_std
-                                await task.kiq(tenant_id=tid, card=card)
-                        await cursor_advance(session, tid, cursor_key, max(int(r) for r in rows), len(rows))
+                        # 逐对象走统一入口 dispatch_event：daily_cap / 计数 / 队列分档必须在
+                        # 巡检路径同样生效（此前直接 match + kiq，绕过每租户每日上限）。
+                        # 游标只推进到「真正派发成功」的最后一个对象：达到每日上限时剩余对象
+                        # 留给下一轮（次日 cap 重置），不能因跳过而永久漏评。
+                        if not match(event, {}):
+                            await cursor_advance(session, tid, cursor_key,
+                                                 max(int(r) for r in rows), len(rows))
+                        else:
+                            last_ok: int | None = None
+                            done = 0
+                            for r in rows:
+                                sent = await dispatch_event(
+                                    event, tid, {"obj_type": obj_type, "obj_id": int(r)})
+                                if not sent:
+                                    break  # daily_cap 命中：不推进该对象及之后的游标
+                                last_ok, done = int(r), done + 1
+                                dispatched += len(sent)
+                            if last_ok is not None:
+                                await cursor_advance(session, tid, cursor_key, last_ok, done)
                         await session.commit()  # 游标落库——此前不 commit，tenant_session 退出回滚，
                         # 每轮巡检全量重扫（B-R02 验收实证：trigger_cursor 表恒空）
-                        dispatched += len(rows)
             except Exception as exc:
                 await log.awarning("trigger scan failed", tenant=tid, cursor=cursor_key, error=str(exc))
     return {"dispatched": dispatched}

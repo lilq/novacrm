@@ -16,6 +16,18 @@ async def dispatch_event(event_type: str, tenant_id: int, payload: dict | None =
     返回下发成功的 rule_id 列表（可演示性：E2E 断言非空）。"""
     out: list[str] = []
     try:
+        # AI_DESIGN §4.2〔AI31〕判点一：M0 下发前 kill switch 检查——止血后新事件不再入队；
+        # 已在队的 TaskCard 由执行体第二判点拦截（worker/trigger_tasks.run_trigger_task）。
+        from ai.gateway import KillSwitchActive, check_kill_switch
+        from modules.identity.service import is_flag_on
+
+        async def _flag_checker(t, key):
+            return await is_flag_on(t, key)
+
+        try:
+            await check_kill_switch(_flag_checker, tenant_id=tenant_id)
+        except KillSwitchActive:
+            return out
         cards = match(event_type, payload)
         if not cards:
             return out

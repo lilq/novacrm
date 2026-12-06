@@ -208,6 +208,13 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
 
     判断归模型、事实归代码〔§5.0〕：计数/金额合计为确定性查询；画像可重算（同 kind 覆盖）；
     前端渲染带「AI 生成」标识（C-R10）。"""
+    from ..deps import ensure_ai_live
+    from .flags import is_flag_on
+
+    await ensure_ai_live(principal)
+    if not await is_flag_on(principal.tenant_id, "ff_tools"):
+        raise HTTPException(status_code=403, detail={"code": "AI.DISABLED",
+                                                     "message": "AI 画像未开启（ff_tools）"})
     from sqlalchemy import select as _select
     from sqlalchemy import text as _t
 

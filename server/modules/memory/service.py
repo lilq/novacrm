@@ -519,7 +519,8 @@ async def search_my_objects(session: AsyncSession, *, p: PrincipalContext, query
 
 
 async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[dict], query: str,
-                 k: int = 5, include_user: bool = False, expand: bool = False) -> list[dict]:
+                 k: int = 5, include_user: bool = False, expand: bool = False,
+                 graph_expand: bool = False) -> list[dict]:
     """memory.search（READ）：只从**已授权对象**出发检索，不做跨对象的「全租户模糊搜索」。
 
     include_user：是否把调用者本人的 user scope 记忆并入结果。默认 False——对象检索的结果会被
@@ -614,6 +615,21 @@ async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[di
         ranked, _degraded = await rerank(pool, query)
         out = ranked + out[len(pool):]
         out.sort(key=lambda x: (not x["pinned"], -x["score"]))
+    # V3-P1-2：1 跳关系图扩展（只做召回扩展；每条扩展仍走 visible_anchors 鉴权）
+    if graph_expand and anchors and out:
+        try:
+            from .graph import neighbors
+
+            nbrs = await neighbors(session, p.tenant_id, visible[:5], limit=8)
+            if nbrs:
+                extra = await search(session, p=p, anchors=nbrs, query=query, k=max(2, k // 2),
+                                     include_user=False, expand=False, graph_expand=False)
+                merged = {x["id"]: x for x in out}
+                for x in extra:
+                    merged.setdefault(x["id"], {**x, "graph_expanded": True})
+                out = sorted(merged.values(), key=lambda x: (not x["pinned"], -x["score"]))
+        except Exception:  # 图扩展失败不阻断主检索（降级在日志面）
+            pass
     return out[:max(k, 1)]
 
 

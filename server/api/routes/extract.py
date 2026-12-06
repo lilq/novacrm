@@ -119,6 +119,7 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
     clean = {k: v for k, v in out["fields"].items() if not str(k).endswith("_evidence")}
     return {"code": "OK", "data": {"kind": body.kind, "fields": clean,
                                    "checks": out["checks"], "confidence": out["confidence"],
+                                   "evidence_grounded": out.get("evidence_grounded"),
                                    "review": out["review"], "evidence": {
                                        k[:-len("_evidence")]: v for k, v in out["fields"].items()
                                        if str(k).endswith("_evidence") and v},

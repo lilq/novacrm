@@ -1,4 +1,4 @@
-# C-08/C-09/D-03 触发器规则表（P0 8 行 + P1 3 行 + C-R09 四行 + D-03 补 #5/#17/#18 与「合同附件上传」新增行 = 20 行（P2-07 补 opp.daily_scan）；设计 v2.2 §6.14）
+# C-08/C-09/D-03 触发器规则表（P0 8 行 + P1 3 行 + C-R09 四行 + D-03 补 #5/#17/#18 与「合同附件上传」新增行 = 20 行 + PRD #3「审批决定后」= 21 行；设计 v2.2 §6.14）
 #
 # 口径：
 #   - 事件入口是**确定性路由**（按本表下发 TaskCard，不过 LLM〔AI1〕）；只有自由文本入口才走意图分类
@@ -27,6 +27,14 @@ rules:
     daily_cap: 2000
   - id: opp.opened_or_scan        # PRD #3 商机开启/巡检/任务完成/审批决定后
     event: crm.opportunity.stage_changed
+    agent_id: a3_project
+    skill_id: opp.evaluate
+    filter: {}
+    queue_class: standard
+    strength: inferred
+    daily_cap: 500
+  - id: opp.after_approval        # PRD #3 审批决定后（合同/回款审批终态 → 商机复评；此前只有 stage_changed 一个入口）
+    event: crm.approval.decided
     agent_id: a3_project
     skill_id: opp.evaluate
     filter: {}

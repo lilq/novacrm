@@ -134,6 +134,13 @@ export default function Knowledge() {
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "更新失败"),
   });
 
+  // V3-P2-2：知识图谱重建（确定性抽取；供 Agentic RAG 多跳扩展）
+  const graphIndex = useMutation({
+    mutationFn: (docId: string) => api.post<{ scanned: number; edges: number }>(`/kb/documents/${docId}/graph/index`, {}),
+    onSuccess: (r) => setMsg(`图谱已重建：扫描 ${r.data.scanned} 块，写入 ${r.data.edges} 条边`),
+    onError: (e) => setMsg(e instanceof Error ? e.message : "图谱重建失败"),
+  });
+
   const invalidateDoc = useMutation({
     mutationFn: (doc: Doc) => api.del<{ state: string }>(`/kb/documents/${doc.id}`),
     onSuccess: () => {
@@ -220,6 +227,8 @@ export default function Knowledge() {
                           onClick={() => setViewId(viewId === d.id ? null : d.id)}>{viewId === d.id ? "收起" : "查看"}</button>
                         <button className="text-blue-600 hover:underline text-xs"
                           onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</button>
+                        <button className="text-indigo-600 hover:underline text-xs" disabled={graphIndex.isPending}
+                          onClick={() => graphIndex.mutate(d.id)}>图谱</button>
                         <button className="text-red-500 hover:underline text-xs" disabled={invalidateDoc.isPending}
                           onClick={() => { if (confirm(`失效「${d.title}」？失效后不可见、不可检索。`)) invalidateDoc.mutate(d); }}>失效</button>
                       </>

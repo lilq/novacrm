@@ -150,6 +150,11 @@ class IntelBriefBody(BaseModel):
 async def intel_brief_api(body: IntelBriefBody, session: AsyncSession = Depends(provide_session),
                           principal: PrincipalContext = Depends(require_principal)):
     """竞对情报摘要卡（A4；触发 #7 信号扫描的消费面）：池内条目 → LLM 摘要（来源可溯+污点显式）。"""
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
+    if not await is_flag_on(principal.tenant_id, "ff_ai_capture"):
+        raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
     from modules.collection.intel import pooled_items
 
     items = await pooled_items(session, principal.tenant_id, body.limit)
@@ -195,6 +200,11 @@ class ScreenBody(BaseModel):
 async def screen_clauses(body: ScreenBody, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
     """合同条款初筛（§5.3；触发矩阵新增「合同附件上传」行的消费面）：条款标注（只读）。"""
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
+    if not await is_flag_on(principal.tenant_id, "ff_ai_capture"):
+        raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
     from ai.skill_registry import try_resolve_skill
 
     _spec = await try_resolve_skill(session, principal.tenant_id, "contract.clause_screen",

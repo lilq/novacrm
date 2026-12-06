@@ -59,6 +59,20 @@ def _isolate(monkeypatch):
     gw._reset_endpoint_health()
 
 
+def test_kill_switch_blocks_gateway_calls(monkeypatch):
+    """网关步骤 0：kill switch 开启时任何调用（含后台管道）都不得触达模型。"""
+    _patch_routing(monkeypatch, [_endpoint("ep_primary")])
+
+    async def resolver(tenant_id, key):
+        return key == "ff_kill_switch"
+
+    monkeypatch.setattr(gw, "_flag_resolver", resolver)
+    with pytest.raises(gw.LlmUnavailable) as exc:
+        asyncio.run(gw.chat_completion(tenant_id=1, route_key="*.evaluate",
+                                       system="s", user_content="u"))
+    assert "KILL.RUNNING" in str(exc.value)
+
+
 def test_chat_falls_back_to_next_candidate(monkeypatch):
     """主候选不可用 → 自动切下一候选，成功调用标记 degraded 并记录原因。"""
     _patch_routing(monkeypatch, [_endpoint("ep_primary"), _endpoint("ep_backup")])

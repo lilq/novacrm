@@ -25,6 +25,21 @@ const ST_COLOR: Record<number, string> = { 0: "#6b7280", 1: "#2563eb", 2: "#d977
 const PARSE_ST: Record<number, string> = { 0: "待解析", 1: "解析中", 2: "已解析", 3: "低置信·待人工", 4: "解析失败" };
 const SECTION_NAMES: Record<number, string> = { 1: "商务标", 2: "资信标", 3: "技术标" };
 
+/** V3-P1-6：招标文件版面/表格摘要（页码回看）。 */
+function TenderLayoutMeta({ extract }: { extract?: Record<string, unknown> | null }) {
+  const lay = (extract?.layout ?? null) as {
+    engine?: string; tables?: number; degraded?: boolean;
+    blocks?: { page?: number | null }[];
+  } | null;
+  if (!lay) return null;
+  return (
+    <Text style={styles.meta}>
+      版面：{lay.engine ?? "-"} · 表格 {lay.tables ?? 0} 个 · {lay.degraded ? "降级" : "正常"}
+      {lay.blocks?.length ? ` · 首块页码 ${lay.blocks[0]?.page ?? "-"}` : ""}
+    </Text>
+  );
+}
+
 export default function BidScreen() {
   const [rows, setRows] = useState<Req[]>([]);
   const [detail, setDetail] = useState<Req | null>(null);
@@ -32,6 +47,13 @@ export default function BidScreen() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [secTab, setSecTab] = useState(3);
+  // V3-P1-1：投标多 Agent 管道进度/断点续跑
+  const [pipeline, setPipeline] = useState<{
+    status: string; progress?: number; resumable?: boolean;
+    nodes?: { node: string; status: string; error?: string | null }[];
+    defects?: unknown[]; risk_list?: unknown[];
+  } | null>(null);
+  const [pipeBusy, setPipeBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +93,26 @@ export default function BidScreen() {
       Alert.alert("操作失败", e instanceof ApiError ? e.message : "请稍后重试");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const runPipeline = async (id: string, resume: boolean) => {
+    setPipeBusy(true);
+    setPipeline(null);
+    try {
+      await apiPost(`/bid/requests/${id}/pipeline/${resume ? "resume" : "draft"}`, {});
+      for (let i = 0; i < 20; i++) {
+        await new Promise<void>((r) => setTimeout(r, 3000));
+        const st = await apiGet<{ status: string; progress?: number; resumable?: boolean;
+          nodes?: { node: string; status: string; error?: string | null }[];
+          defects?: unknown[]; risk_list?: unknown[] }>(`/bid/requests/${id}/pipeline/status`);
+        setPipeline(st);
+        if (st.status === "done") break;
+      }
+    } catch (e) {
+      Alert.alert("管道执行失败", e instanceof ApiError ? e.message : "请稍后重试");
+    } finally {
+      setPipeBusy(false);
     }
   };
 
@@ -147,6 +189,28 @@ export default function BidScreen() {
             {detail.reject_reason ? <Text style={[styles.meta, { color: "#dc2626" }]}>拒绝/打回：{detail.reject_reason}</Text> : null}
             {renderActions(detail)}
 
+            {/* V3-P1-1：AI 起草管道（多 Agent + 断点续跑；产物仍落草稿区，人审定） */}
+            <View style={{ marginTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb", paddingTop: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={styles.meta}>AI 起草管道</Text>
+                <TouchableOpacity style={styles.smallBtn} disabled={pipeBusy} onPress={() => runPipeline(detail.id, false)}>
+                  <Text style={styles.smallBtnText}>{pipeBusy ? "执行中…" : "启动"}</Text>
+                </TouchableOpacity>
+                {(pipeline?.resumable || pipeline?.status === "running") && (
+                  <TouchableOpacity style={styles.smallBtn} disabled={pipeBusy} onPress={() => runPipeline(detail.id, true)}>
+                    <Text style={styles.smallBtnText}>断点续跑</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {pipeline && (
+                <Text style={styles.meta}>
+                  状态 {pipeline.status} · 进度 {Math.round((pipeline.progress ?? 0) * 100)}% ·
+                  节点 {(pipeline.nodes ?? []).map((n) => `${n.node}:${n.status}`).join(" → ") || "—"}
+                </Text>
+              )}
+              {!!pipeline?.defects?.length && <Text style={[styles.meta, { color: "#d97706" }]}>缺陷 {pipeline.defects.length} 项——修订后重新运行</Text>}
+            </View>
+
             {/* 分册只读预览（PC 富文本编辑；APP 预览 + 审定态标识，PRD §6 双端差异） */}
             {!!detail.sections && (
               <View style={{ marginTop: 10 }}>
@@ -184,6 +248,7 @@ export default function BidScreen() {
               <Text style={styles.meta}>招标文件：{detail.docs.map((x) => `${x.file_name ?? x.file_id}（${PARSE_ST[x.parse_status] ?? "?"}）`).join("、")}</Text>
             )}
             {detail.parse_low_confidence && <Text style={[styles.meta, { color: "#d97706" }]}>解析低置信——请到 PC 端人工补录确认</Text>}
+            <TenderLayoutMeta extract={detail.tender_extract} />
             <TouchableOpacity style={styles.closeBtn} onPress={() => setDetail(null)}>
               <Text style={{ textAlign: "center", color: "#374151" }}>关闭</Text>
             </TouchableOpacity>
@@ -213,4 +278,6 @@ const styles = StyleSheet.create({
   sectionCard: { backgroundColor: "#f9fafb", borderRadius: 8, padding: 8, marginTop: 6 },
   sectionText: { fontSize: 12, color: "#4b5563", lineHeight: 17 },
   evidence: { fontSize: 10, color: "#16a34a", marginTop: 4 },
+  smallBtn: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  smallBtnText: { fontSize: 11, color: "#374151" },
 });

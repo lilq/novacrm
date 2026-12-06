@@ -5,6 +5,7 @@ import React, { useCallback, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { ApiError, apiDelete, apiGet, apiPost } from "../api/client";
+import { RelationEdge, RelationTimeline } from "../components/aiui";
 
 const MEM_KEY_LABELS: Record<string, string> = {
   "customer.preference": "业主偏好", "customer.decision_note": "决策链叙述",
@@ -29,6 +30,11 @@ export function MemoryScreen() {
   const [keyFilter, setKeyFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // V3-P1-2：记忆关系
+  const [gType, setGType] = useState("customer");
+  const [gId, setGId] = useState("");
+  const [gEdges, setGEdges] = useState<RelationEdge[]>([]);
+  const [gBusy, setGBusy] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -63,6 +69,25 @@ export function MemoryScreen() {
     } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "操作失败"); }
   };
 
+  const loadGraph = async () => {
+    if (!gId.trim()) return;
+    setGBusy(true);
+    try {
+      const r = await apiGet<{ items: RelationEdge[] }>(
+        `/ai/memory/graph?anchor_type=${gType}&anchor_id=${encodeURIComponent(gId.trim())}`);
+      setGEdges(r.items ?? []);
+    } catch { setGEdges([]); } finally { setGBusy(false); }
+  };
+  const extractGraph = async () => {
+    if (!gId.trim()) return;
+    setGBusy(true);
+    try {
+      await apiPost("/ai/memory/graph/extract", { anchor: { type: gType, id: gId.trim() } });
+      await loadGraph();
+    } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "关系抽取失败"); }
+    finally { setGBusy(false); }
+  };
+
   const mine = rows.filter((r) => r.scope_type === 4 && (r.status === 0 || r.status === 1));
   return (
     <View style={{ flex: 1 }}>
@@ -79,6 +104,28 @@ export function MemoryScreen() {
             <TextInput style={[St.inlineInput, { flex: 1 }]} placeholder="例:回复我用要点列表,别客套" value={text} onChangeText={setText} />
             <TouchableOpacity style={[St.btn, St.btnPrimary]} onPress={addMine}><Text style={{ color: "#fff", fontSize: 12 }}>添加</Text></TouchableOpacity>
           </View>
+        </View>
+        <View style={St.card}>
+          <Text style={St.cardTitle}>记忆关系</Text>
+          <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
+            {(["customer", "project", "contact"] as const).map((t) => (
+              <TouchableOpacity key={t} style={[St.chip, gType === t && St.chipActive]} onPress={() => setGType(t)}>
+                <Text style={{ fontSize: 11, color: gType === t ? "#fff" : "#374151" }}>
+                  {t === "customer" ? "客户" : t === "project" ? "项目" : "联系人"}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
+            <TextInput style={[St.inlineInput, { flex: 1 }]} placeholder="对象 ID" value={gId} onChangeText={setGId} />
+            <TouchableOpacity style={[St.btn, St.btnPrimary]} disabled={gBusy} onPress={loadGraph}>
+              <Text style={{ color: "#fff", fontSize: 12 }}>查看</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[St.btn, St.btnPlain]} disabled={gBusy} onPress={extractGraph}>
+              <Text style={{ color: "#374151", fontSize: 12 }}>抽取</Text>
+            </TouchableOpacity>
+          </View>
+          <RelationTimeline edges={gEdges} />
         </View>
         <View style={St.pickerRow}>
           {Object.entries(MEM_KEY_LABELS).map(([k, label]) => (

@@ -243,6 +243,24 @@ async def extract_tender(session: AsyncSession, tenant_id: int, tender_doc_id: i
     text, need_ocr, parse_note = parse_tender_file(_doc_type_of(sf), raw)
 
     extract_json: dict = {"parse_note": parse_note, "need_ocr": need_ocr, "text_chars": len(text)}
+    # V3-P1-6：版面/表格结构化（docx/pdf 文本层）——页码与表格供投标人员回看原文
+    if not need_ocr and _doc_type_of(sf) in ("pdf", "docx"):
+        try:
+            from modules.docparse.layout import parse_layout
+
+            lay = await asyncio.to_thread(parse_layout, raw, _doc_type_of(sf), tenant_id=tenant_id)
+            blocks = [{"kind": b.kind, "page": b.page, "heading_path": b.heading_path,
+                       "text": (b.text or "")[:300],
+                       "table": b.table_struct} for b in lay.blocks[:60]]
+            extract_json["layout"] = {
+                "engine": lay.engine, "degraded": lay.degraded,
+                "notes": (lay.notes or [])[:5],
+                "tables": sum(1 for b in lay.blocks if b.kind == "table"),
+                "blocks": blocks,
+            }
+        except Exception as exc:  # 版面解析失败不阻断文本抽取（显式降级）
+            extract_json["layout"] = {"engine": "none", "degraded": True,
+                                      "notes": [str(exc)[:200]], "tables": 0, "blocks": []}
     if need_ocr or len(text) < PARSE_MIN_CHARS:
         # 扫描件/图片：OCR 真实链路（RapidOCR CPU 小批量）；置信低仍转人工兜底（验收口径）
         try:

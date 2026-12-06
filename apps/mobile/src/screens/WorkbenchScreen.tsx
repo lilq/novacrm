@@ -80,6 +80,9 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
                   <Text style={styles.summaryHint}>今日该处理什么</Text></View>
                 <Text style={styles.summaryText}>{summary.summary ?? "暂无待处理事项"}</Text>
                 {summary.degraded ? <DegradedNotice fallbackNote="AI 摘要暂不可用——以上为确定性聚合结果" /> : null}
+                <TouchableOpacity onPress={() => navigation.navigate("Inbox")}>
+                  <Text style={styles.summaryAction}>去办理 →</Text>
+                </TouchableOpacity>
               </View>
             )}
             <Text style={styles.aiButtonText}>🤖 AI 录入（说一遍拜访经过 → 自动生成线索）</Text>
@@ -152,6 +155,7 @@ const styles = StyleSheet.create({
   summaryCard: { backgroundColor: "#eef2ff", borderRadius: 8, padding: 10, marginBottom: 8 },
   summaryHint: { color: "#6b7280", fontSize: 11, marginLeft: 6 },
   summaryText: { color: "#1f2937", fontSize: 13, lineHeight: 18 },
+  summaryAction: { color: "#2563eb", fontSize: 12, marginTop: 6 },
   container: { padding: 16, backgroundColor: "#f5f6f8" },
   aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 8 },
   aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { PageHead, Panel, TD, TH } from "./i7ui";
+import { CostData, CostPanel, TrajectoryData, TrajectoryPanel } from "./aiui";
 
 interface Report {
   period: string;
@@ -22,6 +23,16 @@ const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).
 
 export default function AiQuality() {
   const rep = useQuery({ queryKey: ["quality-report"], queryFn: () => api.get<Report>("/ai/quality/report") });
+  const traj = useQuery({
+    queryKey: ["trajectory"],
+    queryFn: () => api.get<TrajectoryData>("/ai/gov/trajectory?days=7"),
+    staleTime: 60_000,
+  });
+  const cost = useQuery({
+    queryKey: ["ai-cost"],
+    queryFn: () => api.get<CostData>("/ai/gov/cost?days=7"),
+    staleTime: 60_000,
+  });
   const d = rep.data?.data;
   // P2-03：首字展示 P50/P95 + 样本数；样本不足（<30）或撤销样本为 0 时如实标「未出数」，不给结论
   const firstTokenLabel = !d ? "—"
@@ -67,6 +78,12 @@ export default function AiQuality() {
             ))}
           </tbody>
         </table>
+      </Panel>
+      <Panel title="轨迹质量（V3-P0-4：评过程，不只看输出）">
+        <TrajectoryPanel data={traj.data?.data} />
+      </Panel>
+      <Panel title="成本与模型档位（V3-P2-3）">
+        <CostPanel data={cost.data?.data} />
       </Panel>
       <Panel title="承诺边界">
         <ul className="text-xs text-gray-600 space-y-1 list-disc pl-4">

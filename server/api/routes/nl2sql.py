@@ -125,7 +125,6 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
                              "tables": plan["tables"], "guard": plan.get("guard"),
                              "explain": plan.get("explain"), "row_count": len(rows),
                              "latency_ms": plan["latency_ms"]})
-    await session.commit()
     data = {
         "run_id": str(plan["run_id"]), "status": status,
         "note": "数据不足：当前只读视图无法回答这个问题" if status == "insufficient" else plan["note"],
@@ -143,6 +142,29 @@ async def ask_data(body: AskBody, session: AsyncSession = Depends(provide_sessio
         if status != "insufficient" or plan["suggest_reports"]:
             data["suggest_reports"] = True
             data["hint"] = "连续未能生成可执行的查询——建议改用内置报表（P35）查看。"
+    # V3-P1-5：问数口径匹配（只读；失败不阻断查询结果）
+    try:
+        from sqlalchemy import or_ as _or
+
+        from modules.semantic.models import SemanticMetric, SemanticTerm
+        from modules.semantic.service import match_metrics
+
+        _metrics = (await session.execute(select(SemanticMetric).where(
+            _or(SemanticMetric.tenant_id == principal.tenant_id, SemanticMetric.tenant_id == 0),
+            SemanticMetric.status == 1, SemanticMetric.deleted_at.is_(None)).limit(200))).scalars().all()
+        _terms = (await session.execute(select(SemanticTerm).where(
+            _or(SemanticTerm.tenant_id == principal.tenant_id, SemanticTerm.tenant_id == 0),
+            SemanticTerm.status == 1, SemanticTerm.deleted_at.is_(None)).limit(200))).scalars().all()
+        _syn: dict[str, list[str]] = {}
+        for t in _terms:
+            _syn.setdefault(str(t.target_id), []).extend(t.synonyms or [])
+        data["semantic_metrics"] = match_metrics(body.question, [
+            {"id": str(m.id), "name": m.name, "view": m.view_name, "column": m.column_name,
+             "description": m.description, "unit": m.unit, "formula_sql": m.formula_sql,
+             "synonyms": _syn.get(str(m.id), [])} for m in _metrics])
+    except Exception:
+        data["semantic_metrics"] = []
+    await session.commit()
     return {"code": "OK", "data": data}
 
 
@@ -171,20 +193,71 @@ async def semantic_list(principal: PrincipalContext = Depends(require_principal)
     """语义层只读（AI/成员共用；formula_sql 随行返回但生成路径不接受模型产出）。"""
     from sqlalchemy import or_ as _or
 
-    from modules.semantic.models import SemanticMetric
+    from modules.semantic.models import SemanticDim, SemanticMetric, SemanticTerm
 
-    q = select(SemanticMetric).where(
-        _or(SemanticMetric.tenant_id == principal.tenant_id, SemanticMetric.tenant_id == 0),
-        SemanticMetric.status == 1, SemanticMetric.deleted_at.is_(None))
+    tenancy = _or(SemanticMetric.tenant_id == principal.tenant_id, SemanticMetric.tenant_id == 0)
+    q = select(SemanticMetric).where(tenancy, SemanticMetric.status == 1, SemanticMetric.deleted_at.is_(None))
     if view:
         q = q.where(SemanticMetric.view_name == view)
     rows = (await session.execute(q.order_by(SemanticMetric.view_name, SemanticMetric.column_name)
                                   .limit(200))).scalars().all()
+    dq = select(SemanticDim).where(
+        _or(SemanticDim.tenant_id == principal.tenant_id, SemanticDim.tenant_id == 0),
+        SemanticDim.status == 1, SemanticDim.deleted_at.is_(None))
+    if view:
+        dq = dq.where(SemanticDim.view_name == view)
+    dims = (await session.execute(dq.limit(200))).scalars().all()
+    tq = select(SemanticTerm).where(
+        _or(SemanticTerm.tenant_id == principal.tenant_id, SemanticTerm.tenant_id == 0),
+        SemanticTerm.status == 1, SemanticTerm.deleted_at.is_(None))
+    terms = (await session.execute(tq.limit(200))).scalars().all()
     conflicts = await _conflicts(session, principal.tenant_id)
-    return {"code": "OK", "data": {"metrics": [
-        {"id": str(r.id), "view": r.view_name, "column": r.column_name, "name": r.name,
-         "description": r.description, "unit": r.unit, "formula_sql": r.formula_sql,
-         "platform": r.tenant_id == 0} for r in rows], "conflicts": conflicts}}
+    return {"code": "OK", "data": {
+        "metrics": [
+            {"id": str(r.id), "view": r.view_name, "column": r.column_name, "name": r.name,
+             "description": r.description, "unit": r.unit, "formula_sql": r.formula_sql,
+             "platform": r.tenant_id == 0} for r in rows],
+        "dimensions": [
+            {"id": str(r.id), "view": r.view_name, "column": r.column_name, "name": r.name,
+             "values": r.values_json, "description": r.description,
+             "platform": r.tenant_id == 0} for r in dims],
+        "terms": [
+            {"id": str(r.id), "name": r.name, "synonyms": r.synonyms, "target_id": str(r.target_id),
+             "view": r.view_name, "description": r.description,
+             "platform": r.tenant_id == 0} for r in terms],
+        "conflicts": conflicts}}
+
+
+@router.get("/semantic/lineage")
+async def semantic_lineage(metric_id: int, principal: PrincipalContext = Depends(require_principal),
+                           session: AsyncSession = Depends(provide_session)):
+    """指标血缘：公式依赖视图 + 同视图维度 + 术语别名（只读）。"""
+    from sqlalchemy import or_ as _or
+
+    from modules.semantic.models import SemanticDim, SemanticMetric, SemanticTerm
+    from modules.semantic.service import lineage as build_lineage
+
+    row = (await session.execute(select(SemanticMetric).where(
+        SemanticMetric.id == metric_id,
+        _or(SemanticMetric.tenant_id == principal.tenant_id, SemanticMetric.tenant_id == 0),
+        SemanticMetric.status == 1, SemanticMetric.deleted_at.is_(None)))).scalars().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    dims = (await session.execute(select(SemanticDim).where(
+        _or(SemanticDim.tenant_id == principal.tenant_id, SemanticDim.tenant_id == 0),
+        SemanticDim.view_name == row.view_name, SemanticDim.status == 1,
+        SemanticDim.deleted_at.is_(None)).limit(50))).scalars().all()
+    terms = (await session.execute(select(SemanticTerm).where(
+        _or(SemanticTerm.tenant_id == principal.tenant_id, SemanticTerm.tenant_id == 0),
+        SemanticTerm.target_id == row.id, SemanticTerm.status == 1,
+        SemanticTerm.deleted_at.is_(None)).limit(50))).scalars().all()
+    metric = {"id": str(row.id), "name": row.name, "view": row.view_name, "column": row.column_name,
+              "description": row.description, "unit": row.unit, "formula_sql": row.formula_sql}
+    return {"code": "OK", "data": build_lineage(
+        metric,
+        [{"id": str(d.id), "name": d.name, "column": d.column_name, "values": d.values_json}
+         for d in dims],
+        [{"id": str(t.id), "name": t.name, "synonyms": t.synonyms} for t in terms])}
 
 
 async def _conflicts(session, tenant_id: int) -> list[dict]:

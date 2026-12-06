@@ -7,6 +7,42 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { Badge, BTN, CARD, INPUT, Notice, PageHead, errMsg, useMsg } from "./i7ui";
 import { MEM_KEY_LABELS, MemoryTable, type MemKey, type MemRow } from "./MemoryPanel";
+import { RelationEdge, RelationTimeline } from "./aiui";
+
+/** V3-P1-2：记忆关系时间线（按锚点查 1 跳；可重抽关系）。 */
+function MemoryGraphCard() {
+  const m = useMsg();
+  const [atype, setAtype] = useState("customer");
+  const [aid, setAid] = useState("");
+  const graph = useQuery({
+    queryKey: ["memory-graph", atype, aid],
+    queryFn: () => api.get<{ items: RelationEdge[] }>(`/ai/memory/graph?anchor_type=${atype}&anchor_id=${encodeURIComponent(aid)}`),
+    enabled: aid.trim().length > 0,
+    retry: false,
+  });
+  const extract = useMutation({
+    mutationFn: () => api.post<{ memories: number; edges_created: number }>("/ai/memory/graph/extract", {
+      anchor: { type: atype, id: aid.trim() },
+    }),
+    onSuccess: (d) => { m.ok(`已从 ${d.data.memories} 条记忆抽取关系（新增 ${d.data.edges_created} 条）`); void graph.refetch(); },
+    onError: (e) => m.err(e, "抽取失败"),
+  });
+  return (
+    <div className={`${CARD} p-4 text-sm space-y-2`}>
+      <div className="font-medium">记忆关系 <span className="text-xs text-gray-400 font-normal">客户/项目/联系人 1 跳关系与有效期</span></div>
+      <div className="flex flex-wrap gap-2">
+        <select className={`${INPUT} w-28`} value={atype} onChange={(e) => setAtype(e.target.value)}>
+          <option value="customer">客户</option><option value="project">项目</option><option value="contact">联系人</option>
+        </select>
+        <input className={`${INPUT} flex-1 min-w-48`} placeholder="对象 ID" value={aid} onChange={(e) => setAid(e.target.value)} />
+        <button className={BTN} disabled={!aid.trim() || extract.isPending} onClick={() => extract.mutate()}>从记忆抽取</button>
+      </div>
+      <Notice msg={m.msg} />
+      {graph.isError && <div className="text-xs text-red-500">{errMsg(graph.error, "关系加载失败")}</div>}
+      {aid.trim() ? <RelationTimeline edges={graph.data?.data?.items} /> : <div className="text-xs text-gray-400">输入对象 ID 查看关系</div>}
+    </div>
+  );
+}
 
 /** 租户管理员：记忆键策略 + 熔断 + 质量指标（P1-3/P2-3；非管理员 quality 查询 403 时整卡不渲染）。 */
 function MemoryPolicyCard({ keys, metrics, onChanged }: {
@@ -101,6 +137,7 @@ export default function Memory() {
     <div className="space-y-4">
       <PageHead page="记忆" title="我的记忆" desc="记忆是历史记录的参考信息，与业务数据冲突时以业务数据为准；不参与任何授权判断。锚定到具体客户/项目的记忆在对应详情页的「AI 记住的」面板里管理。" />
       <Notice msg={m.msg} />
+      <MemoryGraphCard />
       <div className={`${CARD} p-4 text-sm space-y-3`}>
         <div className="font-medium">AI 对我的了解 <span className="text-xs text-gray-400 font-normal">仅本人可见（数据库层强制）</span></div>
         <div className="text-xs text-gray-500">告诉 AI 你希望它怎么回复你，例如「回复请简洁分点」「先给结论再给依据」。随时可以修改或删除。</div>
