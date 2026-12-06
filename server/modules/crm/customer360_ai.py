@@ -68,9 +68,10 @@ async def memory_notes(session, p, customer_id: int) -> list[dict]:
     try:
         from modules.memory.service import search as mem_search
 
+        # include_user=False：画像摘要会落 ai_derived 供其他成员查看，本人 user scope 记忆不得混入共享产物
         hits = await mem_search(session, p=p, anchors=[{"type": "customer", "id": str(customer_id)}],
-                                query="合作历史 沟通注意 决策风格 风险提示", k=3)
-        return [{"content": str(h.get("content") or "")[:200],
+                                query="合作历史 沟通注意 决策风格 风险提示", k=3, include_user=False)
+        return [{"content": str(h.get("value_text") or "")[:200],
                  "memory_id": str(h.get("id") or "")} for h in (hits or [])[:3]]
     except Exception:
         return []

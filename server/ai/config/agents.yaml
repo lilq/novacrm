@@ -124,7 +124,7 @@ agents:
     queue_class: standard     # 抽取归 batch？〔MM12〕记忆抽取归 batch 队列——现挂 worker 内存抽取队列，B-W04 三档后归位
     max_effect: CONFIRM_WRITE
     skills: [memory.extract@v1, perf.comment_draft@v1]
-    tools: [memory.search]
+    tools: [memory.search, memory.search_scope]
     route_keys: [chat.assistant, extract.batch]
 
   # ── A9 运营管家（配置审计/引导；配置写入必须双人）─────────────────────

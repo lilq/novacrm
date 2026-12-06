@@ -106,11 +106,12 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
                 if _anchor and facts.get("obj_id"):
                     _p = _PC(user_id=int(facts["owner_user_id"]), sid="trigger", tenant_id=tenant_id,
                              membership_id=0)
+                    # include_user=False：事实包会进入评估产物，不得混入成员本人的 user scope 记忆
                     _mem = await _mem_search(session, p=_p,
                                              anchors=[{"type": _anchor, "id": str(facts["obj_id"])}],
-                                             query="历史沟通 注意事项 承诺 风险", k=3)
+                                             query="历史沟通 注意事项 承诺 风险", k=3, include_user=False)
                     if _mem:
-                        facts["memories"] = [{"content": str(m.get("content") or "")[:200],
+                        facts["memories"] = [{"content": str(m.get("value_text") or "")[:200],
                                               "memory_id": str(m.get("id") or "")} for m in _mem[:3]]
             except Exception as exc:  # 记忆消费失败 → 评估仍基于确定性事实包（降级不静默在日志面）
                 await log.awarning("trigger memory context degraded", skill=skill_id, error=str(exc))

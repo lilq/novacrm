@@ -28,10 +28,10 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.memory_registry import key_spec, max_cardinality
+from infra.memory_registry import key_spec, load_keys, max_cardinality
 from infra.cache import get_valkey
 from infra.log import get_logger
 from infra.snowflake import new_id
@@ -39,7 +39,9 @@ from modules.crm.models import CrmContact, CrmCustomer, CrmOpportunity
 from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext
 
+from .acl import principals_for_memory, tenant_epoch
 from .models import AgentMemory
+from .policy import blocked_keys, effective_keys, user_memory_enabled
 
 log = get_logger("memory")
 
@@ -73,6 +75,9 @@ _INJECTION = (
 )
 _REJECT_MESSAGES = {
     "key_not_registered": "记忆键不在注册表内",
+    "key_disabled": "该记忆键已被租户管理员关闭",
+    "key_blocked": "该记忆键已熔断（安全事件处置中）",
+    "user_memory_disabled": "你已关闭「允许助手记住我的偏好」",
     "writer_not_allowed": "该写入者无权写这个记忆键",
     "l4_dropped": "内容含敏感个人信息（L4），不得入记忆",
     "contact_info_dropped": "记忆正文不得含手机号/证件号/邮箱等联系方式",
@@ -114,16 +119,20 @@ def injection_hit(value: str) -> str | None:
     return None
 
 
-def validate_candidate(cand: dict, sources: list[dict], author_agent: str) -> tuple[dict | None, str | None]:
-    """校验 a / c / d / e / f / g（b 锚点权限在 commit 阶段按 on_behalf 判）。返回 (规整后的候选, 拒绝原因)。"""
+def validate_candidate(cand: dict, sources: list[dict], author_agent: str,
+                       keys: dict[str, dict] | None = None) -> tuple[dict | None, str | None]:
+    """校验 a / c / d / e / f / g（b 锚点权限在 commit 阶段按 on_behalf 判）。返回 (规整后的候选, 拒绝原因)。
+
+    keys：租户生效键表（含 enabled/ttl 收窄）；不传时用全局注册表（单测/脚本兼容）。"""
     mem_key = str(cand.get("mem_key") or "").strip()
     value = str(cand.get("value_text") or "").strip()
     if not mem_key or not value:
         return None, "empty"
-    try:
-        spec = key_spec(mem_key)
-    except Exception:
+    spec = (keys or load_keys()).get(mem_key)
+    if spec is None:
         return None, "key_not_registered"                                              # a 键白名单
+    if spec.get("enabled") is False:
+        return None, "key_disabled"
     if author_agent not in spec.get("writers", []):
         return None, "writer_not_allowed"                                              # a 写入者
     if len(value) > MAX_VALUE_CHARS:
@@ -131,8 +140,10 @@ def validate_candidate(cand: dict, sources: list[dict], author_agent: str) -> tu
     dc = data_class_of(value)
     if dc >= 4:
         return None, "l4_dropped"                                                      # d：L4 命中即丢弃并计数
-    if dc == 3 and (int(spec.get("data_class", 2)) < 3 or spec.get("review") == "auto"):
-        return None, "contact_info_dropped"                                            # d/e：联系方式不得入记忆
+    if dc == 3:
+        # e：正文不得含手机号/证件号/邮箱（MEMORY §6 步骤 e / §10「联系方式只引用业务实体 id」）。
+        # 此前 data_class=3 + owner_card 的键可收，与设计口径冲突；即使键声明 L3 也不得复制联系方式。
+        return None, "contact_info_dropped"
     quotes = [str(q) for q in (cand.get("evidence") or []) if str(q).strip()]
     if not quotes:
         return None, "no_evidence"
@@ -149,7 +160,8 @@ def validate_candidate(cand: dict, sources: list[dict], author_agent: str) -> tu
     anchors = [{"type": str(a.get("type") or ""), "id": str(a.get("id") or "")}
                for a in (cand.get("anchor_refs") or cand.get("anchors") or []) if a.get("id") is not None]
     return {"mem_key": mem_key, "spec": spec, "value_text": value, "quotes": quotes, "anchors": anchors,
-            "injection": inj, "confidence": conf, "valid_to": cand.get("valid_to")}, None
+            "injection": inj, "confidence": conf, "valid_to": cand.get("valid_to"),
+            "data_class": max(dc, int(spec.get("data_class", 2)))}, None
 
 
 # ── 锚点可见性（〔MM7〕步骤 2：预鉴权，fail-closed） ───────────────────────
@@ -200,7 +212,10 @@ async def _notify(session: AsyncSession, tenant_id: int, user_id: int | None, ti
 
     try:
         await notify(session, tenant_id, int(user_id), "system", title, content=content[:400],
-                     ref={"obj_type": "agent_memory", "obj_id": str(mem_id)}, actor=(0, "memory"))
+                     ref={"obj_type": "agent_memory", "obj_id": str(mem_id),
+                          "actions": [{"label": "接受", "op": "memory.suggestion", "body": {"accept": True}},
+                                      {"label": "拒绝", "op": "memory.suggestion", "body": {"accept": False}}]},
+                     actor=(0, "memory"))
     except Exception as exc:  # 通知失败不阻断写入（待审记忆在面板里仍可见）
         log.warning(f"memory notify failed: {exc}")
 
@@ -274,12 +289,22 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
     _ratio, _samples = await truncated_state_ratio(session, p.tenant_id)
     mm45 = _samples > 0 and _ratio > MM45_RATIO
     mid = p.membership_id
+    tenant_keys = await effective_keys(session, p.tenant_id)
+    blocked = await blocked_keys(session, p.tenant_id)
+    user_on = await user_memory_enabled(session, p.tenant_id, mid)
     for cand in candidates[:MAX_CANDIDATES]:
-        norm, reason = validate_candidate(cand, sources, author_agent)
+        key = str(cand.get("mem_key") or "").strip()
+        if key in blocked:
+            stats["rejected"]["key_blocked"] = stats["rejected"].get("key_blocked", 0) + 1
+            continue
+        norm, reason = validate_candidate(cand, sources, author_agent, keys=tenant_keys)
         if norm is None:
             stats["rejected"][reason] = stats["rejected"].get(reason, 0) + 1
             continue
         spec = norm["spec"]
+        if str(spec.get("scope")) == "user" and not user_on:
+            stats["rejected"]["user_memory_disabled"] = stats["rejected"].get("user_memory_disabled", 0) + 1
+            continue
         scope = str(spec.get("scope"))
         anchors = norm["anchors"]
         owners: dict[str, int | None] = {}
@@ -315,13 +340,20 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
             if near.pinned or near.trust_level == 4:
                 stats["suggestions"].append({"memory_id": str(near.id), "reason": "近重复于已确认记忆，不自动刷新"})
             else:
-                near.last_used_at = datetime.now(UTC)
-                near.expires_at = expires_at_for(spec, norm.get("valid_to"))
-                near.evidence = [*(near.evidence or []), {"run_id": str(run_id) if run_id else None,
-                                                           "quotes": norm["quotes"], "trust": trust}]
-                session.add(near)
-                stats["accepted"] += 1
-                stats["refreshed"] += 1
+                # 〔MM21〕证据追加以「新证据 trust ≥ 行内既有证据最低 trust」为条件：否则低信任候选
+                # 只要与既有记忆相似即可追加证据并按「被证据刷新」续命 TTL——合并路径成了绕过激活门的通道
+                prev_trust = min([int(e.get("trust") or 0) for e in (near.evidence or [])] or [trust])
+                if trust < prev_trust:
+                    stats["suggestions"].append({"memory_id": str(near.id),
+                                                 "reason": "近重复但新证据可信度更低，不自动刷新"})
+                else:
+                    near.last_used_at = datetime.now(UTC)
+                    near.expires_at = expires_at_for(spec, norm.get("valid_to"))
+                    near.evidence = [*(near.evidence or []), {"run_id": str(run_id) if run_id else None,
+                                                               "quotes": norm["quotes"], "trust": trust}]
+                    session.add(near)
+                    stats["accepted"] += 1
+                    stats["refreshed"] += 1
             continue
         # 「新值取代旧值 / 被旧值压成待审」只适用于单值键（同一事实的新旧版本）。多值键（如
         # customer.preference 上限 10 条）里两条不同的偏好是互补而非冲突：既不互相取代，也不因已有
@@ -334,7 +366,8 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
         by_mm45 = gate and not blocked and mm45  # 仅因〔MM45〕被压成待审（非校验/合并原因）
         status = 1 if gate and not blocked and not mm45 else 0
         row_id = new_id()
-        principals = [f"p:t:{p.tenant_id}", "p:x"] + ([f"p:m:{mid}"] if scope == "user" else [])
+        epoch = await tenant_epoch(session, p.tenant_id)
+        principals = await principals_for_memory(session, p.tenant_id, SCOPE_TYPES[scope], anchors, mid)
         evidence = [{"run_id": str(run_id) if run_id else None, "quotes": norm["quotes"], "trust": trust}]
         await session.execute(text(
             "INSERT INTO agent_memory (id, tenant_id, scope_type, anchor_refs, owner_mid, mem_key, value_text, "
@@ -342,16 +375,18 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
             "pinned, recorded_at, valid_from, valid_to, expires_at, acl_epoch, source_taint, obj_principals, extractor, "
             "gmt_create_time) VALUES ("
             ":id, :t, :scope, CAST(:anchors AS jsonb), :owner, :key, :val, :hash, CAST(:vec AS vector), :trust, :conf, "
-            "CAST(:ev AS jsonb), :agent, :behalf, 2, :status, false, now(), now(), :vto, :exp, 0, :taint, :princ, "
+            "CAST(:ev AS jsonb), :agent, :behalf, :dc, :status, false, now(), now(), :vto, :exp, :epoch, :taint, :princ, "
             "CAST(:ext AS jsonb), now())"),  # B-W06：valid_from=now()（事实成立时刻；双时态成立）
             {"id": row_id, "t": p.tenant_id, "scope": SCOPE_TYPES[scope],
              "anchors": json.dumps(anchors, ensure_ascii=False), "owner": mid if scope == "user" else None,
              "key": norm["mem_key"], "val": norm["value_text"], "hash": vhash,
              "vec": json.dumps(new_vec) if new_vec is not None else None, "trust": trust,
+             "dc": int(norm["data_class"]),  # 密级 = max(内容检测, 键声明)；此前硬编码 2 使 L3 行落库后降级
              "conf": norm["confidence"], "ev": json.dumps(evidence, ensure_ascii=False),
              "agent": author_agent, "behalf": str(mid), "status": status, "vto": norm.get("valid_to"),
              "exp": expires_at_for(spec, norm.get("valid_to")), "taint": int(source_taint or 0),
-             "princ": principals, "ext": json.dumps({"skill_id": "memory.extract", "skill_version": "v1"})})
+             "epoch": epoch, "princ": principals,
+             "ext": json.dumps({"skill_id": "memory.extract", "skill_version": "v1"})})
         for e in supersede:
             e.status, e.superseded_by, e.gmt_modify_time = 2, row_id, datetime.now(UTC)
             session.add(e)
@@ -396,37 +431,141 @@ async def _evict_over_capacity(session: AsyncSession, tenant_id: int, mem_key: s
 
 
 def _keyword_sim(a: str, b: str) -> float:
-    """向量不可用时的降级相似度：2/3 字片段 Jaccard。"""
+    """关键词相似度：2/3 字片段 Jaccard（与向量分混合，避免纯语义检索漏掉精确术语）。"""
     def grams(s: str) -> set[str]:
         return {s[i:i + n] for n in (2, 3) for i in range(len(s) - n + 1)}
 
-    ga, gb = grams(a), grams(norm_ws(b))
+    ga, gb = grams(norm_ws(a)), grams(norm_ws(b))
     return len(ga & gb) / len(ga | gb) if ga and gb else 0.0
 
 
+def _expand_query(query: str) -> str:
+    """查询扩展（P2-1）：CRM 软知识的稳定词面，提升「客户要注意什么」这类宽问题的召回。"""
+    q = (query or "").strip()
+    return f"{q} 偏好 沟通 承诺 风险 注意事项" if q else q
+
+
+async def expand_anchors(session: AsyncSession, *, p: PrincipalContext, anchors: list[dict],
+                        limit: int = 10) -> tuple[list[dict], dict[str, int | None]]:
+    """一跳锚点扩展（P2-1）：客户 ↔ 商机/联系人；仅返回调用者有读权限的对象。
+
+    多跳只做一跳：再深会显著放大候选与越权面，且当前记忆键只到 customer/project/contact 三层。
+    """
+    base, owners = await visible_anchors(session, p.tenant_id, p.user_id, p.data_scope, anchors)
+    if not base:
+        return [], owners
+    out = list(base)
+    seen = {anchor_key(a) for a in out}
+
+    def add(atype: str, raw) -> None:
+        if len(out) >= limit or raw is None:
+            return
+        key = f"{atype}:{raw}"
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"type": atype, "id": str(raw)})
+
+    for a in base:
+        if len(out) >= limit:
+            break
+        atype, aid = a["type"], a["id"]
+        if atype == "customer":
+            oids = (await session.execute(select(CrmOpportunity.id).where(
+                CrmOpportunity.tenant_id == p.tenant_id, CrmOpportunity.customer_id == int(aid),
+                CrmOpportunity.deleted_at.is_(None)).order_by(CrmOpportunity.id.desc()).limit(5))).scalars().all()
+            cids = (await session.execute(select(CrmContact.id).where(
+                CrmContact.tenant_id == p.tenant_id, CrmContact.customer_id == int(aid),
+                CrmContact.deleted_at.is_(None)).order_by(CrmContact.id.desc()).limit(5))).scalars().all()
+            for oid in oids:
+                add("project", oid)
+            for cid in cids:
+                add("contact", cid)
+        elif atype == "project":
+            row = (await session.execute(select(CrmOpportunity.customer_id).where(
+                CrmOpportunity.id == int(aid), CrmOpportunity.tenant_id == p.tenant_id))).scalar_one_or_none()
+            if row is not None:
+                add("customer", row)
+                cids = (await session.execute(select(CrmContact.id).where(
+                    CrmContact.tenant_id == p.tenant_id, CrmContact.customer_id == int(row),
+                    CrmContact.deleted_at.is_(None)).order_by(CrmContact.id.desc()).limit(5))).scalars().all()
+                for cid in cids:
+                    add("contact", cid)
+        elif atype == "contact":
+            row = (await session.execute(select(CrmContact.customer_id).where(
+                CrmContact.id == int(aid), CrmContact.tenant_id == p.tenant_id))).scalar_one_or_none()
+            if row is not None:
+                add("customer", row)
+    visible, owners2 = await visible_anchors(session, p.tenant_id, p.user_id, p.data_scope, out)
+    return visible[:limit], owners2
+
+
+async def search_my_objects(session: AsyncSession, *, p: PrincipalContext, query: str,
+                            k: int = 5) -> list[dict]:
+    """跨对象检索（P2-1）：先按数据范围拿「我可见的客户」→ 再逐客户锚点检索记忆。
+
+    不提供「全租户模糊搜索」；对象列表受 data_scope 约束（scope=1 仅本人负责）。"""
+    if getattr(p, "is_group", False):
+        return []
+    conds = [CrmCustomer.tenant_id == p.tenant_id, CrmCustomer.deleted_at.is_(None)]
+    if p.data_scope == 1:
+        conds.append(CrmCustomer.owner_user_id == p.user_id)
+    ids = (await session.execute(select(CrmCustomer.id).where(*conds)
+                                 .order_by(CrmCustomer.id.desc()).limit(50))).scalars().all()
+    if not ids:
+        return []
+    anchors = [{"type": "customer", "id": str(i)} for i in ids]
+    return await search(session, p=p, anchors=anchors, query=query, k=k, include_user=False)
+
+
 async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[dict], query: str,
-                 k: int = 5) -> list[dict]:
-    """memory.search（READ）：只从**已授权对象**出发检索，不做跨对象的「全租户模糊搜索」。"""
-    visible, _owners = await visible_anchors(session, p.tenant_id, p.user_id, p.data_scope, anchors)
-    if not visible:
-        return []  # 锚点全部不可见 → fail-closed
+                 k: int = 5, include_user: bool = False, expand: bool = False) -> list[dict]:
+    """memory.search（READ）：只从**已授权对象**出发检索，不做跨对象的「全租户模糊搜索」。
+
+    include_user：是否把调用者本人的 user scope 记忆并入结果。默认 False——对象检索的结果会被
+    写入客户画像/评估事实包等**共享产物**，本人私有偏好混入即构成跨成员泄露；仅本人消费面
+    （起草草稿、本人检索）显式打开。"""
+    if getattr(p, "is_group", False):
+        return []  # 集团视图只开放业务聚合数据，不读任何记忆正文（PRD §3.3 / MEMORY §7.2）
+    if expand and anchors:
+        visible, _owners = await expand_anchors(session, p=p, anchors=anchors)
+    else:
+        visible, _owners = await visible_anchors(session, p.tenant_id, p.user_id, p.data_scope, anchors)
+    # 无锚点 + 明确要本人记忆（起草/个人偏好）：允许只查 user scope；带了锚点但全不可见 → fail-closed
+    if not visible and not (include_user and not anchors):
+        return []
     keys = [anchor_key(a) for a in visible]
     tokens = [t for t in p.caller_tokens if not t.startswith("p:g:")] or ["p:x"]  # 集团令牌不参与（同 K22 口径）
-    rows = (await session.execute(text("""
+    epoch = await tenant_epoch(session, p.tenant_id)
+    tenant_keys = await effective_keys(session, p.tenant_id)
+    blocked = await blocked_keys(session, p.tenant_id)
+    user_on = (await user_memory_enabled(session, p.tenant_id, p.membership_id)) if include_user else True
+    embed_query = _expand_query(query) if expand else query
+    qvec = (await _embed([embed_query]))[0] if embed_query.strip() else None
+    anchor_cond = ("EXISTS (SELECT 1 FROM jsonb_array_elements(anchor_refs) a "
+                   "WHERE (a->>'type') || ':' || (a->>'id') = ANY(:keys))")
+    scope_cond = f"({anchor_cond} OR (scope_type = 4 AND owner_mid = :mid))" if include_user else anchor_cond
+    # 向量相似度在召回 SQL 内计算：此前先按 trust/时间截断候选再逐行回查相似度（N+1），
+    # 既漏掉语义相关但较旧的记忆，又多出 O(候选数) 次查询
+    sim_col = ("CASE WHEN embedding IS NOT NULL THEN 1 - (embedding <=> CAST(:v AS vector)) END AS sim"
+               if qvec is not None else "NULL AS sim")
+    order_by = ("pinned DESC, sim DESC NULLS LAST, trust_level DESC, recorded_at DESC" if qvec is not None
+                else "pinned DESC, trust_level DESC, recorded_at DESC")
+    params: dict = {"t": p.tenant_id, "mid": p.membership_id, "tokens": tokens, "keys": keys,
+                    "epoch": epoch, "lim": max(k, 1) * 6}
+    if qvec is not None:
+        params["v"] = json.dumps(qvec)
+    rows = (await session.execute(text(f"""
         SELECT id, mem_key, scope_type, anchor_refs, owner_mid, value_text, trust_level, confidence, pinned,
-               recorded_at
+               recorded_at, {sim_col}
         FROM agent_memory
         WHERE tenant_id = :t AND status = 1
           AND (expires_at IS NULL OR expires_at > now())
           AND (valid_to IS NULL OR valid_to > now())
-          AND obj_principals && :tokens
-          AND ((scope_type = 4 AND owner_mid = :mid)
-               OR EXISTS (SELECT 1 FROM jsonb_array_elements(anchor_refs) a
-                          WHERE (a->>'type') || ':' || (a->>'id') = ANY(:keys)))
-        ORDER BY pinned DESC, trust_level DESC, recorded_at DESC
-        LIMIT :lim"""),
-        {"t": p.tenant_id, "mid": p.membership_id, "tokens": tokens, "keys": keys, "lim": max(k, 1) * 6})).mappings().all()
-    qvec = (await _embed([query]))[0] if query.strip() else None
+          AND (obj_principals && :tokens OR acl_epoch < :epoch)
+          AND {scope_cond}
+        ORDER BY {order_by}
+        LIMIT :lim"""), params)).mappings().all()
     extra_ok: dict[str, bool] = {}  # 请求未带、但记忆挂着的锚点：按数据权限复核，同一请求内只查一次
 
     async def _all_anchors_readable(refs: list[dict]) -> bool:
@@ -445,16 +584,22 @@ async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[di
     out = []
     now = datetime.now(UTC)
     for r in rows:
+        if r["mem_key"] in blocked:
+            continue
+        spec = tenant_keys.get(r["mem_key"])
+        if spec is None or spec.get("enabled") is False:
+            continue  # 租户关闭的键不再召回（写入侧同样拒绝）
+        if r["scope_type"] == 4 and not user_on:
+            continue  # 本人已关闭「允许助手记住我的偏好」
         arefs = r["anchor_refs"] or []
         if r["scope_type"] != 4 and not await _all_anchors_readable(arefs):
             continue
-        if qvec is not None:
-            sim = float((await session.execute(text(
-                "SELECT 1 - (embedding <=> CAST(:v AS vector)) FROM agent_memory WHERE id = :i"),
-                {"v": json.dumps(qvec), "i": r["id"]})).scalar_one() or 0)
-        else:
-            sim = _keyword_sim(query, r["value_text"])
-        ttl_s = max((expires_at_for(key_spec(r["mem_key"])) - now).total_seconds(), 1)
+        kw = _keyword_sim(query, r["value_text"]) if query.strip() else 0.0
+        if qvec is not None and r["sim"] is not None:
+            sim = 0.7 * float(r["sim"]) + 0.3 * kw  # 混合检索：向量召回 + 词面精确术语
+        else:  # 无查询向量或该行缺向量：降级关键词相似度
+            sim = kw
+        ttl_s = max((expires_at_for(spec, now=now) - now).total_seconds(), 1)
         decay = 2.718281828 ** (-max(0.0, (now - r["recorded_at"]).total_seconds()) / ttl_s)  # 按键 TTL 归一
         score = 0.5 * sim + 0.2 * decay + 0.2 * int(r["trust_level"]) / 4 + 0.1 * float(r["confidence"] or 0)
         out.append({"id": str(r["id"]), "mem_key": r["mem_key"], "scope_type": r["scope_type"],
@@ -462,13 +607,41 @@ async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[di
                     "trust_label": TRUST_LABELS.get(int(r["trust_level"]), ""), "pinned": bool(r["pinned"]),
                     "recorded_at": r["recorded_at"], "similarity": round(sim, 3), "score": round(score, 4)})
     out.sort(key=lambda x: (not x["pinned"], -x["score"]))
-    out = out[:max(k, 1)]
-    if out:  # 更新 last_used_at / use_count
-        await session.execute(update(AgentMemory).where(
-            AgentMemory.id.in_([int(o["id"]) for o in out]))
-            .values(use_count=AgentMemory.use_count + 1, last_used_at=now))
-        await session.flush()
-    return out
+    if query.strip() and len(out) > 1:
+        from .rerank import rerank
+
+        pool = out[: min(len(out), max(k * 2, 8))]
+        ranked, _degraded = await rerank(pool, query)
+        out = ranked + out[len(pool):]
+        out.sort(key=lambda x: (not x["pinned"], -x["score"]))
+    return out[:max(k, 1)]
+
+
+async def mark_cited(session: AsyncSession, tenant_id: int, memory_ids: list[int]) -> int:
+    """回答实际引用了某条记忆才刷新（〔MM〕使用刷新）：use_count/last_used_at + 按键 TTL 续期。
+
+    只被召回、未被引用的记忆不续命——否则无用记忆会靠反复召回无限延长保留期。
+    """
+    ids = [int(i) for i in (memory_ids or []) if str(i).isdigit()]
+    if not ids:
+        return 0
+    rows = (await session.execute(select(AgentMemory).where(
+        AgentMemory.tenant_id == tenant_id, AgentMemory.id.in_(ids),
+        AgentMemory.status == 1))).scalars().all()
+    now = datetime.now(UTC)
+    tenant_keys = await effective_keys(session, tenant_id)
+    for r in rows:
+        spec = tenant_keys.get(r.mem_key)
+        if spec is not None and spec.get("enabled") is not False:
+            try:
+                r.expires_at = expires_at_for(spec, r.valid_to, now)
+            except Exception:  # 键配置异常：只记使用，不续期
+                pass
+        r.use_count = int(r.use_count or 0) + 1
+        r.last_used_at = now
+        session.add(r)
+    await session.flush()
+    return len(rows)
 
 
 # ── 人工治理（MEMORY §9 面板） ─────────────────────────────────────────────
@@ -559,6 +732,36 @@ async def invalidate(session: AsyncSession, p: PrincipalContext, memory_id: int,
     return _dto(r)
 
 
+async def rollback_run(session: AsyncSession, p: PrincipalContext, run_id: int) -> dict:
+    """按 run 批量回滚（P1-3；TOOLS §9）：该次抽取产生的记忆置 invalidated，并恢复被它取代的旧行。"""
+    ids = (await session.execute(text(
+        "SELECT id FROM agent_memory WHERE tenant_id = :t AND evidence @> CAST(:needle AS jsonb)"),
+        {"t": p.tenant_id, "needle": json.dumps([{"run_id": str(run_id)}])})).scalars().all()
+    ids = [int(i) for i in ids]
+    if not ids:
+        return {"run_id": str(run_id), "invalidated": 0, "restored": 0}
+    invalidated = (await session.execute(text(
+        "UPDATE agent_memory SET status = 3, rejected_reason = :why, gmt_modify_time = now() "
+        "WHERE tenant_id = :t AND id = ANY(:ids) AND status IN (0, 1)"),
+        {"t": p.tenant_id, "ids": ids, "why": f"rollback:{run_id}"})).rowcount
+    restored = (await session.execute(text(
+        "UPDATE agent_memory SET status = 1, superseded_by = NULL, gmt_modify_time = now() "
+        "WHERE tenant_id = :t AND superseded_by = ANY(:ids) AND status = 2"),
+        {"t": p.tenant_id, "ids": ids})).rowcount
+    _audit(session, p, "memory.rollback", run_id,
+           {"run_id": str(run_id), "invalidated": int(invalidated), "restored": int(restored)})
+    await session.flush()
+    return {"run_id": str(run_id), "invalidated": int(invalidated), "restored": int(restored)}
+
+
+async def resolve_suggestion(session: AsyncSession, p: PrincipalContext, memory_id: int,
+                             accept: bool) -> dict:
+    """「记忆更新建议」卡片动作：接受 = 确认并置顶（trust 4），拒绝 = 失效（作为抽取负反馈）。"""
+    if accept:
+        return await confirm(session, p, memory_id, pin=True)
+    return await invalidate(session, p, memory_id, reason="memory update suggestion rejected")
+
+
 async def forget(session: AsyncSession, p: PrincipalContext, memory_id: int) -> dict:
     """删除权：清正文与向量，留墓碑元数据（id / 键 / 锚点 / 时间）便于审计。"""
     r = await _load(session, p.tenant_id, memory_id)
@@ -599,7 +802,9 @@ async def consolidate(session: AsyncSession, tenant_id: int) -> int:
         SELECT array_agg(id ORDER BY trust_level DESC, use_count DESC) AS ids,
                array_agg(value_text ORDER BY trust_level DESC, use_count DESC) AS vals
         FROM agent_memory WHERE tenant_id = :t AND status = 1 AND NOT pinned AND trust_level < 4
-        GROUP BY scope_type, owner_mid, mem_key, anchor_refs->0 HAVING count(*) > 1"""), {"t": tenant_id})).mappings().all()
+        -- 按**完整锚点集**分组：仅主锚相同、次锚不同的记忆不得合并——否则合并会把次锚丢掉，
+        -- 既让「项目 Y 上可召回」变成「不可召回」，也放松了「多锚点全部可读」的读取约束
+        GROUP BY scope_type, owner_mid, mem_key, anchor_refs HAVING count(*) > 1"""), {"t": tenant_id})).mappings().all()
     for g in groups:
         ids, vals = [int(x) for x in g["ids"]], list(g["vals"])
         keep_id = ids[0]
@@ -623,6 +828,6 @@ async def consolidate(session: AsyncSession, tenant_id: int) -> int:
 
 
 __all__ = ["MEMBER_TRUST", "MemoryError", "SCOPE_TYPES", "TRUST_LABELS", "add_manual", "commit_candidates",
-           "confirm", "consolidate", "data_class_of", "expires_at_for", "forget", "injection_hit", "key_spec",
-           "list_memories", "load_keys", "norm_ws", "search", "set_pin", "ttl_job", "validate_candidate",
-           "visible_anchors"]
+           "confirm", "consolidate", "data_class_of", "expand_anchors", "expires_at_for", "forget", "injection_hit", "key_spec",
+           "list_memories", "load_keys", "mark_cited", "norm_ws", "resolve_suggestion", "rollback_run",
+           "search", "search_my_objects", "set_pin", "ttl_job", "validate_candidate", "visible_anchors"]

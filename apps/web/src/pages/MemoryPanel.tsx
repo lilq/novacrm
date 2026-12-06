@@ -14,7 +14,7 @@ export interface MemRow {
   source_taint: number; author_agent_id: string; evidence: { quotes: string[]; run_id: string | null; trust: number }[];
   recorded_at: string; use_count: number;
 }
-export interface MemKey { mem_key: string; scope: string; ttl_days: number; max_cardinality: number; review: string; data_class: number; trust_to_activate: number }
+export interface MemKey { mem_key: string; scope: string; ttl_days: number; max_cardinality: number; review: string; data_class: number; trust_to_activate: number; enabled?: boolean; tripped?: boolean }
 
 export const MEM_KEY_LABELS: Record<string, string> = {
   "customer.preference": "业主偏好", "customer.decision_note": "决策链叙述", "project.commitment": "双方承诺事项",

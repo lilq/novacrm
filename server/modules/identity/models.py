@@ -43,6 +43,8 @@ class SysTenant(Base, AuditMixin):
     trial_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     grace_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 权限纪元（TECH 〔T29/T34〕）：成员/角色/部门/负责人变更时 +1；记忆等物化行落后即实时复核
+    acl_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class SysMembership(Base, TenantMixin, AuditMixin):

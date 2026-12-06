@@ -16,14 +16,16 @@ AUTHOR_AGENT = "a8_coach"
 MAX_TEXT_CHARS = 4000  # 喂给抽取器的成员输入上限（接口层同值校验，超出 422 而非静默裁剪）
 
 
-def system_prompt(skill_body: str | None = None) -> str:
+def system_prompt(skill_body: str | None = None, exclude_keys: set[str] | None = None) -> str:
     """system = skill 正文（唯一 rubric 通道）+ 动态键白名单。
 
     skill_body 由组装层从 skill_loader 注入（modules 不 import ai）；未注入时用内置兜底
-    （测试/脚本兼容），行为与旧版一致。
+    （测试/脚本兼容），行为与旧版一致。exclude_keys：租户关闭/熔断的键不再提供给模型。
     """
     # 只向模型提供**本抽取器有权写**的键：键白名单与 writers 由注册表裁决（MEMORY §6 步骤 1）。
-    keys = {name: spec for name, spec in load_keys().items() if AUTHOR_AGENT in (spec.get("writers") or [])}
+    excluded = exclude_keys or set()
+    keys = {name: spec for name, spec in load_keys().items()
+            if AUTHOR_AGENT in (spec.get("writers") or []) and name not in excluded}
     lines = [f"- {name}（{spec.get('scope')} 作用域）：{_DESC.get(name, '')}" for name, spec in keys.items()]
     base = (skill_body or _DEFAULT_RULES).strip()
     return base + "\n\n可用的记忆键（只能用这些；其他一律不产出）：\n" + "\n".join(lines)
@@ -51,7 +53,8 @@ async def extract_candidates(*, tenant_id: int, run_id: int, text: str, anchors:
                              require_serving: str | None = None,
                              skill_body: str | None = None,
                              skill_version: str = "v1",
-                             skill_data_class: int | None = None) -> list[dict]:
+                             skill_data_class: int | None = None,
+                             exclude_keys: set[str] | None = None) -> list[dict]:
     """调 LLM 产出候选（经网关）；输出形状不对时按「无候选」处理，不抛裸异常给调用方以外的层。"""
     import json
 
@@ -59,7 +62,7 @@ async def extract_candidates(*, tenant_id: int, run_id: int, text: str, anchors:
     user = (f"成员输入（唯一的事实来源）：\n{text[:MAX_TEXT_CHARS]}\n\n"
             f"可锚定对象：{', '.join(anchor_lines) or '（无）'}")
     result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY,
-                                  system=system_prompt(skill_body),
+                                  system=system_prompt(skill_body, exclude_keys),
                                   user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                   agent_id=AUTHOR_AGENT, skill_version=skill_version, run_id=run_id,
                                   require_serving=require_serving,

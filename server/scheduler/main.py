@@ -216,6 +216,138 @@ async def memory_daily_jobs() -> dict:
     return total
 
 
+async def memory_digest_job() -> dict:
+    """记忆摘要刷新（P2-2；每周）：为有 L2 软知识的客户重建 ai_memory_digest。"""
+    from modules.memory.digest import refresh_tenant_digests
+
+    n = 0
+    for tid in await _active_tenant_ids():
+        async with tenant_session(tid) as session:
+            n += await refresh_tenant_digests(session, tid)
+            await session.commit()
+    log.info("memory digests refreshed", anchors=n)
+    return {"refreshed": n}
+
+
+async def memory_quality_job() -> dict:
+    """记忆质量指标（P2-3；每日）：落日指标；周一给租户管理员发周报摘要。"""
+    from sqlalchemy import text as sql_text
+
+    from modules.memory.metrics import compute_and_store
+    from modules.notification.service import notify
+
+    weekly = datetime.now().weekday() == 0
+    done = 0
+    for tid in await _active_tenant_ids():
+        async with tenant_session(tid) as session:
+            m = await compute_and_store(session, tid)
+            if weekly:
+                admins = (await session.execute(sql_text("""
+                    SELECT DISTINCT ms.user_id FROM sys_membership ms
+                    JOIN sys_membership_role mr ON mr.membership_id = ms.id AND mr.deleted_at IS NULL
+                    JOIN sys_role r ON r.id = mr.role_id AND r.tenant_id = ms.tenant_id AND r.deleted_at IS NULL
+                    WHERE ms.tenant_id = :t AND ms.deleted_at IS NULL AND r.code = 'tenant_admin'"""),
+                    {"t": tid})).scalars().all()
+                content = (f"生效 {m['active']} 条 / 待审 {m['proposed']} 条；近 7 日新增 "
+                           f"{m['new_active_7d']}、修正率 {m['correction_rate']:.0%}、引用率 "
+                           f"{m['citation_rate']:.0%}、陈旧率 {m['stale_rate']:.0%}")
+                for uid in admins:
+                    try:
+                        await notify(session, tid, int(uid), "system", "记忆质量周报", content=content,
+                                     actor=(0, "memory"))
+                    except Exception as exc:  # noqa: BLE001 — 单个管理员通知失败不影响指标落库
+                        await log.awarning("memory weekly notify failed", tenant=tid, error=str(exc))
+            await session.commit()
+            done += 1
+    return {"tenants": done}
+
+
+async def memory_acl_recompute_job() -> dict:
+    """记忆权限预过滤列追平（P1-2；每 10 分钟）：acl_epoch 落后的行重算 obj_principals。
+
+    读路径对落后纪元行走实时复核（安全不受滞后影响）；本作业只追平预过滤列以减少无效候选。"""
+    from modules.memory.acl import recompute_memory_acl
+
+    n = 0
+    for tid in await _active_tenant_ids():
+        async with tenant_session(tid) as session:
+            n += await recompute_memory_acl(session, tid)
+            await session.commit()
+    if n:
+        log.info("memory acl recomputed", rows=n)
+    return {"recomputed": n}
+
+
+async def memory_outbox_job() -> dict:
+    """记忆抽取 outbox 投递（P0-1；每分钟）：把 `memory.extract_requested` 事件投到 batch 队列。
+
+    事件与业务写入同事务落库（activity / 聊天答疑），本作业只发现与入队；投递失败保留下轮重试，
+    超过 5 次标记 dispatched 并留告警（worker 侧按 run_id 幂等，重复投递不会重复抽取）。
+    """
+    import time
+
+    from sqlalchemy import text as sql_text
+
+    from infra.cache import get_valkey
+    from worker.main import memory_extract
+
+    # 只扫有事件的租户（事件入口 SADD）；Valkey 不可用/首次运行/超过 10 分钟未全扫时退回全量
+    dirty: list[int] = []
+    try:
+        dirty = [int(x) for x in await get_valkey().smembers("memory:outbox:tenants")]
+        last = await get_valkey().get("memory:outbox:last_full_scan")
+    except Exception:
+        last = None
+    full = (not dirty) and (last is None or time.time() - float(last) > 600)
+    tenants = await _active_tenant_ids() if full else dirty
+    if full:
+        try:
+            await get_valkey().set("memory:outbox:last_full_scan", str(time.time()), ex=900)
+        except Exception:
+            pass
+    dispatched, failed = 0, 0
+    for tid in tenants:
+        async with tenant_session(tid) as session:
+            rows = (await session.execute(sql_text(
+                "SELECT id, payload_ref, attempts FROM domain_events "
+                "WHERE tenant_id = :t AND event_type = 'memory.extract_requested' "
+                "AND dispatched_at IS NULL ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED"),
+                {"t": tid})).mappings().all()
+            for r in rows:
+                p = r["payload_ref"] or {}
+                try:
+                    if not p.get("user_id") or not p.get("text") or not p.get("anchors"):
+                        raise ValueError("payload incomplete")
+                    await memory_extract.kiq(tid, str(p.get("run_id") or ""), int(p["user_id"]),
+                                             str(p["text"]), list(p["anchors"]))
+                    await session.execute(sql_text(
+                        "UPDATE domain_events SET dispatched_at = now(), attempts = attempts + 1 WHERE id = :i"),
+                        {"i": r["id"]})
+                    dispatched += 1
+                except Exception as exc:  # noqa: BLE001 — 队列不可达/载荷坏：保留下轮重试
+                    failed += 1
+                    exhausted = int(r["attempts"] or 0) + 1 >= 5
+                    await session.execute(sql_text(
+                        "UPDATE domain_events SET attempts = attempts + 1, "
+                        "dispatched_at = CASE WHEN :ex THEN now() ELSE dispatched_at END WHERE id = :i"),
+                        {"i": r["id"], "ex": exhausted})
+                    rid = str(p.get("run_id") or "")
+                    if exhausted and rid.isdigit():
+                        await session.execute(sql_text(
+                            "UPDATE agent_runs SET status = 2, error = :e WHERE id = :i"),
+                            {"i": int(rid), "e": f"MEMORY.OUTBOX_FAILED: {str(exc)[:300]}"})
+                    await log.awarning("memory outbox dispatch failed", tenant=tid, event=str(r["id"]),
+                                       exhausted=exhausted, error=str(exc))
+            await session.commit()
+            try:
+                await get_valkey().srem("memory:outbox:tenants", str(tid))
+            except Exception:
+                pass
+    if dispatched or failed:
+        log.info("memory outbox dispatched", ok=dispatched, failed=failed)
+    return {"dispatched": dispatched, "failed": failed}
+
+
 async def _claim_mm45_alert(tid: int) -> bool:
     """领取本次提醒权（同租户告警冷却）：占比持续超限时作业每 30 分钟重算一次，冷却期内只提醒一次。"""
     from infra.cache import get_valkey
@@ -325,6 +457,37 @@ async def main() -> None:
         **MEMORY_JOB_AT,
         max_instances=1,
         coalesce=True,
+    )
+    scheduler.add_job(  # P2-2：记忆摘要刷新（每周一 05:10）
+        memory_digest_job,
+        "cron",
+        day_of_week="mon", hour=5, minute=10,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(  # P2-3：记忆质量指标（每日 04:40；周一附管理员周报）
+        memory_quality_job,
+        "cron",
+        hour=4, minute=40,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(  # P1-2：记忆权限预过滤列追平（每 10 分钟；读路径实时复核兜底）
+        memory_acl_recompute_job,
+        "interval",
+        minutes=10,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
+    scheduler.add_job(  # P0-1：记忆抽取 outbox 投递（每分钟；事件与业务写入同事务）
+        memory_outbox_job,
+        "interval",
+        minutes=1,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=300,  # 事件不丢：错过 5 分钟内仍补跑（APScheduler 默认 1s 会跳过）
+        next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
     )
     scheduler.add_job(  # I7：〔MM45〕截断占比 >10% 关闭自动写入（每 30 分钟）
         mm45_auto_write_guard,
@@ -639,7 +802,9 @@ async def eval_nightly_job() -> dict:
     import sys
 
     outputs, all_ok = [], True
-    for runner in ("scripts/eval_capture.py", "scripts/eval_nl2sql.py", "scripts/eval_debrief.py"):
+    runners = ("scripts/eval_capture.py", "scripts/eval_nl2sql.py", "scripts/eval_debrief.py",
+               "scripts/eval_memory.py", "scripts/eval_memory_retrieval.py")  # P0-3/P2-1：记忆抽取 + 检索效果入门禁
+    for runner in runners:
         # C-R06：SMQ golden 入全集；C-R02：纪要行动项 golden 入全集
         proc = await asyncio.to_thread(
             subprocess.run,
@@ -651,7 +816,7 @@ async def eval_nightly_job() -> dict:
             all_ok = False
     report.write_text("\n".join(outputs))
     ok = all_ok and any("准确率" in o for o in outputs)
-    return {"ok": ok, "report": str(report), "runners": 2}
+    return {"ok": ok, "report": str(report), "runners": len(runners)}
 
 
 if __name__ == "__main__":

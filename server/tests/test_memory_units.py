@@ -1,9 +1,13 @@
 """I7 记忆确定性校验单测（MEMORY §6 步骤 2 的 a–g、信任定级、TTL；不依赖 DB / LLM）。"""
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from modules.identity.service import PrincipalContext
+from modules.memory.service import search
 
 from infra.memory_registry import ContractError, load_keys, max_cardinality
 from modules.memory.service import (MEMBER_TRUST, data_class_of, expires_at_for, injection_hit, norm_ws,
@@ -21,9 +25,10 @@ def test_key_not_registered_rejected():
 
 
 def test_writer_not_allowed():
-    # project.commitment 的写入者不含 a8_coach
-    norm, reason = validate_candidate({"mem_key": "project.commitment", "value_text": "承诺评审", "evidence": ["承诺"]},
-                                      [{"text": "对方承诺评审"}], "a8_coach")
+    # contact.comm_pref 的写入者不含 a3_project
+    norm, reason = validate_candidate({"mem_key": "contact.comm_pref", "value_text": "偏好微信沟通",
+                                       "evidence": ["偏好微信沟通"]},
+                                      [{"text": "偏好微信沟通"}], "a3_project")
     assert norm is None and reason == "writer_not_allowed"
 
 
@@ -56,10 +61,13 @@ def test_l4_dropped_and_contact_info_rejected():
     norm, reason = validate_candidate({"mem_key": "customer.preference", "value_text": "电话13800138000",
                                       "evidence": ["电话13800138000"]}, [{"text": TEXT}], "member")
     assert norm is None and reason == "contact_info_dropped"
-    # 声明了 data_class=3 且 owner_card 的键（contact.comm_pref）可收，但激活门要求 trust ≥ 3 → 只能待审
+    # contact.comm_pref 即使声明 data_class=3 也不得复制联系方式（MEMORY §6 步骤 e）；去标识化偏好可收但只能待审
     norm, reason = validate_candidate({"mem_key": "contact.comm_pref", "value_text": "电话13800138000",
                                       "evidence": ["电话13800138000"]}, [{"text": TEXT}], "member")
-    assert norm is not None
+    assert norm is None and reason == "contact_info_dropped"
+    norm, reason = validate_candidate({"mem_key": "contact.comm_pref", "value_text": "偏好微信沟通，工作日下午",
+                                      "evidence": ["偏好微信沟通"]}, [{"text": "偏好微信沟通，工作日下午"}], "member")
+    assert norm is not None and reason is None
     spec = load_keys()["contact.comm_pref"]
     assert spec["data_class"] == 3 and spec["review"] == "owner_card" and spec["min_trust_to_activate"] == 3
     assert MEMBER_TRUST < spec["min_trust_to_activate"]  # 成员陈述（2）不足以自动激活 → proposed
@@ -132,6 +140,12 @@ def test_commitment_ttl_extends_to_valid_to_plus_180d():
     assert short_commitment == now + timedelta(days=365)            # 不缩短默认 TTL
 
 
+def test_group_principal_reads_no_memory():
+    """集团视图用户不读任何记忆正文（PRD §3.3 / MEMORY §7.2）；在触达 DB 前即返回空。"""
+    p = PrincipalContext(user_id=1, sid="", tenant_id=1, membership_id=1, is_group=True)
+    assert asyncio.run(search(None, p=p, anchors=[], query="客户偏好")) == []
+
+
 def test_norm_ws():
     assert norm_ws("偏好 装配式\u3000钢结构\n方案") == "偏好装配式钢结构方案"
 
@@ -146,4 +160,5 @@ def test_extract_prompt_offers_only_writable_keys():
     offered = {k for k in load_keys() if f"- {k}（" in prompt}
     writable = {k for k, v in load_keys().items() if AUTHOR_AGENT in (v.get("writers") or [])}
     assert offered and offered == writable
-    assert "customer.preference" in offered and "project.commitment" not in offered
+    # memory.extract 是实际在跑的抽取器：承诺/决策链软知识也由它产候选（writers 已含 a8_coach）
+    assert {"customer.preference", "project.commitment", "customer.decision_note"} <= offered

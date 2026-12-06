@@ -8,6 +8,59 @@ import { api } from "@/api/client";
 import { Badge, BTN, CARD, INPUT, Notice, PageHead, errMsg, useMsg } from "./i7ui";
 import { MEM_KEY_LABELS, MemoryTable, type MemKey, type MemRow } from "./MemoryPanel";
 
+/** 租户管理员：记忆键策略 + 熔断 + 质量指标（P1-3/P2-3；非管理员 quality 查询 403 时整卡不渲染）。 */
+function MemoryPolicyCard({ keys, metrics, onChanged }: {
+  keys: MemKey[];
+  metrics: { active?: number; proposed?: number; correction_rate?: number; citation_rate?: number; stale_rate?: number };
+  onChanged: () => void;
+}) {
+  const m = useMsg();
+  const save = useMutation({
+    mutationFn: ({ key, enabled, ttl }: { key: string; enabled: boolean; ttl: number }) =>
+      api.put(`/ai/memory/keys/${key}`, { enabled, ttl_days_override: ttl }),
+    onSuccess: () => { m.ok("记忆键策略已保存（只能收窄）"); onChanged(); },
+    onError: (e) => m.err(e, "保存失败"),
+  });
+  const trip = useMutation({
+    mutationFn: ({ key, tripped }: { key: string; tripped: boolean }) =>
+      api.post(`/ai/memory/keys/${key}/state`, { tripped, reason: tripped ? "管理员熔断" : null }),
+    onSuccess: () => { m.ok("熔断状态已更新"); onChanged(); },
+    onError: (e) => m.err(e, "操作失败"),
+  });
+  return (
+    <div className={`${CARD} p-4 text-sm space-y-3`}>
+      <div className="font-medium">记忆质量（近 7 日）</div>
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
+        <div>生效 <b>{metrics.active ?? 0}</b></div>
+        <div>待审 <b>{metrics.proposed ?? 0}</b></div>
+        <div>修正率 <b>{Math.round((metrics.correction_rate ?? 0) * 100)}%</b></div>
+        <div>引用率 <b>{Math.round((metrics.citation_rate ?? 0) * 100)}%</b></div>
+        <div>陈旧率 <b>{Math.round((metrics.stale_rate ?? 0) * 100)}%</b></div>
+      </div>
+      <div className="font-medium pt-1">键策略 <span className="text-xs text-gray-400 font-normal">禁用或缩短 TTL；不能新增键或延长上限</span></div>
+      <div className="space-y-2">
+        {keys.map((k) => (
+          <div key={k.mem_key} className="flex flex-wrap items-center gap-2">
+            <span className="min-w-40">{MEM_KEY_LABELS[k.mem_key] ?? k.mem_key}</span>
+            <label className="flex items-center gap-1 text-xs">
+              <input type="checkbox" checked={k.enabled !== false}
+                     onChange={(e) => save.mutate({ key: k.mem_key, enabled: e.target.checked, ttl: k.ttl_days })} />
+              启用
+            </label>
+            <input type="number" min={1} max={3650} defaultValue={k.ttl_days} className={`${INPUT} w-24`}
+                   onBlur={(e) => save.mutate({ key: k.mem_key, enabled: k.enabled !== false, ttl: Number(e.target.value) })} />
+            <span className="text-xs text-gray-400">天</span>
+            <button className={`${BTN} ml-auto`} onClick={() => trip.mutate({ key: k.mem_key, tripped: !k.tripped })}>
+              {k.tripped ? "恢复" : "熔断"}
+            </button>
+          </div>
+        ))}
+      </div>
+      <Notice msg={m.msg} />
+    </div>
+  );
+}
+
 export default function Memory() {
   const qc = useQueryClient();
   const m = useMsg();
@@ -16,12 +69,17 @@ export default function Memory() {
   const [value, setValue] = useState("");
 
   const keys = useQuery({ queryKey: ["memory-keys"], queryFn: () => api.get<MemKey[]>("/ai/memory/keys"), retry: false });
+  const quality = useQuery({
+    queryKey: ["memory-metrics"],
+    queryFn: () => api.get<Record<string, number>[]>("/ai/memory/metrics?days=7"),
+    retry: false,  // 非管理员 403：整张管理员卡不渲染
+  });
   const list = useQuery({
     queryKey: ["memory-all", status, keyFilter],
     queryFn: () => api.get<MemRow[]>(`/ai/memory?${status === "" ? "" : `status=${status}&`}${keyFilter ? `mem_key=${keyFilter}` : ""}`),
     retry: false,
   });
-  const refresh = () => { void qc.invalidateQueries({ queryKey: ["memory-all"] }); void qc.invalidateQueries({ queryKey: ["memory-list"] }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: ["memory-all"] }); void qc.invalidateQueries({ queryKey: ["memory-list"] }); void qc.invalidateQueries({ queryKey: ["memory-keys"] }); void qc.invalidateQueries({ queryKey: ["memory-metrics"] }); };
   const add = useMutation({
     mutationFn: () => api.post<MemRow>("/ai/memory", { mem_key: "user.reply_style", value_text: value, anchors: [] }),
     onSuccess: (d) => { m.ok(d.data.status === 1 ? "已记下你的回复风格偏好" : "已记下，等待确认后生效"); setValue(""); refresh(); },
@@ -60,6 +118,10 @@ export default function Memory() {
           </ul>
         ) : <div className="text-xs text-gray-400">还没有记录</div>}
       </div>
+
+      {quality.isSuccess && (
+        <MemoryPolicyCard keys={keys.data?.data ?? []} metrics={(quality.data?.data ?? [])[0] ?? {}} onChanged={refresh} />
+      )}
 
       <div className="flex flex-wrap gap-2 items-center text-sm">
         <select className={INPUT} value={status} onChange={(e) => setStatus(e.target.value === "" ? "" : Number(e.target.value))}>

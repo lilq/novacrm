@@ -734,7 +734,36 @@ tools:
     args_schema:
       required: [anchors]
       properties:
-        anchors: {type: object}   # [{type: customer|project|contact, id: "<id>"}]
+        anchors: {type: array}    # [{type: customer|project|contact, id: "<id>"}]
+        query: {type: string}
+        k: {type: integer}
+        expand: {type: boolean}   # 一跳锚点扩展（客户↔商机/联系人）；只返回有读权限对象
+    result_schema:
+      properties:
+        items: {type: array}
+        notice: {type: string}
+    audit: {record_effect_decided: true}
+
+  # ===== P2-1 跨对象记忆检索：先按 data_scope 取可见客户，再逐锚点检索（无全租户模糊搜索）=====
+  - id: memory.search_scope
+    description: 在我的数据范围内跨客户检索历史记忆（软知识），返回命中记忆及其客户锚点
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""
+    trust_class: business_record
+    result_provenance: mixed
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 10000
+    queue_class: interactive
+    max_result_bytes: 5242880
+    args_schema:
+      required: [query]
+      properties:
         query: {type: string}
         k: {type: integer}
     result_schema:
