@@ -65,8 +65,11 @@ def element_context() -> None:
     check("网关每次调用生成 trace_id 并落 llm_calls",
           "new_trace_id" in gw and "trace_id=trace_id" in gw,
           "llm_gateway 未接 trace_id 三处同值")
+    # 结构断言替代逐字符排版比对：只看「流式函数体内的 _record_llm_call 是否带 trace_id」。
+    # 原断言把续行缩进写死（8 空格），实现侧任一合法换行/缩进调整都会误报。
+    stream_src = gw.split("async def stream_chat_completion", 1)[-1].split("async def _load_endpoints", 1)[0]
     check("流式路径 llm_calls 同样落 trace_id（三处同值不断裂）",
-          "kind=\"business\", cost_pool=\"tenant\", tokens_in=tokens_in, tokens_out=tokens_out,\n        latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,\n        route_key=route_key, cost_num=cost, rate_version=load_quota_config().get(\"rate_version\"),\n        trace_id=trace_id," in gw,
+          "_record_llm_call" in stream_src and "trace_id=trace_id" in stream_src,
           "stream 记账缺 trace_id=trace_id")
     otel = src("infra/otel.py")
     check("OTel GenAI 快照钉扎说明在埋点元数据（§6.6 工程要求）",

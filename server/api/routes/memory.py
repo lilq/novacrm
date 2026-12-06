@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +21,7 @@ from infra.db import provide_session
 from infra.memory_registry import load_keys
 from infra.snowflake import new_id
 from modules.identity.service import PrincipalContext, is_flag_on
+from modules.memory import graph as memory_graph
 from modules.memory import service as memory
 
 from ..deps import actor_of, require_principal
@@ -239,6 +242,7 @@ class SearchBody(BaseModel):
     anchors: list[Anchor] = Field(min_length=1, max_length=5)
     query: str = Field(default="", max_length=200)
     k: int = Field(default=5, ge=1, le=20)
+    graph_expand: bool = True  # V3-P1-2：1 跳关系图扩展（失败自动降级为主检索）
 
 
 @router.post("/search")
@@ -247,7 +251,8 @@ async def search(body: SearchBody, session: AsyncSession = Depends(provide_sessi
     """记忆检索（与 memory.search 工具同一实现）：锚点预鉴权 → 多锚点全部可读复核 → 排序。"""
     await _gate(principal)
     items = await memory.search(session, p=principal, anchors=[a.model_dump() for a in body.anchors],
-                                query=body.query, k=body.k, include_user=True)  # 本人检索：含本人偏好
+                                query=body.query, k=body.k, include_user=True,
+                                graph_expand=body.graph_expand)  # 本人检索：含本人偏好
     await session.commit()
     return {"code": "OK", "data": {"items": items,
                                    "notice": "以下为历史记录的参考信息，与业务数据冲突时以业务数据为准，"
@@ -395,3 +400,78 @@ async def forget(memory_id: int, session: AsyncSession = Depends(provide_session
         raise _err(exc) from exc
     await session.commit()
     return {"code": "OK", "data": data}
+
+
+# ── V3-P1-2 时序记忆关系图 ───────────────────────────────────────────────
+
+@router.get("/graph")
+async def graph_edges(anchor_type: str, anchor_id: str, include_inactive: bool = False,
+                      limit: int = 50, session: AsyncSession = Depends(provide_session),
+                      principal: PrincipalContext = Depends(require_principal)):
+    """关系时间线：某锚点的 1 跳边（只读；边不参与授权，正文仍按记忆/对象权限）。"""
+    await _gate(principal)
+    items = await memory_graph.list_edges(
+        session, principal.tenant_id, anchor_type=anchor_type, anchor_id=anchor_id,
+        include_inactive=include_inactive, limit=limit)
+    return {"code": "OK", "data": {"items": items, "anchor": {"type": anchor_type, "id": anchor_id}}}
+
+
+class EdgeBody(BaseModel):
+    from_type: str = Field(min_length=1, max_length=32)
+    from_id: str = Field(min_length=1, max_length=64)
+    relation: str = Field(min_length=2, max_length=32)
+    to_type: str = Field(min_length=1, max_length=32)
+    to_id: str = Field(min_length=1, max_length=64)
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    confidence: float | None = Field(default=0.6, ge=0, le=1)
+    source_memory_id: int | None = None
+
+
+@router.post("/graph/edges", status_code=201)
+async def graph_add_edge(body: EdgeBody, session: AsyncSession = Depends(provide_session),
+                         principal: PrincipalContext = Depends(require_principal)):
+    """人工补边（管理员）：记忆关系错误的纠正入口；派生边可失效后重抽。"""
+    await _gate(principal)
+    _require_admin(principal)
+    try:
+        out = await memory_graph.upsert_edge(
+            session, principal.tenant_id, **body.model_dump(), actor=actor_of(principal))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "MEMORY.INVALID", "errors": [str(exc)]}) from exc
+    await session.commit()
+    return {"code": "OK", "data": out}
+
+
+@router.post("/graph/edges/{edge_id}/invalidate")
+async def graph_invalidate_edge(edge_id: int, session: AsyncSession = Depends(provide_session),
+                                principal: PrincipalContext = Depends(require_principal)):
+    await _gate(principal)
+    _require_admin(principal)
+    ok = await memory_graph.invalidate_edge(session, principal.tenant_id, edge_id, actor_of(principal))
+    if not ok:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    await session.commit()
+    return {"code": "OK", "data": {"id": str(edge_id), "status": 2}}
+
+
+class GraphExtractBody(BaseModel):
+    anchor: Anchor
+
+
+@router.post("/graph/extract")
+async def graph_extract(body: GraphExtractBody, session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """从某锚点的历史记忆抽取关系边（确定性正则；不调模型，可重复执行幂等）。"""
+    await _gate(principal)
+    anchor = body.anchor.model_dump()
+    rows = await memory.search(session, p=principal, anchors=[anchor], query="", k=20,
+                               include_user=False, graph_expand=False)
+    created = 0
+    for m in rows:
+        edges = await memory_graph.extract_and_upsert(
+            session, principal.tenant_id, text=str(m.get("value_text") or ""), anchor=anchor,
+            source_memory_id=int(m["id"]), actor=actor_of(principal))
+        created += sum(1 for e in edges if e.get("created"))
+    await session.commit()
+    return {"code": "OK", "data": {"memories": len(rows), "edges_created": created}}

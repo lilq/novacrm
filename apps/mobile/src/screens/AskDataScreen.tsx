@@ -7,7 +7,7 @@ import React, { useCallback, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { ApiError, apiGet, apiPost } from "../api/client";
-import { AiBadge, SourcePanel } from "../components/aiui";
+import { AiBadge, LineageData, MetricLineage, SourcePanel } from "../components/aiui";
 
 interface AskResult {
   run_id: string;
@@ -30,6 +30,9 @@ interface AskResult {
   smq_raw?: string | null;
   guard?: { verdict: string; reason: string | null };
   explain?: { est_rows?: number; total_cost?: number };
+  semantic_metrics?: { id: string; name: string; view: string; column: string;
+    description?: string; unit?: string | null; formula_sql?: string | null;
+    synonyms?: string[]; match_score?: number }[];
 }
 interface History { question: string; sql: string | null; status: string; row_count: number | null; time: string }
 
@@ -53,6 +56,11 @@ export default function AskDataScreen() {
   const [disabled, setDisabled] = useState(false);
   const [showSql, setShowSql] = useState(false);
   const [history, setHistory] = useState<History[]>([]);
+  const [lineage, setLineage] = useState<LineageData | null>(null);
+  const loadLineage = async (metricId: string) => {
+    try { setLineage(await apiGet<LineageData>(`/ai/semantic/lineage?metric_id=${metricId}`)); }
+    catch { setLineage(null); }
+  };
 
   const loadHistory = useCallback(async () => {
     try {
@@ -155,6 +163,19 @@ export default function AskDataScreen() {
                   共 {d.row_count} 行{d.truncated ? `（已达 ${d.limit} 行上限，结果被截断，请收窄条件）` : ""} · 口径：{d.source.filters} · 数据源：{d.source.views.join("、") || "-"}
                 </Text>
                 <SourcePanel rows={sourceRows} />
+                {(d.semantic_metrics?.length ?? 0) > 0 && (
+                  <View style={{ marginTop: 6 }}>
+                    <Text style={styles.caliber}>命中口径（点按看血缘）：</Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+                      {d.semantic_metrics!.map((sm) => (
+                        <TouchableOpacity key={sm.id} onPress={() => void loadLineage(sm.id)}>
+                          <Text style={{ color: "#4f46e5", fontSize: 12 }}>{sm.name}（{sm.view}.{sm.column}）</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <MetricLineage data={lineage} />
+                  </View>
+                )}
               </>
             ) : null}
             {d.status !== "ok" && (

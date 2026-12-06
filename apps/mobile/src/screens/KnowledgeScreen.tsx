@@ -73,6 +73,14 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
   }, [space]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // V3-P2-2：知识图谱重建
+  const graphIndex = async (d: Doc) => {
+    try {
+      const r = await apiPost<{ scanned: number; edges: number }>(`/kb/documents/${d.id}/graph/index`, {});
+      Alert.alert("图谱已重建", `扫描 ${r.scanned} 块，写入 ${r.edges} 条边`);
+    } catch (e) { Alert.alert("图谱重建失败", e instanceof ApiError ? e.message : ""); }
+  };
+
   const invalidate = (d: Doc) => {
     Alert.alert("失效确认", `失效《${d.title}》？失效后不可见、不可检索。`, [
       { text: "取消", style: "cancel" },
@@ -145,9 +153,14 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
                     <Text style={styles.meta}>v{item.doc_version} · {item.chunk_count} 块 · {item.doc_type.toUpperCase()} · {item.time?.slice(5, 10)} · 点按{expandId === item.id ? "收起" : "看内容"}</Text>
                   </TouchableOpacity>
                   {item.state !== "invalidated" && (
-                    <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
-                      <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
-                    </TouchableOpacity>
+                    <View style={{ gap: 4, alignItems: "flex-end" }}>
+                      <TouchableOpacity style={styles.invalBtn} onPress={() => void graphIndex(item)}>
+                        <Text style={{ color: "#4f46e5", fontSize: 12 }}>图谱</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
+                        <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </View>
                 {expandId === item.id && (

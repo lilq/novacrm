@@ -2,11 +2,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import (ARRAY, JSON, BigInteger, Boolean, Date, DateTime, Integer, Numeric, SmallInteger, String,
-                        Text, UniqueConstraint, text)
+from sqlalchemy import (ARRAY, JSON, BigInteger, Boolean, Date, DateTime, Index, Integer, Numeric, SmallInteger,
+                        String, Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column
 
-from infra.db import Base
+from infra.db import AuditMixin, Base, TenantMixin
 
 
 class AgentMemory(Base):
@@ -44,6 +44,29 @@ class AgentMemory(Base):
     obj_principals: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class AgentMemoryEdge(Base, TenantMixin, AuditMixin):
+    """时序记忆关系边（V3-P1-2）：谁在何时与谁有关系；valid_from/valid_to 双时态。"""
+    __tablename__ = "agent_memory_edge"
+    __table_args__ = (
+        Index("ix_mem_edge_from", "tenant_id", "from_type", "from_id"),
+        Index("ix_mem_edge_to", "tenant_id", "to_type", "to_id"),
+        Index("uq_mem_edge_active", "tenant_id", "from_type", "from_id", "relation", "to_type", "to_id",
+              unique=True, postgresql_where=text("deleted_at IS NULL AND status = 1")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    from_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    relation: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3), nullable=True)
+    source_memory_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
 
 
 class AiMemoryKeyConfig(Base):

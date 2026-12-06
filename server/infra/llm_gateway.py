@@ -88,6 +88,7 @@ def _llm_span(fn):
             mark_span_error(span, exc)
             span.end()
             raise
+        span.set_attribute("gen_ai.response.model", str(result.model or ""))
         span.set_attribute("gen_ai.usage.input_tokens", int(result.tokens_in))
         span.set_attribute("gen_ai.usage.output_tokens", int(result.tokens_out))
         span.set_attribute("gen_ai.response.latency_ms", int(result.latency_ms))
@@ -237,6 +238,23 @@ def set_flag_resolver(resolver: Any) -> None:
     _flag_resolver = resolver
 
 
+async def _kill_switch_active(tenant_id: int) -> bool:
+    """网关步骤 0（AI_DESIGN §3.4）：平台级 + 租户级 kill switch 判定。
+
+    入口层已各自检查并返回 503；网关再兜一层，覆盖后台管道（标书管道/语音/记忆等）
+    与未来新增调用点——「所有 AI 入口」不能依赖每个调用方都记得检查。
+    判定失败（开关存储不可达）按未开启处理：止血开关与业务可用性同库，库不可达时模型本身也不可用。
+    """
+    if _flag_resolver is None:
+        return False
+    try:
+        if await _flag_resolver(None, "ff_kill_switch"):
+            return True
+        return bool(tenant_id is not None and await _flag_resolver(tenant_id, "ff_kill_switch"))
+    except Exception:
+        return False
+
+
 async def _required_serving(tenant_id: int, explicit: str | None) -> str | None:
     """租户 serving 约束：租户级 ff_local_only **压过一切**；显式参数只对非仅本地租户生效（只会更严）。
 
@@ -378,6 +396,8 @@ async def chat_completion(
 
     required = await _required_serving(tenant_id, require_serving)
     dc = 2 if call_data_class is None else int(call_data_class)
+    if await _kill_switch_active(tenant_id):
+        raise LlmUnavailable("KILL.RUNNING：AI 全局止血生效中（网关步骤 0 拒绝）")
 
     if route_key is not None:
         from ai.routes_registry import resolve_candidates
@@ -651,10 +671,12 @@ async def stream_chat_completion(
 
     required = await _required_serving(tenant_id, require_serving)
     dc = 2 if call_data_class is None else int(call_data_class)
+    if await _kill_switch_active(tenant_id):
+        raise LlmUnavailable("KILL.RUNNING：AI 全局止血生效中（网关步骤 0 拒绝）")
     candidates = resolve_candidates(route_key, serving=required, call_data_class=dc)
     rid = run_id or new_id()
     # B-G03：流式同样三处同值（此前流式 llm_calls 行缺 trace_id——三处同值在流式路径断裂）
-    tid = trace_id or new_trace_id()
+    trace_id = trace_id or new_trace_id()
     failures: list[str] = []
 
     for ep in candidates:
@@ -723,7 +745,7 @@ async def stream_chat_completion(
                                 chunks.append(delta)
                                 yield {"run_id": rid, "delta": delta,
                                        "endpoint_id": endpoint_id, "model": model,
-                                       "first_token_ms": first_token_ms, "trace_id": tid}
+                                       "first_token_ms": first_token_ms, "trace_id": trace_id}
         except (LlmUnavailable, httpx.HTTPError) as exc:
             _mark_endpoint_failure(endpoint_id, str(exc))
             if chunks:
@@ -748,7 +770,7 @@ async def stream_chat_completion(
             kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
             latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
             route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
-            trace_id=tid, call_data_class=dc,
+            trace_id=trace_id, call_data_class=dc,
             degraded=degraded, degraded_reason=degraded_reason,
         )
         await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
@@ -757,7 +779,7 @@ async def stream_chat_completion(
         yield {"run_id": rid, "final": True, "content": "".join(chunks),
                "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,
                "latency_ms": latency_ms, "first_token_ms": first_token_ms,
-               "endpoint_id": endpoint_id, "model": model, "trace_id": tid,
+               "endpoint_id": endpoint_id, "model": model, "trace_id": trace_id,
                "degraded": degraded, "degraded_reason": degraded_reason}
         return
 

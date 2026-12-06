@@ -32,7 +32,7 @@ async def _precheck(session: AsyncSession, tenant_id: int) -> list[dict]:
     """代码预检（确定性规则——模型只照录不发明）：AI 写/observe 关系、审批流缺失等。"""
     risks: list[dict] = []
     flags = {r.flag: bool(r.enabled) for r in (await session.execute(_t(
-        "SELECT flag, enabled FROM sys_feature_flag WHERE tenant_id = :t AND deleted_at IS NULL"),
+        "SELECT flag_key AS flag, enabled FROM sys_feature_flag WHERE tenant_id = :t"),
         {"t": tenant_id})).mappings()}
     if flags.get("ff_auto_write") and not flags.get("ff_observe_shadow", True):
         risks.append({"item": "auto_write_without_observe",
@@ -66,7 +66,7 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
     uid, uname = actor_of(principal)
     risks = await _precheck(session, principal.tenant_id)
     flags = {r.flag: bool(r.enabled) for r in (await session.execute(_t(
-        "SELECT flag, enabled FROM sys_feature_flag WHERE tenant_id = :t AND deleted_at IS NULL"),
+        "SELECT flag_key AS flag, enabled FROM sys_feature_flag WHERE tenant_id = :t"),
         {"t": principal.tenant_id})).mappings()}
     changes = int((await session.execute(_t(
         "SELECT count(*) FROM sys_audit_log WHERE tenant_id = :t AND action LIKE 'config%' "
@@ -81,13 +81,34 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
                           else (None, "unknown", None))
     import json as _json
 
-    result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
-                                   agent_id=AGENT_ID, skill_version=version,
-                                   call_data_class=_dc,
-                                   system=body or "你是配置审计助手：只输出 JSON。",
-                                   user_content=f"配置快照与预检结果：\n{_json.dumps(snapshot, ensure_ascii=False)}\n"
-                                                "按 rubric 输出 JSON（risks 照录预检项，不发明新检测）。",
-                                   response_json=True, max_tokens=500, temperature=0.2)
+    try:
+        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+                                       agent_id=AGENT_ID, skill_version=version,
+                                       call_data_class=_dc,
+                                       system=body or "你是配置审计助手：只输出 JSON。",
+                                       user_content=f"配置快照与预检结果：\n{_json.dumps(snapshot, ensure_ascii=False)}\n"
+                                                    "按 rubric 输出 JSON（risks 照录预检项，不发明新检测）。",
+                                       response_json=True, max_tokens=500, temperature=0.2)
+    except LlmUnavailable as exc:
+        # 模型不可用 → 确定性预检结果照给（degraded 显式），而不是 500
+        value = {"conclusion": "模型暂不可用——以下为确定性预检结果",
+                 "risks": risks, "suggestion": "待模型恢复后重跑配置审计"}
+        await session.execute(_t(
+            "DELETE FROM ai_derived WHERE tenant_id = :t AND obj_type = 'tenant' AND obj_id = 0 "
+            "AND kind = 'ops.config_audit'"), {"t": principal.tenant_id})
+        await session.execute(_t(
+            "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
+            "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
+            "gmt_create_time) VALUES (:id, :t, 'tenant', 0, 'ops.config_audit', CAST(:v AS jsonb), CAST(:e AS jsonb), "
+            "0.0, 'ops.config_audit', :sv, :ag, NULL, NULL, 'auto_derived', 2, :c, :cn, now())"),
+            {"id": new_id(), "t": principal.tenant_id,
+             "v": json.dumps(value, ensure_ascii=False, default=str),
+             "e": json.dumps(snapshot, ensure_ascii=False, default=str),
+             "sv": version, "ag": AGENT_ID, "c": uid, "cn": uname})
+        await session.commit()
+        return {"code": "OK", "data": {"ai_generated": False, "degraded": True,
+                                       "degraded_reason": "LLM 不可用", **value,
+                                       "snapshot": snapshot}}
     parsed = parse_json_object(result.content) or {}
     value = {"conclusion": str(parsed.get("conclusion") or "")[:300],
              "risks": parsed.get("risks") or risks, "suggestion": str(parsed.get("suggestion") or "")[:300]}
@@ -123,6 +144,16 @@ class GuideBody(BaseModel):
 async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide_session),
                         principal: PrincipalContext = Depends(require_principal)):
     """AI 新人向导（D-02 A9）：完成度系统统计 → LLM 下一步引导（不创建任何数据）。"""
+    if not await is_flag_on(principal.tenant_id, "ff_tools"):
+        raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
+    try:
+        async def _flag_checker(tenant_id, key):
+            return await is_flag_on(tenant_id, key)
+
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
+    except KillSwitchActive as exc:
+        raise HTTPException(status_code=503, detail={"code": "KILL.RUNNING",
+                                                     "message": "AI 全局止血生效中"}) from exc
     uid, uname = actor_of(principal)
     target_uid = body.user_id or uid
     done_rows = (await session.execute(_t(
@@ -144,14 +175,37 @@ async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide
     body_text, version, _dc = ((spec.body, spec.version, spec.max_data_class) if spec
                                else (None, "unknown", None))
     import json as _json
+    import time as _time
 
-    result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
-                                   agent_id=AGENT_ID, skill_version=version,
-                                   call_data_class=_dc,
-                                   system=body_text or "你是新人向导：只输出 JSON。",
-                                   user_content=f"引导事实包：\n{_json.dumps(factpack, ensure_ascii=False)}\n"
-                                                "按 rubric 输出 JSON。",
-                                   response_json=True, max_tokens=500, temperature=0.3)
+    _t0 = _time.perf_counter()
+    try:
+        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+                                       agent_id=AGENT_ID, skill_version=version,
+                                       call_data_class=_dc,
+                                       system=body_text or "你是新人向导：只输出 JSON。",
+                                       user_content=f"引导事实包：\n{_json.dumps(factpack, ensure_ascii=False)}\n"
+                                                    "按 rubric 输出 JSON。",
+                                       response_json=True, max_tokens=500, temperature=0.3)
+    except LlmUnavailable as exc:
+        value = {"conclusion": "模型暂不可用——先完成下列未完成项",
+                 "steps": [{"step": s, "why": "基础使用路径"} for s in not_done]}
+        await session.execute(_t(
+            "DELETE FROM ai_derived WHERE tenant_id = :t AND obj_type = 'user' AND obj_id = :u "
+            "AND kind = 'ops.onboard_guide'"), {"t": principal.tenant_id, "u": target_uid})
+        await session.execute(_t(
+            "INSERT INTO ai_derived (id, tenant_id, obj_type, obj_id, kind, value, evidence, confidence, "
+            "skill_id, skill_version, agent_id, run_id, model, source_trust, actor_type, creator_id, creator_name, "
+            "gmt_create_time) VALUES (:id, :t, 'user', :u, 'ops.onboard_guide', CAST(:v AS jsonb), CAST(:e AS jsonb), "
+            "0.0, 'ops.onboard_guide', :sv, :ag, NULL, NULL, 'auto_derived', 2, :c, :cn, now())"),
+            {"id": new_id(), "t": principal.tenant_id, "u": target_uid,
+             "v": json.dumps(value, ensure_ascii=False, default=str),
+             "e": json.dumps(factpack, ensure_ascii=False, default=str),
+             "sv": version, "ag": AGENT_ID, "c": uid, "cn": uname})
+        await session.commit()
+        return {"code": "OK", "data": {"ai_generated": False, "degraded": True,
+                                       "degraded_reason": "LLM 不可用", **value,
+                                       "factpack": factpack}}
+    _latency_ms = int((_time.perf_counter() - _t0) * 1000)
     parsed = parse_json_object(result.content) or {}
     value = {"conclusion": str(parsed.get("conclusion") or "")[:300],
              "steps": parsed.get("steps") or []}
@@ -167,5 +221,13 @@ async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide
          "v": json.dumps(value, ensure_ascii=False, default=str),
          "e": json.dumps(factpack, ensure_ascii=False, default=str),
          "sv": version, "ag": AGENT_ID, "rid": new_id(), "m": result.model, "c": uid, "cn": uname})
+    # 记账（AI_DESIGN §10.1：每次 AI 运行入 agent_runs；此前向导路径漏记）
+    session.add(AgentRun(id=new_id(), tenant_id=principal.tenant_id, agent_id=AGENT_ID,
+                         skill="ops.onboard_guide", skill_version=version, trigger="web_ui",
+                         queue_class="standard", status=1, turns=1,
+                         tokens_in=result.tokens_in, tokens_out=result.tokens_out,
+                         model=result.model, endpoint_id=None, latency_ms=_latency_ms,
+                         first_token_ms=None, degraded=False, tool_calls=[],
+                         creator_id=uid, creator_name=uname))
     await session.commit()
     return {"code": "OK", "data": {"ai_generated": True, **value, "factpack": factpack}}

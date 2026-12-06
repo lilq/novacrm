@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate, fmtTime } from "@/i18n";
-import { AiBadge, DegradedNotice } from "./aiui";
+import { AiBadge, AiEvidencePanel, AiUiRenderer, DegradedNotice, InvestigationData,
+  UiComponentSpec, UndoCard } from "./aiui";
 
 /** C-R10：B-R06「今日该处理什么」AI 摘要卡（受打扰预算〔E45〕——每日一次摘要，不逐条打扰）。 */
 function InboxSummary() {
@@ -32,6 +33,19 @@ interface MsgAction { label: string; op: string; body?: Record<string, unknown> 
 interface MsgRef { obj_type?: string; obj_id?: string; actions?: MsgAction[] }
 interface Msg { id: number; category: string; title: string; content: string | null; ref?: MsgRef | null; read: boolean; time: string }
 
+/** V3-P0-3：建议卡（derived = AI 判断；plan = 待确认提案；action = 可撤销自动动作）。 */
+interface Suggestion {
+  type: "derived" | "plan" | "action";
+  id: string;
+  obj_type?: string; obj_id?: string; title?: string; kind?: string; skill_id?: string;
+  confidence?: number | null; conclusion?: string | null; reason?: string | null;
+  next_step?: string | null; investigation?: InvestigationData | null; time?: string;
+  ui?: UiComponentSpec | null;
+  op?: string; diff?: Record<string, unknown>; status?: string; expires_at?: string;
+  target_type?: string; target_id?: string;
+  tool_id?: string; undo_payload?: Record<string, unknown>;
+}
+
 const CATEGORY_ICON: Record<string, string> = {
   task_assigned: "📋",
   task_completed: "✅",
@@ -42,7 +56,7 @@ const CATEGORY_ICON: Record<string, string> = {
 
 export default function Inbox() {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<"todos" | "messages">("todos");
+  const [tab, setTab] = useState<"todos" | "suggestions" | "messages">("todos");
   const qc = useQueryClient();
   const todos = useQuery({ queryKey: ["inbox-todos"], queryFn: () => api.get<Todo[]>("/inbox/todos") });
   const msgs = useQuery({
@@ -67,6 +81,32 @@ export default function Inbox() {
       api.post(`/ai/memory/${id}/suggestion`, body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["inbox-messages"] }),
   });
+  // V3-P0-3：建议办理闭环
+  const sugg = useQuery({
+    queryKey: ["inbox-suggestions"],
+    queryFn: () => api.get<{ items: Suggestion[] }>("/inbox/suggestions"),
+    refetchInterval: 60_000,
+  });
+  const suggestionTask = useMutation({
+    mutationFn: (s: Suggestion) => api.post(`/inbox/suggestions/${s.id}/task`, {
+      title: s.next_step || s.conclusion || undefined,
+    }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
+  });
+  const suggestionFeedback = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "accept" | "ignore" }) =>
+      api.post(`/inbox/suggestions/${id}/feedback`, { decision }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
+  });
+  const planAccept = useMutation({
+    mutationFn: (id: string) => api.post(`/ai/gov/plans/${id}/accept`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
+  });
+  const planReject = useMutation({
+    mutationFn: (id: string) => api.post(`/ai/gov/plans/${id}/reject`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
+  });
+  const suggestions = sugg.data?.data?.items ?? [];
   const unread = (msgs.data as unknown as { unread?: number })?.unread ?? 0;
 
   return (
@@ -76,6 +116,9 @@ export default function Inbox() {
       <div className="flex gap-2">
         <button onClick={() => setTab("todos")} className={`px-3 py-1.5 text-sm rounded ${tab === "todos" ? "bg-blue-600 text-white" : "bg-white border"}`}>
           {t("inbox.todos")}（{todos.data?.data?.length ?? 0}）
+        </button>
+        <button onClick={() => setTab("suggestions")} className={`px-3 py-1.5 text-sm rounded ${tab === "suggestions" ? "bg-blue-600 text-white" : "bg-white border"}`}>
+          AI 建议（{suggestions.length}）
         </button>
         <button onClick={() => setTab("messages")} className={`px-3 py-1.5 text-sm rounded ${tab === "messages" ? "bg-blue-600 text-white" : "bg-white border"}`}>
           {t("inbox.messages")}{unread > 0 && `（${unread}）`}
@@ -99,6 +142,57 @@ export default function Inbox() {
             </div>
           ))}
           {!todos.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("inbox.allDone")}</div>}
+        </div>
+      ) : tab === "suggestions" ? (
+        <div className="space-y-2">
+          {suggestions.map((s) => (
+            <div key={`${s.type}-${s.id}`} className="bg-white rounded-lg shadow p-3 text-sm">
+              {s.type === "derived" && (
+                <>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <AiBadge />
+                    <span className="font-medium">{s.title || s.obj_type}</span>
+                    <span className="text-xs text-gray-400">{s.kind}</span>
+                    {s.confidence != null && <span className="text-xs text-gray-400">置信度 {s.confidence.toFixed(2)}</span>}
+                  </div>
+                  <div className="mt-1"><AiUiRenderer components={s.ui ? [s.ui] : []} /></div>
+                  {s.reason && <div className="text-xs text-gray-500">理由：{s.reason}</div>}
+                  <AiEvidencePanel investigation={s.investigation} />
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    <button onClick={() => suggestionTask.mutate(s)} disabled={suggestionTask.isPending}
+                      className="text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50">
+                      采纳并建任务
+                    </button>
+                    <button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "accept" })}
+                      className="text-xs border rounded px-2 py-1 hover:bg-gray-50">采纳</button>
+                    <button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "ignore" })}
+                      className="text-xs border rounded px-2 py-1 hover:bg-gray-50">忽略</button>
+                    <span className="text-xs text-gray-300 self-center">{fmtTime(s.time)}</span>
+                  </div>
+                </>
+              )}
+              {s.type === "plan" && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs bg-amber-100 text-amber-700 rounded px-1.5 py-0.5">待确认</span>
+                    <span className="font-medium">{s.op}</span>
+                    <span className="text-xs text-gray-400">{s.target_type}{s.target_id ? `#${s.target_id}` : ""}</span>
+                  </div>
+                  {s.reason && <div className="text-xs text-gray-500 mt-1">理由：{s.reason}</div>}
+                  <pre className="text-xs bg-gray-50 rounded p-2 mt-1 overflow-auto max-h-32">{JSON.stringify(s.diff ?? {}, null, 2)}</pre>
+                  <div className="flex gap-2 mt-2">
+                    <button onClick={() => planAccept.mutate(s.id)} className="text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700">确认执行</button>
+                    <button onClick={() => planReject.mutate(s.id)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">拒绝</button>
+                  </div>
+                </>
+              )}
+              {s.type === "action" && (
+                <UndoCard actionId={s.id} title={s.tool_id || "AI 自动动作"}
+                  detail={JSON.stringify(s.undo_payload ?? {}).slice(0, 120)} />
+              )}
+            </div>
+          ))}
+          {!suggestions.length && <div className="p-8 text-sm text-gray-400 text-center">今天没有需要 AI 帮你判断的事</div>}
         </div>
       ) : (
         <div className="bg-white rounded-lg shadow">

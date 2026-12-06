@@ -11,15 +11,16 @@
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import math
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.contracts import EFFECT_ORDER
-from ai.ledger import AiAction, AiAgentOverlay, AiObservedAction, AiPlan
+from ai.ledger import AgentRun, AiAction, AiAgentOverlay, AiObservedAction, AiPlan
 from ai.plan_service import (
     TOOL_UNDO_TABLE,
     Gate2Error,
@@ -616,3 +617,136 @@ async def list_model_endpoints(session: AsyncSession = Depends(provide_session),
         eps.append(e)
     return {"code": "OK", "data": {"endpoints": eps,
                                    "note": "登记载体 = ai/config/model_endpoints*.yaml（机检权威）；表为登记快照（check_endpoint_sync 锁定一致）；新增端点走配置评审（模型侧变更 = 发布事件）"}}
+
+
+# ---------------------------------------------------------------- 轨迹评测（V3-P0-4）
+
+def _step_ok(step: dict) -> bool:
+    """工具步骤成功判定：显式 ok=false 才算失败；缺省视为成功（老数据兼容）。"""
+    return step.get("ok") is not False
+
+
+def _aggregate_trajectory(rows, days: int) -> dict:
+    """轨迹聚合纯函数（端点与单测共用）：不读 prompt/答案原文，只读步骤摘要。"""
+    runs = len(rows)
+    turns = [int(r.turns) for r in rows if r.turns is not None]
+    latencies = sorted(int(r.latency_ms) for r in rows if r.latency_ms is not None)
+    tool_total = tool_ok = tool_failed = 0
+    runs_with_steps = 0
+    failures: dict[tuple[str, str], int] = {}
+    recent_failures: list[dict] = []
+    for r in rows:
+        steps = r.tool_calls if isinstance(r.tool_calls, list) else []
+        if steps:
+            runs_with_steps += 1
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            tool_total += 1
+            if _step_ok(step):
+                tool_ok += 1
+            else:
+                tool_failed += 1
+                key = (str(r.skill or ""), str(step.get("error") or "unknown")[:80])
+                failures[key] = failures.get(key, 0) + 1
+        if r.degraded or r.status == 2:
+            key = (str(r.skill or ""), str(r.error or r.degrade_reason or "degraded")[:80])
+            failures[key] = failures.get(key, 0) + 1
+            if len(recent_failures) < 10:
+                recent_failures.append({
+                    "run_id": str(r.id), "skill": r.skill, "agent_id": r.agent_id,
+                    "status": r.status, "degraded": bool(r.degraded),
+                    "error": (r.error or r.degrade_reason or "")[:200],
+                    "trace_id": r.trace_id,
+                    "time": str(r.gmt_create_time),
+                })
+    p95 = latencies[math.ceil(0.95 * len(latencies)) - 1] if latencies else None
+    top = sorted(failures.items(), key=lambda kv: -kv[1])[:10]
+    return {
+        "window_days": days,
+        "runs": runs,
+        "turns_avg": round(sum(turns) / len(turns), 2) if turns else None,
+        "tool_calls": {
+            "total": tool_total, "ok": tool_ok, "failed": tool_failed,
+            "success_rate": round(tool_ok / tool_total, 4) if tool_total else None,
+        },
+        "degraded_rate": round(sum(1 for r in rows if r.degraded) / runs, 4) if runs else None,
+        "evidence_coverage": round(runs_with_steps / runs, 4) if runs else None,
+        "trace_consistency": round(sum(1 for r in rows if r.trace_id) / runs, 4) if runs else None,
+        "confidence_avg": None,
+        "latency_p95_ms": p95,
+        "top_failures": [{"skill": k[0], "error": k[1], "n": v} for k, v in top],
+        "recent_failures": recent_failures,
+        "note": "轨迹来自 agent_runs.tool_calls；confidence_avg 待 P0-2 写入运行级置信度后启用（不伪造）",
+    }
+
+
+def _aggregate_cost(rows, days: int) -> dict:
+    """成本聚合纯函数（端点与单测共用）：按模型/路由/日汇总，币种=折算单位。"""
+    total_cost = total_in = total_out = 0
+    by_model: dict[str, dict] = {}
+    by_route: dict[str, dict] = {}
+    by_day: dict[str, dict] = {}
+    for r in rows:
+        cost = float(r.cost_num or 0.0)
+        tin, tout = int(r.tokens_in or 0), int(r.tokens_out or 0)
+        total_cost += cost
+        total_in += tin
+        total_out += tout
+        for bucket, key in ((by_model, str(r.model or "unknown")),
+                            (by_route, str(r.route_key or "unknown"))):
+            item = bucket.setdefault(key, {"calls": 0, "cost": 0.0, "tokens_in": 0, "tokens_out": 0})
+            item["calls"] += 1
+            item["cost"] = round(item["cost"] + cost, 6)
+            item["tokens_in"] += tin
+            item["tokens_out"] += tout
+        day = str(r.gmt_create_time)[:10]
+        d = by_day.setdefault(day, {"calls": 0, "cost": 0.0})
+        d["calls"] += 1
+        d["cost"] = round(d["cost"] + cost, 6)
+    return {
+        "window_days": days,
+        "total": {"calls": len(rows), "cost": round(total_cost, 6),
+                  "tokens_in": total_in, "tokens_out": total_out},
+        "by_model": [{"model": k, **v} for k, v in sorted(by_model.items(), key=lambda kv: -kv[1]["cost"])],
+        "by_route": [{"route_key": k, **v} for k, v in sorted(by_route.items(), key=lambda kv: -kv[1]["cost"])],
+        "by_day": [{"day": k, **v} for k, v in sorted(by_day.items())],
+        "note": "成本为折算单位快照（cost_num，rate_version 逐调用落列）；不含平台巡检池（cost_pool=platform）",
+    }
+
+
+@router.get("/cost")
+async def cost_route(days: int = Query(7, ge=1, le=90),
+                     session: AsyncSession = Depends(provide_session),
+                     principal: PrincipalContext = Depends(require_principal)):
+    """模型档位与成本 UX（V3-P2-3）：按模型/路由/日聚合，租户隔离、脱敏。"""
+    from ai.ledger import LlmCall
+
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = (await session.execute(select(LlmCall).where(
+        LlmCall.tenant_id == principal.tenant_id, LlmCall.gmt_create_time >= since,
+        LlmCall.cost_pool == "tenant").order_by(LlmCall.id.desc()).limit(5000))).scalars().all()
+    return {"code": "OK", "data": _aggregate_cost(rows, days)}
+
+
+@router.get("/trajectory")
+async def trajectory_route(days: int = Query(7, ge=1, le=90),
+                           skill: str | None = Query(None, max_length=128),
+                           agent_id: str | None = Query(None, max_length=64),
+                           session: AsyncSession = Depends(provide_session),
+                           principal: PrincipalContext = Depends(require_principal)):
+    """轨迹质量聚合（V3-P0-4）：从 agent_runs.tool_calls 读步骤/工具成功率/降级/延迟。
+
+    只对租户做脱敏聚合；不返回 prompt/答案原文。confidence_avg 暂缺省（运行级置信度
+    尚未写入 agent_runs.context，P0-2 落 investigation 后随 ai_derived 校准），不伪造。
+    """
+    since = datetime.now(UTC) - timedelta(days=days)
+    conds = [AgentRun.tenant_id == principal.tenant_id, AgentRun.gmt_create_time >= since]
+    if skill:
+        conds.append(AgentRun.skill == skill)
+    if agent_id:
+        conds.append(AgentRun.agent_id == agent_id)
+    rows = (await session.execute(
+        select(AgentRun).where(*conds).order_by(AgentRun.gmt_create_time.desc()).limit(2000)
+    )).scalars().all()
+    return {"code": "OK", "data": _aggregate_trajectory(rows, days)}

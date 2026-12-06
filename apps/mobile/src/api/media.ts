@@ -58,6 +58,21 @@ export async function ocrPhoto(
   return { text, lowConfidence: !!meta.ocr?.low_confidence };
 }
 
+/** 录音 → 语音助手（问答/建任务；服务端转写后走意图与只读/Plan）。 */
+export async function voiceAgent(
+  file: { uri: string; name: string; type: string },
+  onStage?: (s: string) => void,
+): Promise<{ answer?: string; intent?: string; plan_id?: string | null;
+            components?: unknown[]; degraded?: boolean }> {
+  onStage?.("上传录音…");
+  const fd = new FormData();
+  fd.append("file", JSON.parse(JSON.stringify({ uri: file.uri, name: file.name, type: file.type })));
+  fd.append("purpose", "voice");
+  const up = await api.upload<{ file_id: string }>("/files", fd);
+  onStage?.("语音助手处理中（转写 → 意图 → 工具）…");
+  return api.post("/ai/voice/agent", { file_id: up.file_id });
+}
+
 /** 录音 → 转写纪要（要点回填 AI 录入；同时服务端已落跟进时间线 + 建议任务）。 */
 export async function transcribeAudio(
   file: { uri: string; name: string; type: string },

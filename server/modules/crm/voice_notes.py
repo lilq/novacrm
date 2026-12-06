@@ -28,6 +28,11 @@ from infra.snowflake import new_id
 from modules.kb.models import SysFile
 
 log = logging.getLogger("nova.voice")
+
+
+def transcribe_audio(raw: bytes, file_name: str) -> tuple[str, str | None, list[dict] | None]:
+    """公开的 ASR 入口（语音 Agent 复用；内部实现与拜访纪要同源，云 ASR 不在默认路径）。"""
+    return _asr_transcribe(raw, file_name)
 ROUTE_KEY = "doc.long"  # A-04：纪要整理（生产代码只引用路由键）
 MAX_NOTE_CHARS = 6000
 POOL_WAIT_S = 600         # 本地池打满时「排队中」的最长等待（〔D44〕只排队不溢出）

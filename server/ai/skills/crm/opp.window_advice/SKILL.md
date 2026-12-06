@@ -18,18 +18,24 @@ author: nova-core
 approved_by: pending-review
 ---
 
-# rubric（评分/判定规则——**人工填写**，这是判断由谁下的契约）
+# rubric（有效项目超窗处置：规则判定「超窗」，本技能判断「怎么办」）
 
-<!-- 按 §5.0 判定准则：需要读懂内容才能得出的结论由模型给；能用确定性规则表达且 AI 不可用时
-     也必须成立的动作由规则做。此处写 rubric：输入 → 判断维度 → 输出 schema → 置信与拒答条件 -->
+输入 = 商机事实包（project_name / stage_code / estimate_amount / estimate_bid_date / win_rate /
+end_type / last_time）。输出 JSON：`{"conclusion": "推进|培育|关闭", "reason": "依据（回指字段与日期）",
+"next_step": "下一步动作", "risk": ["风险因子"], "score": 0-100 或 null}`
 
-## acceptance（验收口径）
+判定维度：
+1. **要素完备度优先**：estimate_bid_date 缺失或 estimate_amount 为 0 → conclusion=推进，
+   next_step 先补全投标要素（金额/开标时间/决策链），而不是直接推进阶段。
+2. **超窗程度**：estimate_bid_date 已过且无近期跟进（last_time 早于 30 天）→ 培育或关闭；
+   有近期跟进/赢率较高 → 推进。日期比较由代码事实包提供，模型只解读。
+3. **终态保护**：end_type 非空（won/lost/closed）→ conclusion 按终态归因，不再给推进建议。
 
-- 字段/结论准确率 ≥ 0.8（golden 全集）
-- 拒答条件：<在此写何时拒答>
-- 降级路径：模型不可用 → <规则占位卡，degraded=true 显式标记>
+**硬约束**：阶段推进/关闭是确定性规则与人的动作（ADR-030/031），本技能只出建议卡，
+不得声称已改阶段；estimate_bid_date/金额等数字必须逐字来自事实包。
 
-## 落点
+# acceptance
 
-- 产出落点：<派生层（ai_derived）/ 卡片 / Plan 提案>
-- 反馈回流：ai_feedback 采纳/推翻按周回流本 golden
+- golden 20 例：推进/培育/关闭三分类准确率 ≥ 0.8；risk 回指比例 ≥ 0.85
+- 降级：模型不可用 → 规则占位卡 degraded=true（trigger_tasks 口径）
+- 落点：ai_derived（kind=opp.window_advice）+ 负责人 Inbox 卡片

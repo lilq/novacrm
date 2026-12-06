@@ -1,7 +1,8 @@
 """C-R05 抽取单测：代码校验器（金额/校验位）+ 列映射建议 + 归一层。"""
 from __future__ import annotations
 
-from modules.extract.extract import map_columns, normalize_fields, verify_fields
+from modules.extract.extract import (compute_confidence, evidence_grounded_ratio, map_columns,
+                                     normalize_fields, verify_fields)
 
 
 def test_invoice_checksum_and_number_and_rate():
@@ -48,6 +49,21 @@ def test_map_columns_alias_and_unmatched():
     assert out["mapping"]["联系电话"] == "contact_phone"
     assert out["unmatched"] == ["备注"]
     assert 0 < out["coverage"] < 1
+
+
+def test_confidence_penalises_ungrounded_evidence():
+    """〔R30〕证据未逐字命中的字段必须拉低置信度，不能只计数后仍按 1.0 进预填。"""
+    fields = {
+        "name": "幕墙一级", "name_evidence": "幕墙一级",
+        "expired_at": "2099-01-01", "expired_at_evidence": None,  # 编造/未回指
+    }
+    assert evidence_grounded_ratio("qualify", fields) == 0.5
+    checks = [{"name": "x", "ok": True}]
+    conf, ratio = compute_confidence("qualify", fields, checks, fill=1.0)
+    assert ratio == 0.5 and conf == 0.5
+    fields["expired_at_evidence"] = "2099-01-01"
+    conf2, ratio2 = compute_confidence("qualify", fields, checks, fill=1.0)
+    assert ratio2 == 1.0 and conf2 == 1.0
 
 
 def test_normalize_fields_drops_forged_evidence_and_parses_amounts():

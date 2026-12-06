@@ -178,7 +178,9 @@ async def customer_segments(session: AsyncSession, tenant_id: int, *,
     for r in rows:
         stale_days = ((datetime.now(UTC) - r["last_touch"]).days if r["last_touch"] else 999)
         name = r["customer_name"]
-        if stale_days > 60 and int(r["open_opps"] or 0) > 0:
+        # 口径与 SEGMENT_RULES / 设计 §5.8 一致：近 90 天无跟进才判流失风险
+        #（此前代码写 60 天，规则文案与实现不一致，同一客户会提前 30 天被标红）
+        if stale_days > 90 and int(r["open_opps"] or 0) > 0:
             seg = "流失风险"
         elif float(r["contract_sum"] or 0) >= p75 and p75 > 0 or int(r["opps_won"] or 0) >= 3:
             seg = "高价值A"

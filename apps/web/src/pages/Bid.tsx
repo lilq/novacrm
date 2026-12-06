@@ -58,6 +58,28 @@ function lineDiff(a: string, b: string): { old: string[]; new: string[]; common:
   };
 }
 
+/** V3-P1-6：招标文件版面/表格（页码回看；解析失败显式降级）。 */
+function TenderLayout({ extract }: { extract?: Record<string, unknown> | null }) {
+  const lay = (extract?.layout ?? null) as {
+    engine?: string; tables?: number; degraded?: boolean;
+    blocks?: { kind?: string; page?: number | null; text?: string }[];
+  } | null;
+  if (!lay) return null;
+  return (
+    <div className="text-xs space-y-1 border-t pt-2">
+      <div className="text-gray-500">
+        版面解析：{lay.engine ?? "-"} · 表格 {lay.tables ?? 0} 个
+        {lay.degraded ? <span className="text-amber-600">（降级）</span> : <span className="text-green-600">（正常）</span>}
+      </div>
+      {(lay.blocks ?? []).slice(0, 10).map((b, i) => (
+        <div key={i} className="rounded bg-gray-50 p-1 text-gray-600">
+          [{b.kind ?? "para"}{b.page ? ` · p${b.page}` : ""}] {(b.text ?? "").slice(0, 140)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Bid() {
   const qc = useQueryClient();
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -173,6 +195,16 @@ export default function Bid() {
       return { data: out };
     },
     onError: (e) => onErr(e, "管道起草失败"),
+  });
+  // V3-P1-1：断点续跑（同 run_key 重新入队；已完成节点幂等跳过）
+  const resumePipeline = useMutation({
+    mutationFn: async (): Promise<{ data: PipelineResult }> => {
+      await api.post<{ status: string; run_key: string }>(`/bid/requests/${d!.id}/pipeline/resume`);
+      const out = await pollPipeline(d!.id, Date.now());
+      if (!out) throw new Error("管道产物为空");
+      return { data: out };
+    },
+    onError: (e) => onErr(e, "断点续跑失败"),
   });
 
   // C-R07 版本语义差异（结构化 diff + 影响归纳）
@@ -335,6 +367,13 @@ export default function Bid() {
                         className="px-3 py-1.5 border rounded text-sm hover:bg-indigo-50 text-indigo-700"
                         title="C-R03：起草→要求逐条对齐→废标风险→打回一次（草稿区）">
                         ✦ 多轮管道{runPipeline.isPending ? "…" : "（对齐+风险）"}
+                      </button>
+                      <button
+                        onClick={() => resumePipeline.mutate()}
+                        disabled={resumePipeline.isPending}
+                        className="px-3 py-1.5 border rounded text-sm hover:bg-gray-50 text-gray-700"
+                        title="V3-P1-1：同 run_key 断点续跑，已完成节点不重跑">
+                        断点续跑{resumePipeline.isPending ? "…" : ""}
                       </button>
                       <button
                         onClick={() => runDiff.mutate()}
@@ -524,6 +563,7 @@ export default function Bid() {
                 <div className="space-y-1">
                   <div className="text-gray-500">抽取结果{d.parse_low_confidence ? <span className="text-amber-600">（低置信——请人工确认后清除标记）</span> : ""}</div>
                   <pre className="bg-gray-50 rounded p-3 whitespace-pre-wrap overflow-auto max-h-56">{JSON.stringify(d.tender_extract, null, 2)}</pre>
+                  <TenderLayout extract={d.tender_extract} />
                   {d.parse_low_confidence && d.can_edit && (
                     <button className="text-amber-700 border border-amber-300 rounded px-2 py-1 hover:bg-amber-50" onClick={() => setManualOpen(true)}>人工确认/修正（清除低置信标记）</button>
                   )}

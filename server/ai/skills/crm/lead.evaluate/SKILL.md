@@ -20,15 +20,21 @@ approved_by: pending-review
 
 # rubric（线索评估：判断由模型下，证据回指事实包）
 
-输入 = 线索事实包（project_name / status / intent_amount / region / owner_user_id）。输出 JSON：
-`{"conclusion": "A类|B类|C类", "reason": "...", "next_step": "...", "score": 0-100, "confidence": 0-1}`
+输入 = 线索事实包（project_name / status / intent_amount / region / owner_user_id / tender_code /
+duplicate_candidates）。输出 JSON：
+`{"conclusion": "A类|B类|C类", "reason": "...", "next_step": "...", "score": 0-100,
+  "duplicate": {"is_duplicate": true|false, "candidate_ids": ["..."]}}`
 
 判定维度（按顺序，reason 里必须带证据回指）：
 1. **信息完备度**：project_name 具体工程语义 vs 泛称；intent_amount 是否给出；region 是否明确。
    三缺二以上 → score ≤ 40 且 conclusion=C类（信息不足，先补全再培育）。
 2. **意向强度**：intent_amount ≥ 500 万 → 高意向（+30）；100–500 万 → 中（+15）；< 100 万或缺失 → 0。
 3. **跟进状态**：status=1 跟进中（+10）；2 培育中（+5，next_step=培育节奏建议）；0 待处理（next_step=尽快联系）。
-4. 综合 ≥60 A类（优先跟进）、40–60 B类（培育）、<40 C类（补全信息）。
+4. **查重判断（判断归模型，执行归人）**：duplicate_candidates 里的项目名/招标编号与本线索
+   高度一致（编号相同或项目名高度相似）→ duplicate.is_duplicate=true 并列 candidate_ids
+   （source:id），reason 说明相似点，next_step 建议人工确认合并/关联；无候选或仅弱相似 →
+   is_duplicate=false。**AI 永不自动合并/删除线索**。
+5. 综合 ≥60 A类（优先跟进）、40–60 B类（培育）、<40 C类（补全信息）。
 
 **硬约束（规则，模型不得越过）**：事实包缺 project_name → 直接 C类（不接受模型评分）。
 

@@ -132,6 +132,27 @@ def _fill_ratio(kind: str, fields: dict) -> float:
     return filled / len(keys) if keys else 0.0
 
 
+def evidence_grounded_ratio(kind: str, fields: dict) -> float:
+    """已填字段中带「逐字回指证据」的比例（payment_plan 为列表，逐期证据不参与）。"""
+    non_empty = [k for k in SCHEMAS[kind]
+                 if k != "payment_plan" and fields.get(k) not in (None, "", "None")]
+    if not non_empty:
+        return 1.0
+    grounded = [k for k in non_empty if fields.get(f"{k}_evidence")]
+    return round(len(grounded) / len(non_empty), 3)
+
+
+def compute_confidence(kind: str, fields: dict, checks: list[dict], fill: float) -> tuple[float, float]:
+    """置信度 = 字段齐全度 × 证据接地率 × 校验通过系数（〔R30〕代码计算，不采信模型自报）。
+
+    返回 (confidence, evidence_ratio)；evidence_ratio 同时回给前端，低接地率可在待审界面解释。
+    """
+    all_ok = all(c["ok"] for c in checks) if checks else True
+    evidence_ratio = evidence_grounded_ratio(kind, fields)
+    confidence = round(fill * evidence_ratio * (1.0 if all_ok else 0.5), 3)
+    return confidence, evidence_ratio
+
+
 def build_prompt(kind: str, text: str, skill_body: str | None) -> tuple[str, str]:
     """(system, user)——skill body 为 system 骨架 + schema 注入；无 skill 时内联兜底。"""
     fields_desc = "\n".join(f"- {k}: {d}" for k, d in SCHEMAS[kind].items())
@@ -196,11 +217,14 @@ async def run_extract(session, tenant_id: int, kind: str, text: str, *,
     fields, _evids, dropped = normalize_fields(kind, parsed, text)
     checks = verify_fields(kind, fields)
     fill = _fill_ratio(kind, fields)
-    all_ok = all(c["ok"] for c in checks) if checks else True
-    confidence = round(fill * (1.0 if all_ok else 0.5), 3)
+    # 〔R30〕置信度 = 字段齐全度 × 证据接地率 × 校验通过系数：
+    # 证据未逐字命中的字段（凭记忆编造/改写）此前只计数、不影响置信，低质量抽取仍可能 ≥0.8
+    # 直接进入预填；现在接地率进入分母，未接地越多越可能落到待审（review=true）。
+    confidence, evidence_ratio = compute_confidence(kind, fields, checks, fill)
     review = confidence < CONFIDENCE_THRESHOLD  # 低置信进待审（§5.8）
     return {"kind": kind, "fields": fields, "checks": checks, "confidence": confidence,
             "review": review, "evidence_dropped": dropped,
+            "evidence_grounded": evidence_ratio,
             "model": result.model, "usage": {"tokens_in": result.tokens_in, "tokens_out": result.tokens_out}}
 
 
@@ -240,4 +264,4 @@ def map_columns(headers: list[str]) -> dict:
 
 
 __all__ = ["SCHEMAS", "verify_fields", "run_extract", "map_columns", "normalize_fields",
-           "CONFIDENCE_THRESHOLD"]
+           "evidence_grounded_ratio", "compute_confidence", "CONFIDENCE_THRESHOLD"]

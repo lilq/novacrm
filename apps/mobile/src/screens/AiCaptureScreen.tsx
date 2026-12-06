@@ -8,8 +8,8 @@ import { launchCamera, launchImageLibrary } from "react-native-image-picker";
 import AudioRecorderPlayer, { AVEncodingOption } from "react-native-audio-recorder-player";
 
 import { apiPost } from "../api/client";
-import { ocrPhoto, transcribeAudio } from "../api/media";
-import { AiBadge } from "../components/aiui";
+import { ocrPhoto, transcribeAudio, voiceAgent } from "../api/media";
+import { AiBadge, AiUiRenderer, UiComponentSpec } from "../components/aiui";
 
 interface CaptureResult {
   action_id: string;
@@ -43,6 +43,11 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
   const [establish, setEstablish] = useState(true); // C-R01：默认确认即立项（四对象落库）
   const [stage, setStage] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const [recordMode, setRecordMode] = useState<"note" | "agent">("note");
+  const [voiceResult, setVoiceResult] = useState<{
+    answer?: string; intent?: string; plan_id?: string | null;
+    components?: UiComponentSpec[]; degraded?: boolean;
+  } | null>(null);
   const recorder = useRef<AudioRecorderPlayer | null>(null);
 
   const capture = async () => {
@@ -134,13 +139,14 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
     });
   };
 
-  const startRecording = async () => {
+  const startRecording = async (mode: "note" | "agent" = "note") => {
     try {
+      setRecordMode(mode);
       if (Platform.OS === "android") {
         const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO!,
-          { title: "录音权限", message: "语音纪要需要录制会议/拜访录音", buttonPositive: "允许", buttonNegative: "拒绝" });
+          { title: "录音权限", message: "语音纪要/语音助手需要录制会议或提问", buttonPositive: "允许", buttonNegative: "拒绝" });
         if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-          setError("未授予录音权限——语音纪要不可用");
+          setError("未授予录音权限——语音能力不可用");
           return;
         }
       }
@@ -165,12 +171,21 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
       setRecording(false);
       setBusy(true);
       try {
-        const { text, pending } = await transcribeAudio(
-          { uri: path, name: `visit_${Date.now()}.m4a`, type: "audio/mp4" }, setStage);
-        if (pending) {
-          setError(`转写挂起：${pending}`);
-        } else if (text) {
-          setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+        if (recordMode === "agent") {
+          const out = await voiceAgent(
+            { uri: path, name: `voice_agent_${Date.now()}.m4a`, type: "audio/mp4" }, setStage);
+          setVoiceResult(out as {
+            answer?: string; intent?: string; plan_id?: string | null;
+            components?: UiComponentSpec[]; degraded?: boolean;
+          });
+        } else {
+          const { text, pending } = await transcribeAudio(
+            { uri: path, name: `visit_${Date.now()}.m4a`, type: "audio/mp4" }, setStage);
+          if (pending) {
+            setError(`转写挂起：${pending}`);
+          } else if (text) {
+            setRaw((prev) => (prev ? `${prev}\n${text}` : text));
+          }
         }
       } finally {
         setBusy(false);
@@ -208,12 +223,29 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.mediaBtn, recording ? styles.recordingBtn : null]}
-              onPress={() => (recording ? stopRecording() : startRecording())}
+              onPress={() => (recording ? stopRecording() : startRecording("note"))}
               disabled={busy}>
               <Text style={styles.mediaBtnText}>{recording ? "⏹ 停止转写" : "🎙 语音纪要"}</Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.mediaBtn}
+              onPress={() => startRecording("agent")}
+              disabled={busy || recording}>
+              <Text style={styles.mediaBtnText}>🧠 语音助手</Text>
+            </TouchableOpacity>
           </View>
           {stage && <Text style={styles.stage}>{stage}</Text>}
+          {voiceResult && (
+            <View style={styles.voiceBox}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <AiBadge />
+                <Text style={styles.meta}>意图 {voiceResult.intent ?? "chat"}{voiceResult.degraded ? " · 降级" : ""}</Text>
+              </View>
+              {voiceResult.answer ? <Text style={styles.voiceAnswer}>{voiceResult.answer}</Text> : null}
+              <AiUiRenderer components={voiceResult.components} />
+              {voiceResult.plan_id ? <Text style={styles.voicePlan}>已生成任务提案（Plan {voiceResult.plan_id}）</Text> : null}
+            </View>
+          )}
           <TextInput
             style={[styles.input, { height: 120 }]}
             placeholder="例：今天下午拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发方案，电话13911112222（拍照/录音识别的文本自动填到这里）"
@@ -311,4 +343,8 @@ const styles = StyleSheet.create({
   mediaBtnText: { fontSize: 12, color: "#374151" },
   recordingBtn: { backgroundColor: "#fee2e2", borderColor: "#fca5a5" },
   stage: { fontSize: 12, color: "#1d4ed8", backgroundColor: "#eff6ff", borderRadius: 8, padding: 8, marginBottom: 10 },
+  meta: { fontSize: 11, color: "#6b7280" },
+  voiceBox: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 10, gap: 6 },
+  voiceAnswer: { fontSize: 13, color: "#1f2937", lineHeight: 19 },
+  voicePlan: { fontSize: 12, color: "#4f46e5" },
 });

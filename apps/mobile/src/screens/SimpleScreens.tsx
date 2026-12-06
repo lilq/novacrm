@@ -4,6 +4,7 @@ import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiGetFull, apiPost, refreshSession, session } from "../api/client";
+import { AiBadge, AiEvidencePanel, AiUiRenderer, InvestigationData, UiComponentSpec, UndoCard } from "../components/aiui";
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
@@ -180,10 +181,23 @@ export function TasksScreen() {
   );
 }
 
-/** Inbox（P66）：待办/消息双 Tab；消息接 notification（WS 实时刷新未读，断线 5s 重连）。 */
+/** Inbox（P66 + V3-P0-3）：待办 / AI 建议 / 消息三 Tab；建议可采纳、建任务、确认 Plan、撤销。 */
+interface Suggestion {
+  type: "derived" | "plan" | "action";
+  id: string;
+  obj_type?: string; obj_id?: string; title?: string; kind?: string;
+  confidence?: number | null; conclusion?: string | null; reason?: string | null;
+  next_step?: string | null; investigation?: InvestigationData | null; time?: string;
+  ui?: UiComponentSpec | null;
+  op?: string; diff?: Record<string, unknown>; status?: string;
+  target_type?: string; target_id?: string;
+  tool_id?: string; undo_payload?: Record<string, unknown>;
+}
+
 export function InboxScreen() {
-  const [tab, setTab] = useState<"todos" | "messages">("todos");
+  const [tab, setTab] = useState<"todos" | "suggestions" | "messages">("todos");
   const [todos, setTodos] = useState<{ id: number; title: string; overdue: boolean; deadline: string | null }[]>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [messages, setMessages] = useState<{ id: number; category: string; title: string; content: string | null; read: boolean; time: string }[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -192,6 +206,10 @@ export function InboxScreen() {
     setLoading(true);
     try {
       setTodos(await apiGet("/inbox/todos"));
+      try {
+        const sg = await apiGetFull<{ items: Suggestion[] }>("/inbox/suggestions");
+        setSuggestions(sg.data?.items ?? []);
+      } catch { setSuggestions([]); } // 建议失败不阻断待办/消息
       const full = await apiGetFull<{ id: number; category: string; title: string; content: string | null; read: boolean; time: string }[]>("/inbox/messages");
       setMessages(full.data);
       setUnread(full.unread ?? 0);
@@ -237,6 +255,26 @@ export function InboxScreen() {
   const readAll = async () => {
     try { await apiPost("/inbox/messages/read-all", {}); await load(); } catch { /* 静默 */ }
   };
+  // V3-P0-3：建议办理（建任务 = Plan，人确认后执行；反馈走 ai_feedback）
+  const suggestionTask = async (s: Suggestion) => {
+    try {
+      await apiPost(`/inbox/suggestions/${s.id}/task`, {
+        title: s.next_step || s.conclusion || undefined,
+      });
+      await load();
+      Alert.alert("已生成提案", "任务将在你确认后创建（Inbox 待确认卡）。");
+    } catch (e) {
+      Alert.alert("提交失败", e instanceof Error ? e.message : "请稍后重试");
+    }
+  };
+  const suggestionFeedback = async (id: string, decision: "accept" | "ignore") => {
+    try { await apiPost(`/inbox/suggestions/${id}/feedback`, { decision }); await load(); }
+    catch (e) { Alert.alert("反馈失败", e instanceof Error ? e.message : "请稍后重试"); }
+  };
+  const decidePlan = async (id: string, accept: boolean) => {
+    try { await apiPost(`/ai/gov/plans/${id}/${accept ? "accept" : "reject"}`, {}); await load(); }
+    catch (e) { Alert.alert("操作失败", e instanceof Error ? e.message : "请稍后重试"); }
+  };
   const ICON: Record<string, string> = { task_assigned: "📋", task_completed: "✅", pool_recalled: "🌊", pool_claimed: "🤝", system: "📣" };
 
   return (
@@ -244,6 +282,9 @@ export function InboxScreen() {
       <View style={styles.tabs}>
         <TouchableOpacity style={[styles.tab, tab === "todos" && styles.tabOn]} onPress={() => setTab("todos")}>
           <Text style={[styles.tabText, tab === "todos" && styles.tabTextOn]}>待办（{todos.length}）</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.tab, tab === "suggestions" && styles.tabOn]} onPress={() => setTab("suggestions")}>
+          <Text style={[styles.tabText, tab === "suggestions" && styles.tabTextOn]}>AI 建议（{suggestions.length}）</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.tab, tab === "messages" && styles.tabOn]} onPress={() => setTab("messages")}>
           <Text style={[styles.tabText, tab === "messages" && styles.tabTextOn]}>消息{unread > 0 ? `（${unread}）` : ""}</Text>
@@ -262,6 +303,61 @@ export function InboxScreen() {
             </View>
           )}
           ListEmptyComponent={<Text style={styles.empty}>🎉 没有待办</Text>}
+        />
+      ) : tab === "suggestions" ? (
+        <FlatList
+          data={suggestions}
+          keyExtractor={(i) => `${i.type}-${i.id}`}
+          contentContainerStyle={{ padding: 16 }}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+          renderItem={({ item }) => (
+            <View style={styles.suggCard}>
+              {item.type === "derived" && (
+                <>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <AiBadge />
+                    <Text style={styles.rowTitle}>{item.title || item.obj_type}</Text>
+                  </View>
+                  <View style={{ marginTop: 6 }}>
+                    <AiUiRenderer components={item.ui ? [item.ui] : []} />
+                  </View>
+                  {item.reason ? <Text style={styles.meta}>理由：{item.reason}</Text> : null}
+                  <AiEvidencePanel investigation={item.investigation} />
+                  <View style={{ flexDirection: "row", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                    <TouchableOpacity style={styles.miniButton} onPress={() => suggestionTask(item)}>
+                      <Text style={{ color: "#2563eb", fontSize: 12 }}>采纳并建任务</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.miniButton} onPress={() => suggestionFeedback(item.id, "accept")}>
+                      <Text style={{ color: "#2563eb", fontSize: 12 }}>采纳</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.miniButton} onPress={() => suggestionFeedback(item.id, "ignore")}>
+                      <Text style={{ color: "#6b7280", fontSize: 12 }}>忽略</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+              {item.type === "plan" && (
+                <>
+                  <Text style={styles.rowTitle}>待确认：{item.op}</Text>
+                  {item.reason ? <Text style={styles.meta}>理由：{item.reason}</Text> : null}
+                  <Text style={styles.meta} numberOfLines={3}>{JSON.stringify(item.diff ?? {})}</Text>
+                  <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+                    <TouchableOpacity style={styles.miniButton} onPress={() => decidePlan(item.id, true)}>
+                      <Text style={{ color: "#2563eb", fontSize: 12 }}>确认执行</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.miniButton} onPress={() => decidePlan(item.id, false)}>
+                      <Text style={{ color: "#6b7280", fontSize: 12 }}>拒绝</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+              {item.type === "action" && (
+                <UndoCard actionId={item.id} title={item.tool_id || "AI 自动动作"}
+                  detail={JSON.stringify(item.undo_payload ?? {}).slice(0, 120)} />
+              )}
+            </View>
+          )}
+          ListEmptyComponent={<Text style={styles.empty}>今天没有需要 AI 帮你判断的事</Text>}
         />
       ) : (
         <View style={{ flex: 1 }}>
@@ -299,6 +395,7 @@ export function InboxScreen() {
 
 const styles = StyleSheet.create({
   row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  suggCard: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8 },
   rowUnread: { backgroundColor: "#eff6ff" },
   unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#2563eb" },
   readAllButton: { alignItems: "flex-end", paddingHorizontal: 16, paddingTop: 12 },

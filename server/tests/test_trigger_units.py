@@ -17,12 +17,13 @@ from modules.trigger.engine import (  # noqa: E402
 def test_rules_eight_p0_rows():
     """PRD §5.7.5 的 8 行 P0 全登记（B-R06 P1 三行 + C-R09 补 #12/#7/#15/#6 四行 → 总 15；P0 事件集由 check_contracts 机检）。"""
     rules = load_rules()
-    # D-03：18/18 + 「合同附件上传」新增行（设计 v2.2 §5.3）+ opp.daily_scan（核查 P2-07：cron:opp_scan 巡检面）= 20
-    assert len(rules) == 20
+    # D-03：18/18 + 「合同附件上传」新增行（设计 v2.2 §5.3）+ opp.daily_scan（核查 P2-07）
+    # + opp.after_approval（PRD #3「审批决定后」）= 21
+    assert len(rules) == 21
     ids = {r["id"] for r in rules}
     assert {"lead.created", "lead.daily_scan", "opp.opened_or_scan", "approval.submitted",
             "customer.created", "lead.established", "bid.accepted_or_upload_ed" if False else
-            "bid.accepted_or_uploaded", "opp.window_overdue"} <= ids
+            "bid.accepted_or_uploaded", "opp.window_overdue", "opp.after_approval"} <= ids
     # P0-04 修复面：cron:opp_scan 必须有监听行（此前 scheduler 派发无人监听，游标空转）
     assert "cron:opp_scan" in {r["event"] for r in rules}
 

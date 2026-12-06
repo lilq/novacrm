@@ -2,7 +2,7 @@
  * I6 双端 1:1：图片走 /ai/ocr（EXIF 剥离 + RapidOCR），语音走 /ai/voice/transcribe（ff_asr 门控，
  * 自托管 ASR 不外发云端）；OCR 文本回填文本框进入同一 AI 录入链路（拍照建档）。 */
 import React, { useState } from "react";
-import { AiBadge } from "./aiui";
+import { AiBadge, AiUiRenderer, UiComponentSpec } from "./aiui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 
@@ -42,6 +42,10 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // OCR/转写进行中提示
   const [establish, setEstablish] = useState(true); // C-R01：默认确认即立项（四对象落库）
+  const [voiceResult, setVoiceResult] = useState<{
+    answer?: string; intent?: string; plan_id?: string | null;
+    components?: UiComponentSpec[]; degraded?: boolean;
+  } | null>(null);
 
   const capture = useMutation({
     mutationFn: () => api.post<CaptureResult>("/ai/capture", { raw_text: raw }),
@@ -125,6 +129,27 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  // V3-P2-1：语音助手（直接问答/建任务，不进入结构化录入）
+  const onVoiceAgent = async (file: File) => {
+    setError(null);
+    setBusy("上传录音 → 语音助手…");
+    try {
+      const fd = new FormData();
+      fd.append("purpose", "voice");
+      fd.append("file", file);
+      const up = await api.upload<{ file_id: string }>("/files", fd);
+      const out = await api.post<{
+        answer?: string; intent?: string; plan_id?: string | null;
+        components?: UiComponentSpec[]; degraded?: boolean;
+      }>("/ai/voice/agent", { file_id: up.file_id });
+      setVoiceResult(out.data);
+    } catch (e) {
+      setError(errMsg(e, "语音助手失败"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const fields: [string, string][] = [
     ["project_name", "项目名称"],
     ["customer_name", "客户单位"],
@@ -164,6 +189,11 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
                 <input type="file" className="hidden" accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/amr,.wav,.mp3,.m4a,.amr"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void onPickAudio(f); e.target.value = ""; }} />
               </label>
+              <label className="border rounded px-2 py-1 cursor-pointer hover:bg-gray-50">
+                🧠 语音助手（问答/建任务）
+                <input type="file" className="hidden" accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/amr,.wav,.mp3,.m4a,.amr"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void onVoiceAgent(f); e.target.value = ""; }} />
+              </label>
               {busy && <span className="text-blue-600 self-center">{busy}</span>}
             </div>
             <textarea
@@ -173,6 +203,17 @@ export default function AiCaptureDialog({ onClose }: { onClose: () => void }) {
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
             />
+            {voiceResult && (
+              <div className="border rounded p-3 text-sm space-y-2 bg-indigo-50/30">
+                <div className="flex items-center gap-2"><AiBadge />
+                  <span className="text-xs text-gray-400">语音助手 · 意图 {voiceResult.intent ?? "chat"}</span>
+                  {voiceResult.degraded && <span className="text-xs text-amber-700">降级</span>}
+                </div>
+                {voiceResult.answer && <div className="text-gray-800">{voiceResult.answer}</div>}
+                <AiUiRenderer components={voiceResult.components} />
+                {voiceResult.plan_id && <div className="text-xs text-indigo-600">已生成任务提案（Plan {voiceResult.plan_id}），确认后创建。</div>}
+              </div>
+            )}
             {error && <div className="text-sm text-amber-700 bg-amber-50 rounded px-3 py-2">{error}</div>}
             <div className="flex justify-end gap-2">
               <button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">

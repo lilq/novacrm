@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
 import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { Badge, BTN, CARD, INPUT, Notice, PageHead, TD, TH, errMsg, money, useMsg, type Tone } from "./i7ui";
-import { AiBadge, SourcePanel } from "./aiui";
+import { AiBadge, LineageData, MetricLineage, SourcePanel } from "./aiui";
 
 interface AskResult {
   run_id: string;
@@ -31,6 +31,10 @@ interface AskResult {
   smq_raw?: string | null;
   guard?: { verdict: string; reason: string | null };
   explain?: { est_rows?: number; total_cost?: number };
+  // V3-P1-5：命中的语义层口径（只读；点击看血缘）
+  semantic_metrics?: { id: string; name: string; view: string; column: string;
+    description?: string; unit?: string | null; formula_sql?: string | null;
+    synonyms?: string[]; match_score?: number }[];
 }
 interface History { question: string; sql: string | null; status: string; row_count: number | null; time: string }
 
@@ -45,6 +49,13 @@ export default function AskData() {
   const m = useMsg();
   const [q, setQ] = useState("");
   const [showSql, setShowSql] = useState(false);
+  const [lineage, setLineage] = useState<LineageData | null>(null);
+  const loadLineage = async (metricId: string) => {
+    try {
+      const r = await api.get<LineageData>(`/ai/semantic/lineage?metric_id=${metricId}`);
+      setLineage(r.data);
+    } catch { setLineage(null); }
+  };
 
   const history = useQuery({ queryKey: ["ask-history"], queryFn: () => api.get<History[]>("/ai/ask-data/history"), retry: false });
   const ask = useMutation({
@@ -108,6 +119,20 @@ export default function AskData() {
                 <SourcePanel rows={sourceRows} /> {/* C-R06 审计三件 + EXPLAIN 预检 */}
               </div>
             </>
+          )}
+          {(d.semantic_metrics?.length ?? 0) > 0 && (
+            <div className="px-4 py-2 text-xs border-t bg-indigo-50/30">
+              <div className="text-gray-500 mb-1">命中口径（点击看血缘）：</div>
+              <div className="flex flex-wrap gap-2">
+                {d.semantic_metrics!.map((sm) => (
+                  <button key={sm.id} onClick={() => void loadLineage(sm.id)}
+                    className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-indigo-700 hover:bg-indigo-50">
+                    {sm.name}（{sm.view}.{sm.column}）
+                  </button>
+                ))}
+              </div>
+              {lineage && <div className="mt-2"><MetricLineage data={lineage} /></div>}
+            </div>
           )}
           {d.status !== "ok" && (
             <div className="p-4 text-sm space-y-2">

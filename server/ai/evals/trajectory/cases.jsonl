@@ -1,0 +1,5 @@
+{"case_id":"lead_evaluate","skill":"lead.evaluate","min_runs":1,"min_turns":1,"require_tools":["llm.evaluate"],"max_degraded_rate":0.2,"max_latency_p95_ms":15000}
+{"case_id":"opp_evaluate","skill":"opp.evaluate","min_runs":1,"min_turns":1,"require_tools":["llm.evaluate"],"max_degraded_rate":0.2,"max_latency_p95_ms":15000}
+{"case_id":"approval_pre_review","skill":"approval.pre_review","min_runs":1,"min_turns":1,"require_tools":["llm.evaluate"],"max_degraded_rate":0.2,"max_latency_p95_ms":20000}
+{"case_id":"bid_parse_checklist","skill":"bid.parse_checklist","min_runs":1,"min_turns":1,"require_tools":["llm.evaluate"],"max_degraded_rate":0.25,"max_latency_p95_ms":30000}
+{"case_id":"customer_profile","skill":"customer.profile","min_runs":1,"min_turns":1,"require_tools":["llm.evaluate"],"max_degraded_rate":0.2,"max_latency_p95_ms":20000}

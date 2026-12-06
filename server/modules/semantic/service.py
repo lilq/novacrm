@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -102,3 +104,33 @@ async def review_metric(session: AsyncSession, tenant_id: int, reviewer: tuple[i
     row.pending_by = None
     row.gmt_modify_time = func.now()
     return {"id": str(row.id), "status": "published" if decision == "approve" else "rejected"}
+
+
+# ── V3-P1-5：问数口径匹配与血缘（纯函数，供 routes 与单测共用）──────────────
+
+def match_metrics(question: str, metrics: list[dict], limit: int = 5) -> list[dict]:
+    """把问题匹配到已生效指标：名称/同义词命中优先，中文按字符覆盖率兜底。"""
+    q = (question or "").lower()
+    scored: list[tuple[float, dict]] = []
+    for m in metrics:
+        names = [m.get("name") or ""] + list(m.get("synonyms") or [])
+        score = 0.0
+        for n in names:
+            n = str(n).lower().strip()
+            if n and n in q:
+                score = max(score, 1.0)
+        name = str(m.get("name") or "")
+        if name:
+            chars = {c for c in name if not c.isspace()}
+            if chars:
+                score = max(score, 0.6 * sum(1 for c in chars if c in q) / len(chars))
+        if score > 0:
+            scored.append((round(score, 3), m))
+    scored.sort(key=lambda x: -x[0])
+    return [{**m, "match_score": s} for s, m in scored[:limit]]
+
+
+def lineage(metric: dict, dimensions: list[dict], terms: list[dict]) -> dict:
+    """指标血缘：公式依赖视图 + 同视图维度 + 术语别名。"""
+    deps = sorted(set(re.findall(r"\b(v_[a-z0-9_]+)\b", str(metric.get("formula_sql") or ""), re.I)))
+    return {"metric": metric, "dimensions": dimensions, "terms": terms, "views": deps}

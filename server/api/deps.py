@@ -104,6 +104,28 @@ async def require_principal(
     return principal
 
 
+async def ensure_ai_live(principal: PrincipalContext) -> None:
+    """AI 入口统一止血判定（AI_DESIGN §4.2〔AI31〕/G0-4）。
+
+    全局 kill switch 开启时，所有会发起模型调用的入口返回 503 KILL.RUNNING；
+    纯检索/业务读写不受影响（规则引擎照常运行——PRD 原则 12）。
+    此前 kb/ask、KB 审核建议、Inbox 摘要、采集/条款初筛、投标 AI、客户画像等入口
+    未做该判定，止血时仍会继续调模型（安全口径不一致）。
+    """
+    from ai.gateway import KillSwitchActive, check_kill_switch
+
+    from .routes.flags import is_flag_on
+
+    async def _flag_checker(tenant_id, key):
+        return await is_flag_on(tenant_id, key)
+
+    try:
+        await check_kill_switch(_flag_checker, tenant_id=principal.tenant_id)
+    except KillSwitchActive as exc:
+        raise HTTPException(status_code=503, detail={
+            "code": "KILL.RUNNING", "message": "AI 全局止血生效中"}) from exc
+
+
 def actor_of(principal: PrincipalContext) -> tuple[int, str]:
     """(creator_id, creator_name)：审计/业务表 creator_name 记真实姓名（缺名兜底「成员{ID}」）。"""
     return principal.user_id, principal.realname or f"成员{principal.user_id}"
