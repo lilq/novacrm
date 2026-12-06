@@ -18,7 +18,7 @@ keys:
   customer.decision_note:         # 决策链叙述（结构化的决策角色在 crm_contact.decision_role）
     scope: customer
     cardinality: single
-    writers: [a3_project, member]
+    writers: [a3_project, a8_coach, member]   # a8_coach = 实际在跑的抽取器（memory.extract）
     data_class: 2
     ttl_days: 365
     min_trust_to_activate: 2
@@ -27,7 +27,7 @@ keys:
   project.commitment:            # 双方承诺事项（含到期日）
     scope: project
     cardinality: multi(max=20)
-    writers: [a3_project, member]
+    writers: [a3_project, a8_coach, member]   # a8_coach = 实际在跑的抽取器（memory.extract）
     data_class: 2
     ttl_days: 365                # 实现：max(ttl_days, valid_to + 180 天)——承诺有效期长于一年时按 valid_to+180d
     min_trust_to_activate: 2

@@ -94,6 +94,8 @@ _pending_streams: set = set()  # 防 GC：请求返回后后台生成任务必�
 class CopilotChatBody(BaseModel):
     text: str = Field(min_length=2, max_length=5000, description="自然语言问题（直接答疑，不走工具提案）")
     context: dict | None = Field(default=None, description="页面上下文（透明拼入模型）")
+    session_id: str | None = Field(default=None, max_length=64,
+                                   description="多轮会话标识（缺省 default；仅同一 membership 可续接）")
 
 
 @router.post("/copilot/chat", status_code=202)
@@ -143,27 +145,61 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
 
         await publish_event(principal.tenant_id, principal.user_id, "ai.stream.begin",
                             {"run_id": str(_run_id), "skill": "chat.assistant"})
+        session_id = body.session_id or "default"
         try:
+            # P1-1 工作记忆：读会话窗口 → 按 token 预算渲染（超预算的旧轮次已压缩/省略）
+            from ai.routes_registry import ctx_window_for
+            from ai.working_memory import load_session, render_context
+
+            record = await load_session(principal.tenant_id, principal.membership_id, session_id)
+            history = render_context(record, int(ctx_window_for("chat.assistant") * 0.25)) or None
             agen = stream_chat_reply(
                 tenant_id=principal.tenant_id, user_id=principal.user_id,
                 membership_id=principal.membership_id, permissions=principal.permissions,
                 data_scope=principal.data_scope, caller_tokens=list(principal.caller_tokens),
                 text=body.text, context=body.context, realname=principal.realname,
-                require_serving=require_serving, run_id=_run_id,
+                require_serving=require_serving, run_id=_run_id, history=history,
             )
+            answer_parts: list[str] = []
             async for ev in agen:
                 if ev.get("final_meta"):
+                    # 被回答引用的记忆才刷新使用/TTL（未被引用的召回不续命）
+                    cited = [int(x) for x in (ev.get("cited_memory_ids") or []) if str(x).isdigit()]
+                    if cited:
+                        try:
+                            from infra.db import tenant_session
+                            from modules.memory.service import mark_cited
+
+                            async with tenant_session(principal.tenant_id) as _s:
+                                await mark_cited(_s, principal.tenant_id, cited)
+                                await _s.commit()
+                        except Exception as exc:  # noqa: BLE001 — 使用统计失败不影响已送达回答
+                            from infra.log import get_logger
+
+                            await get_logger("memory").awarning("memory mark_cited failed", error=str(exc))
                     # B-P0-1 答案层引用元数据帧（非 delta）：独立事件类型供来源面板渲染；
                     # 此前误入 delta 通道 → ev["delta"] KeyError → 生成器被 GC 关闭 → run 记 interrupted
                     await publish_event(principal.tenant_id, principal.user_id, "ai.stream.meta",
                                         {"run_id": str(ev["run_id"]),
                                          "citations": ev.get("citations") or [],
+                                         "memory_citations": ev.get("memory_citations") or [],
                                          "trace_id": ev.get("trace_id")})
                     continue
+                answer_parts.append(str(ev.get("delta") or ""))
                 await publish_event(principal.tenant_id, principal.user_id, "ai.stream.delta",
                                     {"run_id": str(ev["run_id"]), "delta": ev["delta"]})
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
                                 {"run_id": str(_run_id), "status": "ok"})
+            from ai.working_memory import append_turn
+
+            await append_turn(principal.tenant_id, principal.membership_id, session_id,
+                              user_text=body.text, assistant_text="".join(answer_parts))
+            # P0-1：聊天答疑成功后把成员原话投递到记忆抽取 outbox（提问式文本/无锚点不触发）
+            from api.memory_jobs import emit_chat_extract_event
+
+            await emit_chat_extract_event(tenant_id=principal.tenant_id, user_id=principal.user_id,
+                                          membership_id=principal.membership_id, text=body.text,
+                                          context=body.context, chat_run_id=_run_id)
         except LlmUnavailable as exc:
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
                                 {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
@@ -177,4 +213,5 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
     _pending_streams.add(task)
     await session.commit()
     return {"code": "OK", "data": {"run_id": str(_run_id), "skill": "chat.assistant",
+                                   "session_id": body.session_id or "default",
                                    "ws_hint": "订阅 ws://…/ws 并按 type=ai.stream.* 且 run_id 过滤"}}

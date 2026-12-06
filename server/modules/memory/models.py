@@ -1,8 +1,9 @@
 """记忆 ORM（AI_MEMORY_DESIGN §4；DDL 见迁移 d5f9b3c7a1e2）。只映射业务读写用到的列（embedding 向量列经 SQL 读写）。"""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import ARRAY, JSON, BigInteger, Boolean, DateTime, Integer, Numeric, SmallInteger, String, Text, text
+from sqlalchemy import (ARRAY, JSON, BigInteger, Boolean, Date, DateTime, Integer, Numeric, SmallInteger, String,
+                        Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import Base
@@ -42,4 +43,62 @@ class AgentMemory(Base):
     source_taint: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     obj_principals: Mapped[list] = mapped_column(ARRAY(Text), nullable=False, default=list)
     rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class AiMemoryKeyConfig(Base):
+    """租户级记忆键策略（P1-3）：只允许收窄——禁用键或缩短 TTL，不能新增键/延长 TTL。"""
+    __tablename__ = "ai_memory_key_config"
+    __table_args__ = (UniqueConstraint("tenant_id", "mem_key", name="uq_mem_key_config"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    mem_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ttl_days_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiMemoryUserSetting(Base):
+    """成员级开关（P1-3）：关闭后不再写入/读取该成员的 user scope 偏好（对象记忆不受影响）。"""
+    __tablename__ = "ai_memory_user_setting"
+    __table_args__ = (UniqueConstraint("tenant_id", "membership_id", name="uq_mem_user_setting"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    membership_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiMemoryKeyState(Base):
+    """记忆键熔断（P1-3；MM11）：tripped 后该键停止读写，抽取器也不再产出。"""
+    __tablename__ = "ai_memory_key_state"
+    __table_args__ = (UniqueConstraint("tenant_id", "mem_key", name="uq_mem_key_state"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    mem_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0 normal / 1 tripped
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tripped_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    tripped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restored_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiMemoryMetricDaily(Base):
+    """记忆质量日指标（P2-3）：修正率/陈旧率/引用率/积压等，供周报与治理台读取。"""
+    __tablename__ = "ai_memory_metric_daily"
+    __table_args__ = (UniqueConstraint("tenant_id", "metric_date", name="uq_mem_metric_day"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    metric_date: Mapped[date] = mapped_column(Date, nullable=False)
+    metrics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

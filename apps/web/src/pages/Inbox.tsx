@@ -28,7 +28,9 @@ function InboxSummary() {
 }
 
 interface Todo { id: number; title: string; deadline: string | null; status: number; overdue: boolean }
-interface Msg { id: number; category: string; title: string; content: string | null; read: boolean; time: string }
+interface MsgAction { label: string; op: string; body?: Record<string, unknown> }
+interface MsgRef { obj_type?: string; obj_id?: string; actions?: MsgAction[] }
+interface Msg { id: number; category: string; title: string; content: string | null; ref?: MsgRef | null; read: boolean; time: string }
 
 const CATEGORY_ICON: Record<string, string> = {
   task_assigned: "📋",
@@ -59,6 +61,11 @@ export default function Inbox() {
   const readAll = useMutation({
     mutationFn: () => api.post("/inbox/messages/read-all", {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-messages"] }),
+  });
+  const memoryAction = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      api.post(`/ai/memory/${id}/suggestion`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["inbox-messages"] }),
   });
   const unread = (msgs.data as unknown as { unread?: number })?.unread ?? 0;
 
@@ -96,19 +103,38 @@ export default function Inbox() {
       ) : (
         <div className="bg-white rounded-lg shadow">
           {(msgs.data?.data ?? []).map((m) => (
-            <button
+            <div
               key={m.id}
+              role="button"
+              tabIndex={0}
               onClick={() => !m.read && readOne.mutate(m.id)}
-              className={`w-full text-left flex items-start gap-2 px-4 py-3 border-b last:border-0 text-sm ${m.read ? "" : "bg-blue-50/60"}`}
+              onKeyDown={(e) => { if (e.key === "Enter" && !m.read) readOne.mutate(m.id); }}
+              className={`w-full text-left flex items-start gap-2 px-4 py-3 border-b last:border-0 text-sm cursor-pointer ${m.read ? "" : "bg-blue-50/60"}`}
             >
               <span className="text-base leading-5">{CATEGORY_ICON[m.category] ?? "📣"}</span>
               <span className="flex-1">
                 <span className={`block ${m.read ? "text-gray-600" : "font-medium"}`}>{m.title}</span>
                 {m.content && <span className="block text-xs text-gray-400 mt-0.5">{m.content}</span>}
+                {m.ref?.obj_type === "agent_memory" && m.ref.obj_id && (m.ref.actions?.length ?? 0) > 0 && (
+                  <span className="flex gap-2 mt-2">
+                    {m.ref.actions!.map((a) => (
+                      <button
+                        key={a.op + a.label}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          memoryAction.mutate({ id: String(m.ref?.obj_id), body: a.body ?? {} });
+                        }}
+                        className="text-xs border rounded px-2 py-0.5 hover:bg-gray-50"
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                  </span>
+                )}
                 <span className="block text-xs text-gray-300 mt-0.5">{fmtTime(m.time)}</span>
               </span>
               {!m.read && <span className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />}
-            </button>
+            </div>
           ))}
           {!msgs.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("inbox.messagesPlaceholder")}</div>}
         </div>

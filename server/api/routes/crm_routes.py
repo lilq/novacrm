@@ -392,6 +392,14 @@ async def update_opportunity(opp_id: int, body: OppUpdate, session: AsyncSession
 @router.post("/activities", status_code=201)
 async def create_activity(body: FollowBody, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     act = await crm.create_activity(session, principal.tenant_id, actor_of(principal), body.model_dump())
+    # 记忆自动抽取（P0-1）：跟进/拜访原文是软知识的主要来源；事件与业务写入同事务，scheduler 负责投递
+    if body.content:
+        from ..memory_jobs import add_activity_extract_event
+
+        await add_activity_extract_event(session, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                                         content=body.content, activity_type=body.activity_type,
+                                         activity_type_id=body.activity_type_id,
+                                         membership_id=principal.membership_id)
     await session.commit()
     return {"code": "OK", "data": {"id": act.id, "content": act.content}}
 

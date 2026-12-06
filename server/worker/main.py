@@ -404,10 +404,19 @@ async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, a
                     return await _finish(2, "MEMBERSHIP.NOT_FOUND")
                 resolved = await resolve_skill(session, tenant_id, "memory.extract",
                                                agent_id=AUTHOR_AGENT)
+                from modules.memory.policy import (blocked_keys, effective_keys,
+                                                   user_memory_enabled)
+
+                tenant_keys = await effective_keys(session, tenant_id)
+                exclude = {k for k, v in tenant_keys.items() if v.get("enabled") is False}
+                exclude |= await blocked_keys(session, tenant_id)
+                if not await user_memory_enabled(session, tenant_id, principal.membership_id):
+                    exclude |= {k for k, v in tenant_keys.items() if v.get("scope") == "user"}
                 cands = await extract_candidates(tenant_id=tenant_id, run_id=int(run_id), text=text,
                                                  anchors=anchors, require_serving=require_serving,
                                                  skill_body=resolved.body, skill_version=resolved.version,
-                                                 skill_data_class=resolved.max_data_class)
+                                                 skill_data_class=resolved.max_data_class,
+                                                 exclude_keys=exclude)
                 stats = await commit_candidates(session, p=principal, run_id=int(run_id), author_agent=AUTHOR_AGENT,
                                                sources=[{"kind": "member", "text": text}], source_taint=source_taint,
                                                candidates=cands)

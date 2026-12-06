@@ -52,15 +52,18 @@ async def receivable_factpack(session: AsyncSession, tenant_id: int, receivable_
 
 
 async def memory_preferences(session: AsyncSession, p, customer_id: int | None) -> list[dict]:
-    """客户偏好记忆（〔MM2〕多锚点预鉴权在 memory service 内 fail-closed；失败降级空列表）。"""
-    if not customer_id:
-        return []
+    """客户偏好 + 本人风格记忆（〔MM2〕多锚点预鉴权在 memory service 内 fail-closed；失败降级空列表）。
+
+    无 customer_id 时仍取本人 user scope 偏好（user.reply_style）——个人风格不依赖客户锚点。"""
     try:
         from modules.memory.service import search as mem_search
 
-        hits = await mem_search(session, p=p, anchors=[{"type": "customer", "id": str(customer_id)}],
-                                query="沟通偏好 合作风格 注意事项", k=3)
-        return [{"content": str(h.get("content") or "")[:200],
+        # include_user=True：草稿仅落本人（ai_derived obj_id=user_id），本人回复风格偏好可参与语气适配
+        anchors = [{"type": "customer", "id": str(customer_id)}] if customer_id else []
+        hits = await mem_search(session, p=p, anchors=anchors,
+                                query="沟通偏好 合作风格 注意事项 回复风格", k=3, include_user=True)
+        return [{"scope": "user" if int(h.get("scope_type") or 0) == 4 else "customer",
+                 "content": str(h.get("value_text") or "")[:200],
                  "memory_id": str(h.get("id") or "")} for h in (hits or [])[:3]]
     except Exception:
         return []
