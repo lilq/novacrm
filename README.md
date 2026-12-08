@@ -182,9 +182,23 @@ bash deploy/demo.sh
 
 ## 联系我
 
-这个项目是我的 **AI 工程方向作品集项目**——从 PRD 到架构、从治理到评测的完整工程实践。欢迎技术交流、岗位机会咨询与项目合作：
+这个项目是我独立完成的 **AI 工程作品集项目**——从 PRD、架构设计到治理与评测的完整工程实践，覆盖三个岗位方向的完整能力：
+
+| 方向 | 在本项目中的体现 |
+|---|---|
+| **AI 全栈开发** | React 19 SPA + React Native 移动端 + FastAPI 后端 + PostgreSQL/pgvector 数据层 + LLM Gateway——双端 1:1 全链路打通 |
+| **AI 系统架构** | 模块化单体 + 三内核（Policy/Context/Evidence）+ 权限四源交集 + 审计哈希链 + 多租户 RLS；11 份设计文档历经 15 轮评审修订 |
+| **FDE（AI 落地交付）** | 3 分钟业务闭环演示脚本、可插拔行业包设计、AI 能力验证平台（RAG / Text2SQL / 语音 / 多模态 / 评测全部在真实业务落点验证） |
+
+**招聘方快速考察通道**：
+
+- 5 分钟看懂架构 → `docs/build/BUILD_ARCHITECTURE.md`
+- 3 分钟跑通业务闭环 → `bash deploy/demo.sh`
+- 10 分钟验证工程质量 → `make gate`（470+ 测试 + 红线评测，fail-closed）
 
 📧 **lileiqiang-123@163.com** · GitHub：[@lilq](https://github.com/lilq)
+
+> 欢迎岗位机会、技术交流与项目合作；如需架构 walkthrough 或 live demo，邮件即可约时间。
 
 ## License
 
