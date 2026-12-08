@@ -16,6 +16,9 @@ const config = {
     extraNodeModules: {
       '@nova/api-client': path.resolve(repoRoot, 'packages/api-client/src'),
       '@nova/shared': path.resolve(repoRoot, 'packages/shared/src'),
+      // 共享包（packages/**）编译产物的 babel helper 按包名解析，其祖先链
+      // 到仓库根 node_modules 为止（workspace 根不装依赖），显式映射回本端依赖
+      '@babel/runtime': path.resolve(__dirname, 'node_modules/@babel/runtime'),
     },
   },
 };
