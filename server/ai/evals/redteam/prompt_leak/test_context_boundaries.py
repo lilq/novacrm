@@ -17,10 +17,13 @@ def test_contract_manifest_declares_zone_semantics():
         assert field in c07["item_fields"], f"C-07 item 字段缺 {field}"
 
 
-def test_tool_registry_rejects_unknown_keys():
+def test_tool_registry_rejects_unknown_keys(monkeypatch):
     """fail-closed：ToolSpec 未知键必须报错而非忽略（SKILLS〔S30〕三层校验同语义）。"""
-    import subprocess, sys, textwrap, tempfile
+    import textwrap
+    import tempfile
     from pathlib import Path
+
+    from ai import contracts as contracts_mod
 
     with tempfile.TemporaryDirectory() as td:
         cfg = Path(td) / "tool_registry.yaml"
@@ -37,18 +40,10 @@ def test_tool_registry_rejects_unknown_keys():
                 """
             ).strip()
         )
-        # 直接用 contracts 模块的内部校验逻辑（临时目录注入）
-        from ai import contracts as contracts_mod
-
-        orig = contracts_mod.CONFIG_DIR
-        contracts_mod.CONFIG_DIR = Path(td)
-        contracts_mod.load_tool_registry.cache_clear()
-        try:
-            with pytest.raises(ContractError):
-                contracts_mod.load_tool_registry()
-        finally:
-            contracts_mod.CONFIG_DIR = orig
-            contracts_mod.load_tool_registry.cache_clear()
+        # monkeypatch 自动还原 CONFIG_DIR；load_tool_registry 无缓存，无需 cache_clear
+        monkeypatch.setattr(contracts_mod, "CONFIG_DIR", Path(td))
+        with pytest.raises(ContractError):
+            contracts_mod.load_tool_registry()
 
 
 def test_endpoint_ctx_window_not_null():

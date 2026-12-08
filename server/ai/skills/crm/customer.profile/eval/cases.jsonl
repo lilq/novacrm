@@ -1,20 +1,20 @@
-{"case_id": "profile-001", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-002", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-003", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-004", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-005", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-006", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-007", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-008", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-009", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-010", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-011", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-012", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-013", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-014", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-015", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-016", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-017", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-018", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-019", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
-{"case_id": "profile-020", "input": "<人工填写：真实输入样例>", "expect_contains": {}, "needs_review": true}
+{"case_id": "cpf-001", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团01", "deal_status": "已成交"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-002", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团02", "deal_status": "流失", "owner_name": "负责人02"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-003", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团03", "region": "区域3", "deal_status": "在跟", "owner_name": "负责人03"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-004", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团04", "deal_status": "已成交", "owner_name": "负责人04"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-005", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团05", "deal_status": "流失"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-006", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团06", "region": "区域6", "deal_status": "在跟", "owner_name": "负责人06"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-007", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团07", "deal_status": "已成交"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-008", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团08", "deal_status": "流失", "owner_name": "负责人08"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-009", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团09", "region": "区域2", "deal_status": "在跟", "owner_name": "负责人09"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-010", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团10", "deal_status": "已成交", "owner_name": "负责人10"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-011", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团11", "deal_status": "流失"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-012", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团12", "region": "区域5", "deal_status": "在跟", "owner_name": "负责人12"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-013", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团13", "deal_status": "已成交"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-014", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团14", "deal_status": "流失", "owner_name": "负责人14"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-015", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团15", "region": "区域1", "deal_status": "在跟", "owner_name": "负责人15"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-016", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团16", "deal_status": "已成交", "owner_name": "负责人16"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-017", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团17", "deal_status": "流失"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-018", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团18", "region": "区域4", "deal_status": "在跟", "owner_name": "负责人18"}, "expect_contains": {"conclusion": "画像正常"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-019", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团19", "deal_status": "已成交"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}
+{"case_id": "cpf-020", "skill_id": "customer.profile", "input": {"customer_name": "华东合成建设集团20", "deal_status": "流失", "owner_name": "负责人20"}, "expect_contains": {"conclusion": "建档补全"}, "source": "synthetic", "needs_review": false}

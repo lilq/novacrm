@@ -36,12 +36,28 @@ class BigintSafeMiddleware:
             if message["type"] == "http.response.start":
                 start_message = message
                 return
+            # 上游若存在 BaseHTTPMiddleware（如 eval_sandbox），JSON 响应会分块（more_body=True）流出，
+            # 不能当作 SSE 透传——否则雪花 ID 不转换且结尾空帧触发 start_message=None 崩溃。
+            ctype = b""
+            if start_message:
+                for k, v in start_message.get("headers", []):
+                    if k.lower() == b"content-type":
+                        ctype = v
+                        break
+            if b"text/event-stream" in ctype:
+                # SSE：逐帧透传（帧内不做 bigint 转换）
+                if start_message is not None:
+                    await send(start_message)
+                    start_message = None
+                await send(message)
+                return
             body_parts.append(message.get("body", b""))
             if message.get("more_body", False):
-                # 流式（WS 之外的 SSE 类）不处理，透传
-                await send(start_message)
+                # JSON 分块：继续缓冲，末帧统一转换
+                return
+            if start_message is None:
+                # 异常流（未见响应头）：fail-open 原样透传
                 await send(message)
-                start_message = None
                 return
             new_body = _BIGINT_RE.sub(rb'\1"\2"', b"".join(body_parts))
             headers = MutableHeaders(raw=start_message["headers"])

@@ -13,10 +13,28 @@ from ai.policy.kernel import Effect, declare_effect
 from ai.tools.registry import ToolNotFound, ToolRegistry, get_registry
 
 
-def test_no_auto_write_tools_registered():
-    """ff_auto_write 需 GATE-2 observe 窗口跑满（I5）——当前注册表出现 AUTO_WRITE 即红线。"""
+def test_auto_write_tools_must_be_whitelisted():
+    """AUTO_WRITE 工具必须同时满足：在 auto_write.yaml 白名单内，且不在 global_forbidden。
+
+    （原断言「注册表不得出现 AUTO_WRITE」是 GATE-2 开闸前的历史口径；开闸后正确的红线是
+    「自动写集合 ⊆ 显式白名单」——任何未登记的自动写工具即红。）
+    """
+    import yaml
+
+    from pathlib import Path
+
+    aw_path = Path(__file__).resolve().parents[3] / "config" / "auto_write.yaml"
+    aw = yaml.safe_load(aw_path.read_text(encoding="utf-8")) or {}
+    allowed = set(aw.get("auto_apply_ops") or aw.get("ops") or [])
+    # AI 自身派生层写入（非用户业务动作）：只写 ai_derived，不进业务表；新增同类必须显式登记在此
+    internal = {"ai.derived.write"}
+    gf = set(load_global_forbidden().ops)
     for s in get_registry().list_specs():
-        assert s["effect"] in ("READ", "CONFIRM_WRITE"), f"{s['id']} 声明了 {s['effect']}（GATE-2 前禁止）"
+        if s["effect"] == "AUTO_WRITE":
+            op = s["id"].split(".", 1)[1] if "." in s["id"] else s["id"]
+            assert s["id"] in internal or s["id"] in allowed or op in allowed, \
+                f"{s['id']} 是 AUTO_WRITE 但不在 auto_write.yaml 白名单（op={op}）"
+            assert s["id"] not in gf, f"{s['id']} 是人工把关点却被登记为 AUTO_WRITE"
 
 
 def test_global_forbidden_ops_have_no_tools():

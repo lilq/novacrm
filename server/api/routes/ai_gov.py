@@ -42,7 +42,7 @@ from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog, SysMembership, SysUser
 from modules.identity.service import PrincipalContext, kb_tokens
 
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, require_principal, require_step_up
 
 router = APIRouter(prefix="/ai/gov", tags=["ai-governance"])
 
@@ -134,6 +134,7 @@ class OverlayConfirmBody(BaseModel):
 
 @router.post("/overlays/{overlay_id}/confirm")
 async def confirm_overlay_route(overlay_id: int, body: OverlayConfirmBody,
+                                _step_up: None = Depends(require_step_up),
                                 session: AsyncSession = Depends(provide_session),
                                 principal: PrincipalContext = Depends(require_principal)):
     """确认/拒绝 overlay（confirmed_by ≠ proposed_by〔R46〕；单管理员须过 24h 冷却）。

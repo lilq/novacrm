@@ -24,8 +24,11 @@ export function useWsEvents() {
       const live = useAuthStore.getState().token ?? token;
       if (!live) return;
       const last = localStorage.getItem(LS_KEY) ?? "";
+      // 凭据走子协议头而非 URL：URL 会进入 nginx access log 与浏览器历史（AI_SECURITY §3.2）
+      const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(
-        `ws://${location.host}/ws?token=${live}&X-Tenant-Id=${tenantId}${last ? `&last_event_id=${encodeURIComponent(last)}` : ""}`,
+        `${proto}://${location.host}/ws?X-Tenant-Id=${tenantId}${last ? `&last_event_id=${encodeURIComponent(last)}` : ""}`,
+        ["nova.v1", `nova.bearer.${live}`],
       );
       ws.onmessage = (ev) => {
         try {

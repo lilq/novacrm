@@ -103,6 +103,7 @@ export function AccountScreen() {
   const [pw, setPw] = useState({ old_password: "", new_password: "", confirm: "" });
   const [msg, setMsg] = useState<string | null>(null);
   const [mfa, setMfa] = useState<{ secret?: string; code?: string }>({});
+  const [recovery, setRecovery] = useState<string[]>([]);
   const [consents, setConsents] = useState<{ consent_type: string; granted: boolean; time: string | null; source: string }[]>([]);
 
   const load = useCallback(async () => {
@@ -136,8 +137,9 @@ export function AccountScreen() {
   };
   const mfaAction = async (action: "enable" | "disable") => {
     try {
-      await apiPost(`/auth/mfa/${action}`, { code: mfa.code ?? "" });
-      setMsg(action === "enable" ? "MFA 已启用:下次登录需输入验证码" : "MFA 已关闭");
+      const d = await apiPost<{ recovery_codes?: string[] }>(`/auth/mfa/${action}`, { code: mfa.code ?? "" });
+      if (action === "enable") setRecovery(d.recovery_codes ?? []);
+      setMsg(action === "enable" ? "MFA 已启用:请离线保存恢复码" : "MFA 已关闭,恢复码已作废");
       setMfa({}); void load();
     } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "MFA 操作失败"); }
   };
@@ -227,6 +229,21 @@ export function AccountScreen() {
           </TouchableOpacity>
         )}
       </View>
+      {recovery.length > 0 && (
+        <View style={[S.card, { borderWidth: 1, borderColor: "#f59e0b" }]}>
+          <Text style={[S.cardTitle, { color: "#b45309" }]}>恢复码(只显示这一次,请离线保存)</Text>
+          <Text style={S.meta}>认证器丢失时每个恢复码可登录一次;关闭 MFA 会作废全部恢复码。</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+            {recovery.map((c) => (
+              <Text key={c} style={{ fontFamily: "monospace", fontSize: 12, color: "#f9fafb",
+                                     backgroundColor: "#111827", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4 }}>{c}</Text>
+            ))}
+          </View>
+          <TouchableOpacity style={[S.btn, S.btnPrimary, { alignSelf: "flex-start", marginTop: 8 }]} onPress={() => setRecovery([])}>
+            <Text style={{ fontSize: 11, color: "#fff" }}>我已保存</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       <View style={S.card}>
         <Text style={S.cardTitle}>隐私与同意(撤回即停采集并删除数据,留痕可导出)</Text>
         {consents.map((c) => (

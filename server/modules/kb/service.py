@@ -443,18 +443,12 @@ async def invalidate_document(
             "UPDATE kb_chunk SET text = '', embedding = NULL, tsv = NULL "
             "WHERE tenant_id = :t AND doc_id = :d"
         ), {"t": tenant_id, "d": doc.id})).rowcount or 0
-        # 2) 检索日志只保留元数据引用 → 剔除该文档的片段引用（hits 为 JSON 列，转 jsonb 过滤）
-        await session.execute(sql_text("""
-            UPDATE kb_search_log s SET hits = (
-                SELECT COALESCE(jsonb_agg(e), '[]'::jsonb)
-                FROM jsonb_array_elements(s.hits::jsonb) e
-                WHERE e->>'doc_id' <> :doc
-            )::json
-            WHERE s.tenant_id = :t AND s.hits IS NOT NULL
-              AND jsonb_typeof(s.hits::jsonb) = 'array'
-              AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.hits::jsonb) e
-                          WHERE e->>'doc_id' = :doc)
-        """), {"t": tenant_id, "doc": str(doc.id)})
+        # 2) 检索日志只保留元数据引用 → 剔除该文档的片段引用（hits 为 JSON 列，转 jsonb 过滤）。
+        # kb_search_log 对应用角色是 append-only：删除权清理必须走受控 SECURITY DEFINER 函数，
+        # 不能直接 UPDATE（否则「应用可随意改写检索审计」，§8.1）。
+        await session.execute(sql_text(
+            "SELECT fn_kb_search_log_redact_doc(:t, :doc)"),
+            {"t": tenant_id, "doc": str(doc.id)})
         # 3) 反馈注释可能含原文引用 → 清除注释与提问（保留采纳计数口径）
         await session.execute(sql_text(
             "UPDATE kb_feedback SET comment = NULL, query = '[已按删除权清除]' "

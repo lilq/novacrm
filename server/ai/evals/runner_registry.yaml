@@ -1,0 +1,41 @@
+schema: ai_eval_runner_registry/v1
+# 每个 skill 的 G2 runner 归属（AI_EVAL §6.4「G2 全集跑得到」）。
+# runner=generic → scripts/eval_all_skills.py 统一执行（读 SKILL.md 提示词 + cases.jsonl）。
+# 新增 skill 必须在此登记，否则 check_eval_assets 报「未找到 runner」。
+generic_runner: scripts/eval_all_skills.py
+skills:
+  project.capture: scripts/eval_capture.py
+  qa.nl2sql: scripts/eval_nl2sql.py
+  task.debrief: scripts/eval_debrief.py
+  memory.extract: scripts/eval_memory.py
+  doc.extract: scripts/eval_doc_extract.py
+  mail.draft: scripts/eval_mail_draft.py
+  customer360.profile: scripts/eval_profile_diff.py
+  semantic.diff: scripts/eval_profile_diff.py
+  intel.scan: scripts/eval_collection_intel.py
+  contract.clause_screen: scripts/eval_collection_intel.py
+  intel.competitor_profile: scripts/eval_d2_skills.py
+  ops.config_audit: scripts/eval_d2_skills.py
+  ops.onboard_guide: scripts/eval_d2_skills.py
+  task.prepare: scripts/eval_d3_skills.py
+  report.weekly: scripts/eval_d3_skills.py
+  report.monthly_perf: scripts/eval_d3_skills.py
+  approval.flow_draft: scripts/eval_d5_skills.py
+  perf.comment_draft: scripts/eval_d5_skills.py
+  customer.segment: scripts/eval_d5_skills.py
+  report.attribution: scripts/eval_d5_skills.py
+  group.material_brief: scripts/eval_d5_skills.py
+  lead.establish.followup: scripts/eval_a2_pipeline.py
+  bid.draft_section: scripts/eval_bid_pipeline.py
+  approval.pre_review: generic
+  bid.extract: generic
+  bid.parse_checklist: generic
+  bid.quote_hint: generic
+  customer.profile: generic
+  insight.interpret: generic
+  lead.evaluate: generic
+  opp.evaluate: generic
+  opp.window_advice: generic
+  project.daily_brief: generic
+  router.classify: generic
+  win_loss.draft: generic

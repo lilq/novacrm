@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Text } from "react-native";
-import { NavigationContainer } from "@react-navigation/native";
+import { NavigationContainer, createNavigationContainerRef } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -15,6 +15,7 @@ import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/
 import PoolScreen from "./src/screens/PoolScreen";
 import BoardScreen from "./src/screens/BoardScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
+import SecurityScreen from "./src/screens/SecurityScreen";
 import AskScreen from "./src/screens/AskScreen";
 import KnowledgeScreen from "./src/screens/KnowledgeScreen";
 import ReviewScreen from "./src/screens/ReviewScreen";
@@ -42,6 +43,7 @@ import { session } from "./src/api/client";
 
 const Tab = createBottomTabNavigator();
 const RootStack = createNativeStackNavigator();
+const navRef = createNavigationContainerRef();
 
 function tabIcon(label: string) {
   return ({ focused }: { focused: boolean }) => (
@@ -73,11 +75,15 @@ export default function App() {
       session.clear();
       setAuthed(false);
     });
+    // 管理员 MFA 宽限期到期：任何接口返回 AUTH.MFA_ENROLLMENT_REQUIRED → 跳到账号安全页绑定
+    session.setMfaRequiredHandler(() => {
+      if (navRef.isReady()) navRef.navigate("Account" as never);
+    });
   }, [authed]);
 
   return (
     <SafeAreaProvider>
-      <NavigationContainer>
+      <NavigationContainer ref={navRef}>
         <RootStack.Navigator screenOptions={{ headerTitleStyle: { fontSize: 16 } }}>
           {authed ? (
             <>
@@ -86,6 +92,7 @@ export default function App() {
               <RootStack.Screen name="AiCapture" component={AiCaptureScreen} options={{ title: "AI 录入" }} />
               <RootStack.Screen name="Board" component={BoardScreen} options={{ title: "商机看板" }} />
               <RootStack.Screen name="Settings" component={SettingsScreen} options={{ title: "设置" }} />
+              <RootStack.Screen name="Security" component={SecurityScreen} options={{ title: "安全态势" }} />
               <RootStack.Screen name="Ask" component={AskScreen} options={{ title: "问一问" }} />
               <RootStack.Screen name="Knowledge" component={KnowledgeScreen} options={{ title: "知识库" }} />
               <RootStack.Screen name="KbReview" component={ReviewScreen} options={{ title: "待审区" }} />

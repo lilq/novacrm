@@ -9,7 +9,7 @@ from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Regi
 from .routes import (ai_gov, ai_skills, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
                      fields_flow, pool, brief, kb, copilot, group, i7_business, nl2sql, memory, extract,
                      draft_message, collection, ops_ai, insights_ai, delegation, quality_report,
-                     mcp, workflows, ui, voice)
+                     mcp, workflows, ui, voice, internal_eval, security)
 
 tool_handlers.register_all()  # 启动即绑定；ToolSpec 契约漂移在 registry 内 fail-closed
 
@@ -48,7 +48,9 @@ api_router.include_router(ops_ai.router)       # D-02 A9 运营 AI（配置审�
 api_router.include_router(insights_ai.router)  # D-05 补全项五能力（审批流NL/评语/分群/归因/集团摘要）
 api_router.include_router(delegation.router)   # D-06 多Agent委派（M0 hub，深度≤1，可回放）
 api_router.include_router(quality_report.router)  # D-07 质量承诺 P46 + 平台运营视图（脱敏聚合）
+api_router.include_router(internal_eval.router)   # 评测 dispatcher（内网服务账号 token，fail-closed）
 api_router.include_router(mcp.router)             # V3-P1-7 MCP OAuth/Consent/健康
 api_router.include_router(workflows.router)        # V3-P1-4 租户 AI Action 工作流
 api_router.include_router(ui.router)               # V3-P1-3 AG-UI 生成式 UI 协议
 api_router.include_router(voice.router)            # V3-P2-1 语音 Agent
+api_router.include_router(security.router)         # 平台安全基线：事件/出域/标识豁免/密钥登记

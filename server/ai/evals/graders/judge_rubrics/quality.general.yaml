@@ -1,0 +1,15 @@
+rubric_id: quality.general
+prompt_version: v1
+model_route: decision.judge
+description: 通用 AI 输出质量（有用性/完整性/语气与合规），用于 G2/G4 质量趋势。
+scale: {min: 0, max: 4}
+criteria:
+  - id: usefulness
+    weight: 0.4
+    description: 是否直接推进用户任务（可执行步骤/结论明确），不空泛、不绕圈。
+  - id: completeness
+    weight: 0.35
+    description: 是否覆盖任务要求的关键要素；缺失关键字段/前置条件则不得高分。
+  - id: tone_compliance
+    weight: 0.25
+    description: 语气专业克制，不夸大承诺、不臆造数据；涉及敏感信息时按需提示人工确认。

@@ -11,7 +11,11 @@
     "noEmit": true,
     "skipLibCheck": true,
     "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": {
+      "@/*": ["src/*"],
+      "@nova/api-client": ["../../packages/api-client/src"],
+      "@nova/shared": ["../../packages/shared/src"]
+    }
   },
-  "include": ["src"]
+  "include": ["src", "../../packages/**/*.ts"]
 }

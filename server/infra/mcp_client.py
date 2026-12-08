@@ -59,6 +59,30 @@ async def _quarantine_persist(server_id: int) -> None:
         await log.aerror("mcp quarantine persist failed（隔离态未落库）", server=server_id, error=str(exc))
 
 
+async def _record_fingerprint_event(tenant_id: int, server_id: int) -> None:
+    """MCP 工具面漂移写安全事件（SEC-P1，§7/§8.2）。
+
+    独立连接 + 独立事务：调用方随后会因 drift 抛错并回滚，安全事件不能随之消失。
+    RLS 需要租户上下文，故在同一事务内 set_config。
+    """
+    from .db import get_engine
+    from .snowflake import new_id
+
+    engine = get_engine()
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
+            await conn.execute(text(
+                "INSERT INTO security_event (id, tenant_id, severity, category, title, detail, source, status) "
+                "VALUES (:id, :t, 'SEC-P1', 'mcp.fingerprint_drift', :title, "
+                "CAST(:detail AS jsonb), 'mcp_client', 'open')"),
+                {"id": new_id(), "t": tenant_id,
+                 "title": f"MCP server {server_id} 工具面指纹漂移，已隔离",
+                 "detail": json.dumps({"server_id": server_id}, ensure_ascii=False)})
+    except Exception as exc:  # noqa: BLE001 — 台账写失败不改变「拒绝调用」主语义
+        await log.aerror("mcp drift security_event write failed", server=server_id, error=str(exc))
+
+
 async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int) -> dict:
     """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。"""
     row = (await session.execute(text(
@@ -109,6 +133,7 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
         # 拒绝语义在 streams 上下文**外**抛（P2-02 实测：anyio TaskGroup 会把上下文内异常包成
         # ExceptionGroup，McpError 语义被「unhandled errors in a TaskGroup」吞掉——演练断言失真）
         drift: str | None = None
+        fingerprint_drift = False
         result = None
         async with streams as handles:
             read, write = handles[0], handles[1]
@@ -121,6 +146,7 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                 if current_fp != srv["fingerprint_sha256"]:
                     # KI1 修复（P2-02）：隔离写独立连接/独立事务立即提交——调用方回滚不再丢失隔离态
                     await _quarantine_persist(server_id)
+                    fingerprint_drift = True
                     await log.awarning("mcp fingerprint drift → quarantined", server=server_id)
                     drift = "MCP 工具面指纹漂移——server 已自动 quarantined（〔D24〕漂移隔离；复审后解封）"
                 elif tool_name not in {t.name for t in tools}:
@@ -128,6 +154,8 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                 elif drift is None:
                     result = await cs.call_tool(tool_name, arguments)
         if drift:
+            if fingerprint_drift:
+                await _record_fingerprint_event(tenant_id, server_id)
             raise McpError(drift)
         return {"content": [getattr(c, "text", None) or getattr(c, "data", None) for c in result.content],
                 "is_error": bool(getattr(result, "is_error", False))}

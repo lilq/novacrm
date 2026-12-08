@@ -42,7 +42,7 @@ async function uploadAndProcess(
     if (status === "done" || status === "failed" || status === "pending") return meta;
     if (kind === "asr" && meta.note) return meta;
   }
-  throw new ApiError("处理超时——请稍后在文件记录中查看结果", "COMMON.TIMEOUT");
+  throw new ApiError("COMMON.TIMEOUT", 0, undefined, "处理超时——请稍后在文件记录中查看结果");
 }
 
 /** 拍照/相册 → OCR 文本（拍照建档：文本回填 AI 录入输入框）。 */
@@ -53,7 +53,8 @@ export async function ocrPhoto(
   const meta = await uploadAndProcess(file, "ocr_card", "ocr", onStage);
   const text = meta.ocr?.text ?? "";
   if (!text) {
-    throw new ApiError(meta.ocr?.status === "failed" ? "OCR 失败——照片更清晰或光线充足后重试" : "未识别出文字", "OCR.EMPTY");
+    throw new ApiError("OCR.EMPTY", 0, undefined,
+      meta.ocr?.status === "failed" ? "OCR 失败——照片更清晰或光线充足后重试" : "未识别出文字");
   }
   return { text, lowConfidence: !!meta.ocr?.low_confidence };
 }
@@ -85,6 +86,6 @@ export async function transcribeAudio(
   const note = meta.note ?? {};
   const parts = [note.summary, ...(Array.isArray(note.points) ? note.points : [])].filter(Boolean);
   const text = parts.map(String).join("\n");
-  if (!text) throw new ApiError("转写为空（静音或不支持的格式）", "ASR.EMPTY");
+  if (!text) throw new ApiError("ASR.EMPTY", 0, undefined, "转写为空（静音或不支持的格式）");
   return { text, summary: note.summary ? String(note.summary) : undefined };
 }

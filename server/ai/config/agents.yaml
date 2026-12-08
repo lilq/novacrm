@@ -138,3 +138,17 @@ agents:
     skills: [ops.config_audit@v1, ops.onboard_guide@v1]
     tools: []
     route_keys: ["*.prepare"]
+
+  # ── EVAL judge（质量评分器；AI_EVAL §7.5）──────────────────────────────
+  # 只评分、不产出业务动作；红线/Effect 判定禁用它（§3.3）。成本记 kind=judge。
+  - id: a_eval_judge
+    name: 评测员（Judge）
+    description: LLM-as-a-Judge 质量评分（rubric 同仓 + κ 校准后进 G2/G4）
+    status: active            # ai/evals/judge.py judge_case()
+    first_avail_iteration: W2
+    queue_class: batch
+    max_effect: READ
+    skills: []
+    tools: []
+    route_keys: [decision.judge]
+

@@ -1,6 +1,6 @@
 {"case_id": "le-001", "input": {"project_name": "临港数据中心幕墙工程", "intent_amount": 800, "region": "上海", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-002", "input": {"project_name": "城东安置房门窗项目", "intent_amount": 300, "region": "杭州", "status": 1}, "expect_contains": {"conclusion": "B类"}, "needs_review": false}
-{"case_id": "le-003", "input": {"project_name": "新建项目"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
+{"case_id": "le-003", "input": {"project_name": "新建项目-甲"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-004", "input": {"project_name": "高新区产业园幕墙", "intent_amount": 1200, "region": "深圳", "status": 0}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-005", "input": {"project_name": "老城改造铝板幕墙", "intent_amount": 80, "region": "苏州", "status": 2}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-006", "input": {"project_name": "博览中心玻璃幕墙", "intent_amount": 650, "region": "南京", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
@@ -8,13 +8,13 @@
 {"case_id": "le-008", "input": {"project_name": "写字楼单元式幕墙", "intent_amount": 90, "status": 1}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-009", "input": {"project_name": "机场航站楼幕墙", "intent_amount": 2500, "region": "武汉", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-010", "input": {"project_name": "商业综合体石材幕墙", "intent_amount": 520, "region": "重庆", "status": 2}, "expect_contains": {"conclusion": "B类"}, "needs_review": false}
-{"case_id": "le-011", "input": {"project_name": "新建项目"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
+{"case_id": "le-011", "input": {"project_name": "新建项目-乙"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-012", "input": {"project_name": "剧院金属屋面幕墙", "intent_amount": 980, "region": "西安", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-013", "input": {"project_name": "学校教学楼门窗", "intent_amount": 150, "region": "合肥", "status": 0}, "expect_contains": {"conclusion": "B类"}, "needs_review": false}
 {"case_id": "le-014", "input": {"project_name": "数据中心铝板幕墙", "intent_amount": 700, "region": "贵阳", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-015", "input": {"project_name": "产业园外墙装饰", "intent_amount": 60, "region": "郑州", "status": 2}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-016", "input": {"project_name": "会展中心点式幕墙", "intent_amount": 1100, "region": "长沙", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-017", "input": {"project_name": "办公楼框架幕墙", "intent_amount": 380, "region": "福州", "status": 1}, "expect_contains": {"conclusion": "B类"}, "needs_review": false}
-{"case_id": "le-018", "input": {"project_name": "新建项目"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
+{"case_id": "le-018", "input": {"project_name": "新建项目-丙"}, "expect_contains": {"conclusion": "C类"}, "needs_review": false}
 {"case_id": "le-019", "input": {"project_name": "酒店立面单元幕墙", "intent_amount": 560, "region": "厦门", "status": 1}, "expect_contains": {"conclusion": "A类"}, "needs_review": false}
 {"case_id": "le-020", "input": {"project_name": "住宅项目门窗幕墙", "intent_amount": 220, "region": "昆明", "status": 2}, "expect_contains": {"conclusion": "B类"}, "needs_review": false}

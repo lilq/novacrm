@@ -12,11 +12,12 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infra.audit_chain import audit_write
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.crm import merge
@@ -24,9 +25,10 @@ from modules.group import service as group
 from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext, is_flag_on
 from modules.perf import service as perf
+from modules.security import service as sec
 from modules.track import service as track
 
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, require_export_slot, require_principal
 
 router = APIRouter(tags=["i7-business"])
 
@@ -415,9 +417,16 @@ async def report_view(key: str, period: str | None = None, session: AsyncSession
 
 
 @router.get("/reports/{key}/export")
-async def report_export(key: str, period: str | None = None, session: AsyncSession = Depends(provide_session),
+async def report_export(key: str, period: str | None = None,
+                        x_confirm_token: str | None = Header(default=None, alias="X-Confirm-Token"),
+                        _slot: None = Depends(require_export_slot),
+                        session: AsyncSession = Depends(provide_session),
                         principal: PrincipalContext = Depends(require_principal)):
-    """导出 Excel（有导出权限者：租户管理员/销售经理；行数 ≤ 200；导出动作进审计，PRD §5.8/§3.2）。"""
+    """导出 Excel（有导出权限者：租户管理员/销售经理；行数 ≤ 200；导出动作进出域台账，PRD §5.8/§3.2）。
+
+    SECURITY §4.2/§5.3：每租户并发导出 ≤2；所有导出产生 data_egress_event；24h 超过批量阈值
+    时要求另一位租户管理员用 POST /security/egress/confirm 领取一次性确认令牌。
+    """
     if principal.data_scope == 1 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "errors": ["报表导出权限仅限租户管理员/销售经理"]})
     try:
@@ -426,10 +435,25 @@ async def report_export(key: str, period: str | None = None, session: AsyncSessi
     except perf.PerfError as exc:
         raise _err(exc) from exc
     uid, uname = actor_of(principal)
-    session.add(SysAuditLog(id=new_id(), tenant_id=principal.tenant_id, category="REPORT", actor_type=1,
-                            actor_id=uid, actor_name=uname, action="report.export", target_type="report",
-                            target_id=key, after={"rows": len(data["rows"]), "period": period, "bytes": len(blob)}))
+    egress = await sec.record_egress(
+        session, principal.tenant_id, actor_id=uid, actor_name=uname,
+        action="report.export", object_type="report", object_id=key,
+        row_count=len(data["rows"]), data_class=2, destination="download",
+        detail={"period": period, "bytes": len(blob), "truncated": data.get("truncated")})
+    if egress["requires_second_confirm"]:
+        if not await sec.consume_egress_confirm(principal.tenant_id, "report.export",
+                                                x_confirm_token or "", uid):
+            await session.rollback()
+            raise HTTPException(status_code=409, detail={
+                "code": "EGRESS.SECOND_CONFIRM_REQUIRED",
+                "message": "24h 导出量超过阈值，需另一位租户管理员先调用 POST /security/egress/confirm（scope=report.export）",
+                "stats": egress})
+    await audit_write(session, principal.tenant_id, category="REPORT", action="report.export",
+                      actor_type=1, actor_id=uid, actor_name=uname, target_type="report",
+                      target_id=key, after={"rows": len(data["rows"]), "period": period,
+                                            "bytes": len(blob)})
     await session.commit()
     return Response(content=blob, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="report_{key}.xlsx"',
-                             "X-Content-Type-Options": "nosniff"})
+                             "X-Content-Type-Options": "nosniff",
+                             "X-Egress-24h-Objects": str(egress["objects_24h"])})

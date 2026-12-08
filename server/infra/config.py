@@ -34,8 +34,28 @@ class Settings(BaseSettings):
     s3_public_endpoint: str = ""
 
     jwt_secret: str = "dev-only-change-me"
+    jwt_secret_previous: str = ""      # 轮换重叠期：旧 key 只验签不签发，15min access 自然过渡
     jwt_access_ttl_min: int = 15       # SECURITY §3：access 15min
     jwt_refresh_ttl_day: int = 30      # refresh 30 天，一次性刷新 + 家族撤销
+
+    # Web/API 基线（SECURITY §4.1）：精确 origin 白名单，逗号分隔；空 = 仅同源（不启用 CORS）。
+    # 禁止 "*"：通配 origin 会让任意站点携带用户凭据发起跨域读写。
+    allowed_origins: str = ""
+    # 是否信任反向代理写入的 X-Real-IP / X-Forwarded-Proto（nginx 前置时开启；
+    # API 端口若直接暴露公网则必须关闭，否则客户端可伪造来源 IP 绕过限流）
+    trust_proxy: bool = False  # 只有经 nginx 前置时才可开启（compose 显式注入）；直连公网必须关闭
+    # /metrics 抓取令牌（SECURITY §7.3 内部服务认证）：设置后 Prometheus 需携带 Bearer；
+    # 生产未设置时该端点隐藏（404），避免匿名暴露实例指标与跨租户聚合快照。
+    metrics_token: str = ""
+    # step-up 窗口（SECURITY §3.2：敏感动作需近 5 分钟内的第二因子会话）
+    step_up_window_sec: int = 300
+    # 管理员 MFA 强制（SECURITY §3.1）：宽限期内未绑定只提示，到期后权限冻结（auth 路由除外）
+    mfa_enforce_admin: bool = True
+    mfa_grace_days: int = 30
+    # 登录/注册限流（SECURITY §4.2；三维计数中的账号与 IP 两维在服务端强制执行）
+    login_rate_per_min: int = 20
+    login_ip_rate_per_min: int = 60
+    register_ip_rate_per_min: int = 30   # 含 E2E 多租户场景；单邮箱另有 3/min 限流
 
     # Argon2id 参数（SECURITY §3〔N127〕：m=64MB, t=3, p=4）
     argon2_time_cost: int = 3
@@ -45,9 +65,23 @@ class Settings(BaseSettings):
     # 敏感字段加密（TECH §2〔T11〕三列制）：32 字节 base64 主密钥，按租户 HKDF 派生
     field_encryption_key: str = ""
     blind_index_key: str = ""
+    # 审计日锚点签名密钥（与数据加密/JWT 密钥域分离；未配置时回退字段密钥，见 §8.1）
+    audit_anchor_key: str = ""
+    # 日锚点异地/独立存储副本目录（§8.1：锚点在独立存储 + 异地；配置后每次封段写第二份）
+    audit_anchor_mirror_dir: str = ""
 
     log_level: str = "INFO"
     timezone: str = "Asia/Shanghai"
+
+    # 对外站点地址（密码重置链接等）
+    app_public_url: str = "http://localhost"
+    # SMTP 发送通道（未配置时生产只记录「已请求」不落令牌；开发写 warning 便于联调）
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@novacrm.local"
+    smtp_starttls: bool = True
 
     # 登录失败锁定（SECURITY §3：5 次失败锁 15min，退避 15m/1h/6h）
     login_max_failures: int = 5

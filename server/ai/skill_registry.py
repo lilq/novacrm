@@ -540,6 +540,40 @@ async def set_skill_status(session: AsyncSession, skill_id: str, version: str, s
             "gray_tenants": list(row.gray_tenants or []), "reason": row.quarantine_reason}
 
 
+async def rollback_on_g4(session: AsyncSession, skill_id: str, *, reason: str,
+                         actor_name: str = "eval-g4") -> dict:
+    """G4 超阈值自动回滚（AI_EVAL §5.2）：当前 active → quarantined，回退上一 deprecated → active。
+
+    只改状态机，不删版本；审计走 `set_skill_status` 的 AI 类别（另补一条 AI_EVAL_CONFIG）。
+    """
+    rows = await _load_rows(session, skill_id)
+    if not rows:
+        raise SkillRegistryError("SKILL.NOT_FOUND", f"未注册 Skill: {skill_id}")
+    active = [r for r in rows if r.status == "active"]
+    if not active:
+        raise SkillRegistryError("SKILL.NOT_ACTIVE", f"{skill_id} 没有 active 版本可回滚")
+    current = max(active, key=lambda r: _version_num(r.version))
+    quarantined = await set_skill_status(
+        session, skill_id, current.version, "quarantined",
+        reason=f"G4 auto-rollback: {reason}"[:255], actor_name=actor_name)
+    previous = [r for r in rows
+                if r.status == "deprecated" and _version_num(r.version) < _version_num(current.version)]
+    restored = None
+    if previous:
+        prev = max(previous, key=lambda r: _version_num(r.version))
+        restored = await set_skill_status(
+            session, skill_id, prev.version, "active",
+            reason=f"G4 auto-rollback restore: {reason}"[:255], actor_name=actor_name)
+    from infra.audit_chain import audit_write
+
+    await audit_write(session, 0, category="AI_EVAL_CONFIG", action="eval.g4.rollback",
+                      actor_id=0, actor_name=actor_name, target_type="ai_skill",
+                      target_id=f"{skill_id}@{current.version}",
+                      after={"reason": reason, "quarantined": quarantined,
+                             "restored": restored})
+    return {"skill_id": skill_id, "quarantined": quarantined, "restored": restored}
+
+
 async def propose_skill_overlay(session: AsyncSession, tenant_id: int, skill_id: str, *,
                                 patch: dict, proposed_by: int, note: str | None = None,
                                 base_version: str | None = None,

@@ -26,6 +26,7 @@ export default function Account() {
   const sessions = useQuery({ queryKey: ["auth-sessions"], queryFn: () => api.get<SessionRow[]>("/auth/sessions"), retry: false });
   const consents = useQuery({ queryKey: ["consents"], queryFn: () => api.get<{ items: ConsentRow[] }>("/auth/consents"), retry: false });
   const [mfa, setMfa] = useState<{ secret: string; code: string; otpauthUri?: string }>({ secret: "", code: "" });
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
 
   const mfaSetup = useMutation({
     mutationFn: () => api.post<{ otpauth_uri: string; secret: string }>("/auth/mfa/setup"),
@@ -34,13 +35,19 @@ export default function Account() {
   });
   const mfaToggle = useMutation({
     mutationFn: (vars: { action: "enable" | "disable" }) =>
-      api.post(`/auth/mfa/${vars.action}`, { code: mfa.code }),
-    onSuccess: (_d, vars) => {
+      api.post<{ recovery_codes?: string[] }>(`/auth/mfa/${vars.action}`, { code: mfa.code }),
+    onSuccess: (d, vars) => {
       m.ok(vars.action === "enable" ? "MFA 已启用：下次登录需输入认证器验证码" : "MFA 已关闭");
+      if (vars.action === "enable") setRecoveryCodes(d.data.recovery_codes ?? []);
       setMfa({ secret: "", code: "" });
       void qc.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (e) => m.err(e, "MFA 操作失败"),
+  });
+  const regenRecovery = useMutation({
+    mutationFn: () => api.post<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes", { code: mfa.code }),
+    onSuccess: (d) => { setRecoveryCodes(d.data.recovery_codes); m.ok("恢复码已重新生成，旧码全部作废"); },
+    onError: (e) => m.err(e, "恢复码生成失败"),
   });
   const consentMut = useMutation({
     mutationFn: (vars: { type: string; action: "grant" | "revoke" }) =>
@@ -106,6 +113,7 @@ export default function Account() {
             <div className="flex gap-2 items-center">
               <input className={INPUT} placeholder="认证器当前验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
               <button className={BTN_PLAIN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "disable" })}>关闭 MFA</button>
+              <button className={BTN_PLAIN} disabled={!mfa.code || regenRecovery.isPending} onClick={() => regenRecovery.mutate()}>重新生成恢复码</button>
             </div>
           </>
         ) : mfa.secret ? (
@@ -125,6 +133,19 @@ export default function Account() {
           <button className={BTN} onClick={() => mfaSetup.mutate()}>绑定两步验证</button>
         )}
       </div>
+
+      {recoveryCodes.length > 0 && (
+        <div className={`${CARD} p-4 text-sm border-2 border-amber-300`}>
+          <div className="font-medium mb-2 text-amber-700">恢复码（只显示这一次，请离线保存）</div>
+          <div className="text-xs text-gray-600 mb-2">
+            认证器丢失时，每个恢复码可登录一次；使用后立即失效。关闭 MFA 会作废全部恢复码。
+          </div>
+          <div className="grid grid-cols-5 gap-2 font-mono text-xs">
+            {recoveryCodes.map((c) => <span key={c} className="bg-gray-900 text-gray-100 rounded px-2 py-1 text-center">{c}</span>)}
+          </div>
+          <button className={`${BTN} mt-3`} onClick={() => setRecoveryCodes([])}>我已保存</button>
+        </div>
+      )}
 
       <div className={`${CARD} overflow-hidden`}>
         <div className="px-4 py-3 text-sm font-medium border-b">隐私与同意(逐项状态;撤回即停采集并删除已采集数据,append-only 留痕)</div>

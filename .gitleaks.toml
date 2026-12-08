@@ -1,0 +1,14 @@
+# gitleaks 配置（AI_SECURITY §8.3 密钥扫描）：继承默认规则，仅豁免「测试夹具/文档示例」。
+# 真实凭据（生产 JWT/字段密钥/对象存储密钥/备份密钥）不在豁免范围——命中即阻断合并且触发轮换。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "测试夹具与文档示例中的非生产常量"
+paths = [
+  '''server/tests/.*''',
+  '''server/ai/evals/.*''',
+  '''\.env\.example''',
+  '''\.woodpecker\.yml''',
+  '''docs/.*''',
+]

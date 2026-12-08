@@ -65,7 +65,7 @@ async def main() -> int:
             text = case["input"]
             try:
                 result = await chat_completion(
-                    tenant_id=0, route_key=ROUTE_KEY, agent_id="a3_project", skill_version="v1",
+                    tenant_id=0, kind="eval", route_key=ROUTE_KEY, agent_id="a3_project", skill_version="v1",
                     system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",
                     user_content=_summarize_prompt(text, skill.body), response_json=True,
                     max_tokens=1600, temperature=0.2)

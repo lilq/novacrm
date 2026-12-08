@@ -16,7 +16,7 @@ async def _one(session, skill, case, uid):
     fp = case["input"]
     exp = case.get("expect_contains", {})
     body = skill.body
-    result = await chat_completion(tenant_id=0, route_key="*.evaluate", agent_id="a3_project",
+    result = await chat_completion(tenant_id=0, kind="eval", route_key="*.evaluate", agent_id="a3_project",
                                    skill_version="v1", system=body,
                                    user_content=f"事实包：\n{json.dumps(fp, ensure_ascii=False)}\n按 rubric 输出 JSON。",
                                    response_json=True, max_tokens=600, temperature=0.2)

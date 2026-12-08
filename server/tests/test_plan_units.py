@@ -169,6 +169,7 @@ def test_undo_table_follows_tool():
 
 # ── B-W03 八态收口：superseded / modified / PLAN.STALE_FIELDS ──────────
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_plan_superseded_on_repropose():
     """superseded：同对象同 op 的旧 pending 被新提案替代（八态 superseded 赋值路径）。"""
@@ -199,6 +200,7 @@ async def test_plan_superseded_on_repropose():
         assert p2["status"] == "pending"
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_plan_modified_on_accept_with_diff():
     """modified：确认人修改 args → status=modified，diff 记两版（八态 modified 赋值路径）。"""
@@ -230,6 +232,7 @@ async def test_plan_modified_on_accept_with_diff():
         assert row.diff["args"] == {"title": "人改版"}
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_plan_stale_fields():
     """PLAN.STALE_FIELDS：diff 涉及字段被他人改动 → 字段级 stale（〔R29〕真比对）。"""
@@ -267,6 +270,7 @@ async def test_plan_stale_fields():
             await _check_field_stale(s, row)
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_plan_maker_checker_risk_graded():
     """maker-checker 分级（2026-11-28 裁决）：低风险弱值写（task.create）委托人本人可验收；

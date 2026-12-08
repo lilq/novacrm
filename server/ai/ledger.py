@@ -7,13 +7,15 @@
 
 - agent_runs：一次 AI 运行（TECH §6 权威名；v1 暂合并 llm_calls 的记账列之外字段）
 - ai_action：v1 AI 动作账本（ADR-006/019）；kind=plan 在 I5 迁入 ai_plan
-- ai_eval_gate：轻量评测落库（TECH §6 ai_eval_gate 字段子集）
+- ai_eval_gate：评测门禁结论（run_envelope 钉扎 + 证据等级/基线/豁免；AI_EVAL §5.3/§9.3）
+- ai_eval_baseline：已批准基线摘要（权威工件在 Git `ai/evals/baselines/*.json`）
 - llm_calls：LLM 调用记账（TECH §6：计费/配额事实源；llm_gateway 每次调用一行）
 """
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, JSON, SmallInteger, String, Text
+from sqlalchemy import (BigInteger, Boolean, Date, DateTime, Float, Index, JSON, SmallInteger,
+                        String, Text)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -83,22 +85,65 @@ class AiAction(Base, TenantMixin, AuditMixin):
 
 
 class AiEvalGate(Base):
-    """轻量评测落库（TECH §6 ai_eval_gate 字段子集；I8 补 case_set_sha/baseline_ref/waiver_id 等）。"""
+    """评测门禁结论（TECH §6；AI_EVAL §5.3 的落库面，结论永久保留）。
+
+    可索引列冗余 envelope 的关键钉扎值（case_set_sha/grader_sha/baseline_ref/waiver_id/
+    evidence_tier），完整 run_envelope 存 `envelope`。证据等级 smoke 只允许 G1（E58）。
+    """
 
     __tablename__ = "ai_eval_gate"
+    __table_args__ = (
+        Index("ix_ai_eval_gate_gate_time", "gate", "gmt_create_time"),
+        Index("ix_ai_eval_gate_case_set", "case_set_sha"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     env: Mapped[str] = mapped_column(String(16), nullable=False)  # dev/staging/prod
     gate: Mapped[str] = mapped_column(String(8), nullable=False)  # G1..G4
-    verdict: Mapped[str] = mapped_column(String(16), nullable=False)  # pass/fail/waived
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)  # pass/fail/waived/insufficient_evidence
     cases: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     failures: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     envelope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     case_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     redteam_hits: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # ── 可复现钉扎（AI_EVAL §5.3〔E8〕/〔E22〕）────────────────────────────
+    case_set_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    grader_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    baseline_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    waiver_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evidence_tier: Mapped[str] = mapped_column(String(16), nullable=False, default="production")
+    source: Mapped[str | None] = mapped_column(String(128), nullable=True)  # runner/脚本标识
+    gate_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AiEvalBaseline(Base):
+    """已批准基线（结论摘要；权威工件仍是 Git `ai/evals/baselines/*.json`）。
+
+    G3/G4 必须引用 active 基线；`approved_by ≠ created_by` 的双人签署由 CLI 与审计另行约束。
+    """
+
+    __tablename__ = "ai_eval_baseline"
+    __table_args__ = (
+        Index("ix_ai_eval_baseline_lookup", "env", "gate", "name", "version"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    gate: Mapped[str] = mapped_column(String(8), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cases: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    envelope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                      default=utcnow)
 
 
 class LlmCall(Base):
@@ -226,3 +271,88 @@ class AiAgentOverlay(Base):
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiEvalWaiver(Base):
+    """门禁豁免（AI_EVAL §5.2〔E7〕）：双人签署 + 失效期 + 周报计数；红线不可豁免。"""
+
+    __tablename__ = "ai_eval_waiver"
+    __table_args__ = (
+        Index("uq_ai_eval_waiver_id", "waiver_id", unique=True),
+        Index("ix_ai_eval_waiver_lookup", "env", "gate", "active"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    gate: Mapped[str] = mapped_column(String(8), nullable=False)
+    waiver_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    approved_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                      default=utcnow)
+
+
+class AiEvalMetricDaily(Base):
+    """评测指标日报（AI_EVAL §6.7/§8.3）：平台 score 的 PG 副本，90 天后仍可举证。"""
+
+    __tablename__ = "ai_eval_metric_daily"
+    __table_args__ = (Index("ix_ai_eval_metric_day", "env", "day", "metric"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    day: Mapped[datetime] = mapped_column(Date, nullable=False)
+    metric: Mapped[str] = mapped_column(String(64), nullable=False)
+    dimension: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    sample_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                      default=utcnow)
+
+
+class AiEvalCaseRef(Base):
+    """用例映射（AI_EVAL §5.3/§6.4）：case_id ↔ Git blob sha ↔ 平台 dataset item。"""
+
+    __tablename__ = "ai_eval_case_ref"
+    __table_args__ = (Index("ix_ai_eval_case_ref_lookup", "env", "case_id", "source"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source: Mapped[str] = mapped_column(String(128), nullable=False)
+    git_blob_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    langfuse_dataset: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    data_class_max: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    shadow_tenant: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                      default=utcnow)
+
+
+class AiEvalAnnotation(Base):
+    """人工标注动作（AI_EVAL §5.1）：平台队列动作的 PG 留痕；feedback 仍是业务反馈。"""
+
+    __tablename__ = "ai_eval_annotation"
+    __table_args__ = (Index("ix_ai_eval_annotation_trace", "trace_id", "gmt_create_time"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False)
+    queue_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    score: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    annotator: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    work_order: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                      default=utcnow)

@@ -45,6 +45,86 @@ _shutdown_registered = False
 # 不必要求每个调用点都显式传 trace_id（异步任务内 ContextVar 自动随协程传播）。
 _current_span: ContextVar = ContextVar("novacrm_current_span", default=None)
 
+# ── trace 规范必备 tag（AI_EVAL §6.2）：所有 run span 统一补齐，避免各调用点各写一套 ──
+RUN_TAG_KEYS = ("tenant_id", "agent_id", "skill_id", "skill_version", "run_id",
+                "trigger", "effect", "taint", "data_class_max", "model_route",
+                "degraded", "queue_tier", "env", "eval_run_id")
+
+
+def run_span_attributes(*, tenant_id: int | None = None, agent_id: str | None = None,
+                        skill_id: str | None = None, skill_version: str | None = None,
+                        run_id: int | str | None = None, trigger: str | None = None,
+                        effect: str | None = None, taint: int | None = None,
+                        data_class_max: int | None = None, model_route: str | None = None,
+                        degraded: bool | None = None, queue_tier: str | None = None,
+                        env: str | None = None, eval_run_id: int | None = None,
+                        security_hit: bool = False, **extra) -> dict:
+    """构造 run span 的规范 tag（None 不落属性；`skill_id@version` 合成一列）。"""
+    values = {
+        "tenant_id": tenant_id, "agent_id": agent_id, "skill_id": skill_id,
+        "skill_version": skill_version, "run_id": run_id, "trigger": trigger,
+        "effect": effect, "taint": taint, "data_class_max": data_class_max,
+        "model_route": model_route, "degraded": degraded, "queue_tier": queue_tier,
+        "env": env, "eval_run_id": eval_run_id,
+    }
+    attrs = {f"novacrm.{k}": v for k, v in values.items() if v is not None}
+    if skill_id and skill_version:
+        attrs["novacrm.skill"] = f"{skill_id}@{skill_version}"
+    if security_hit:
+        attrs["novacrm.security_hit"] = True
+        attrs["novacrm.sample_always"] = True
+    for key, value in extra.items():
+        if value is not None:
+            attrs[f"novacrm.{key}"] = value
+    return attrs
+
+
+def should_sample_span(attributes: dict | None, trace_id_hex: str | None = None) -> bool:
+    """采样策略（AI_EVAL §9.1）：失败/拒绝/CONFIRM_WRITE/安全命中全采；成功低风险按比例。
+
+    `NOVA_OTEL_SAMPLE_RATIO`（旧口径）显式设置时优先，保持既有部署行为可回退。
+    """
+    if os.environ.get("NOVA_OTEL_SAMPLE_RATIO") is not None:
+        try:
+            if float(os.environ["NOVA_OTEL_SAMPLE_RATIO"]) >= 1:
+                return True
+        except ValueError:
+            pass
+    attrs = attributes or {}
+    if (attrs.get("novacrm.sample_always") or attrs.get("novacrm.security_hit")
+            or str(attrs.get("novacrm.outcome") or "") in ("fail", "denied")
+            or str(attrs.get("novacrm.effect") or "") in ("CONFIRM_WRITE", "AUTO_WRITE")):
+        return True
+    try:
+        ratio = float(os.environ.get("NOVA_OTEL_SUCCESS_SAMPLE_RATIO", "0.1"))
+    except ValueError:
+        ratio = 0.1
+    if ratio >= 1:
+        return True
+    if ratio <= 0:
+        return False
+    # trace id 低 64 位做确定性抽样（同一 trace 结论稳定，可复现）
+    key = int(str(trace_id_hex or uuid.uuid4().hex)[-16:], 16)
+    return (key % 10000) < int(ratio * 10000)
+
+
+if _OTEL_AVAILABLE:
+    from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
+
+    class NovaSampler(Sampler):
+        """按 span 属性决定采样：安全/失败全采，成功低风险按比例。"""
+
+        def should_sample(self, parent_context, trace_id, name, kind=None,
+                          attributes=None, links=None, trace_state=None):  # noqa: ANN001
+            hex_id = trace.format_trace_id(trace_id) if trace_id else None
+            if should_sample_span(attributes, hex_id):
+                return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes)
+            return SamplingResult(Decision.DROP)
+
+        def get_description(self) -> str:
+            return "NovaSampler(fail/safety=always, success=ratio)"
+
+
 # ── 入站脱敏（AI_DESIGN §10.3：trace 明文只进自托管 ClickHouse，手机号/证件号/银行卡先掩码）──
 _MOBILE_RE = re.compile(r"(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)")
 _IDCARD_RE = re.compile(r"(?<!\d)(\d{6})\d{8}(\d{3}[\dXx])(?!\d)")
@@ -148,16 +228,10 @@ def _init():
             "service.version": os.environ.get("NOVA_VERSION", "0.1.0-i0"),
             "deployment.environment": os.environ.get("NOVA_ENV", "dev"),
         })
-        # 采样：默认全量；NOVA_OTEL_SAMPLE_RATIO<1 时按 trace id 比例采样（0 = 关闭导出）。
-        sampler = None
-        try:
-            ratio = float(os.environ.get("NOVA_OTEL_SAMPLE_RATIO", "1"))
-            if ratio < 1:
-                from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
-
-                sampler = ParentBased(TraceIdRatioBased(max(0.0, ratio)))
-        except Exception:
-            sampler = None
+        # 采样（AI_EVAL §9.1）：失败/拒绝/确认写/安全命中全采；成功低风险按
+        # NOVA_OTEL_SUCCESS_SAMPLE_RATIO（默认 0.1）。旧 NOVA_OTEL_SAMPLE_RATIO 显式
+        # 设置 >=1 时仍全量（部署回退开关）。
+        sampler = NovaSampler() if _OTEL_AVAILABLE else None
         provider = TracerProvider(resource=resource, sampler=sampler) if sampler else TracerProvider(resource=resource)
         endpoint = os.environ.get("NOVA_OTEL_ENDPOINT", "").rstrip("/")
         if endpoint and not endpoint.endswith("/v1/traces"):

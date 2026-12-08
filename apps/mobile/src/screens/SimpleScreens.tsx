@@ -228,7 +228,7 @@ export function InboxScreen() {
     let failBackoff = 5000; // token 续期失败退 60s，防过期会话无限重连
     const connect = () => {
       if (closed) return;
-      ws = new WebSocket(session.wsUrl());
+      ws = new WebSocket(session.wsUrl(), session.wsProtocols());
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data as string);

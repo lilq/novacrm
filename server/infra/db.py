@@ -286,3 +286,10 @@ class AuditMixin:
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     gmt_modify_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, onupdate=utcnow)
     actor_type: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)  # 1人/2AI/3规则/4系统代理/5集成
+
+
+# 审计哈希链全量覆盖：Base 定义后安装 Session 级 before_flush 钩子。业务模块散点
+# `session.add(SysAuditLog(...))` 在 flush 前自动补 prev_hash/row_hash/seq（AI_SECURITY §8.1）。
+from .audit_chain import install_session_listener  # noqa: E402  （必须晚于 Base 定义）
+
+install_session_listener()

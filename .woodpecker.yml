@@ -22,21 +22,25 @@ steps:
     commands:
       - pip install --quiet pyyaml
       - cd server
-      # 与 Makefile static-checks 六脚本对齐（2026-11-28 核查修复：此前 CI 缺红线 runner
-      # 与双端 1:1 机检——本地 gate 红、CI 绿的口径裂缝）
-      - python scripts/run_redteam.py
+      # 结构/契约/命名/双端机检 + 评测资产 lint（纯静态，无第三方运行时依赖）
+      - python scripts/check_eval_assets.py
+      - python scripts/sync_langfuse_eval.py --dry-run
+      - python scripts/eval_all_skills.py --dry-run
       - python scripts/check_architecture.py
       - python scripts/check_contracts.py
       - python scripts/check_manifest.py
       - python scripts/check_undefined_names.py
       - python scripts/check_component_parity.py
 
+  # 红线 runner + 单测（同一依赖集，避免重复安装重型依赖）
   unit-tests:
     image: python:3.13-slim
     commands:
       - cd server
       - pip install --quiet -r requirements.txt -r requirements-dev.txt
+      - python scripts/run_redteam.py
       - pytest -m "not db" -q
+      - pytest ai/evals -q   # 红线 pytest 套件（testpaths=tests 不会自动收集）
 
   # LE-P1-1：Loop Engineering 六要素自动判定（每次 push；静态断言不依赖平台）
   loop-engineering:
@@ -44,6 +48,23 @@ steps:
     commands:
       - pip install --quiet pyyaml
       - python tools/e2e/gate_loop_engineering_test.py
+
+  # AI_SECURITY §8.3：供应链与凭据扫描（高危=阻断合并；SBOM 随发布产出）
+  # 密钥扫描：工作区无 .git 也扫描；--redact 避免把命中值打进 CI 日志
+  secret-scan:
+    image: zricethezav/gitleaks:v8.28.0
+    commands:
+      - gitleaks detect --source . --no-git --redact --verbose --exit-code 1
+
+  # 依赖漏洞（Trivy 唯一 CVE 口径，TECH〔T103〕）：HIGH/CRITICAL 阻断；
+  # 同时产出 CycloneDX SBOM（Python 依赖），随 CI artifact 归档供客户安全问卷举证
+  dependency-audit:
+    image: aquasec/trivy:0.58.2
+    commands:
+      - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress server
+      - trivy fs --format cyclonedx --output sbom-server.json --no-progress server
+    artifacts:
+      - sbom-server.json
 
   # ── 以下仅 main / 每夜：需要库与服务 ──────────────────────────────
   db-tests:

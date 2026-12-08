@@ -13,7 +13,7 @@
 {"case_id": "oe-013", "input": {"project_name": "公寓幕墙", "stage_code": "bidding", "estimate_amount": null}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
 {"case_id": "oe-014", "input": {"project_name": "体育馆幕墙", "stage_code": "valid", "estimate_amount": 2000}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
 {"case_id": "oe-015", "input": {"project_name": "幕墙改造", "stage_code": "bidding", "estimate_amount": 260}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
-{"case_id": "oe-016", "input": {"project_name": "新建商机"}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
+{"case_id": "oe-016", "input": {"project_name": "新建商机（二期）"}, "expect_contains": {"conclusion": "风险"}, "needs_review": false}
 {"case_id": "oe-017", "input": {"project_name": "总部大楼幕墙", "stage_code": "opened", "estimate_amount": 3100}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}
 {"case_id": "oe-018", "input": {"project_name": "科创园幕墙", "stage_code": "bidding", "estimate_amount": 640}, "expect_contains": {"conclusion": "健康"}, "needs_review": false}
 {"case_id": "oe-019", "input": {"project_name": "物流园门窗", "stage_code": "valid", "estimate_amount": 90}, "expect_contains": {"conclusion": "需关注"}, "needs_review": false}

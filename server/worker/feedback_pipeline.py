@@ -7,7 +7,9 @@
 - 👎 thumb_down（推翻）→ status=pending 即 Annotation Queue——**不自动改 golden**（判定不得静默
   改评测资产）；人工重写 expected_output 后经 resolve 接口落 golden
 - ↩️ undo（撤销）→ 恢复 var/golden_history/ 里最近一次该 skill 的备份（回到上一版本）
-- golden 文件 = `ai/evals/golden/{skill_id}/cases.jsonl`（Git 权威的运行时镜像〔E28〕§5.5）；
+- golden 文件权威位置 = `ai/skills/<domain>/<skill_id>/eval/cases.jsonl`（各 skill 自带评测集，
+  eval_* runner 与 nightly 都读这里）；`ai/evals/golden/{skill_id}/cases.jsonl` 仅作历史兼容
+  回退——此前只写 evals/golden 导致「反馈回流成功但 nightly 永远跑旧集」的双源分叉。
   每次变更前先备份上一版本（撤销窗口不受限——历史备份按时间戳全保留）
 - 回流完成后写 var/feedback_pipeline_last.json 留痕；golden 有变更即置 `pending_eval: true`，
   nightly eval（scheduler G2 作业）读取新 golden 自然生效（golden 每次从文件加载，无缓存层）
@@ -28,6 +30,7 @@ from infra.snowflake import new_id
 log = get_logger("feedback.pipeline")
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
+SKILLS_DIR = SERVER_DIR / "ai" / "skills"
 GOLDEN_DIR = SERVER_DIR / "ai" / "evals" / "golden"
 HISTORY_DIR = SERVER_DIR / "var" / "golden_history"
 PIPELINE_STATE = SERVER_DIR / "var" / "feedback_pipeline_last.json"
@@ -36,6 +39,16 @@ VALID_RATINGS = ("thumb_up", "thumb_down", "undo")
 
 
 def _golden_path(skill_id: str) -> Path:
+    """解析 skill 的权威 golden 文件：skills/**/<skill 目录>/eval/cases.jsonl 优先。
+
+    skill_id 带域前缀（如 `crm.project.capture`），目录名不带域（`project.capture`）——
+    用「去掉首段域前缀」匹配目录；单源原则：runner 读 skills 路径，反馈回流必须写同一文件。
+    evals/golden 仅作历史兼容回退（新 skill 不再使用，避免「回流成功但评测跑旧集」）。
+    """
+    dir_name = skill_id.split(".", 1)[-1]  # crm.project.capture → project.capture
+    for candidate in SKILLS_DIR.rglob("*/eval/cases.jsonl"):
+        if candidate.parent.parent.name in (skill_id, dir_name):
+            return candidate
     return GOLDEN_DIR / skill_id / "cases.jsonl"
 
 

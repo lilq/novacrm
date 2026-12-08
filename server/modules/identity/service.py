@@ -58,6 +58,9 @@ class PrincipalContext:
     # I7 集团域：仅当 X-Tenant-Id 指向集团账户（sys_tenant.type=2）时有值。
     # 管辖范围默认空 = 无管辖（〔R10〕）；集团账户管理员不因该身份获得数据权限（〔R8〕）
     is_group: bool = False
+    # P51 MFA 管理员强制（SECURITY §3.1）：随主体缓存下发，避免每请求查 sys_user
+    mfa_enabled: bool = False
+    user_created_at: str | None = None  # ISO 字符串（缓存 JSON 可序列化）
     group_roles: list[str] = field(default_factory=list)
     managed_tenant_ids: list[int] = field(default_factory=list)
 
@@ -173,8 +176,9 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
         return None
 
     user_row = (
-        await session.execute(select(SysUser.realname).where(SysUser.id == user_id))
-    ).scalar_one_or_none()
+        await session.execute(select(SysUser.realname, SysUser.totp_enabled, SysUser.gmt_create_time)
+                              .where(SysUser.id == user_id))
+    ).first()
 
     role_rows = (
         await session.execute(
@@ -229,8 +233,10 @@ async def resolve_membership(session: AsyncSession, user_id: int, tenant_id: int
         user_id=user_id, sid="", tenant_id=tenant_id, membership_id=ms.id,
         roles=roles, data_scope=data_scope, dept_path=dept_path, caller_tokens=tokens,
         permissions={d: sorted(s) for d, s in perms.items()},
-        realname=user_row or "",
+        realname=(user_row[0] if user_row else "") or "",
         is_group=is_group, group_roles=group_roles, managed_tenant_ids=managed,
+        mfa_enabled=bool(user_row[1]) if user_row else False,
+        user_created_at=user_row[2].isoformat() if user_row and user_row[2] else None,
     )
 
 

@@ -344,6 +344,7 @@ interface QualityReport {
   adoption: { feedback_total: number; adoption_rate: number | null; override_rate: number | null };
   automation: { auto_applied: number; auto_undone: number; total_executed: number; undo_rate: number | null; plans_executed: number; sample: number; sample_sufficient: boolean };
   derived_coverage: { kinds: number } | null;
+  redline?: { hits: number | null; status: "pass" | "fail" | "unavailable"; verdict?: string | null; as_of?: string | null; note?: string } | null;
   cost_units: number;
   note: string | null;
 }
@@ -375,6 +376,13 @@ export function AiQualityScreen() {
           <View style={S.card}>
             <Text style={S.cardTitle}>可用性({r.period})</Text>
             <Text style={S.meta}>运行 {r.availability.run_total} · 成功率 {pct(r.availability.ok_rate)} · 降级率 {pct(r.availability.degraded_rate)}</Text>
+          </View>
+          <View style={S.card}>
+            <Text style={S.cardTitle}>红线集(G1 硬门禁)</Text>
+            {r.redline == null ? <Text style={S.meta}>—</Text>
+              : r.redline.status === "unavailable"
+                ? <Text style={S.meta}>未出数:{r.redline.note ?? "尚无 G1 门禁记录(不展示为 0/通过)"}</Text>
+                : <Text style={S.meta}>{r.redline.status === "pass" ? "0 命中(通过)" : `${r.redline.hits ?? "?"} 命中(不通过)`}{r.redline.as_of ? ` · 截至 ${r.redline.as_of}` : ""}</Text>}
           </View>
           <View style={S.card}>
             <Text style={S.cardTitle}>首字时延(SLA interactive P95 ≤ 3s)</Text>

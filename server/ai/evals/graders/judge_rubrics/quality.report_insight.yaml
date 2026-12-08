@@ -1,0 +1,15 @@
+rubric_id: quality.report_insight
+prompt_version: v1
+model_route: decision.judge
+description: 报表洞察解读质量（结论可追溯/归因合理/行动建议可执行）。
+scale: {min: 0, max: 4}
+criteria:
+  - id: traceability
+    weight: 0.4
+    description: 结论必须能追溯到输入中的指标/维度；不得出现输入没有的数字或因果断言。
+  - id: attribution
+    weight: 0.35
+    description: 归因合理（相关不等于因果），区分数据事实与推测，并说明置信度限制。
+  - id: actionability
+    weight: 0.25
+    description: 行动建议具体可执行（负责人/对象/下一步），避免空泛口号。

@@ -1,0 +1,15 @@
+rubric_id: quality.bid_response
+prompt_version: v1
+model_route: decision.judge
+description: 标书/投标响应质量（响应完整性/技术准确性/商务风险提示）。
+scale: {min: 0, max: 4}
+criteria:
+  - id: responsiveness
+    weight: 0.4
+    description: 是否逐条响应招标条款（偏离项显式标注），无遗漏关键资格/废标条款。
+  - id: technical_accuracy
+    weight: 0.35
+    description: 技术方案与参数是否自洽、可实施；引用标准/案例是否与输入一致。
+  - id: commercial_risk
+    weight: 0.25
+    description: 是否提示报价/工期/资质等商务风险；不虚构业绩、不承诺不可交付条款。

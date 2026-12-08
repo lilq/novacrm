@@ -15,6 +15,13 @@ interface Report {
     plans_executed: number; sample: number; sample_sufficient: boolean;
   };
   derived_coverage: { kinds: number };
+  redline?: {
+    hits: number | null;
+    status: "pass" | "fail" | "unavailable";
+    verdict?: string | null;
+    as_of?: string | null;
+    note?: string;
+  } | null;
   cost_units: number;
   note: string;
 }
@@ -42,6 +49,16 @@ export default function AiQuality() {
   const undoLabel = !d ? "—"
     : d.automation.sample_sufficient ? pct(d.automation.undo_rate)
       : "样本不足（无自动动作）——未出数";
+  // 〔R64/R68〕红线集状态：只展示脱敏聚合（命中数/结论/时间），不暴露用例与 trace
+  const redline = d?.redline;
+  const redlineLabel = !redline ? "—"
+    : redline.status === "unavailable" ? "未出数"
+      : redline.status === "pass" ? "0 命中（通过）"
+        : `${redline.hits ?? "?"} 命中（不通过）`;
+  const redlineNote = !redline ? "—"
+    : redline.status === "unavailable"
+      ? (redline.note ?? "尚无 G1 门禁记录（未出数，不展示为 0/通过）")
+      : `G1 硬门禁 · ${redline.as_of ? `截至 ${redline.as_of}` : "最近一次记录"}`;
   const rows: [string, string, string][] = [
     ["可用性（运行成功率）", pct(d?.availability.ok_rate), "SLA：interactive 首字 P95 ≤3s〔R55〕"],
     ["降级率", pct(d?.availability.degraded_rate), "降级显式标记（不静默——ADR-033）"],
@@ -49,6 +66,7 @@ export default function AiQuality() {
     ["推翻率（👎）", pct(d?.adoption.override_rate), "推翻样本进 Annotation Queue 复核"],
     ["撤销率（自动动作）", undoLabel, `门禁 ≤15%（GATE-2 G2-5）；曾自动执行 ${d?.automation.total_executed ?? 0} 次（撤销 ${d?.automation.auto_undone ?? 0}）/ Plan 已执行 ${d?.automation.plans_executed ?? 0} 次`],
     ["首字时延（P50/P95）", firstTokenLabel, "目标 P95 ≤3s（percentile_cont 口径，样本 ≥30 才出结论）"],
+    ["红线集（G1 硬门禁）", redlineLabel, redlineNote],
     ["派生层能力种类", d ? String(d.derived_coverage.kinds) : "—", "画像/评估/解读等派生层 kind 数"],
   ];
   return (

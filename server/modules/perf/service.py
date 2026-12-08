@@ -701,8 +701,36 @@ async def report(session: AsyncSession, p: PrincipalContext, key: str, *, period
 STAGE_LABELS = {"valid": "有效项目", "bidding": "投标中", "opened": "已开标", "won": "中标", "lost": "失标", "closed": "合同签订"}
 
 
+_SENSITIVE_EXPORT_KEYS = (
+    "mobile", "phone", "tel", "email", "id_card", "id_no", "cert_no", "social_credit",
+)
+
+
+def mask_export_value(key: str, value):
+    """导出模板默认掩码（AI_SECURITY §5.3：L3+ 字段默认走掩码，显式选择明文须带理由留痕）。
+
+    报表当前不含手机号/证件号列；此函数是导出组件的统一兜底——后续新增联系人/客户列时，
+    不掩码即泄露，不能依赖每个报表作者记得处理。
+    """
+    if value is None:
+        return value
+    k = (key or "").lower()
+    if not any(token in k for token in _SENSITIVE_EXPORT_KEYS):
+        return value
+    text = str(value)
+    if "email" in k and "@" in text:
+        local, _, domain = text.partition("@")
+        return (local[:1] + "***") + "@" + domain
+    if "mobile" in k or "phone" in k or "tel" in k:
+        from infra.security import mask_mobile
+
+        return mask_mobile(text)
+    # 证件/社会信用代码：保留前 4 后 4
+    return text[:4] + "****" + text[-4:] if len(text) > 8 else "****"
+
+
 def export_xlsx(key: str, columns: list[tuple[str, str]], rows: list[dict]) -> bytes:
-    """导出 Excel（openpyxl；行数 ≤ export.max_rows）。"""
+    """导出 Excel（openpyxl；行数 ≤ export.max_rows）。敏感列默认掩码。"""
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -710,7 +738,7 @@ def export_xlsx(key: str, columns: list[tuple[str, str]], rows: list[dict]) -> b
     ws.title = key[:31]
     ws.append([label for _k, label in columns])
     for r in rows[:EXPORT_MAX_ROWS]:
-        ws.append([r.get(k) for k, _label in columns])
+        ws.append([mask_export_value(k, r.get(k)) for k, _label in columns])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
