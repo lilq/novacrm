@@ -33,7 +33,11 @@ export function useAiStream() {
       setState({ runId: null, text: "", status: "pending" });
       // 先开 WS 再受理（避免 202 后首帧早于订阅）；run_id 以服务端 ai.stream.begin 帧为准
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws?token=${token}&X-Tenant-Id=${tenantId}`);
+      // 凭据走子协议头而非 URL（URL 会进访问日志）
+      const ws = new WebSocket(
+        `${proto}://${location.host}/ws?X-Tenant-Id=${tenantId}`,
+        ["nova.v1", `nova.bearer.${token}`],
+      );
       wsRef.current = ws;
       ws.onmessage = (ev) => {
         try {

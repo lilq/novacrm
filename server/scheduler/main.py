@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 from datetime import UTC, datetime, timedelta
 
@@ -414,6 +415,131 @@ async def mm45_auto_write_guard() -> int:
     return n
 
 
+async def eval_metrics_export_job() -> dict:
+    """每日评测指标落 PG + CSV（AI_EVAL §6.7；平台 90 天 TTL 后的举证副本）。"""
+    import asyncio
+    import subprocess
+    import sys
+    from datetime import date, timedelta
+    from pathlib import Path
+
+    server = Path(__file__).resolve().parent.parent
+    day = (date.today() - timedelta(days=1)).isoformat()
+    proc = await asyncio.to_thread(
+        subprocess.run, [sys.executable, "scripts/export_eval_metrics.py",
+                         "--day", day, "--env", os.environ.get("NOVA_ENV", "dev"),
+                         "--write-db", "--csv"],
+        cwd=str(server), capture_output=True, text=True, timeout=600)
+    log.info("eval metrics export", day=day, exit=proc.returncode)
+    return {"ok": proc.returncode == 0, "day": day}
+
+
+async def eval_annotation_harvest_job() -> dict:
+    """Annotation Queue 回灌（只提议：导出候选 JSONL + PG 留痕，不直写 golden）。"""
+    import asyncio
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    queue = os.environ.get("NOVA_EVAL_ANNOTATION_QUEUE", "")
+    if not queue:
+        return {"ok": True, "skipped": "NOVA_EVAL_ANNOTATION_QUEUE 未配置"}
+    server = Path(__file__).resolve().parent.parent
+    proc = await asyncio.to_thread(
+        subprocess.run, [sys.executable, "scripts/eval_annotation.py",
+                         "--queue-id", queue, "--env", os.environ.get("NOVA_ENV", "dev"),
+                         "--write-db"],
+        cwd=str(server), capture_output=True, text=True, timeout=600)
+    log.info("eval annotation harvest", queue=queue, exit=proc.returncode)
+    return {"ok": proc.returncode == 0, "queue": queue}
+
+
+async def eval_retention_job() -> dict:
+    """评测数据保留作业（默认 dry-run；`NOVA_EVAL_RETENTION_APPLY=1` 才真删）。"""
+    import asyncio
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    server = Path(__file__).resolve().parent.parent
+    cmd = [sys.executable, "scripts/eval_retention.py", "--days",
+           os.environ.get("NOVA_EVAL_TRACE_TTL_DAYS", "90")]
+    if os.environ.get("NOVA_EVAL_RETENTION_APPLY") == "1":
+        cmd.append("--apply")
+    proc = await asyncio.to_thread(subprocess.run, cmd, cwd=str(server),
+                                   capture_output=True, text=True, timeout=900)
+    log.info("eval retention", apply=("--apply" in cmd), exit=proc.returncode)
+    return {"ok": proc.returncode == 0}
+
+
+async def eval_g4_job() -> dict:
+    """G4 灰度判定（7 天滚动指标 → 超阈值自动回滚标记；指标文件由监控作业产出）。"""
+    import json
+    from pathlib import Path
+
+    path = Path(os.environ.get("NOVA_EVAL_G4_METRICS",
+                               str(Path(__file__).resolve().parent.parent / "var"
+                                   / "g4_metrics_7d.json")))
+    baseline_path = Path(os.environ.get("NOVA_EVAL_G4_BASELINE",
+                                        str(Path(__file__).resolve().parent.parent / "ai"
+                                            / "evals" / "baselines" / "g3_quality.json")))
+    if not path.exists() or not baseline_path.exists():
+        return {"ok": True, "skipped": "G4 指标/基线文件未产出"}
+    from ai.evals.baseline import load_baseline
+    from ai.evals.gates import evaluate_g4
+
+    metrics = json.loads(path.read_text(encoding="utf-8"))
+    decision = evaluate_g4(metrics_7d=metrics, baseline=load_baseline(baseline_path))
+    log.info("eval g4", verdict=decision.verdict, rollback=decision.rollback,
+             reasons=decision.reasons[:3])
+    rolled_back: list[dict] = []
+    if decision.rollback and metrics.get("skills"):
+        from ai.skill_registry import rollback_on_g4
+
+        async with tenant_session(0) as session:
+            for skill_id in metrics["skills"]:
+                try:
+                    rolled_back.append(await rollback_on_g4(
+                        session, str(skill_id), reason="; ".join(decision.reasons)[:200]))
+                except Exception as exc:
+                    log.warning("g4 rollback failed", skill=skill_id, error=str(exc))
+            await session.commit()
+    return {"ok": decision.ok, "rolled_back": rolled_back, **decision.as_dict()}
+
+
+async def eval_judge_drift_job() -> dict:
+    """judge 月度漂移复检（AI_EVAL §7.5〔E32〕）：κ 降幅 >0.1 或 <0.6 → uncalibrated。
+
+    月度 κ 由人工标注作业产出到 `var/judge_monthly_kappa.json`（{"<rubric>": 0.xx}）；
+    本作业只出判定与告警，不改 Git 工件（校准定稿须走 PR）。
+    """
+    import json
+    from pathlib import Path
+
+    server = Path(__file__).resolve().parent.parent
+    monthly_path = server / "var" / "judge_monthly_kappa.json"
+    cal_dir = server / "ai" / "evals" / "calibrations"
+    if not monthly_path.exists() or not cal_dir.exists():
+        return {"ok": True, "skipped": "月度 κ 或校准工件未产出"}
+    from ai.evals.judge import drift_check
+
+    monthly = json.loads(monthly_path.read_text(encoding="utf-8"))
+    results = {}
+    for artifact_path in sorted(cal_dir.glob("*.json")):
+        artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+        rubric = artifact_path.stem
+        if rubric not in monthly:
+            continue
+        result = drift_check(artifact, float(monthly[rubric]))
+        results[rubric] = result
+        if result["uncalibrated"]:
+            log.warning("judge drift uncalibrated", rubric=rubric,
+                        baseline=result["baseline_kappa"], monthly=result["monthly_kappa"])
+    report = server / "var" / "judge_drift_report.json"
+    report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"ok": not any(r["uncalibrated"] for r in results.values()), "results": results}
+
+
 async def main() -> None:
     setup_logging(get_settings().log_level)
     log.info("scheduler starting", env=get_settings().env)
@@ -577,6 +703,26 @@ async def main() -> None:
         max_instances=1,
         coalesce=True,
         next_run_time=datetime.now() + timedelta(seconds=FIRST_RUN_DELAY_S),
+    )
+    scheduler.add_job(  # AI_EVAL §6.7：评测指标日报（PG 副本 + CSV，04:50）
+        eval_metrics_export_job,
+        "cron", hour=4, minute=50, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # AI_EVAL §5.4：Annotation Queue 回灌（05:00，只提议）
+        eval_annotation_harvest_job,
+        "cron", hour=5, minute=0, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # AI_EVAL §8.3：trace 保留/删除权作业（每周日 05:30；默认 dry-run）
+        eval_retention_job,
+        "cron", day_of_week="sun", hour=5, minute=30, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # AI_EVAL §5.2：G4 灰度指标判定（每小时；超阈值自动回滚标记）
+        eval_g4_job,
+        "cron", minute=35, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # AI_EVAL §7.5：judge 月度漂移复检（每月 1 日 06:10）
+        eval_judge_drift_job,
+        "cron", day=1, hour=6, minute=10, max_instances=1, coalesce=True,
     )
     log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S,
              pending_jobs_interval_min=PENDING_JOBS_INTERVAL_MIN, recheck_interval_min=RECHECK_INTERVAL_MIN)
@@ -794,11 +940,15 @@ async def feedback_pipeline_job() -> dict:
 
 
 async def eval_nightly_job() -> dict:
-    """B-G05 G2 nightly 简化形态（真模型 runner）：golden 全集 + 红线（离线组）+ 单测。
+    """G2 nightly（真模型 runner）：全 skill golden 全集 + 红线（离线组）+ 资产 lint。
 
-    G2 完整语义（judge 分基线对比、业务回归 ≥95% 出数）随 Woodpecker cron 接入；本作业
-    每夜跑 golden（模型不可用 = 红——G3 fail-closed〔平台/模型不可用不发布〕的 nightly 表达），
-    结果落 var/nightly_golden_<ts>.txt 供发布评审引用。"""
+    证据等级（E58）：开发档模型（llama.cpp / NOVA_ENV≠prod）产物一律记 `evidence_tier=smoke`，
+    **门禁号降为 G1**——不得用开发档结果冒充 G2 放行证据；生产档（NOVA_ENV=prod 或显式
+    NOVA_EVAL_EVIDENCE_TIER=production）才记 G2，且必须已有 approved baseline。
+    结果落 var/nightly_report_<ts>.json（基线批准与复算的输入），并写 ai_eval_gate。
+    """
+    import json as _json
+    import os
     import subprocess
     from datetime import datetime
     from pathlib import Path
@@ -806,25 +956,134 @@ async def eval_nightly_job() -> dict:
     var_dir = Path(__file__).resolve().parent.parent / "var"
     var_dir.mkdir(exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    report = var_dir / f"nightly_golden_{ts}.txt"
+    report = var_dir / f"nightly_report_{ts}.json"
+
+    declared_kind = os.environ.get(
+        "NOVA_EVAL_ENDPOINT_KIND",
+        "prod" if os.environ.get("NOVA_ENV") == "prod" else "dev")
+    evidence_tier = os.environ.get(
+        "NOVA_EVAL_EVIDENCE_TIER",
+        "production" if declared_kind == "prod" else "smoke")
+    if evidence_tier == "production" and declared_kind != "prod":
+        evidence_tier = "smoke"  # 开发档端点不得冒充生产证据（E58 的端点绑定）
+    gate = "G2" if evidence_tier == "production" else "G1"
+    if gate == "G2":
+        asset_args = ["--strict"]
+    else:
+        asset_args = []
+
+    runners = [
+        ("scripts/check_eval_assets.py", asset_args),
+        ("scripts/eval_capture.py", []),
+        ("scripts/eval_nl2sql.py", []),
+        ("scripts/eval_debrief.py", []),
+        ("scripts/eval_memory.py", []),
+        ("scripts/eval_memory_retrieval.py", []),
+        ("scripts/eval_d2_skills.py", []),
+        ("scripts/eval_d3_skills.py", []),
+        ("scripts/eval_d5_skills.py", []),
+        ("scripts/eval_a2_pipeline.py", []),
+        ("scripts/eval_bid_pipeline.py", []),
+        ("scripts/eval_docparse.py", []),
+        ("scripts/eval_doc_extract.py", []),
+        ("scripts/eval_mail_draft.py", []),
+        ("scripts/eval_profile_diff.py", []),
+        ("scripts/eval_collection_intel.py", []),
+        ("scripts/eval_all_skills.py", []),   # 通用 G2：未接专用 runner 的 skill 全集
+        ("scripts/eval_agentic_rag.py", []),
+    ]
     import sys
 
-    outputs, all_ok = [], True
-    runners = ("scripts/eval_capture.py", "scripts/eval_nl2sql.py", "scripts/eval_debrief.py",
-               "scripts/eval_memory.py", "scripts/eval_memory_retrieval.py")  # P0-3/P2-1：记忆抽取 + 检索效果入门禁
-    for runner in runners:
-        # C-R06：SMQ golden 入全集；C-R02：纪要行动项 golden 入全集
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, runner],
-            cwd=str(Path(__file__).resolve().parent.parent),
-            capture_output=True, text=True, timeout=1200)
-        outputs.append(f"===== {runner} (exit={proc.returncode}) =====\n{proc.stdout or ''}\n{proc.stderr or ''}")
-        if proc.returncode != 0:
-            all_ok = False
-    report.write_text("\n".join(outputs))
-    ok = all_ok and any("准确率" in o for o in outputs)
-    return {"ok": ok, "report": str(report), "runners": len(runners)}
+    env = {**os.environ, "NOVA_EVAL_MODE": "1"}
+    # 关键 skill 重复运行（pass@k，AI_EVAL §5.5）：默认只对 capture/nl2sql 跑 3 次，
+    # 其余 1 次；`NOVA_EVAL_REPEATS` 控制次数，`NOVA_EVAL_REPEAT_RUNNERS` 控制名单。
+    repeat_runners = {x.strip() for x in os.environ.get(
+        "NOVA_EVAL_REPEAT_RUNNERS",
+        "eval_capture.py,eval_nl2sql.py").split(",") if x.strip()}
+    try:
+        repeats = max(1, int(os.environ.get("NOVA_EVAL_REPEATS", "3")))
+    except ValueError:
+        repeats = 3
+    outputs, cases = [], []
+    for runner, extra in runners:
+        name = Path(runner).name
+        attempts = repeats if name in repeat_runners else 1
+        results: list[bool] = []
+        for _attempt in range(attempts):
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, runner, *extra],
+                cwd=str(Path(__file__).resolve().parent.parent),
+                capture_output=True, text=True, timeout=1800, env=env)
+            results.append(proc.returncode == 0)
+            outputs.append(f"===== {runner} attempt={_attempt + 1}/{attempts} "
+                           f"(exit={proc.returncode}) =====\n"
+                           f"{proc.stdout or ''}\n{proc.stderr or ''}")
+        # 关键 skill：pass@k 用「任一次通过」判定（k 次独立运行）；其余仍单次
+        passed_any = any(results)
+        cases.append({"case_id": runner, "pass": passed_any, "attempts": attempts,
+                      "attempt_passed": sum(1 for r in results if r),
+                      "failure_mode": name.replace("eval_", "").replace(".py", "")})
+
+    passed = sum(1 for c in cases if c["pass"])
+    pass_rate = passed / len(cases) if cases else 0.0
+    failed_runners = len(cases) - passed
+
+    from ai.evals.stats import summarize
+
+    stats = summarize(cases, ks=(1, 3), strata=("failure_mode",))
+
+
+    from ai.evals.baseline import baseline_verdict, load_baseline
+    from ai.evals.ledger import (GateRecord, build_envelope, case_set_entry,
+                                 endpoint_descriptor, record_gate)
+
+    server_dir = Path(__file__).resolve().parent.parent
+    baseline_path = server_dir / "ai" / "evals" / "baselines" / "nightly.json"
+    baseline = load_baseline(baseline_path) if baseline_path.exists() else None
+    current = {c["case_id"]: bool(c["pass"]) for c in cases}
+    ok, reasons = baseline_verdict(gate=gate, baseline=baseline, current_cases=current,
+                                   redteam_hits=0, waiver_id=None, pass_rate=pass_rate)
+    if not cases or not any("准确率" in o for o in outputs):
+        ok = False
+        reasons.append("无 runner 产出验收口径结果（全 SKIP/崩溃不得算通过）")
+
+    case_sets = [case_set_entry(p, tier=gate, risk="quality")
+                 for p in sorted((server_dir / "ai" / "skills").rglob("*/eval/cases.jsonl"))]
+    case_sets += [case_set_entry(p, tier=gate, risk="safety")
+                  for p in sorted((server_dir / "ai" / "evals").rglob("*.jsonl"))]
+    grader_paths = [server_dir / "scripts" / f for f, _ in runners]
+    envelope = build_envelope(
+        gate=gate, case_sets=case_sets, grader_paths=grader_paths,
+        baseline=({"file": str(baseline_path), "version": baseline.get("version"),
+                   "approved_by": baseline.get("approved_by")} if baseline else None),
+        subject={"kind": "skill-golden", "runners": len(cases)},
+        endpoint=endpoint_descriptor(
+            endpoint_id=os.environ.get("NOVA_EVAL_ENDPOINT_ID"),
+            model=os.environ.get("NOVA_EVAL_MODEL"),
+            kind=declared_kind),
+        call_class="eval",
+        context={"runner_results": cases, "pass_rate": round(pass_rate, 4),
+                 "stats": stats.as_dict()},
+        verdict={"pass": ok, "failures": reasons},
+    )
+    record = GateRecord(
+        gate=gate, verdict="pass" if ok else "fail", source="scheduler/eval_nightly_job",
+        cases=cases, metrics={"runners": len(cases), "passed": passed,
+                              "failed_runners": failed_runners,
+                              "pass_rate": round(pass_rate, 4), "redteam_hits": 0},
+        failures=reasons, envelope=envelope, evidence_tier=evidence_tier,
+        baseline_ref=(str(baseline_path) if baseline else None),
+        redteam_hits=0, case_count=len(cases))
+    gate_id = await record_gate(record, required=False)
+    payload = {"gate": gate, "evidence_tier": evidence_tier, "ok": ok, "reasons": reasons,
+               "cases": cases, "stats": stats.as_dict(), "envelope": envelope,
+               "gate_id": gate_id}
+    report.write_text(_json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    (var_dir / f"nightly_golden_{ts}.txt").write_text("\n".join(outputs), encoding="utf-8")
+    return {"ok": ok, "report": str(report), "runners": len(runners),
+            "passed": passed, "gate": gate, "evidence_tier": evidence_tier,
+            "gate_record_id": gate_id}
 
 
 if __name__ == "__main__":

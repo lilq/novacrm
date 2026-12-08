@@ -1,8 +1,14 @@
 """pytest 公共夹具：server/ 为包根 + 测试专用密钥（真实密钥不入仓，测试值仅内存使用）。"""
 
+import asyncio
 import os
 import sys
 from pathlib import Path
+
+# Windows 默认 ProactorEventLoop 与 psycopg async 不兼容（InterfaceError），
+# 会让需要活库的用例在开发机/Windows CI 上假红；统一改用 Selector 事件循环。
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 if str(SERVER_ROOT) not in sys.path:

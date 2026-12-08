@@ -57,7 +57,7 @@ export default function AskScreen() {
   const askDirect = async (query: string) => {
     setStream({ status: "pending", text: "" });
     runRef.current = null;
-    const ws = new WebSocket(session.wsUrl());
+    const ws = new WebSocket(session.wsUrl(), session.wsProtocols());
     wsRef.current = ws;
     ws.onmessage = (ev) => {
       try {

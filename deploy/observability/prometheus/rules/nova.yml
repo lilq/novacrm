@@ -181,3 +181,31 @@ groups:
           summary: "指标快照取数失败（数据库聚合函数）"
           description: "AI / 作业 / 治理类规则在此期间拿不到数据；查 api 日志中的 metrics db snapshot failed。"
           runbook: "核对 fn_metrics_snapshot() 的权限与迁移版本"
+
+  # SECURITY §8.2/§8.3：安全事件与控制拒绝必须有告警出口，否则台账只能事后翻
+  - name: nova-security
+    rules:
+      - alert: NovaSecurityEventP0
+        expr: increase(nova_security_events_total{severity="SEC-P0"}[5m]) > 0
+        labels: { severity: P0, area: security }
+        annotations:
+          summary: "出现 SEC-P0 安全事件（跨租户/凭证/生产数据外传）"
+          description: "近 5 分钟新增 {{ $value | humanize }} 条 SEC-P0；按 §8.2 立即响应并按合同/法规通知。"
+          runbook: "OPS §7.1 + SECURITY §8.2；先隔离受影响租户/会话，再定级与通知"
+
+      - alert: NovaSecurityEventP1
+        expr: increase(nova_security_events_total{severity="SEC-P1"}[15m]) > 0
+        labels: { severity: P1, area: security }
+        annotations:
+          summary: "出现 SEC-P1 安全事件（单租户越权/密钥疑似外泄/内部服务未授权访问）"
+          description: "近 15 分钟新增 {{ $value | humanize }} 条 SEC-P1；30 分钟内响应。"
+          runbook: "管理台 > 安全态势；核对 security_event.detail 与关联审计链"
+
+      - alert: NovaSecurityControlRejectSpike
+        expr: sum(rate(nova_security_control_rejects_total[5m])) > 2
+        for: 10m
+        labels: { severity: P2, area: security }
+        annotations:
+          summary: "安全控制拒绝率异常（写限流/导出并发）"
+          description: "近 5 分钟拒绝速率 {{ $value | humanize }}/s，可能存在撞库、爬取或导出滥用。"
+          runbook: "按 control 标签区分 write_rate / export_concurrency；查来源账号与 IP"

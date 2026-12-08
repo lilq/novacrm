@@ -31,7 +31,7 @@ from infra.db import provide_session
 from modules.identity.models import SysMembership, SysRole, SysMembershipRole
 from modules.identity.service import PrincipalContext
 
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, require_principal, require_step_up
 
 router = APIRouter(prefix="/ai/skills", tags=["ai-skills"])
 
@@ -234,6 +234,7 @@ class OverlayStateBody(BaseModel):
 
 @router.post("/overlays/{overlay_id}/confirm")
 async def confirm_skill_overlay_route(overlay_id: int,
+                                      _step_up: None = Depends(require_step_up),
                                       session: AsyncSession = Depends(provide_session),
                                       principal: PrincipalContext = Depends(require_principal)):
     _require_tenant_admin(principal)
@@ -250,6 +251,7 @@ async def confirm_skill_overlay_route(overlay_id: int,
 @router.post("/overlays/{overlay_id}/{action}")
 async def change_skill_overlay_state(overlay_id: int, action: str,
                                      body: OverlayStateBody | None = None,
+                                     _step_up: None = Depends(require_step_up),
                                      session: AsyncSession = Depends(provide_session),
                                      principal: PrincipalContext = Depends(require_principal)):
     """action = withdraw（撤回）| suspend（临时停止）| reactivate（重新确认）。"""

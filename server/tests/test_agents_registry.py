@@ -7,18 +7,19 @@ from ai.agents_registry import AgentRegistryError, active_agent_ids, agent_ids, 
 
 
 def test_registry_has_ten_profiles_with_m0():
-    """M0 + 9 Profile 共 10 个；M0 必须在册（此前名册硬编码 9 条且 M0 缺席）。"""
+    """M0 + 9 业务 Profile + 1 评测 judge（AI_EVAL §7.5）；M0 必须在册。"""
     ids = agent_ids()
-    assert len(ids) == 10
+    assert len(ids) == 11
     assert "m0_copilot" in ids
     assert {"a1_lead", "a2_establish", "a3_project", "a4_intel", "a5_bid",
-            "a6_approval", "a7_analyst", "a8_coach", "a9_ops"} <= ids
+            "a6_approval", "a7_analyst", "a8_coach", "a9_ops", "a_eval_judge"} <= ids
 
 
 def test_active_matches_code_reality():
-    """active ⇔ 代码真实调用点：10/10（D-02 完成全编制——a1/a6 经触发规则引用、a9 经 ops_ai 路由）；planned 不得宣称在线。"""
+    """active ⇔ 代码真实调用点；planned 不得宣称在线。"""
     assert active_agent_ids() == {"m0_copilot", "a1_lead", "a2_establish", "a3_project", "a4_intel",
-                                  "a5_bid", "a6_approval", "a7_analyst", "a8_coach", "a9_ops"}
+                                  "a5_bid", "a6_approval", "a7_analyst", "a8_coach", "a9_ops",
+                                  "a_eval_judge"}
 
 
 def test_m0_cannot_hold_write_tools():
@@ -40,8 +41,8 @@ def test_route_keys_closed_vocabulary():
 def test_active_profiles_have_skills_with_version_or_plan():
     """active 的 skill 带 @version（代码即按此版本记账）；planned 允许裸计划名。"""
     for a in load_agents():
-        if a["status"] != "active":
-            continue
+        if a["status"] != "active" or a["id"] == "a_eval_judge":
+            continue  # 评测 judge 不是业务 Profile，无 skill 绑定
         assert a["skills"], f"{a['id']} active 但无 skill"
         for s in a["skills"]:
             if a["id"] != "m0_copilot":  # M0 的 accept.verify 无独立版本记账
@@ -94,4 +95,15 @@ def test_load_rejects_bad_structure(tmp_path, monkeypatch):
     # 真文件仍然完好（此处仍在 monkeypatch 作用域内，须显式还原）
     monkeypatch.setattr(reg, "_CONFIG", real_config)
     reg.load_agents.cache_clear()
-    assert len(load_agents()) == 10
+    assert len(load_agents()) == 11
+
+
+@pytest.mark.asyncio
+async def test_tenant_roster_excludes_internal_eval_agent():
+    """PC/App 共用 /ai/agents：评测 judge 属平台内部组件，不得出现在租户数字员工名册。"""
+    from api.routes.crm_routes import ai_agents
+
+    payload = await ai_agents(principal=None)
+    ids = [a["id"] for a in payload["data"]]
+    assert "a_eval_judge" not in ids
+    assert len(ids) == 10

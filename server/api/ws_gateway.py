@@ -23,9 +23,18 @@ log = get_logger("ws")
 STREAM_TTL = 24 * 3600  # TECH §7：Valkey Stream 保留 24h
 
 
+def _redact_qparams(params) -> dict:
+    """日志脱敏：`token` 属凭据，入日志等于把 15 分钟有效令牌写到磁盘/采集端。"""
+    out = dict(params)
+    for key in ("token", "access_token", "refresh_token"):
+        if key in out:
+            out[key] = "***"
+    return out
+
+
 async def ws_endpoint(ws: WebSocket, auth_fn) -> None:
     """WS 会话：鉴权 → 订阅 pub/sub → 补发 → 收发循环。"""
-    log.info("ws handshake", path=str(ws.url.path), qparams=dict(ws.query_params))
+    log.info("ws handshake", path=str(ws.url.path), qparams=_redact_qparams(ws.query_params))
     try:
         # FastAPI 参数注入不便，这里直接读 header/query
         payload, tenant_id = await auth_fn(ws, ws.query_params.get("X-Tenant-Id") or ws.headers.get("x-tenant-id"))
@@ -33,12 +42,14 @@ async def ws_endpoint(ws: WebSocket, auth_fn) -> None:
         import traceback
 
         traceback.print_exc()  # fail-closed 排障：鉴权失败必须可归因（生产日志走 structlog）
-        log.warning("ws auth failed", error=str(exc), qparams=dict(ws.query_params))
+        log.warning("ws auth failed", error=str(exc), qparams=_redact_qparams(ws.query_params))
         await ws.close(code=4401)
         return
 
     user_id = int(payload["sub"])
-    await ws.accept()
+    # 子协议回显：客户端以 ["nova.v1", "nova.bearer.<jwt>"] 建连时，服务端必须选一个它支持的
+    requested = ws.scope.get("subprotocols") or []
+    await ws.accept(subprotocol="nova.v1" if "nova.v1" in requested else None)
     v = get_valkey()
     pubsub = v.pubsub()
     await pubsub.subscribe(channel_key(tenant_id, user_id))

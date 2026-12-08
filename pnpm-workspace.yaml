@@ -3,3 +3,11 @@ packages:
   - apps/mobile
   - packages/api-client
   - packages/shared
+
+onlyBuiltDependencies:
+  - esbuild
+
+# RN 0.88 固定 react 19.3.0；统一全工作区版本，避免 bundle 混入两份 React（hooks 报 useRef of null）
+overrides:
+  react: 19.3.0
+  react-dom: 19.3.0

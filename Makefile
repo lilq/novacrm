@@ -5,6 +5,7 @@
 #   make gate-full   完整门禁   = gate + 治理列断言 + pytest -m db（RLS 双租户）+ golden + gate E2E
 #                    前置：compose 栈在跑（PG 已映射 127.0.0.1:5432、API 经 nginx :80、模型 :8088）
 #   make nightly     gate-full + golden 报告落盘（var/nightly_golden_<ts>.txt）
+#   make release-gate gate-full + 评测资产严格 lint + G1 门禁落库（AI_EVAL §5.2/§5.3）
 #
 # Woodpecker 接入前，红线的阻断以本入口为准（提交前人工执行 make gate）；
 # .woodpecker.yml 为接入后的同一门禁（结构对齐本文件的三段）。
@@ -15,7 +16,7 @@ ifeq ($(wildcard $(PY)),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
-.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval
+.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
 
 # 本地模型与 reranker 联调凭据（可用环境覆盖；生产档由 .env/密钥管理注入）
 RAG_LLM_KEY ?= nova-dev-local-key
@@ -29,6 +30,10 @@ gate: static-checks unit-tests
 
 static-checks:
 	cd server && $(PY) scripts/run_redteam.py            # B-R08 红线 authz 组(离线确定性;〔E23〕规模随复核增长)
+	cd server && $(PY) scripts/check_eval_assets.py      # 评测资产结构/规模/去重/隐私 lint（AI_EVAL §5.1）
+	cd server && $(PY) scripts/sync_langfuse_eval.py --dry-run  # Git→平台同步清单（离线；AI_EVAL §5.4）
+	cd server && $(PY) scripts/eval_all_skills.py --dry-run     # 通用 G2 runner 用例结构（离线）
+	cd server && $(PY) -m pytest ai/evals -q             # 红线 pytest 套件（此前未接 CI）
 	cd server && $(PY) scripts/check_architecture.py
 	cd server && $(PY) scripts/check_contracts.py
 	cd server && $(PY) scripts/check_manifest.py
@@ -82,6 +87,60 @@ bootstrap:
 gate-full: gate deps-check loop-engineering probe-db schema-check gov-baseline db-tests golden rag-gate gate-e2e stream-e2e
 	@echo "== gate-full: PASS =="
 
+# 发布前评测门禁（G1 记录 + 资产严格 lint）：
+# - eval-assets-strict：占位/重复/未接 runner 全部升级为红（不得靠空壳用例宣称覆盖）
+# - redteam-record：把 G1 红线结论与 run_envelope 写入 ai_eval_gate（结论永久保留）
+eval-assets-strict:
+	cd server && $(PY) scripts/check_eval_assets.py --strict
+
+redteam-record:
+	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  $(PY) scripts/run_redteam.py --record-gate G1
+
+release-gate: gate-full eval-assets-strict redteam-record
+	@echo "== release-gate: PASS（仍须按 AI_EVAL §13 跑 G2/G3/G4 证据链）=="
+
+# ── 评测闭环运维入口（AI_EVAL §5.2/§7.3/§7.5/§6.7）────────────────────────
+# judge 校准状态（无工件/κ<0.6 时 exit 1；发布前必须 eligible）
+eval-judge-check:
+	cd server && $(PY) scripts/eval_judge.py check --rubric quality.general \
+	  --artifact ai/evals/calibrations/quality.general.json --require-eligible
+
+# G3 发布门禁（需已批准 baseline；--record 写 ai_eval_gate）
+EVAL_BASELINE ?= ai/evals/baselines/g3_quality.json
+EVAL_REPORT ?= var/nightly_report_latest.json
+g3-gate:
+	cd server && $(PY) scripts/eval_gate.py g3 --baseline $(EVAL_BASELINE) \
+	  --report $(EVAL_REPORT) --evidence-tier production --record
+
+# G4 灰度判定（7 天滚动指标）
+EVAL_G4_METRICS ?= var/g4_metrics_7d.json
+g4-gate:
+	cd server && $(PY) scripts/eval_gate.py g4 --baseline $(EVAL_BASELINE) \
+	  --metrics $(EVAL_G4_METRICS) --evidence-tier production --record
+
+# Effect 七断言（需 PG；RUN_ID/PRINCIPALS 由调用方给）
+RUN_ID ?= 0
+PRINCIPALS ?= u:0
+eval-effect:
+	cd server && $(PY) scripts/eval_effect.py --run-id $(RUN_ID) \
+	  --allowed-principals "$(PRINCIPALS)" --production-db
+
+# Langfuse 同步一致性（需平台；离线用 static-checks 的 --dry-run）
+eval-langfuse-check:
+	cd server && $(PY) scripts/sync_langfuse_eval.py --check
+
+# 指标日报（PG + CSV）
+EVAL_DAY ?= 2026-12-07
+EVAL_ENV ?= prod
+eval-metrics:
+	cd server && $(PY) scripts/export_eval_metrics.py --day $(EVAL_DAY) --env $(EVAL_ENV) \
+	  --write-db --csv
+
+# 红线复核签字状态（第二人签字由人执行：scripts/eval_review.py sign）
+eval-review-status:
+	cd server && $(PY) scripts/eval_review.py status
+
 # P2-06：依赖导入自检（运行 venv 与 requirements.txt 漂移 → 门禁红而非运行时 500）
 deps-check:
 	cd server && $(PY) scripts/check_deps.py
@@ -105,6 +164,7 @@ golden:
 	# httpx 不认 172.30.* 形式的 NO_PROXY 前缀通配（那是 curl 语法）——显式清空代理变量，
 	# 本地模型直连（与 GATE-0 出站默认拒绝不冲突：本段只访问宿主机内地址）。
 	cd server && env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+	  NOVA_EVAL_MODE=1 \
 	  NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) \
 	  $(PY) scripts/eval_capture.py
@@ -124,6 +184,7 @@ rag-gate:
 	  http://172.30.0.1:8090/health > /dev/null || \
 	  { echo "rag-gate: FAIL —— reranker 172.30.0.1:8090 不在线（rerank_degraded 不得伪造通过）"; exit 1; }
 	cd server && env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+	  NOVA_EVAL_MODE=1 \
 	  NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_EMBED_MODEL_PATH=$(RAG_EMBED_MODEL_PATH) \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) \
@@ -139,6 +200,7 @@ agentic-rag-eval:
 	  http://172.30.0.1:8090/health > /dev/null || \
 	  { echo "agentic-rag-eval: FAIL —— reranker 172.30.0.1:8090 不在线"; exit 1; }
 	cd server && env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
+	  NOVA_EVAL_MODE=1 \
 	  NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_EMBED_MODEL_PATH=$(RAG_EMBED_MODEL_PATH) \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) \
@@ -155,7 +217,7 @@ trajectory-eval:
 
 nightly: gate-full
 	@mkdir -p server/var && ts=$$(date +%Y%m%d_%H%M%S) && \
-	  cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
+	  cd server && NOVA_EVAL_MODE=1 NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) $(PY) scripts/eval_capture.py \
 	  > var/nightly_golden_$${ts}.txt && \
 	  echo "== nightly: golden 报告 → server/var/nightly_golden_$${ts}.txt（gate2_evidence G2-4 读取）=="

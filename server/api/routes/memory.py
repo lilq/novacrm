@@ -24,7 +24,7 @@ from modules.identity.service import PrincipalContext, is_flag_on
 from modules.memory import graph as memory_graph
 from modules.memory import service as memory
 
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, require_principal, require_step_up
 
 router = APIRouter(prefix="/ai/memory", tags=["memory"])
 
@@ -214,7 +214,9 @@ class RollbackBody(BaseModel):
 
 
 @router.post("/rollback")
-async def rollback(body: RollbackBody, session: AsyncSession = Depends(provide_session),
+async def rollback(body: RollbackBody,
+                   _step_up: None = Depends(require_step_up),
+                   session: AsyncSession = Depends(provide_session),
                    principal: PrincipalContext = Depends(require_principal)):
     """按 run 批量回滚（投毒处置）：该 run 产生的记忆失效，被它取代的旧行恢复。"""
     await _gate(principal)

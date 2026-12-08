@@ -354,6 +354,8 @@ def main() -> int:
     # ===== 语音（挂起路径：无 ASR → pending_asr，不外发） =====
     # I6 批次 4：转写入队走 ff_asr 门控（默认关）+ file_id 字符串契约
     c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_asr", "enabled": True})
+    # PRD §8.1 C3：语音转写属个人信息处理，须先取得单独同意（服务端未同意即拒）
+    c.post(f"{BASE}/auth/consents/asr/grant", headers=H)
     v = c.post(f"{BASE}/files", headers=H, files={"file": ("visit.wav", wav_bytes(1), "audio/wav")},
                data={"purpose": "voice"})
     ok = v.status_code == 201

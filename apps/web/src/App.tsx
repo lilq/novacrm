@@ -10,6 +10,7 @@ import AiQuality from "@/pages/AiQuality";
 
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
+import ResetPassword from "@/pages/ResetPassword";
 import Dashboard from "@/pages/Dashboard";
 import Leads from "@/pages/Leads";
 import LeadDetail from "@/pages/LeadDetail";
@@ -23,6 +24,7 @@ import Visits from "@/pages/Visits";
 import Org from "@/pages/Org";
 import FieldsFlow from "@/pages/FieldsFlow";
 import AuditLogs from "@/pages/AuditLogs";
+import Security from "@/pages/Security";
 import AiTeam from "@/pages/AiTeam";
 import Approval from "@/pages/Approval";
 import Contracts from "@/pages/Contracts";
@@ -104,6 +106,7 @@ const NAV = [
   { to: "/account", labelKey: "nav.account", page: "P51" },
   { to: "/settings", labelKey: "nav.settings", page: "P53" },
   { to: "/audit", labelKey: "nav.audit", page: "P54" },
+  { to: "/security", labelKey: "nav.security", page: "SEC" },
   { to: "/ai-team", labelKey: "nav.aiTeam", page: "P41" },
 ];
 
@@ -205,6 +208,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/" element={<RequireAuth><Dashboard /></RequireAuth>} />
       <Route path="/inbox" element={<RequireAuth><Inbox /></RequireAuth>} />
       <Route path="/leads" element={<RequireAuth><Leads /></RequireAuth>} />
@@ -230,6 +234,7 @@ export default function App() {
       <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="/ai-quality" element={<RequireAuth><AiQuality /></RequireAuth>} />
       <Route path="/audit" element={<RequireAuth><AuditLogs /></RequireAuth>} />
+      <Route path="/security" element={<RequireAuth><Security /></RequireAuth>} />
       <Route path="/ai-team" element={<RequireAuth><AiTeam /></RequireAuth>} />
       <Route path="/lead-import" element={<RequireAuth><LeadImport /></RequireAuth>} />
       <Route path="/bid" element={<RequireAuth><Bid /></RequireAuth>} />

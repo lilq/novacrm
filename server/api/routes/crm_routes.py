@@ -1121,6 +1121,8 @@ async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
 
     data = []
     for a in load_agents():
+        if a["id"].startswith("a_eval_"):
+            continue  # 评测 Agent（judge）属平台内部组件，不进租户可见的「数字员工名册」
         item = {"id": a["id"], "name": a["name"], "status": a["status"],
                 "skills": a["skills"], "tools": a["tools"],
                 "description": a.get("description", ""),

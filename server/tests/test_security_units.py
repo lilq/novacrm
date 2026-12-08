@@ -22,11 +22,20 @@ def test_password_hash_verify_roundtrip():
 
 
 def test_jwt_contains_only_sub_sid_exp():
-    """JWT 只含 sub/sid/exp（角色不进 JWT，TECH §7〔T4〕）。"""
+    """JWT 只含 sub/sid/typ/iat/exp/auth_time（角色不进 JWT，TECH §7〔T4〕）。"""
     tok = issue_access_token(12345, "sid-abc")
     payload = decode_access_token(tok)
-    assert set(payload.keys()) == {"sub", "sid", "exp"}
+    assert set(payload.keys()) == {"sub", "sid", "typ", "iat", "exp", "auth_time"}
     assert payload["sub"] == "12345"
+    assert payload["typ"] == "access"
+
+
+def test_refresh_token_cannot_be_used_as_access():
+    """refresh token（30 天）不得通过 access 校验——否则一次性轮换与家族撤销失效。"""
+    from infra.security import issue_refresh_token
+
+    refresh = issue_refresh_token(12345, "sid-abc", "jti-1")
+    assert decode_access_token(refresh) is None
 
 
 def test_jwt_expired_rejected():

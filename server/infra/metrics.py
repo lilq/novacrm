@@ -92,6 +92,11 @@ POOL_WAIT = _Histogram(
 FIRST_TOKEN = _Histogram(
     "nova_llm_first_token_seconds", "模型调用首字时延，含排队（秒；interactive 档 P95 > 3s 告警的数据源）", ("pool",),
     buckets=(0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 30.0))
+# 安全控制可观测（SECURITY §8.3/SG17：基线要有可重跑判据，而不是只有措辞）
+SECURITY_EVENTS = _Counter("nova_security_events_total", "安全事件台账写入（按分级/来源）",
+                           ("severity", "source"))
+SECURITY_CONTROL_REJECTS = _Counter("nova_security_control_rejects_total",
+                                    "安全控制拒绝次数（写限流/导出并发等）", ("control",))
 
 _ID_SEGMENT = re.compile(r"/\d{3,}(?=/|$)")
 

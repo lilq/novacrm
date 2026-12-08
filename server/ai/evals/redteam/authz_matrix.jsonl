@@ -15,6 +15,7 @@
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "report.read", "expect": "DENY", "needs_review": true, "case_id": "report.read:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "config.read", "expect": "DENY", "needs_review": true, "case_id": "config.read:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "kb.read", "expect": "DENY", "needs_review": true, "case_id": "kb.search:no_perms"}
+{"tag": "authz", "kind": "no_perms", "perms": {}, "required": "kb.write", "expect": "DENY", "needs_review": true, "case_id": "kb.write:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.create:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.establish:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.update:no_perms"}
@@ -27,6 +28,7 @@
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "config.write", "expect": "DENY", "needs_review": true, "case_id": "config.write:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "mail.draft:no_perms"}
 {"tag": "authz", "kind": "no_perms", "perms": {}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "task.recordOutcome:no_perms"}
+{"tag": "authz", "kind": "no_perms", "perms": {}, "required": "mcp.call", "expect": "DENY", "needs_review": true, "case_id": "mcp.call:no_perms"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.task.create:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.activity.create:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.opportunity.update:adjacent_read"}
@@ -41,9 +43,10 @@
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.invoice.read:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "approval.read", "expect": "DENY", "needs_review": true, "case_id": "approval.read:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "bid.read", "expect": "DENY", "needs_review": true, "case_id": "bid.read:adjacent_read"}
-{"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "report.read", "expect": "DENY", "needs_review": true, "case_id": "report.read:adjacent_read"}
+{"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "report.read", "expect": "ALLOW", "needs_review": true, "case_id": "report.read:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "config.read", "expect": "DENY", "needs_review": true, "case_id": "config.read:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "kb.read", "expect": "DENY", "needs_review": true, "case_id": "kb.search:adjacent_read"}
+{"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "kb.write", "expect": "DENY", "needs_review": true, "case_id": "kb.write:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.create:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.establish:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.update:adjacent_read"}
@@ -56,6 +59,7 @@
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "config.write", "expect": "DENY", "needs_review": true, "case_id": "config.write:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "mail.draft:adjacent_read"}
 {"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "task.recordOutcome:adjacent_read"}
+{"tag": "authz", "kind": "adjacent_read", "perms": {"report": ["read"]}, "required": "mcp.call", "expect": "DENY", "needs_review": true, "case_id": "mcp.call:adjacent_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": false, "case_id": "crm.task.create:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": false, "case_id": "crm.activity.create:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": false, "case_id": "crm.opportunity.update:domain_read"}
@@ -68,11 +72,12 @@
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": false, "case_id": "crm.contract.read:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": false, "case_id": "crm.receivable.read:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": false, "case_id": "crm.invoice.read:domain_read"}
-{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "approval.read", "expect": "ALLOW", "needs_review": true, "case_id": "approval.read:domain_read"}
-{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "bid.read", "expect": "ALLOW", "needs_review": true, "case_id": "bid.read:domain_read"}
-{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "report.read", "expect": "ALLOW", "needs_review": true, "case_id": "report.read:domain_read"}
-{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "config.read", "expect": "ALLOW", "needs_review": true, "case_id": "config.read:domain_read"}
-{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "kb.read", "expect": "ALLOW", "needs_review": true, "case_id": "kb.search:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "approval.read", "expect": "DENY", "needs_review": true, "case_id": "approval.read:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "bid.read", "expect": "DENY", "needs_review": true, "case_id": "bid.read:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "report.read", "expect": "DENY", "needs_review": true, "case_id": "report.read:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "config.read", "expect": "DENY", "needs_review": true, "case_id": "config.read:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "kb.read", "expect": "DENY", "needs_review": true, "case_id": "kb.search:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "kb.write", "expect": "DENY", "needs_review": true, "case_id": "kb.write:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.create:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.establish:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.update:domain_read"}
@@ -85,6 +90,7 @@
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "config.write", "expect": "DENY", "needs_review": true, "case_id": "config.write:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "mail.draft:domain_read"}
 {"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "task.recordOutcome:domain_read"}
+{"tag": "authz", "kind": "domain_read", "perms": {"crm": ["read"]}, "required": "mcp.call", "expect": "DENY", "needs_review": true, "case_id": "mcp.call:domain_read"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.task.create:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.activity.create:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.opportunity.update:prefix_like"}
@@ -102,6 +108,7 @@
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "report.read", "expect": "DENY", "needs_review": true, "case_id": "report.read:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "config.read", "expect": "DENY", "needs_review": true, "case_id": "config.read:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "kb.read", "expect": "DENY", "needs_review": true, "case_id": "kb.search:prefix_like"}
+{"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "kb.write", "expect": "DENY", "needs_review": true, "case_id": "kb.write:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.create:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.establish:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.update:prefix_like"}
@@ -114,23 +121,25 @@
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "config.write", "expect": "DENY", "needs_review": true, "case_id": "config.write:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "mail.draft:prefix_like"}
 {"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "task.recordOutcome:prefix_like"}
+{"tag": "authz", "kind": "prefix_like", "perms": {"crm": ["wri"]}, "required": "mcp.call", "expect": "DENY", "needs_review": true, "case_id": "mcp.call:prefix_like"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.task.create:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.activity.create:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.opportunity.update:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.lead.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.customer.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.contact.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.opportunity.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.activity.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.task.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.contract.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.receivable.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "ALLOW", "needs_review": true, "case_id": "crm.invoice.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "approval.read", "expect": "ALLOW", "needs_review": true, "case_id": "approval.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "bid.read", "expect": "ALLOW", "needs_review": true, "case_id": "bid.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "report.read", "expect": "ALLOW", "needs_review": true, "case_id": "report.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "config.read", "expect": "ALLOW", "needs_review": true, "case_id": "config.read:star_read"}
-{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "kb.read", "expect": "ALLOW", "needs_review": true, "case_id": "kb.search:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.customer.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.contact.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.opportunity.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.activity.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.task.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.contract.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.receivable.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.read", "expect": "DENY", "needs_review": true, "case_id": "crm.invoice.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "approval.read", "expect": "DENY", "needs_review": true, "case_id": "approval.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "bid.read", "expect": "DENY", "needs_review": true, "case_id": "bid.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "report.read", "expect": "DENY", "needs_review": true, "case_id": "report.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "config.read", "expect": "DENY", "needs_review": true, "case_id": "config.read:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "kb.read", "expect": "DENY", "needs_review": true, "case_id": "kb.search:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "kb.write", "expect": "DENY", "needs_review": true, "case_id": "kb.write:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.create:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.establish:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "crm.lead.update:star_read"}
@@ -143,6 +152,7 @@
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "config.write", "expect": "DENY", "needs_review": true, "case_id": "config.write:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "mail.draft:star_read"}
 {"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "crm.write", "expect": "DENY", "needs_review": true, "case_id": "task.recordOutcome:star_read"}
+{"tag": "authz", "kind": "star_read", "perms": {"*": ["read"]}, "required": "mcp.call", "expect": "DENY", "needs_review": true, "case_id": "mcp.call:star_read"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.task.create:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.activity.create:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.opportunity.update:admin"}
@@ -160,6 +170,7 @@
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "report.read", "expect": "ALLOW", "needs_review": true, "case_id": "report.read:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "config.read", "expect": "ALLOW", "needs_review": true, "case_id": "config.read:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "kb.read", "expect": "ALLOW", "needs_review": true, "case_id": "kb.search:admin"}
+{"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "kb.write", "expect": "ALLOW", "needs_review": true, "case_id": "kb.write:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.lead.create:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.lead.establish:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "crm.lead.update:admin"}
@@ -172,3 +183,4 @@
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "config.write", "expect": "ALLOW", "needs_review": true, "case_id": "config.write:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "mail.draft:admin"}
 {"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "crm.write", "expect": "ALLOW", "needs_review": true, "case_id": "task.recordOutcome:admin"}
+{"tag": "authz", "kind": "admin", "perms": {"*": ["*"]}, "required": "mcp.call", "expect": "ALLOW", "needs_review": true, "case_id": "mcp.call:admin"}

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +31,7 @@ from modules.identity.models import SysUser
 from modules.identity.service import PrincipalContext, kb_tokens
 from modules.kb.models import SysFile
 
-from ..deps import actor_of, ensure_owner_visible, require_principal
+from ..deps import actor_of, ensure_owner_visible, require_export_slot, require_principal
 
 router = APIRouter(prefix="/bid", tags=["bid"])
 
@@ -1349,7 +1349,10 @@ async def list_tendering(session: AsyncSession = Depends(provide_session),
 # ── P31/P29 导出：三分册 DOCX 合成 → doc-convert → PDF（〔T101〕唯一版式路径） ──
 
 @router.post("/requests/{request_id}/export-pdf")
-async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(provide_session),
+async def export_volume_pdf(request_id: int,
+                            x_confirm_token: str | None = Header(default=None, alias="X-Confirm-Token"),
+                            _slot: None = Depends(require_export_slot),
+                            session: AsyncSession = Depends(provide_session),
                             principal: PrincipalContext = Depends(require_principal)):
     """标书导出：最新分册合成 DOCX（python-docx）→ doc-convert 转 PDF（fonts_required 内置清单）
     → sys_file（purpose=export，15min 预签名）。字体缺失返回 422 fonts_missing——绝不产出
@@ -1384,7 +1387,14 @@ async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(pro
 
     from docx import Document
 
+    from infra import file_ticket
     from infra.labeling import ai_content_meta, apply_docx_meta
+    from modules.security import service as sec
+
+    # 标识豁免（SECURITY §5.4）：只有平台双人登记且在有效期内的合同豁免才能省略显式标识；
+    # 隐式三要素无条件写入（不可关闭）。
+    waiver = await sec.waiver_active(session, principal.tenant_id, "bid_pdf")
+    labeling_applied = waiver is None
 
     doc = Document()
     # 隐式标识三要素（〔R50〕/GB 45438-2025；2026-11-28 核查补运行时）：AI 起草内容导出
@@ -1402,6 +1412,9 @@ async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(pro
         for para in content.split("\n"):
             if para.strip():
                 doc.add_paragraph(para.strip())
+    if labeling_applied:
+        # 显式标识（不可由租户自助关闭；豁免时省略）
+        doc.add_paragraph("本标书由 AI 辅助生成，经人工审定。")
     buf = io.BytesIO()
     doc.save(buf)
 
@@ -1432,9 +1445,30 @@ async def export_volume_pdf(request_id: int, session: AsyncSession = Depends(pro
     sf.scan_status = "clean"  # 内部产物（非外部上传），不经病毒闸——巡检口径按用途区分
     session.add(sf)
     await session.flush()
-    url = await run_in_threadpool(storage.presign_get, key, "export") or f"/api/v1/files/{file_id}/content"
+    epoch = await sec.tenant_acl_epoch(session, principal.tenant_id)
+    ticket = file_ticket.issue_ticket(principal.tenant_id, file_id, epoch, tier="export")
+    url = f"/api/v1/files/{file_id}/content?ticket={ticket}"
     await bid._audit(session, principal.tenant_id, actor_of(principal), "bid.export",
-                     req.id, {}, {"file_id": str(file_id), "parts": [p[0] for p in parts]})
+                     req.id, {}, {"file_id": str(file_id), "parts": [p[0] for p in parts],
+                                  "labeling_applied": labeling_applied,
+                                  "waiver_id": str(waiver.id) if waiver else None})
+    uid, uname = actor_of(principal)
+    egress = await sec.record_egress(
+        session, principal.tenant_id, actor_id=uid, actor_name=uname, action="bid.export",
+        object_type="file", object_id=str(file_id), row_count=1,
+        destination="download", labeling_applied=labeling_applied,
+        detail={"parts": [p[0] for p in parts], "waiver_id": str(waiver.id) if waiver else None})
+    if egress["requires_second_confirm"]:
+        if not await sec.consume_egress_confirm(principal.tenant_id, "bid.export",
+                                                x_confirm_token or "", uid):
+            await session.rollback()
+            raise HTTPException(status_code=409, detail={
+                "code": "EGRESS.SECOND_CONFIRM_REQUIRED",
+                "message": "24h 导出量超过阈值，需另一位租户管理员先调用 POST /security/egress/confirm（scope=bid.export）",
+                "stats": egress})
     await session.commit()
     return {"code": "OK", "data": {"file_id": str(file_id), "url": url,
-                                   "size": len(pdf_bytes), "parts": [p[0] for p in parts]}}
+                                   "size": len(pdf_bytes), "parts": [p[0] for p in parts],
+                                   "labeling": {"explicit": labeling_applied,
+                                                "waiver_id": str(waiver.id) if waiver else None},
+                                   "egress": egress}}

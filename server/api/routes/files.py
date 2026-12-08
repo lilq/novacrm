@@ -14,22 +14,23 @@ import asyncio
 import os
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra import storage
-from infra.db import provide_session
+from infra import file_ticket, storage
+from infra.db import bind_tenant, provide_session
 from infra.ocr import strip_exif
 from infra.snowflake import new_id
 from infra.upload_gate import GateResult, check_size, run_gate
 from modules.identity.service import PrincipalContext
 from modules.kb.models import SysFile
+from modules.security import service as sec
 
-from ..deps import actor_of, require_principal
+from ..deps import actor_of, optional_principal, require_principal
 
 # 上传并发闸（2026-12 内存修复）：大文件整包读入 + ZIP 解压都在内存，不限并发会 OOM。
 _UPLOAD_SEM = asyncio.Semaphore(int(os.environ.get("NOVA_UPLOAD_CONCURRENCY", "4")))
@@ -142,11 +143,17 @@ async def upload_file(purpose: str = Form("attach"),
     session.add(row)
     await session.flush()
 
-    # ⑦ 隔离路径：不静默丢弃——保留记录 + 租户通知 + 审计
+    # ⑦ 隔离路径：不静默丢弃——保留记录 + 租户通知 + 审计 + 安全事件台账（§8.2 SEC-P2）
     if quarantined:
         await _notify_quarantine(session, principal.tenant_id, (uid, uname), file_id, name, gate.reasons)
         await _audit_file(session, principal.tenant_id, (uid, uname), "file.quarantine", file_id,
                           {"reasons": gate.reasons, "scan_status": gate.scan_status})
+        await sec.record_security_event(
+            session, principal.tenant_id, severity="SEC-P2", category="file.malware",
+            title=f"上传文件命中安全闸门：{name[:80]}",
+            detail={"file_id": str(file_id), "scan_status": gate.scan_status,
+                    "reasons": gate.reasons[:10], "purpose": purpose},
+            source="upload_gate", actor_id=uid, actor_name=uname)
     await session.commit()
 
     # 扫描未完成（超时隔离 / dev 未配置 clamd 的 pending）→ 异步复检：clean 即解除隔离。
@@ -196,31 +203,67 @@ async def file_meta(file_id: int, session: AsyncSession = Depends(provide_sessio
 async def file_url(file_id: int, tier: str = "default",
                    session: AsyncSession = Depends(provide_session),
                    principal: PrincipalContext = Depends(require_principal)):
-    """预签名下载（5/15/60min 三档；语音回放 60min 用 tier=voice）。"""
+    """签发下载 ticket（AI_SECURITY §5.2）：5/15/60min 三档，绑定 tenant+file+当前 acl_epoch。
+
+    不再返回 S3 直签 URL——直签在权限收回后仍会在 TTL 内可下载；ticket 每次下载都复核
+    当前权限纪元，成员/角色变更后旧链接立即失效。
+    """
     if tier not in storage.PRESIGN_TTL:
         raise _file_err("COMMON.INVALID", [f"非法 tier={tier}（{sorted(storage.PRESIGN_TTL)}）"])
     row = await _load_file(session, principal.tenant_id, file_id)
     if row.quarantined:
         raise _file_err("FILE.QUARANTINED", ["隔离区文件不可下载（安全闸门）"], status=403)
-    url = await run_in_threadpool(storage.presign_get, row.storage_key or f"local:{row.storage_path}", tier)
-    if url is None:  # 本地模式 → 受限下载路由（同样过鉴权）
-        url = f"/api/v1/files/{file_id}/content?tier={tier}"
-    return {"code": "OK", "data": {"url": url, "expires_in": storage.PRESIGN_TTL[tier]}}
+    epoch = await sec.tenant_acl_epoch(session, principal.tenant_id)
+    token = file_ticket.issue_ticket(principal.tenant_id, file_id, epoch, tier=tier)
+    uid, uname = actor_of(principal)
+    egress = await sec.record_egress(
+        session, principal.tenant_id, actor_id=uid, actor_name=uname, action="file.url",
+        object_type="file", object_id=str(file_id), destination="download",
+        detail={"tier": tier, "purpose": row.purpose})
+    await session.commit()
+    return {"code": "OK", "data": {
+        "url": f"/api/v1/files/{file_id}/content?ticket={token}",
+        "expires_in": storage.PRESIGN_TTL[tier], "egress": egress}}
 
 
 @router.get("/files/{file_id}/content")
-async def file_content(file_id: int,
+async def file_content(file_id: int, ticket: str | None = Query(default=None, max_length=2048),
                        session: AsyncSession = Depends(provide_session),
-                       principal: PrincipalContext = Depends(require_principal)):
-    """受限下载（attachment + nosniff；本地模式兜底）。"""
+                       principal: PrincipalContext | None = Depends(optional_principal)):
+    """受限下载（attachment + nosniff）：ticket 或 Bearer 二选一，ticket 需通过权限纪元复核。"""
     from urllib.parse import quote
 
-    row = await _load_file(session, principal.tenant_id, file_id)
+    actor_id, actor_name = None, "ticket"
+    if ticket:
+        payload = file_ticket.peek_ticket(ticket)
+        if payload is None:
+            raise _file_err("FILE.TICKET_INVALID", ["下载凭据无效或已被篡改"], status=403)
+        tenant_id = int(payload.get("t", 0))
+        await bind_tenant(session, tenant_id)  # ticket 路径可能没有 Bearer：显式绑定租户 GUC
+        epoch = await sec.tenant_acl_epoch(session, tenant_id)
+        if not file_ticket.verify_ticket(ticket, tenant_id=tenant_id, file_id=file_id, acl_epoch=epoch):
+            # 过期/换租户/换文件/权限纪元已变——统一拒绝，不区分原因（防探测）
+            raise _file_err("FILE.TICKET_INVALID", ["下载凭据已失效（权限变更或已过期）"], status=403)
+        # 敏感对象（tier=export）一次性：同一 ticket 第二次下载即失效（§5.2）
+        if payload.get("o") and not await file_ticket.consume_one_time(ticket):
+            raise _file_err("FILE.TICKET_INVALID", ["下载凭据已使用（一次性）"], status=403)
+    elif principal is not None:
+        tenant_id = principal.tenant_id
+        actor_id, actor_name = actor_of(principal)
+    else:
+        raise HTTPException(status_code=401, detail={"code": "AUTH.UNAUTHENTICATED"})
+
+    row = await _load_file(session, tenant_id, file_id)
     if row.quarantined:
         raise _file_err("FILE.QUARANTINED", ["隔离区文件不可下载（安全闸门）"], status=403)
     key = row.storage_key or f"local:{row.storage_path}"
     if not await run_in_threadpool(storage.object_exists, key):
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    egress = await sec.record_egress(
+        session, tenant_id, actor_id=actor_id, actor_name=actor_name, action="file.download",
+        object_type="file", object_id=str(file_id), destination="download",
+        detail={"purpose": row.purpose, "via": "ticket" if ticket else "bearer"})
+    await session.commit()
     # RFC 5987：中文文件名走 filename*（HTTP 头仅 latin-1）；ASCII fallback 兼容旧客户端
     name = (row.file_name or "file.bin").replace('"', "'").replace("\r", " ").replace("\n", " ")
     ascii_fb = name.encode("ascii", "ignore").decode() or "download.bin"
@@ -228,7 +271,8 @@ async def file_content(file_id: int,
     return StreamingResponse(
         storage.iter_object(key), media_type="application/octet-stream",
         headers={"Content-Disposition": f"attachment; filename=\"{ascii_fb}\"; filename*=UTF-8''{quote(name)}",
-                 "X-Content-Type-Options": "nosniff"})
+                 "X-Content-Type-Options": "nosniff",
+                 "X-Egress-24h-Objects": str(egress["objects_24h"])})
 
 
 class TranscribeBody(BaseModel):
@@ -265,6 +309,10 @@ async def transcribe(body: TranscribeBody, session: AsyncSession = Depends(provi
     if not await is_flag_on(principal.tenant_id, "ff_asr"):
         raise HTTPException(status_code=403, detail={"code": "ASR.DISABLED",
                                                      "message": "语音转写未开启（ff_asr），请管理员在设置页开启"})
+    if not await sec.has_consent(session, principal.user_id, "asr"):
+        raise HTTPException(status_code=403, detail={
+            "code": "CONSENT.REQUIRED",
+            "message": "语音转写属个人信息处理，请先在「隐私与同意」中单独同意（asr）"})
     row = await _load_actionable_file(session, principal, body.file_id, ("voice",), "转写")
     if ((row.scan_detail or {}).get("note_done")):
         return {"code": "OK", "data": {"queued": False, "file_id": str(row.id), "replayed": True}}  # 幂等重放
@@ -305,6 +353,10 @@ async def ocr(body: OcrBody, session: AsyncSession = Depends(provide_session),
 
     只入队不解析：外部文件的 OCR 在 egress-deny 的 file-worker 内执行（SECURITY §5.1 步骤 6 解析隔离）。
     """
+    if not await sec.has_consent(session, principal.user_id, "ocr"):
+        raise HTTPException(status_code=403, detail={
+            "code": "CONSENT.REQUIRED",
+            "message": "OCR 属个人信息处理，请先在「隐私与同意」中单独同意（ocr）"})
     row = await _load_actionable_file(session, principal, body.file_id, OCR_PURPOSES, "OCR")
     if ((row.scan_detail or {}).get("ocr") or {}).get("status") == "done":
         return {"code": "OK", "data": {"queued": False, "file_id": str(row.id), "replayed": True}}

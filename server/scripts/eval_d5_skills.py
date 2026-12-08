@@ -31,7 +31,7 @@ async def main() -> int:
             for case in cases:
                 inp, exp = case["input"], case.get("expect_contains", {})
                 try:
-                    result = await chat_completion(tenant_id=0, route_key="*.evaluate",
+                    result = await chat_completion(tenant_id=0, kind="eval", route_key="*.evaluate",
                                                    agent_id="a9_ops", skill_version="v1",
                                                    system=skill.body,
                                                    user_content=f"输入：\n{json.dumps(inp, ensure_ascii=False)}\n按 rubric 输出 JSON。",

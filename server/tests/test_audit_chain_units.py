@@ -30,13 +30,24 @@ async def test_chain_write_and_verify(db_ready):
         await s.commit()
         ok = await verify_day(s, T, day)
         assert ok["ok"] is True and ok["rows"] >= 2
-        # 篡改：直接改中间行 action
-        await s.execute(text(
-            "UPDATE sys_audit_log SET action = 'chain.TAMPERED' WHERE tenant_id = :t "
-            "AND action = 'chain.a'"), {"t": T})
-        await s.commit()
-        bad = await verify_day(s, T, day)
-        assert bad["ok"] is False and "篡改" in bad["reason"] or "断链" in bad["reason"]
+        # 篡改：直接改中间行 action。迁移 r7e2c9a4f1d8 后应用角色已无 UPDATE 权限——
+        # 此时「改不动」就是 DB 层防篡改生效；未应用迁移的开发库仍应被哈希链检测出来。
+        denied = False
+        try:
+            await s.execute(text(
+                "UPDATE sys_audit_log SET action = 'chain.TAMPERED' WHERE tenant_id = :t "
+                "AND action = 'chain.a'"), {"t": T})
+            await s.commit()
+        except Exception as exc:  # noqa: BLE001 — psycopg.errors.InsufficientPrivilege
+            denied = True
+            await s.rollback()
+            assert "permission denied" in str(exc).lower() or "insufficientprivilege" in type(exc).__name__.lower()
+        if denied:
+            still_ok = await verify_day(s, T, day)
+            assert still_ok["ok"] is True  # 未发生篡改，链完整
+        else:
+            bad = await verify_day(s, T, day)
+            assert bad["ok"] is False and ("篡改" in bad["reason"] or "断链" in bad["reason"])
 
 
 async def test_daily_anchor_seal(db_ready):

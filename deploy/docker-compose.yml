@@ -6,6 +6,14 @@
 # api/worker/scheduler 无直连公网路径；出站仅经 egress-proxy（白名单空 = 全拒）。
 name: novacrm
 
+# CIS Docker Benchmark 基线（SECURITY §7.3）：应用容器不需要任何 Linux capability，
+# 禁止提权二进制；nginx/postgres 等需要绑定/切用户的容器不套用本锚点。
+x-app-hardening: &app-hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   postgres-primary:
     build:
@@ -193,7 +201,11 @@ services:
   valkey:
     image: valkey/valkey:8
     container_name: novacrm-valkey
-    command: ["valkey-server", "--appendonly", "yes"]
+    # SECURITY §7.3：内部服务不再「内网即可信」——会话/队列/配额数据需要应用层认证
+    command: ["valkey-server", "--appendonly", "yes",
+              "--requirepass", "${NOVA_VALKEY_PASSWORD:-novacrm_dev_valkey}"]
+    environment:
+      REDISCLI_AUTH: ${NOVA_VALKEY_PASSWORD:-novacrm_dev_valkey}
     volumes:
       - valkeydata:/data
     networks:
@@ -208,9 +220,13 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:3.80
     container_name: novacrm-seaweedfs
-    command: ["server", "-s3", "-s3.port=8333", "-ip=seaweedfs"]
+    # SECURITY §7.3：S3 身份校验（此前无 s3.config = 匿名可读写对象桶）。
+    # 生产必须把 s3.json 的 accessKey/secretKey 换成 .env 中的真实值（当前为 dev 默认）。
+    command: ["server", "-s3", "-s3.port=8333", "-ip=seaweedfs",
+              "-s3.config=/etc/seaweedfs/s3.json"]
     volumes:
       - seaweeddata:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     networks:
       internal:
     healthcheck:
@@ -256,6 +272,7 @@ services:
       dockerfile: Dockerfile
     image: novacrm-api:i0
     container_name: novacrm-api
+    <<: *app-hardening
     mem_limit: 4g  # 上传整包读入 + 本地 embedding 模型：限制峰值，防止 OOM 拖垮宿主
     # dev 口径：源码挂载（热更新；生产为镜像内置）+ 本地 embedding 模型只读挂载（I3）
     volumes:
@@ -268,6 +285,10 @@ services:
     env_file: ../.env
     environment: &nova_app_env
       NOVA_ROLE: api
+      # SECURITY §7.3：Valkey 应用层认证（与 valkey 服务 --requirepass 同源）。
+      # environment 优先于 env_file：即使 .env 里是旧的无密码 URL，也强制走认证连接。
+      NOVA_VALKEY_URL: ${NOVA_VALKEY_URL:-redis://:novacrm_dev_valkey@valkey:6379/0}
+      NOVA_TRUST_PROXY: "true"   # 仅经 nginx 前置；API 直连公网必须关闭
       NOVA_MACHINE_ID: "1"  # 雪花机器位基数（×32 + pid%32 混入，见 infra/snowflake.py）
       HTTP_PROXY: http://172.30.0.10:8080
       HTTPS_PROXY: http://172.30.0.10:8080
@@ -315,6 +336,7 @@ services:
   worker-interactive:
     image: novacrm-api:i0
     container_name: novacrm-worker
+    <<: *app-hardening
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
@@ -349,6 +371,7 @@ services:
   worker-standard:
     image: novacrm-api:i0
     container_name: novacrm-worker-standard
+    <<: *app-hardening
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
@@ -378,6 +401,7 @@ services:
   worker-batch:
     image: novacrm-api:i0
     container_name: novacrm-worker-batch
+    <<: *app-hardening
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
@@ -426,6 +450,7 @@ services:
       context: ./doc-convert
     image: novacrm-doc-convert:i6
     container_name: novacrm-doc-convert
+    <<: *app-hardening
     networks:
       internal:
         # 固定 IP：动态分配曾抢到 egress-proxy 的静态地址 172.30.0.10（WSL 重启后启动顺序变化），
@@ -444,6 +469,7 @@ services:
   file-worker:
     image: novacrm-api:i0
     container_name: novacrm-file-worker
+    <<: *app-hardening
     volumes:
       - ../server:/app
       - /home/lileiqiang/models:/models:ro
@@ -477,6 +503,7 @@ services:
   scheduler:
     image: novacrm-api:i0
     container_name: novacrm-scheduler
+    <<: *app-hardening
     volumes:
       - ../server:/app
     command: ["python", "-m", "scheduler.main"]  # 模块方式：/app 进 sys.path（脚本方式会找不到 infra）

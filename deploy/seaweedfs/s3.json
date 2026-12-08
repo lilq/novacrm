@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "novacrm",
+      "credentials": [
+        {
+          "accessKey": "nova",
+          "secretKey": "nova_secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

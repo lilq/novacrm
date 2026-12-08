@@ -56,9 +56,9 @@ routes:
     requires: [decision]
     candidates: []
 
-  - route_key: decision.judge
-    requires: [decision]
-    candidates: []
+  - route_key: decision.judge       # LLM-as-a-Judge（AI_EVAL §7.5；质量分，不做红线判定）
+    requires: [chat, structured_json]  # judge 是生成式评分器，不等同判定器（decision 档仍留空）
+    candidates: [ep_qwen3_8b_local_dev]
 
   - route_key: rerank                # KB 检索第④步（A-06 起 tei 载体；300ms 超时降级启发式）
     requires: [rerank]

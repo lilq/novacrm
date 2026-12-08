@@ -65,10 +65,7 @@ async def main() -> int:
                 {"t": TENANT, "n": json.dumps([{"type": "customer", "id": str(cid)}])})).scalars().all()
             await session.execute(text("DELETE FROM agent_memory WHERE tenant_id = :t AND id = ANY(:ids)"),
                                   {"t": TENANT, "ids": [int(i) for i in ids]})
-            if ids:
-                await session.execute(text(
-                    "DELETE FROM sys_audit_log WHERE tenant_id = :t AND target_type = 'agent_memory' "
-                    "AND target_id = ANY(:ids)"), {"t": TENANT, "ids": [str(i) for i in ids]})
+            # 审计表为 append-only（DB 权限强制）：评测清理不得删除审计记录；测试租户隔离即可
             await session.execute(text("DELETE FROM crm_customer WHERE tenant_id = :t AND id = :i"),
                                   {"t": TENANT, "i": cid})
             await session.commit()

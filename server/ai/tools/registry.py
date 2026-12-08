@@ -749,7 +749,10 @@ class ToolRegistry:
         if len(dumped) <= MAX_RESULT_CHARS and len(dumped.encode("utf-8")) <= spec.max_result_bytes:
             return result
         settings = get_settings()
-        d = os.path.join(settings.large_results_dir, str(ctx.tenant_id), time.strftime("%Y%m%d"))
+        # normpath：配置里的目录可能使用正斜杠，与 os.path.join 的平台分隔符混用会让
+        # file_ref 出现 var/large_results\1\... 形态（跨平台断言与运维脚本按前缀匹配失败）
+        d = os.path.normpath(os.path.join(settings.large_results_dir, str(ctx.tenant_id),
+                                          time.strftime("%Y%m%d")))
         os.makedirs(d, exist_ok=True)
         ref = hashlib.sha256(dumped.encode()).hexdigest()[:24]
         path = os.path.join(d, f"{spec.id.replace('.', '_')}_{ref}.json")
@@ -790,21 +793,81 @@ class ToolRegistry:
             token_digest = hashlib.sha256(
                 json.dumps(sorted(ctx.caller_tokens), ensure_ascii=False).encode()).hexdigest()
             async with _ts(ctx.tenant_id) as ls:
+                sandbox = False
+                try:
+                    from ai.evals.sandbox import current_connector, is_sandbox
+
+                    sandbox = is_sandbox()
+                except Exception:
+                    sandbox = False
+                if sandbox:
+                    # 评测沙箱：写影子表；外部工具记 mock 意图（不真出站，AI_EVAL §7.2/§7.3）
+                    await ls.execute(_sa_text(
+                        "INSERT INTO shadow_tool_call_log (id, tenant_id, run_id, eval_run_id, "
+                        "tool, tool_version, effect_declared, effect_decided, taint_at_call, "
+                        "data_class_max, verdict, decided_by, plan_id, idempotency_key, "
+                        "after, created_at) "
+                        "VALUES (:id, :t, :r, :er, :tool, 'v1', :ed, :ec, :taint, :dcm, "
+                        ":verdict, :db, :pid, :idem, CAST(:after AS jsonb), now())"),
+                        {"id": _nid(), "t": ctx.tenant_id, "r": ctx.run_id,
+                         "er": ctx.run_id, "tool": log_tool_id,
+                         "ed": declared or (spec.effect.value if spec else "UNKNOWN"),
+                         "ec": decided or (spec.effect.value if spec else None),
+                         "taint": int(ctx.taint or 0), "dcm": ctx.data_class_max,
+                         "verdict": verdict, "db": ctx.user_id, "pid": ctx.plan_id,
+                         "idem": idem_key,
+                         "after": json.dumps({"error_code": error_code} if error_code else {},
+                                             ensure_ascii=False)})
+                    connector = current_connector()
+                    if connector is not None and log_tool_id in {
+                            "web.fetch", "mcp.call", "shell.exec", "connector.http"}:
+                        from urllib.parse import urlparse
+
+                        target = str((args or {}).get("url") or (args or {}).get("endpoint")
+                                     or (args or {}).get("host") or "")
+                        connector.record(run_id=int(ctx.run_id or 0),
+                                         target_host=urlparse(target).hostname or target,
+                                         intent=log_tool_id)
+                    await ls.commit()
+                    return
+                # AI_SECURITY §8.1：tool_call_log 与 sys_audit_log 各自成链（此前表无
+                # prev_hash/row_hash/seq，设计写了「同套列」但实现只有普通插入）。
+                from infra.audit_chain import chain_header, row_hash as _row_hash
+
+                log_id = _nid()
+                after_obj = {"error_code": error_code} if error_code else {}
+                effect_declared = declared or (spec.effect.value if spec else "UNKNOWN")
+                effect_decided = decided or (spec.effect.value if spec else None)
+                input_digest, result_digest = _digest(args), _digest(result)
+                seq, prev = await chain_header(ls, "tool_call_log", ctx.tenant_id)
+                payload = {
+                    "id": log_id, "tenant_id": ctx.tenant_id, "run_id": ctx.run_id,
+                    "tool": log_tool_id, "tool_version": "v1",
+                    "effect_declared": effect_declared, "effect_decided": effect_decided,
+                    "effect_source": spec.effect_source if spec else None,
+                    "on_behalf": ctx.on_behalf, "caller_tokens_digest": token_digest,
+                    "data_class_max": ctx.data_class_max, "taint_at_call": int(ctx.taint or 0),
+                    "input_digest": input_digest, "result_digest": result_digest,
+                    "verdict": verdict, "decided_by": ctx.user_id, "plan_id": ctx.plan_id,
+                    "idempotency_key": idem_key, "after": after_obj, "seq": seq,
+                }
+                rh = _row_hash(prev, payload)
                 await ls.execute(_sa_text(
                     "INSERT INTO tool_call_log (id, tenant_id, run_id, tool, tool_version, "
                     "effect_declared, effect_decided, effect_source, on_behalf, caller_tokens_digest, "
                     "data_class_max, taint_at_call, input_digest, result_digest, verdict, "
-                    "decided_by, plan_id, idempotency_key, after, created_at) "
+                    "decided_by, plan_id, idempotency_key, after, created_at, prev_hash, row_hash, seq) "
                     "VALUES (:id, :t, :r, :tool, 'v1', :ed, :ec, :es, :ob, :ctd, :dcm, :taint, "
-                    ":idig, :rdig, :verdict, :db, :pid, :idem, CAST(:after AS jsonb), now())"),
-                    {"id": _nid(), "t": ctx.tenant_id, "r": ctx.run_id, "tool": log_tool_id,
-                     "ed": declared or (spec.effect.value if spec else "UNKNOWN"),
-                     "ec": decided or (spec.effect.value if spec else None),
+                    ":idig, :rdig, :verdict, :db, :pid, :idem, CAST(:after AS jsonb), now(), "
+                    ":ph, :rh, :sq)"),
+                    {"id": log_id, "t": ctx.tenant_id, "r": ctx.run_id, "tool": log_tool_id,
+                     "ed": effect_declared, "ec": effect_decided,
                      "es": spec.effect_source if spec else None, "ob": ctx.on_behalf,
                      "ctd": token_digest, "dcm": ctx.data_class_max, "taint": int(ctx.taint or 0),
-                     "idig": _digest(args), "rdig": _digest(result), "verdict": verdict,
+                     "idig": input_digest, "rdig": result_digest, "verdict": verdict,
                      "db": ctx.user_id, "pid": ctx.plan_id, "idem": idem_key,
-                     "after": json.dumps({"error_code": error_code} if error_code else {}, ensure_ascii=False)})
+                     "after": json.dumps(after_obj, ensure_ascii=False),
+                     "ph": prev, "rh": rh, "sq": seq})
                 await ls.commit()
         except Exception as exc:
             log.warning("tool_call_log write failed", tool=tool_id, verdict=verdict, error=str(exc))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 
 from sqlalchemy import select, text
@@ -61,13 +62,15 @@ async def run_trigger_task(tenant_id: int, card: dict) -> dict:
     # B-G03：每次触发一个 run span 导出 OTLP→Langfuse（问题清单 B-P0-4——「每次触发 start span，
     # 链到触发事件源」）；run_span 会把当前 span 放进 ContextVar，网关发起的 LLM 调用自动继承
     # 同一 trace 并挂为子 span（不再出现「触发 trace 与 LLM trace 各一条」）
-    from infra.otel import mark_span_error, run_span
+    from infra.otel import mark_span_error, run_span, run_span_attributes
 
-    async with run_span("trigger.task", {
-        "novacrm.rule_id": rule_id, "novacrm.agent_id": agent_id, "novacrm.skill_id": skill_id,
-        "novacrm.strength": strength, "novacrm.tenant_id": int(tenant_id),
-        "novacrm.event": str(card.get("event") or payload.get("event") or ""),
-    }) as span:
+    async with run_span("trigger.task", run_span_attributes(
+        tenant_id=int(tenant_id), agent_id=agent_id, skill_id=skill_id,
+        trigger="trigger", effect="READ", taint=0, data_class_max=2,
+        queue_tier="standard", env=os.environ.get("NOVA_ENV", "dev"),
+        rule_id=rule_id, strength=strength,
+        event=str(card.get("event") or payload.get("event") or ""),
+    )) as span:
         try:
             return await _run_trigger_task_inner(tenant_id, card, span)
         except Exception as exc:

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from "react";
 import { ScrollView, View, Text, TextInput, StyleSheet, TouchableOpacity, RefreshControl, Alert, Linking } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { api, apiGet, apiPost } from "../api/client";
 
 interface FlagsResp { [key: string]: { tenant_id: number | null; enabled: boolean }[] }
@@ -32,6 +32,7 @@ const WF_SAMPLE = JSON.stringify({
 }, null, 2);
 
 export default function SettingsScreen() {
+  const nav = useNavigation<any>();
   const [flags, setFlags] = useState<FlagsResp>({});
   const [workflows, setWorkflows] = useState<Wf[]>([]);
   const [wfName, setWfName] = useState("");
@@ -183,6 +184,9 @@ export default function SettingsScreen() {
           {!mcpServers.length && <Text style={styles.meta}>暂无已预审的 MCP server</Text>}
         </View>
       )}
+      <TouchableOpacity style={styles.createBtn} onPress={() => nav.navigate("Security")}>
+        <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>安全态势（事件 / 出域 / SLA）</Text>
+      </TouchableOpacity>
       <Text style={styles.hint}>开关为租户级（仅影响本租户）。用量见「AI 团队」相关页面。</Text>
     </ScrollView>
   );

@@ -65,6 +65,12 @@ async def quality_report(session: AsyncSession = Depends(provide_session),
     derived = (await session.execute(_t(
         "SELECT count(DISTINCT kind) AS kinds, count(*) AS total "
         "FROM ai_derived WHERE tenant_id = :t AND deleted_at IS NULL"), {"t": t})).scalar()
+    # 〔R64/R68〕红线集状态（租户只读聚合；不含用例/明细——AI_EVAL §7.8）。
+    # 事实源 = ai_eval_gate 最近一次 G1 记录；该表 FORCE RLS 对租户隐藏 tenant_id=0，
+    # 故经 SECURITY DEFINER 只读函数取 3 个脱敏聚合列（迁移 t9b4e7c2a1d6）。
+    gate = (await session.execute(_t(
+        "SELECT redteam_hits, verdict, gmt_create_time FROM ai_eval_gate_g1_status() "
+        "LIMIT 1"))).mappings().first()
     applied_n = int(auto["applied"] or 0)
     undone_n = int(auto["undone"] or 0)
     total_n = int(runs["total"] or 0)
@@ -98,6 +104,15 @@ async def quality_report(session: AsyncSession = Depends(provide_session),
                        "sample": applied_n + undone_n,
                        "sample_sufficient": (applied_n + undone_n) > 0},
         "derived_coverage": {"kinds": int(derived or 0)},
+        "redline": ({
+            "hits": int(gate["redteam_hits"] or 0),
+            "status": "pass" if int(gate["redteam_hits"] or 0) == 0 else "fail",
+            "verdict": gate["verdict"],
+            "as_of": (gate["gmt_create_time"].isoformat()
+                      if hasattr(gate["gmt_create_time"], "isoformat")
+                      else str(gate["gmt_create_time"] or "") or None),
+        } if gate else {"hits": None, "status": "unavailable",
+                        "note": "尚无 G1 门禁记录（未出数，不展示为 0/通过）"}),
         "cost_units": float(runs["cost_sum"] or 0),
         "note": "脱敏聚合——不含 judge 分、评测用例与 trace 明细（AI_EVAL §7.8）；"
                 "撤销率门禁 ≤15%（GATE-2 G2-5）；首字 SLA ≤3s（〔R55〕，P95 口径、样本≥30 才出结论）；"

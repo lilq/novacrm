@@ -46,9 +46,9 @@ def test_search_cache_key_contains_token_fingerprint():
 
 
 def test_tau_applies_to_raw_vector_similarity_before_rrf():
-    """τ=0.35 必须作用于向量路原始相似度（RRF 前），不是融合分。"""
+    """τ=0.35（REFUSE_COSINE_TAU）必须作用于向量路原始相似度（RRF 前），不是融合分。"""
     src = _src()
-    tau_pos = src.find("top_vec < TAU")
+    tau_pos = src.find("top_vec < REFUSE_COSINE_TAU")
     rrf_pos = src.find("CANDIDATE_POOL")
     assert tau_pos > 0 and rrf_pos > 0
     assert "item[\"cosine\"] = float(row[\"score\"])" in src  # 原始相似度独立留存于融合前

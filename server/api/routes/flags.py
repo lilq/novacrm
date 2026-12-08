@@ -7,7 +7,7 @@ I0 还没有 AI 入口，本路由提供开关读写与状态查询（I1 起 ai 
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,12 +91,23 @@ class FlagUpdate(BaseModel):
 
 
 @router.post("/set")
-async def set_flag(body: FlagUpdate, principal: PrincipalContext = Depends(require_principal), session: AsyncSession = Depends(provide_session)):
+async def set_flag(body: FlagUpdate, request: Request,
+                   x_mfa_code: str | None = Header(default=None, alias="X-MFA-Code"),
+                   principal: PrincipalContext = Depends(require_principal),
+                   session: AsyncSession = Depends(provide_session)):
     """设置开关（2026-11-22 修复：此前一律写平台级行——租户管理员可影响全平台，越权面）。
 
     scope=tenant（默认）：写本租户行，只影响本租户；scope=platform：写 NULL 行（平台运营域，
     生产环境应归属 P65 平台运营后台的独立登录域，当前 dev 演示保留）。两层任一开启即生效。
+
+    SECURITY §3.2：止血与自动执行开关属敏感动作，要求 5 分钟内 step-up（或本次提交 TOTP）。
     """
+    if body.flag_key in ("ff_kill_switch", "ff_auto_write"):
+        from ..deps import require_step_up
+
+        await require_step_up(x_mfa_code=x_mfa_code,
+                              authorization=request.headers.get("authorization"),
+                              session=session, principal=principal)
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
     if body.scope == "platform":

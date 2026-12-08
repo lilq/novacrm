@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI_SECURITY §6 传输基线：默认禁止明文 HTTP，仅放行本机 adb reverse 调试地址。
+  生产证书固定（SPKI pin）需在发版时按真实证书哈希补充 <pin-set>，并在备用 pin 到期前 30 天
+  轮换——固定错误 pin 会让 APP 变砖，因此不在仓库里写占位哈希。
+-->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">localhost</domain>
+  </domain-config>
+</network-security-config>

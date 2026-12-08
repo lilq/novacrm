@@ -147,6 +147,8 @@ class SysAuditLog(Base):
     prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     row_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # 时间可信性（SECURITY §8.1）：记录时间来源（服务端 NTP / DB now），为举证留证
+    clock_source: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'db:now()'"))
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
 
 

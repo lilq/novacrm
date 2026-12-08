@@ -69,9 +69,11 @@ def _llm_span(fn):
             "endpoint_id": str(kwargs.get("endpoint_id") or ""),
             "route_key": str(kwargs.get("route_key") or ""),
             "agent_id": str(kwargs.get("agent_id") or ""),
+            "novacrm.skill_version": str(kwargs.get("skill_version") or ""),
             "novacrm.run_id": run_id,
             "novacrm.tenant_id": str(kwargs.get("tenant_id") or ""),
             "novacrm.data_class": str(kwargs.get("call_data_class") or ""),
+            "novacrm.env": os.environ.get("NOVA_ENV", "dev"),
             "langfuse.observation.type": "generation",
             "langfuse.session.id": run_id,
         }
@@ -122,9 +124,11 @@ def _llm_span_stream(fn):
             "endpoint_id": str(kwargs.get("endpoint_id") or ""),
             "route_key": str(kwargs.get("route_key") or ""),
             "agent_id": str(kwargs.get("agent_id") or ""),
+            "novacrm.skill_version": str(kwargs.get("skill_version") or ""),
             "novacrm.run_id": run_id,
             "novacrm.tenant_id": str(kwargs.get("tenant_id") or ""),
             "novacrm.data_class": str(kwargs.get("call_data_class") or ""),
+            "novacrm.env": os.environ.get("NOVA_ENV", "dev"),
             "langfuse.observation.type": "generation",
             "langfuse.session.id": run_id,
         }
@@ -158,6 +162,18 @@ def _llm_span_stream(fn):
     return wrapper
 
 log = get_logger("llm_gateway")
+
+
+def _default_kind(explicit: str | None = None) -> str:
+    """调用类别默认值：评测进程（NOVA_EVAL_MODE=1）一律记 eval。
+
+    AI_EVAL §9.2：judge/实验/nightly 的模型调用进平台成本池，不吃租户配额。
+    runner 以进程级开关声明评测态，模块内部（抽取/起草/检索）的调用也自动归集，
+    避免「只有直接调网关的脚本记 eval、经模块的调用仍记 business」的口径裂缝。
+    """
+    if explicit:
+        return explicit
+    return "eval" if os.environ.get("NOVA_EVAL_MODE") == "1" else "business"
 
 
 class LlmUnavailable(RuntimeError):
@@ -362,7 +378,7 @@ async def chat_completion(
     state_truncated: bool | None = None,
     call_data_class: int | None = None,
     trace_id: str | None = None,
-    kind: str = "business",
+    kind: str | None = None,
 ) -> LlmResult:
     """统一 chat 出口：路由/端点解析 → 校验 → 调用 → llm_calls 记账。
 
@@ -391,6 +407,7 @@ async def chat_completion(
     （业务普通字段）落账；喂入 L3/L4 面的调用方（记忆/文档抽取等）必须如实申报，网关同时把它
     作为密级闸输入（kernel DATA_CLASS 判定，tools/registry 同口径）。
     """
+    kind = _default_kind(kind)
     if (route_key is None) == (endpoint_id is None):
         raise ContractError("chat_completion: route_key 与 endpoint_id 必须二选一（生产调用只走路由键，A-04）")
 
@@ -765,16 +782,19 @@ async def stream_chat_completion(
         cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
         degraded = bool(failures)
         degraded_reason = ("fallback:" + ",".join(failures)) if failures else None
+        call_kind = _default_kind()
         await _record_llm_call(
             tenant_id=tenant_id, run_id=rid, endpoint_id=endpoint_id, model=model,
-            kind="business", cost_pool="tenant", tokens_in=tokens_in, tokens_out=tokens_out,
+            kind=call_kind, cost_pool=("tenant" if call_kind == "business" else "platform"),
+            tokens_in=tokens_in, tokens_out=tokens_out,
             latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=False,
             route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
             trace_id=trace_id, call_data_class=dc,
             degraded=degraded, degraded_reason=degraded_reason,
         )
-        await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
-        await accrue_agent(tenant_id, agent_id, cost)
+        if call_kind == "business":
+            await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
+            await accrue_agent(tenant_id, agent_id, cost)
         # 末帧汇总（调用方 run 记账用；非 delta 事件）
         yield {"run_id": rid, "final": True, "content": "".join(chunks),
                "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,
