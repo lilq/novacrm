@@ -1,5 +1,6 @@
 # NovaCRM
 
+[![CI](https://github.com/lilq/novacrm/actions/workflows/ci.yml/badge.svg)](https://github.com/lilq/novacrm/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -32,6 +33,30 @@ NovaCRM 同时是 **AI 能力验证与实验平台**：提示词/Skill、结构�
 - **确定性规则不依赖 AI**——公海回收、阶段联动、到期预警由规则引擎执行，不经 LLM、不耗配额，AI 挂了业务照常跑
 - **红线评测归零即阻断发布**——越权 / 提示注入 / 上下文边界对抗集，任何红线失败发布即失败
 - **三层观测贯穿**——业务记账层（计费/配额/审计事实源）· Langfuse trace 层 · OTel 基础设施层，`trace_id` 三处同值
+
+## 界面速览
+
+**PC Web（React 19 SPA）**
+
+| 工作台 | 商机看板 |
+|---|---|
+| ![工作台](docs/screenshots/01-dashboard.png) | ![商机看板](docs/screenshots/02-board.png) |
+
+| AI 数字员工 | 知识库 |
+|---|---|
+| ![AI 数字员工](docs/screenshots/04-ai-team.png) | ![知识库](docs/screenshots/05-knowledge.png) |
+
+| 线索管理 | AI 质量看板 |
+|---|---|
+| ![线索管理](docs/screenshots/06-leads.png) | ![AI 质量看板](docs/screenshots/08-ai-quality.png) |
+
+**移动端（React Native，Android 模拟器实截，与 PC 同源接口）**
+
+| 移动工作台（AI 卡片 + 降级可见） | 线索列表 | Inbox 收口（待办 / AI 建议 / 消息） |
+|---|---|---|
+| ![移动工作台](docs/screenshots/mobile_05_home.png) | ![线索](docs/screenshots/mobile_01_leads.png) | ![Inbox](docs/screenshots/mobile_04_inbox.png) |
+
+> 上图为本地演示种子数据。工作台卡片中的「AI 能力降级——以下为规则/模板结果，非模型产出」提示，正是"AI 不可用时降级可见、确定性规则照常运行"设计原则（PRD 原则 12）的实拍。
 
 ## 核心特性
 

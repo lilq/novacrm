@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # make gate：静态机检（架构/契约/清单/未定义名/双端导出对齐）+ 红线评测 + pytest -m "not db"
+  # 重包（torch/transformers/paddle/faster-whisper/rapidocr）均为函数内懒加载，
+  # 纯内存单测不需要它们，CI 只装轻量核心段以保持分钟级反馈。
+  server-gate:
+    name: server gate (static + unit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install lightweight deps
+        run: |
+          grep -vE '^\s*(torch|transformers|sentence-transformers|faster-whisper|rapidocr-onnxruntime|pypdfium2|pillow|paddlepaddle|paddleocr|paddlex|av>=)' \
+            server/requirements.txt > /tmp/requirements-light.txt
+          pip install -r /tmp/requirements-light.txt -r server/requirements-dev.txt
+      - name: make gate
+        run: make gate PY=python3
+
+  web-build:
+    name: web build (tsc + vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: apps/web
+      - name: Build (tsc -b && vite build)
+        run: npm run build
+        working-directory: apps/web
