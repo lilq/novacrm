@@ -136,8 +136,8 @@ def element_stop() -> None:
     print("== 要素 5/6：Stop condition（试点停点 fail-closed）==")
     ps = src("ai/plan_service.py")
     check("pilot 租户白名单空 = AUTO_WRITE 全局停用（fail-closed）",
-          "is_pilot_tenant" in ps and "return frozenset()" in ps,
-          "pilot 停点缺失或非 fail-closed")
+          "is_pilot_tenant" in ps and "if not PILOT_TENANTS" in ps and "return False" in ps,
+          "pilot 停点缺失或非 fail-closed")  # 2026-12-09 断言跟进 1bf1d68 重构：白名单集合移入配置模块，停点语义不变
     check("GATE-2 窗口判定存在（7 天或 ≥200 次）",
           "observe_window_satisfied" in ps, "GATE-2 窗口判定缺失")
     led = src("ai/ledger.py")

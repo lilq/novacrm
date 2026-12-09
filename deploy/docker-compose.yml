@@ -156,8 +156,8 @@ services:
       LANGFUSE_INIT_ORG_ID: org-novacrm
       LANGFUSE_INIT_PROJECT_NAME: novacrm-dev
       LANGFUSE_INIT_PROJECT_ID: proj-novacrm-dev
-      LANGFUSE_INIT_PUBLIC_KEY: pk-lf-novacrm-dev
-      LANGFUSE_INIT_SECRET_KEY: sk-lf-novacrm-dev-20261204
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-novacrm-dev
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-novacrm-dev-20261204
     ports:
       - "127.0.0.1:3001:3000"
     depends_on:
