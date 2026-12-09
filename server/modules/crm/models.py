@@ -110,7 +110,7 @@ class CrmCustomer(Base, TenantMixin, AuditMixin):
 
 
 class CrmCustomerCollaborator(Base, TenantMixin, AuditMixin):
-    """客户协作者（替代基线开源 CRM ro/rw longtext，TECH §4.2）：perm 1只读/2读写。"""
+    """客户协作者（替代基线开源方案的 ro/rw longtext，TECH §4.2）：perm 1只读/2读写。"""
 
     __tablename__ = "crm_customer_collaborator"
     __table_args__ = (
@@ -361,10 +361,10 @@ class CrmWinLossReport(Base, TenantMixin, AuditMixin):
 
 
 class CrmContract(Base, TenantMixin, AuditMixin):
-    """合同（TECH §4.5，沿基线开源 CRM project 必填；I5 商务基础版）。
+    """合同（TECH §4.5，沿基线开源方案的 project 必填；I5 商务基础版）。
 
     〔T9〕状态拆双维度：lifecycle_status（0草稿/1生效/2执行中/3已完成/4终止/5作废）
-    与 check_status（0未提交/1审批中/2通过/3拒绝/4撤回）分离——替代基线开源 CRM 0–8 混装。
+    与 check_status（0未提交/1审批中/2通过/3拒绝/4撤回）分离——替代基线开源方案的 0–8 混装。
     建合同前置：行业包 opp.end_type=1（中标）；核心模板 opp 已赢单（路由层判）。
     """
 
@@ -383,7 +383,7 @@ class CrmContract(Base, TenantMixin, AuditMixin):
     sign_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     start_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    payment_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 1一次性/2分期（沿基线开源 CRM语义）
+    payment_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 1一次性/2分期（沿基线开源方案的语义）
     received_money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False, default=0.0)  # 冗余回款（TECH §4.5）
     unreceived_money: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     lifecycle_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0草稿/1生效/2执行中/3已完成/4终止/5作废
@@ -417,7 +417,7 @@ class CrmReceivables(Base, TenantMixin, AuditMixin):
     plan_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # 对应回款计划期次
     money: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
     return_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    return_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 沿基线开源 CRM回款方式
+    return_type: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 沿基线开源方案的回款方式
     check_status: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)  # 0未提交/1审批中/2通过/3拒绝/4撤回
     approval_instance_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 

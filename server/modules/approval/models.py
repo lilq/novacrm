@@ -1,4 +1,4 @@
-"""审批流引擎 ORM（I5；TECH §5 权威 DDL 的 v1 落库，替代基线开源 CRM三表语义兼容）。
+"""审批流引擎 ORM（I5；TECH §5 权威 DDL 的 v1 落库，替代基线开源方案的三表语义兼容）。
 
 - approval_flow / approval_flow_node：流程定义（v1 内置 contract/receivables 两类单节点模板）
 - approval_instance：审批单（status 0进行中/1通过/2拒绝/3撤回；★归属发起租户）

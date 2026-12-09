@@ -33,7 +33,7 @@
 
 - 主键 `id bigint`（雪花 ID，分库预留）；**每张业务表首列 `tenant_id bigint NOT NULL`**（hxss 无此字段，是 NovaCRM 最大差异）。
 - 审计五件套：`creator_id/creator_name/modifier_id/modifier_name` + `gmt_create_time/gmt_modify_time`（沿 hxss 自研风格）。
-- **删除一律逻辑删**：`deleted smallint DEFAULT 0`（0 正常/非 0=封存时间戳），不物理删（PRD 原则 8）；废弃基线开源 CRM"status 混合删除"语义。
+- **删除一律逻辑删**：`deleted smallint DEFAULT 0`（0 正常/非 0=封存时间戳），不物理删（PRD 原则 8）；废弃基线开源方案的"status 混合删除"语义。
 - 乐观锁 `version int`；幂等键 `idempotency_key varchar(64)`（写表按需）。
 - 枚举即 smallint + 代码内枚举类（沿用 hxss 风格），字典不进 DB。
 - 时间线/流水：推广 crm_project 的 `*_node_record` 模式为通用 `crm_status_history`。
@@ -77,7 +77,7 @@
 ### 4.2 客户（合并 wk_crm_customer + wj_customer 双模型）
 
 `crm_customer`：tenant_id, **customer_code**(租户内唯一), customer_name*, social_credit_code(唯一索引,可空), enterprise_category(需方1房产/2制造/3政采…供方11部品/…), enterprise_nature(1国有/2民营/3外资/4合资), owner_user_id, deal_status/deal_time, primary_contact_id, mobile/telephone/email/website, region+address+lng/lat, pool_id/pool_time/protect_until(保护期), last_time/last_content, deleted
-`crm_customer_collaborator`（**替代基线开源 CRM ro/rw longtext**）：customer_id, user_id, perm(1只读/2读写)
+`crm_customer_collaborator`（**替代基线开源方案的 ro/rw longtext**）：customer_id, user_id, perm(1只读/2读写)
 `crm_contact`：customer_id, name, mobile/telephone/email/post, decision_role(1决策者/2影响者/3使用者/4把关者), is_primary
 `crm_customer_business_info`（1:1，沿 wj_customer_business）：经营类目/区域/年采购额/资质等级…
 公海沿用基线开源方案多公海模型：`crm_pool` + `crm_pool_rule`(type/limit_day/deal_handle) + `crm_pool_relation` + 员工持有上限 `crm_pool_setting`。
@@ -104,7 +104,7 @@
 `crm_tech_doc`（技术库）：tenant_id, category_path(分类树), title, file_id, content_tsvector（全文检索）
 `crm_bid_template`（模板库）：tenant_id, name, section_type, file_id, latest_version
 
-### 4.5 合同与回款（沿基线开源 CRM，project 必填）
+### 4.5 合同与回款（沿基线开源方案的，project 必填）
 
 `crm_contract`：opp_id*(必填), customer_id*, name, contract_num(编号规则 wk_crm_number_setting 平移), money, sign_date, start/end_time, check_status(0待审/1通过/2拒绝/3审核中/4撤回/5未提交/6草稿/8作废), approval_instance_id, received/unreceived_money(冗余), payment_type, deleted
 `crm_receivables_plan`：contract_id, period_no, money, return_date, remind_days, status
@@ -119,7 +119,7 @@
 `perf_target`：tenant_id(NULL=集团账户), owner_type(集团/公司/事业部/部门/个人), owner_id, period, dimension(1合同额/2回款额/3立项数), amount, parent_target_id(分解链), status
 `perf_assessment` / `perf_assessment_item`：周期考核表（自评+经理评）
 
-### 4.7 自定义字段（照抄基线开源方案 EAV 四件套）
+### 4.7 自定义字段（照抄基线开源方案的 EAV 四件套）
 
 `crm_field`（label=模块, type 21 种, options, field_type）+ `crm_{label}_data`(field_id, name, value, **batch_id**) + `crm_field_sort` + `crm_role_field`(auth_level 1/2/3)。batch_id 软关联机制整体保留（附件表同理：`sys_file.batch_id`）。
 
@@ -137,7 +137,7 @@
 
 ---
 
-## 5. 审批流引擎（替代基线开源 CRM三表，语义兼容 + 跨租户）
+## 5. 审批流引擎（替代基线开源方案的三表，语义兼容 + 跨租户）
 
 ```sql
 approval_flow(id, tenant_id, biz_type, name, status, version)
@@ -158,7 +158,7 @@ approval_log(instance_id, action, actor, detail, created_at)
 - **跨租户参与**：集团审批人以 `approval_instance` 只读投影视图（按 approver_scope 白名单出列）+ 写 `approval_task`；单据数据与审批记录归属发起租户；集团账户侧同步写 `sys_audit_log`（双侧留痕）。
 - **在途规则**：已解析节点的 approver 集合在实例创建时快照固化；后续未解析节点按最新配置解析。
 - **兜底**：解析结果为空 → 升级节点（租户管理员/集团管理员人工指派）+ 超时提醒。
-- 业务表只挂 `approval_instance_id + check_status` 两字段（沿基线开源 CRM模式）；holdsBack：商机存在未决 `approval_instance` 时禁止阶段推进（代码校验）。
+- 业务表只挂 `approval_instance_id + check_status` 两字段（沿基线开源方案的模式）；holdsBack：商机存在未决 `approval_instance` 时禁止阶段推进（代码校验）。
 
 ---
 
@@ -184,7 +184,7 @@ approval_log(instance_id, action, actor, detail, created_at)
 ## 7. API 规范
 
 - 前缀 `/api/v1`；**租户上下文**：`Authorization: Bearer <JWT>`（sub=user_id, memberships=[{tenant_id, roles}]）+ `X-Tenant-Id` 头（必须是 membership 之一；缺失用默认租户）。服务端每请求 `set_config('app.tenant_id', …)` 供 RLS。
-- 资源命名：`/leads /customers /opportunities /contracts /approvals /tasks /cards /kb …`；筛选 `?scene=`（沿基线开源 CRM场景语义）；分页 `page/page_size`，响应 `{code, data, total}`；错误码 `code` 字符串（如 `APPROVAL.STALE`、`QUOTA.EXHAUSTED`、`PERM.DENIED`+reason——**拒绝必须带 reason 回给调用方/模型**）。
+- 资源命名：`/leads /customers /opportunities /contracts /approvals /tasks /cards /kb …`；筛选 `?scene=`（沿基线开源方案的场景语义）；分页 `page/page_size`，响应 `{code, data, total}`；错误码 `code` 字符串（如 `APPROVAL.STALE`、`QUOTA.EXHAUSTED`、`PERM.DENIED`+reason——**拒绝必须带 reason 回给调用方/模型**）。
 - 写接口幂等：`X-Idempotency-Key` 头。
 - WebSocket 事件（`/ws`，按 membership 推送）：`card.pending`、`approval.todo`、`notification.new`、`lead.assigned`、`quota.warning`；事件带 `source_tenant_id`（跨租户标注）。
 - MCP Server（P2）：CRM 只读工具优先暴露（search_customers/get_project/stats_query），经同一权限层。
@@ -232,4 +232,4 @@ approval_log(instance_id, action, actor, detail, created_at)
 | 2 | 集团视图聚合查询性能（百租户级）：物化视图触发阈值 |
 | 3 | 雪花 ID vs 序列：多写迁移场景最终确认 |
 | 4 | Elasticsearch 引入时点（全文检索 PG FTS 不够时） |
-| 5 | crm_field EAV 与 ES 同步策略（沿基线开源 CRM bi 机制简化版） |
+| 5 | crm_field EAV 与 ES 同步策略（沿基线开源方案的 bi 机制简化版） |
