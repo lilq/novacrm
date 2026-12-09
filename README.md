@@ -89,8 +89,8 @@ graph TB
         W["apps/web<br/>React 19 SPA"]
         M["apps/mobile<br/>React Native"]
     end
-    W -- "部署态" --> NG["nginx"]
-    M -- "部署态" --> NG
+    W --> NG["nginx（部署态入口）"]
+    M --> NG
     W -. "开发态：vite 代理 :8000" .-> API
     M -. "开发态：adb reverse :18080→:8000<br/>（iOS 模拟器直连 :8000）" .-> API
     NG --> API["api · FastAPI 模块化单体<br/>/api/v1 + /ws"]
@@ -104,9 +104,7 @@ graph TB
     WRK --> VK[("Valkey")]
     WRK --> S3[("SeaweedFS")]
     AIC --> GW["自研 LLM Gateway"]
-    GW --> C1["云 LLM API"]
-    GW --> C2["生产 vLLM"]
-    GW --> C3["开发档 llama.cpp"]
+    GW --> C["模型端点（按迭代启用）<br/>云 LLM API · 生产 vLLM · 开发档 llama.cpp"]
 ```
 
 > v1 常驻服务 6–8 个：nginx、api、worker、scheduler、postgres、valkey、seaweedfs、egress-proxy（出站默认拒绝）。模块边界、GATE 门槛与全部数值口径见 `docs/build/BUILD_ARCHITECTURE.md` 与 `BUILD_CONTRACTS.md`。
