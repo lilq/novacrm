@@ -11,38 +11,38 @@
 #   - 端点连续失败 3 次进入 60s 熔断（进程内；多副本由 I8 Valkey 接管），冷却期内跳过。
 #   - kind=dev 端点在 NOVA_ENV=prod 时解析即拒（ADR-011：开发档证据 ≠ 生产证据）
 #   - 当前生产端点为空（model_endpoints.yaml endpoints: []），所有路由在 dev 环境解析到开发档
-#     ep_qwen3_8b_local_dev（evidence_tier=smoke，ADR-011）；prod 环境首个 prod 端点登记后按
+#     ep_qwen4_a3b_local_dev（evidence_tier=smoke，ADR-011；2026-12-09 由 27B 档切 Qwen4-35B-A3B）；prod 环境首个 prod 端点登记后按
 #     AI_DESIGN §8.1 的主/fallback 链调整本表
 contract_version: 1
 
 routes:
   - route_key: router.classify       # M0 意图分类/验收（低延迟小输出）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: "*.evaluate"          # A1/A3/A6 快决策与结构化抽取（capture/记忆抽取）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: "*.prepare"           # A2 立项准备、A9 ops.*（结构化输出快档）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: chat.assistant        # M0 答疑 / A8 长会话（压缩后上下文）
     requires: [chat, streaming]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: qa.nl2sql             # A7 问数（结构化；SQL 必经安全层）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: doc.long              # A5 标书/报告/检查单、A4 深度调研（长输出）
     requires: [chat, long_ctx]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: extract.batch         # 采集管道批量抽取（代码算置信度 <0.8 升级）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: embed                 # 向量化（TEI/本地 sentence-transformers；KB 用）
     requires: [embed]
@@ -58,7 +58,7 @@ routes:
 
   - route_key: decision.judge       # LLM-as-a-Judge（AI_EVAL §7.5；质量分，不做红线判定）
     requires: [chat, structured_json]  # judge 是生成式评分器，不等同判定器（decision 档仍留空）
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: rerank                # KB 检索第④步（A-06 起 tei 载体；300ms 超时降级启发式）
     requires: [rerank]
@@ -68,10 +68,10 @@ routes:
     requires: [asr]
     candidates: []
 
-  - route_key: vision                # 名片/文件 OCR（Qwen3-VL-8B 定案随 C-R04；PaddleOCR 兜底）
-    requires: [vision]
-    candidates: []
+  - route_key: vision                # 名片/扫描件版面还原（选型方案 §2：Qwen4 原生统一多模态 mmproj 识图，
+    requires: [vision]               # 取消独立 Qwen3-VL-8B——doc-parse 的 paddle→vlm→rapid 链 vlm 档经此生效）
+    candidates: [ep_qwen4_a3b_local_dev]
 
   - route_key: local.only            # local_only 租户强制档（〔D44〕：只排队/拒新，禁上云）
     requires: [chat, structured_json]
-    candidates: [ep_qwen3_8b_local_dev]
+    candidates: [ep_qwen4_a3b_local_dev]

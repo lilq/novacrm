@@ -66,7 +66,7 @@ async def extract_doc(body: ExtractBody, session: AsyncSession = Depends(provide
     if raw is None:
         raise HTTPException(status_code=422, detail={"code": "FILE.UNREADABLE", "message": "文件不可读"})
     try:
-        doc = await asyncio.to_thread(parse_layout, raw, ext, principal.tenant_id)
+        doc = await asyncio.to_thread(parse_layout, raw, ext, tenant_id=principal.tenant_id)  # tenant_id 是 keyword-only（layout.parse_layout 签名）
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"code": "FILE.UNPARSEABLE", "message": str(exc)}) from exc
     text = doc.to_markdown()[:MAX_PARSE_CHARS]

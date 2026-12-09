@@ -19,7 +19,7 @@ services:
     build:
       context: ./postgres
       dockerfile: Dockerfile
-    image: novacrm-postgres:pg16-jieba
+    image: novacrm-postgres:pg19-jieba
     container_name: novacrm-postgres
     environment:
       POSTGRES_DB: novacrm
@@ -46,7 +46,9 @@ services:
       - -c
       - archive_timeout=300
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PG18+ 官方镜像布局变更（docker-library PR #1259）：挂载根改为 /var/lib/postgresql，
+      # 数据落在 /var/lib/postgresql/<major>/docker（pg_ctlcluster 风格）；挂 data 子路径会被镜像拒绝启动
+      - pgdata:/var/lib/postgresql
       # initdb 脚本挂载（角色/扩展初始化随代码演进；镜像内 COPY 仅为首次兜底）
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
       - ${NOVA_BACKUP_DIR:-./backup/data}:/backup
@@ -106,7 +108,7 @@ services:
     profiles: ["langfuse"]
 
   langfuse-clickhouse:
-    image: clickhouse/clickhouse-server:24.8-alpine
+    image: clickhouse/clickhouse-server:25.12-alpine@sha256:7d93fb39bb2bfc8509bd621241db974e41041ac0ae626a5b06e172431fc709f7  # Langfuse v4 要求 CH ≥25.12（升级指南 Step 1）
     container_name: novacrm-langfuse-clickhouse
     environment:
       CLICKHOUSE_DB: langfuse
@@ -126,7 +128,7 @@ services:
 
   langfuse-web:
     # 2026-11-28 核查收紧：major 浮动 tag → 钉 minor（TECH 原则 4；3.227 = registry.yaml 登记线）
-    image: langfuse/langfuse:3.227
+    image: langfuse/langfuse:4@sha256:13e20ea705bd54449f8c43535618495a1ff6ad41dab0056ebda89485cbd7e32a  # v4.95.0（2026-12 自托管 GA）
     container_name: novacrm-langfuse-web
     environment:
       DATABASE_URL: postgresql://langfuse:${NOVA_LANGFUSE_PG_PW:-langfuse_pg}@langfuse-postgres:5432/langfuse
@@ -148,6 +150,14 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
       TELEMETRY_ENABLED: "false"
       REDIS_CONNECTION_STRING: redis://langfuse-redis:6379
+      # v4 全新部署自动初始化项目凭据（与 .env NOVA_OTEL_BASIC 的 pk/sk 对齐——此前 v3 库的
+      # project key 不随升级迁移，v4 新库无凭据 → OTLP 导出 401）
+      LANGFUSE_INIT_ORGANIZATION_NAME: NovaCRM
+      LANGFUSE_INIT_ORG_ID: org-novacrm
+      LANGFUSE_INIT_PROJECT_NAME: novacrm-dev
+      LANGFUSE_INIT_PROJECT_ID: proj-novacrm-dev
+      LANGFUSE_INIT_PUBLIC_KEY: pk-lf-novacrm-dev
+      LANGFUSE_INIT_SECRET_KEY: sk-lf-novacrm-dev-20261204
     ports:
       - "127.0.0.1:3001:3000"
     depends_on:
@@ -162,7 +172,7 @@ services:
     profiles: ["langfuse"]
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3.227  # 与 langfuse-web 同 minor（2026-11-28 核查收紧）
+    image: langfuse/langfuse-worker:4@sha256:9ef1e278d51ba2d348fea78965cb8bd7d13c078bff63026a2fe4a2644acd2dc1  # v4.95.0，与 langfuse-web 同版本
     container_name: novacrm-langfuse-worker
     environment:
       DATABASE_URL: postgresql://langfuse:${NOVA_LANGFUSE_PG_PW:-langfuse_pg}@langfuse-postgres:5432/langfuse
@@ -199,7 +209,7 @@ services:
   # 生产化（vLLM+TEI 双载体）随 TECH §1.2 生产档接入时重排。
 
   valkey:
-    image: valkey/valkey:8
+    image: valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
     container_name: novacrm-valkey
     # SECURITY §7.3：内部服务不再「内网即可信」——会话/队列/配额数据需要应用层认证
     command: ["valkey-server", "--appendonly", "yes",
@@ -218,7 +228,7 @@ services:
     restart: unless-stopped
 
   seaweedfs:
-    image: chrislusf/seaweedfs:3.80
+    image: chrislusf/seaweedfs:4.02@sha256:3e2b2f87440df5dfb4258075c82a7132d9e95c76a5ea48e8280d2b1d0da0c0cd
     container_name: novacrm-seaweedfs
     # SECURITY §7.3：S3 身份校验（此前无 s3.config = 匿名可读写对象桶）。
     # 生产必须把 s3.json 的 accessKey/secretKey 换成 .env 中的真实值（当前为 dev 默认）。
@@ -288,8 +298,9 @@ services:
     environment: &nova_app_env
       NOVA_ROLE: api
       # SECURITY §7.3：Valkey 应用层认证（与 valkey 服务 --requirepass 同源）。
-      # environment 优先于 env_file：即使 .env 里是旧的无密码 URL，也强制走认证连接。
-      NOVA_VALKEY_URL: ${NOVA_VALKEY_URL:-redis://:novacrm_dev_valkey@valkey:6379/0}
+      # 字面量（不走 ${VAR:-default} 插值）：.env 里残留无密码旧 URL 会让插值取到它——
+      # 2026-12-09 Valkey 9.2.1 升级实证：未认证连接的 RESP3 HELLO 被服务端拒绝（register/ratelimit 500）。
+      NOVA_VALKEY_URL: redis://:novacrm_dev_valkey@valkey:6379/0
       NOVA_TRUST_PROXY: "true"   # 仅经 nginx 前置；API 直连公网必须关闭
       NOVA_MACHINE_ID: "1"  # 雪花机器位基数（×32 + pid%32 混入，见 infra/snowflake.py）
       HTTP_PROXY: http://172.30.0.10:8080
@@ -300,6 +311,9 @@ services:
       NOVA_DOCPARSE_PADDLE: "1"   # C-R04:PaddleOCR 3.7+PP-StructureV3 版面引擎(包已装,探针 package=True;显式启用——评审 P1-03 口径)
       NOVA_LLM_LOCAL_URL: http://172.30.0.1:8088/v1
       NOVA_LLM_LOCAL_KEY: nova-dev-local-key
+      # 本地 embedding（Qwen3-Embedding-0.6B Q8_0 @ llama-server :8091，2026-12-09 选型方案 §7.4-3；
+      # EMBED_PROFILE 随载体换名 dev_qwen3_e0.6b_llamacpp_1024——全新库零数据，清库重建索引零成本）
+      NOVA_EMBED_URL: http://172.30.0.1:8091
       # 本地 reranker（Qwen3-Reranker-0.6B @ llama.cpp --rerank）；llama-server 带 --api-key 时
       # 未带 Authorization 会 401 → 检索静默降级为 RRF 序。key 与启动参数保持一致。
       NOVA_RERANK_URL: http://172.30.0.1:8090
@@ -453,7 +467,7 @@ services:
 
   # I6 docs profile（BUILD §10.1：--profile docs up → + clamav/file-worker；vllm/doc-parse/asr/doc-convert 随 GPU 节点）
   clamav:
-    image: clamav/clamav:1.4
+    image: clamav/clamav:1.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
     container_name: novacrm-clamav
     environment:
       CLAMAV_NO_FRESHCLAM: "0"   # freshclam 更新链（库文件 24h 未更新告警，TECH §1.2ter）
@@ -464,6 +478,10 @@ services:
       - clamavdata:/var/lib/clamav
     networks:
       internal:
+        # 固定 IP：动态分配会抢到 egress-proxy 的静态位 172.30.0.10（2026-12-09 全栈重建实证，
+        # 同 doc-convert 172.30.0.14 的既有注释——WSL 重启后启动顺序变化所致），冲突后 egress-proxy
+        # 起不来（Address already in use）。避开已占用的 172.30.0.10/11/14。
+        ipv4_address: 172.30.0.15
     restart: unless-stopped
     profiles: ["docs"]
 
@@ -506,6 +524,11 @@ services:
       <<: *nova_app_env
       NOVA_ROLE: worker
       NOVA_MACHINE_ID: "3"
+      # ASR 双路径（voice_notes._asr_transcribe）：NOVA_ASR_URL 优先走 FunASR HTTP 档
+      # （SenseVoice-Small+FSMN-VAD+CAM++ 宿主进程 :8092，OpenAI 兼容 /v1/audio/transcriptions，
+      # 2026-12-09 选型方案 §6.1 定案）；URL 不可达时回落本地 faster-whisper（/models 挂载，禁触网）
+      NOVA_ASR_URL: http://172.30.0.1:8092/v1/audio/transcriptions
+      NOVA_ASR_MODEL: sensevoice
       NOVA_ASR_LOCAL_MODEL: /models/models--Systran--faster-whisper-base   # 离线模型发现（/models 只读挂载；禁触网下载）
       NOVA_CLAMAV_ADDR: "clamav:3310"
       NOVA_DB_POOL_SIZE: "5"
@@ -550,7 +573,7 @@ services:
     restart: unless-stopped
 
   nginx:
-    image: nginx:1.26
+    image: nginx:stable@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
     container_name: novacrm-nginx
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
@@ -568,7 +591,7 @@ services:
   # S07 postgres-standby（I7 备份；OPS §5「每日全量从热备拉取」）：流复制热备，全量备份的来源，不承载业务读。
   # 首次启动时用 pg_basebackup 从主库做基线；之后按复制槽 standby1 持续追平。
   postgres-standby:
-    image: novacrm-postgres:pg16-jieba
+    image: novacrm-postgres:pg19-jieba
     container_name: novacrm-postgres-standby
     environment:
       TZ: Asia/Shanghai
@@ -577,7 +600,7 @@ services:
     command:
       - |
         # 注意：本段里的 $$ 是 compose 转义——容器内 shell 看到的是单个 $（compose 会先吃掉未转义的 $VAR）
-        PGDATA="$${PGDATA:-/var/lib/postgresql/data}"   # 镜像默认不导出 PGDATA（只在入口脚本内部有默认值）
+        PGDATA="$${PGDATA:-/var/lib/postgresql/19/standby}"   # PG19 布局：挂载根 /var/lib/postgresql（数据子目录自定义，避开镜像默认 19/docker 与 /data 检测路径）
         if [ ! -s "$$PGDATA/PG_VERSION" ]; then
           echo "standby: 首次启动，从主库做基线…"
           export PGPASSWORD="$$NOVA_REPLICATION_PASSWORD"
@@ -588,7 +611,7 @@ services:
         exec docker-entrypoint.sh postgres -c hot_standby=on
     volumes:
       - ${NOVA_BACKUP_DIR:-./backup/data}:/backup   # pg_basebackup 在热备容器内执行、直接写入备份目录
-      - pgstandbydata:/var/lib/postgresql/data
+      - pgstandbydata:/var/lib/postgresql
     networks: [internal]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U novacrm_owner -d novacrm"]
@@ -603,7 +626,7 @@ services:
   # 端口只绑 127.0.0.1；组件之间走 internal 网络（抓取 api:8000/metrics、推送 Loki、通知 Alertmanager）。
   # 镜像版本固定；规则文件只加载 rules/ 目录（rules-pending/ 不加载，见其 README）。
   prometheus:
-    image: prom/prometheus:v2.53.4@sha256:502ad90314c7485892ce696cb14a99fceab9fc27af29f4b427f41bd39701a199
+    image: prom/prometheus:v3@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: novacrm-prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -624,7 +647,7 @@ services:
     profiles: ["observability"]
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+    image: prom/alertmanager:latest@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     container_name: novacrm-alertmanager
     # 配置文件不支持环境变量：启动时用 sed 把通知地址写进去（生产在 .env 里指向运维群/短信网关）
     entrypoint: ["/bin/sh", "-c"]
@@ -642,7 +665,7 @@ services:
     profiles: ["observability"]
 
   grafana:
-    image: grafana/grafana:11.4.0@sha256:d8ea37798ccc41061a62ab080f2676dda6bf7815558499f901bdb0f533a456fb
+    image: grafana/grafana:13.4@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     container_name: novacrm-grafana
     environment:
       # 管理员口令只从 .env 读（.env 不入库）；未设置时拒绝启动，避免用默认口令
@@ -660,7 +683,7 @@ services:
     profiles: ["observability"]
 
   loki:
-    image: grafana/loki:3.3.2@sha256:8af2de1abbdd7aa92b27c9bcc96f0f4140c9096b507c77921ffddf1c6ad6c48f
+    image: grafana/loki:3.7.4@sha256:87f0a067673756a3cede1bcbf0c74875f7df9b09fddb53e399d0c576f756cfcc
     container_name: novacrm-loki
     command: ["-config.file=/etc/loki/loki-config.yaml"]
     volumes:

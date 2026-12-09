@@ -23,9 +23,9 @@ def test_route_keys_closed_vocabulary():
 def test_resolve_route_returns_active_endpoint_with_capabilities():
     """dev 环境：*.evaluate 解析到开发档端点；能力满足 requires。"""
     ep = resolve_route("*.evaluate")
-    assert ep["endpoint_id"] == "ep_qwen3_8b_local_dev"
+    assert ep["endpoint_id"] == "ep_qwen4_a3b_local_dev"  # 2026-12-09 开发档切 Qwen4-35B-A3B（选型方案 §7.4）
     assert set(["chat", "structured_json"]) <= set(ep["capabilities"])
-    assert int(ep["ctx_window"]) == 32768
+    assert int(ep["ctx_window"]) == 262144   # 256K（选型方案 §5.3）
 
 
 def test_resolve_route_unknown_key_rejected():
@@ -49,8 +49,8 @@ def test_dev_endpoint_rejected_in_prod(monkeypatch):
 
 def test_ctx_window_from_route_not_hardcoded():
     """装配预算基数来自路由端点 ctx_window（〔AI78〕约束 3；capture/copilot 硬编码已废除）。"""
-    assert ctx_window_for("*.evaluate") == 32768
-    assert ctx_window_for("doc.long") == 32768
+    assert ctx_window_for("*.evaluate") == 262144
+    assert ctx_window_for("doc.long") == 262144
 
 
 def test_capabilities_vocabulary_shared():

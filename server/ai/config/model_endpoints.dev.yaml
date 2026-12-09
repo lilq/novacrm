@@ -10,8 +10,31 @@
 #   ——路由表 requires 逐条断言 requires ⊆ capabilities；「json」旧名废除（即 structured_json）
 contract_version: 2
 endpoints:
-  # I1 开发档（llama.cpp @ RTX 5090 24GB；权重 Qwen3.8-27B GGUF UD-Q4_K_XL，
-  # ModelScope 下载；kind=dev → evidence_tier=smoke）
+  # 2026-12-09 开发档升级（选型方案 §7.3/§8.1：Qwen4-35B-A3B IQ3_XXS @ RTX 5090 24GB）：
+  #   全上 GPU + mmproj 视觉编码器（GPU）+ 256K 上下文 + q8 KV + PLE n-gram（Q8_0）+ MTP 投机解码；
+  #   llama.cpp v1.1.1+（--ple 分片 / --spec-type draft-mtp），ModelScope ISTA-DASLab 下载。
+  - endpoint_id: ep_qwen4_a3b_local_dev
+    kind: dev
+    provider: local_llama_cpp
+    ctx_window: 262144      # 256K：doc.long/extract.batch 的业务底线 128K 的舒适区（选型方案 §5.3）
+    out_max: 2048
+    capabilities: [chat, streaming, structured_json, long_ctx, tool_calling, vision]
+    serving: local
+    data_policy_fit: local_only
+    status: active
+    max_concurrency: 1      # llama-server -np 1（256K ctx 单槽；业务并发由应用侧排队）
+    first_token_p95_ms: 3000   # 开发档声明值（〔AI78〕：A-05 流式真值上报后由实测校准）
+    data_class_max: 3       # 本地档可承载到 L3（L4 仍禁入任何 prompt）
+    streaming: true
+    structured_json: true   # llama-server --jinja + response_format json_object
+    tool_calling: true      # W2.0：原生 tools/tool_calls 透传（llama-server --jinja；原 27B 档为 false）
+    enable_thinking: false  # W2.5：结构化抽取关闭思考（按端点声明，替代网关全局硬编码）
+    tier: local             # local | cloud-masked | cloud
+    byok: false
+    model: /home/lileiqiang/models/Qwen/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+
+  # 旧开发档（Qwen3.8-27B UD-Q4_K_XL）：降级 inactive 保留对照/回退登记（选型方案 §3.1 保留 27B 作
+  # 回退/对照）；dense KV 在 24GB 上只能 16K–32K ctx，不满足 doc.long/extract.batch 长文业务（§5.3）。
   - endpoint_id: ep_qwen3_8b_local_dev
     kind: dev
     provider: local_llama_cpp
@@ -20,7 +43,7 @@ endpoints:
     capabilities: [chat, streaming, structured_json, long_ctx]
     serving: local
     data_policy_fit: local_only
-    status: active
+    status: inactive        # 2026-12-09：由 ep_qwen4_a3b_local_dev 接替（路由 candidates 已全部切走）
     max_concurrency: 4      # llama-server -np 4 并行槽位
     first_token_p95_ms: 3000   # 开发档声明值（〔AI78〕：A-05 流式真值上报后由实测校准）
     data_class_max: 3       # 本地档可承载到 L3（L4 仍禁入任何 prompt）
