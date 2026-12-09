@@ -26,7 +26,7 @@ from modules.crm.models import CrmLead, CrmTask  # noqa: E402
 
 PERF_LEADS = 10_000
 PROJECT_TYPES = ["市政道路", "房建总包", "装修装饰", "机电安装", "园林景观", "桥梁工程", "管网改造"]
-INDUSTRIES = ["市政", "目标行业", "水利", "交通"]
+INDUSTRIES = ["智能制造", "数字经济", "现代服务", "新能源"]
 
 
 async def main() -> None:

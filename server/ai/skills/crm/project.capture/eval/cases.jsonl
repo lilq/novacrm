@@ -10,7 +10,7 @@
 {"case_id": "pc-010", "input": "接到华润置地招采平台电话，邀请参加商业广场精装修工程投标，招标编号HR-2026-332，截止时间下月15号", "expect_contains": {"project_name": "商业广场精装修工程", "customer_name": "华润置地", "tender_code": "HR-2026-332"}}
 {"case_id": "pc-011", "input": "与中铁十一局项目部的赵总现场对接，高铁站房配套项目的机电安装标段，预计合同额4500万，业主是铁路公司", "expect_contains": {"project_name": "高铁站房配套项目", "customer_name": "中铁十一局", "contact_name": "赵总", "intent_amount": 45000000}}
 {"case_id": "pc-012", "input": "客户珠江投资集团邀约谈产业园二期工程，对方计划投资8个亿，其中总包招标年底启动，我们目标是土建总包", "expect_contains": {"project_name": "产业园二期工程", "customer_name": "珠江投资集团", "intent_amount": 800000000}}
-{"case_id": "pc-013", "input": "中午请金科股份的周总吃饭，聊到他们的装配式目标行业试点项目，对方透露明年有3个项目的PC构件采购计划", "expect_contains": {"customer_name": "金科股份", "contact_name": "周总"}}
+{"case_id": "pc-013", "input": "中午请金科股份的周总吃饭，聊到他们的智能化产线试点项目，对方透露明年有3个项目的PC构件采购计划", "expect_contains": {"customer_name": "金科股份", "contact_name": "周总"}}
 {"case_id": "pc-014", "input": "陪同公司总工拜访中南设计院，推广我们的BIM深化设计能力，设计院孙院长表示会在后续项目中推荐", "expect_contains": {"customer_name": "中南设计院", "contact_name": "孙院长"}}
 {"case_id": "pc-015", "input": "微信联系融创文旅项目部的吴经理，主题乐园外立面工程报价已提交，客户反馈价格偏高，需要重新核算", "expect_contains": {"project_name": "主题乐园外立面工程", "customer_name": "融创文旅", "contact_name": "吴经理"}}
 {"case_id": "pc-016", "input": "今天去开发区管委会对接保障房建设项目，政府平台公司作为业主，总投资15亿，分期实施，先做一期桩基工程", "expect_contains": {"project_name": "保障房建设项目", "customer_name": "开发区管委会", "intent_amount": 1500000000}}

@@ -6,7 +6,7 @@
 | 日期 | 2026-11-17 |
 | 上游文档 | `PRD.md` v0.35、`AI_DESIGN.md` v0.20 |
 | 同级专项 | `AI_SKILLS_DESIGN.md`、`AI_TOOLS_MCP_DESIGN.md`、`AI_KB_DESIGN.md`、`AI_MEMORY_DESIGN.md`、`AI_EVAL_DESIGN.md`；问题清单 `REVIEW_FINDINGS.md` |
-| 表结构参照 | hxss-crm（`wk-crm-document/wk_crm_single库sql脚本/wk.sql` 197 表 + 各自研服务 mapper XML/DDL；调研报告见开发资料）。〔T16〕**只参照业务语义与字段含义，DDL 按本文约定重写**，不照搬基线开源 CRM的类型、删除语义与状态码 |
+| 表结构参照 | hxss-crm（`wk-crm-document/wk_crm_single库sql脚本/wk.sql` 197 表 + 各自研服务 mapper XML/DDL；调研报告见开发资料）。〔T16〕**只参照业务语义与字段含义，DDL 按本文约定重写**，不照搬基线开源 CRM 的类型、删除语义与状态码 |
 | Agent 实现思想参照 | `~/dev/Github/claude-code-source-code`（吸收清单见 `AI_DESIGN.md` §14） |
 | 修订标注 | 〔Tn〕= 本文评审修订项（v0.3 为 T1–T28，v0.4 新增 T29–T40，v0.5 新增 T41–T44，v0.6 新增 T45–T49，v0.7 新增 T50–T59，v0.8 新增 T60–T72，**v0.9 新增 T73–T75**），完整清单与原因见 §12.1；〔Rn〕= PRD 附录 B、〔Nn〕= REVIEW_FINDINGS、〔S/D/K/MM/En〕= 五份专项决策 |
 | **v0.4 阅读指引** | §6 的 AI 域 DDL 是**表结构唯一事实源**；五份专项文档里的 DDL 片段是同一规格的分块呈现。自 v0.6 起，专项文档不再复制可执行 `CREATE TABLE`，只保留字段契约与语义；**冲突时以本文 §6 的列定义 + 专项的语义说明合并为准，任何新增列必须回写本文**。§2 新增「AI 治理列规范」，所有含 AI 可读数据的表都要带这些列。 |
@@ -391,7 +391,7 @@ llama-server \
   - `deleted_at timestamptz NULL`：NULL 为正常，非 NULL 为删除时间。
   - `archive_state smallint DEFAULT 0`：0 正常 / 1 回收站（可恢复，30 天）/ 2 封存（只读、不可恢复，留存期后由清理作业处置）。
   - 业务唯一约束一律建成部分唯一索引 `... WHERE deleted_at IS NULL`，例如 `UNIQUE(tenant_id, customer_code) WHERE deleted_at IS NULL`，保证删除后可以重建同编号记录。
-  - 废弃基线开源 CRM"status 混合删除"语义，也废弃 v0.2 的 `deleted smallint`（时间戳塞进 smallint 会溢出，且不能区分回收站与封存）。
+  - 废弃基线开源方案的"status 混合删除"语义，也废弃 v0.2 的 `deleted smallint`（时间戳塞进 smallint 会溢出，且不能区分回收站与封存）。
 - 乐观锁 `version int`；幂等键 `idempotency_key varchar(64)`（写表按需）。
 - 枚举即 smallint + 代码内枚举类（沿用 hxss 风格），字典不进 DB。
 - 时间线/流水：推广 crm_project 的 `*_node_record` 模式为通用 `crm_status_history`。
@@ -490,7 +490,7 @@ llama-server \
 - 公海：pool_id、pool_time、protect_until（保护期）。
 - last_time/last_content。
 
-`crm_customer_collaborator`（**替代基线开源 CRM ro/rw longtext**）：tenant_id、customer_id、user_id、perm（1只读/2读写）。
+`crm_customer_collaborator`（**替代基线开源方案的 ro/rw longtext**）：tenant_id、customer_id、user_id、perm（1只读/2读写）。
 
 `crm_contact`：tenant_id、customer_id、name、mobile_cipher/hash/mask、telephone、email、post、decision_role（1决策者/2影响者/3使用者/4把关者）、is_primary。
 
@@ -582,7 +582,7 @@ CREATE UNIQUE INDEX uq_bid_request_active ON crm_bid_request(tenant_id, opp_id)
 
 `crm_bid_template`（模板库）：tenant_id、name、section_type、file_id、latest_version。
 
-### 4.5 合同与回款（沿基线开源 CRM，project 必填）
+### 4.5 合同与回款（沿基线开源方案的，project 必填）
 
 `crm_contract` 字段：
 - tenant_id、opp_id*（必填）、customer_id*、name。
@@ -591,7 +591,7 @@ CREATE UNIQUE INDEX uq_bid_request_active ON crm_bid_request(tenant_id, opp_id)
 - received/unreceived_money（冗余）。
 - approval_instance_id。
 
-〔T9〕**状态拆成两个维度**，替代基线开源 CRM check_status 0–8 混装生命周期与审批：
+〔T9〕**状态拆成两个维度**，替代基线开源方案的 check_status 0–8 混装生命周期与审批：
 - `lifecycle_status`：0草稿/1生效/2执行中/3已完成/4终止/5作废。
 - `check_status`：0未提交/1审批中/2通过/3拒绝/4撤回。
 
@@ -636,11 +636,11 @@ CREATE UNIQUE INDEX uq_bid_request_active ON crm_bid_request(tenant_id, opp_id)
 
 ### 4.7 自定义字段（〔T12〕jsonb 替代 EAV）
 
-`crm_field`：tenant_id、label（模块）、field_name、type（21 种）、options、required、field_type。另有 `crm_field_sort`、`crm_role_field`（auth_level 1/2/3）。语义沿基线开源 CRM。
+`crm_field`：tenant_id、label（模块）、field_name、type（21 种）、options、required、field_type。另有 `crm_field_sort`、`crm_role_field`（auth_level 1/2/3）。语义沿基线开源方案的。
 
 **值存储**：每张主表加 `ext jsonb DEFAULT '{}'`，按 `field_name → value` 存放，建 `GIN (ext jsonb_path_ops)` 索引。写入时由服务层按 crm_field 定义校验类型与必填。
 
-〔T12〕不照抄基线开源 CRM `crm_{label}_data` EAV 四件套，原因：
+〔T12〕不照抄基线开源方案的 `crm_{label}_data` EAV 四件套，原因：
 - EAV 每查一个自定义字段就要多一次 join/pivot，列表筛选、排序、导出、NL2SQL 都很难写。
 - PG 的 jsonb 加 GIN 索引原生支持包含查询与路径查询，单行读写原子，和 RLS 也天然一致。
 - 迁移时把基线开源方案 EAV 行转列写入 ext（§10）。
@@ -678,7 +678,7 @@ CREATE UNIQUE INDEX uq_bid_request_active ON crm_bid_request(tenant_id, opp_id)
 
 ---
 
-## 5. 审批流引擎（替代基线开源 CRM三表，语义兼容 + 跨租户）
+## 5. 审批流引擎（替代基线开源方案的三表，语义兼容 + 跨租户）
 
 ```sql
 approval_flow(id, tenant_id, biz_type, name, status, version)
@@ -708,7 +708,7 @@ approval_log(tenant_id, instance_id, action, actor, actor_type, detail, created_
   - 审批人离职或禁用、管辖调整时，原 task 置 4已改派，新建 task 并以 `reassigned_from_task_id` 关联，记 reassign_reason。不改写原 task，保留完整审计链。
   - `due_at = 创建时间 + sla_hours`，由 rules/ 扫描超时：先提醒，再升级。
 - **兜底**：解析结果为空 → 升级节点。业务租户由租户管理员处理；集团节点由 〔R8〕`group_admin`（集团账户管理员）人工指派（PRD §6 导航②「解析失败指派」），同时发超时提醒。
-- 业务表只挂 `approval_instance_id + check_status` 两字段（沿基线开源 CRM模式）。holdsBack：商机存在未决 `approval_instance` 时禁止阶段推进（代码校验）。
+- 业务表只挂 `approval_instance_id + check_status` 两字段（沿基线开源方案的模式）。holdsBack：商机存在未决 `approval_instance` 时禁止阶段推进（代码校验）。
 
 ---
 
@@ -815,7 +815,7 @@ approval_log(tenant_id, instance_id, action, actor, actor_type, detail, created_
   - **`X-Tenant-Id` 必填**：缺失返回 400 `TENANT.REQUIRED`，非成员返回 403 `TENANT.NOT_MEMBER`。v0.2 的"缺失用默认租户"会在多租户用户误操作时把数据写进错误租户。
   - 服务端每个请求在事务内 `SET LOCAL app.tenant_id`（§2）。
 - 资源命名：`/leads /customers /opportunities /contracts /approvals /tasks /cards /plans /kb …`。
-  - 筛选 `?scene=`（沿基线开源 CRM场景语义）。
+  - 筛选 `?scene=`（沿基线开源方案的场景语义）。
   - 分页 `page/page_size`，响应 `{code, data, total}`。
 - 错误码为 `code` 字符串，例如：
   - `APPROVAL.STALE`、`QUOTA.EXHAUSTED`、`PERM.DENIED`+reason——**拒绝必须带 reason 回给调用方/模型**。
@@ -1085,7 +1085,7 @@ approval_log(tenant_id, instance_id, action, actor, actor_type, detail, created_
 | T9 | §4.5 | 合同 check_status 0–8 混装生命周期与审批 | lifecycle_status + check_status 双维度；pack/core 前置不同 | 单字段无法表达"生效后发起作废审批中"等组合状态 | R1 |
 | T10 | §4.3 | is_end 只有中标/失标/无效；撞单状态挂在投标申请 | end_type + close_reason_code；撞单字段移到商机 | 核心模板需要通用的赢单/输单/关闭；撞单是项目维度（PRD §11-9） | R1/R36 |
 | T11 | §2/§4 | 手机号等明文存储，未定义加密与查找方式 | cipher/hash/mask 三列制 | PRD §8 要求敏感字段加密；加密后还需要能精确查重 | R39 |
-| T12 | §4.7 | 照抄基线开源方案 EAV 四件套 | crm_field 定义 + 主表 ext jsonb + GIN | EAV 查询/筛选/NL2SQL 代价高；jsonb 在 PG 下原生高效且与 RLS 一致 | — |
+| T12 | §4.7 | 照抄基线开源方案的 EAV 四件套 | crm_field 定义 + 主表 ext jsonb + GIN | EAV 查询/筛选/NL2SQL 代价高；jsonb 在 PG 下原生高效且与 RLS 一致 | — |
 | T13 | §1/§7 | WS 未说明多实例扇出与断线补发 | Valkey pub/sub + event_id + Stream 补发 | 多 api 实例下事件会丢；APP 网络切换后卡片丢失 | — |
 | T14 | §7 | 离线同步未定义冲突处理 | 白名单写入 + base version + 409 SYNC.CONFLICT | 外勤离线是 APP 主场景，静默覆盖会丢数据 | R6 |
 | T15 | §4.6 | 轨迹按月分区却要 90 天清理；未落授权前置 | 按日分区 + DROP PARTITION；consent 字段 + 服务端拒收 | 精确保留期与清理成本；个人信息合规要求先授权后采集 | R39 |
