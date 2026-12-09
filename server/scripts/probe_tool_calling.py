@@ -58,8 +58,14 @@ def main() -> int:
     ap.add_argument("--route-key", default="router.classify")
     ap.add_argument("--endpoint", default=None, help="显式端点（评测/运维；生产业务禁用）")
     ap.add_argument("--tenant", type=int, default=0)
+    ap.add_argument("--timeout", type=float, default=30.0, help="整体超时秒（端点不可达时快速失败）")
     args = ap.parse_args()
-    return asyncio.run(_run(args.route_key, args.endpoint, args.tenant))
+    try:
+        return asyncio.run(asyncio.wait_for(_run(args.route_key, args.endpoint, args.tenant),
+                                            timeout=args.timeout))
+    except asyncio.TimeoutError:
+        print(f"PROBE TIMEOUT: {args.timeout}s 内未响应（模型/端点未起？）")
+        return 3
 
 
 if __name__ == "__main__":
