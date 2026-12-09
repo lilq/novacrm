@@ -66,7 +66,7 @@ def main() -> int:
         try:
             importlib.import_module(mod)
             print(f"  ok*     {label}（可选/重型）")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 —— 可选/重型依赖缺位仅提示，不阻断门禁
             print(f"  SKIP    {label}（可选/重型，CI 精简安装可缺）—— {type(exc).__name__}")
     if missing:
         print(f"\ncheck_deps: FAIL —— {len(missing)} 个关键依赖不可导入（pip install -r server/requirements.txt）")
