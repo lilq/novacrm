@@ -20,6 +20,8 @@ export const ERROR_CODES = {
   PERM_DENIED: "PERM.DENIED",
   COMMON_NOT_FOUND: "COMMON.NOT_FOUND",
   COMMON_RATE_LIMITED: "COMMON.RATE_LIMITED",
+  COMMON_INVALID: "COMMON.INVALID",
+  COMMON_INTERNAL: "COMMON.INTERNAL",
 } as const;
 
 export type KnownErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -60,7 +62,10 @@ export function readableMessage(detail: unknown): string | undefined {
   return undefined;
 }
 
-/** WS 子协议：令牌走子协议头，不进 URL（AI_SECURITY §3.2 / TECH §7〔T13〕）。 */
+/** WS 子协议（令牌走子协议头）：双端共用。 */
 export function wsProtocols(token: string | null): string[] {
   return token ? ["nova.v1", `nova.bearer.${token}`] : ["nova.v1"];
 }
+
+export * from "./ws";
+export * from "./ai-ui";

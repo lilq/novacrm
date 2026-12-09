@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Install
@@ -42,3 +42,74 @@ jobs:
       - name: Build (tsc -b && vite build)
         run: npm run build
         working-directory: apps/web
+      - name: Test (vitest)
+        run: npm test
+        working-directory: apps/web
+
+  web-e2e:
+    name: web e2e (playwright visual)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: apps/web
+      - name: Install Playwright chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - name: Run visual regression
+        run: npm run test:e2e
+        working-directory: apps/web
+
+  secret-scan:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-audit:
+    name: dependency audit (trivy + SBOM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy fs - server python deps
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: server
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          skip-dirs: node_modules,server/.venv
+      - name: Trivy fs - frontend deps
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: apps
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          skip-dirs: node_modules
+      - name: SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: server
+          format: cyclonedx
+          output: sbom-server.json
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-server
+          path: sbom-server.json

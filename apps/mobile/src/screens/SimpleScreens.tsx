@@ -232,6 +232,7 @@ export function InboxScreen() {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data as string);
+          if (msg.event_id) session.noteEventId(msg.event_id);
           if (msg.type === "notification") load();
         } catch { /* 忽略非 JSON 帧（ping） */ }
       };

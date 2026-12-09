@@ -1,0 +1,13 @@
+# 重包输入（W0.1）：体积大、哈希化成本高 → 产出无 hash 的 requirements-heavy.lock.txt。
+# 与 requirements.in 互斥：两者合起来 = 原 requirements.txt 全量。
+torch>=2.5
+transformers>=4.51
+sentence-transformers>=3.4
+faster-whisper>=1.0
+av>=11,<14
+rapidocr-onnxruntime>=1.2
+pypdfium2>=5.0
+pillow>=11.0
+paddlepaddle==3.0.0
+paddleocr==3.2.0
+paddlex==3.2.1

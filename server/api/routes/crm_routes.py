@@ -14,71 +14,18 @@ from infra.db import provide_session
 from modules.crm import service as crm
 from modules.crm.models import CrmLead, CrmOpportunity
 from ..deps import actor_of, ensure_owner_visible, require_principal
+from .crm_dto import lead_dto as _lead_dto, opp_dto as _opp_dto
+from .crm_schemas import (ContactCreate, CustomerCreate, EstablishBody, FollowBody,
+                          LeadCreate, OppCreate, OppEnd, OppUpdate)
 from modules.identity.service import PrincipalContext, kb_tokens
 
 router = APIRouter(tags=["crm"])
 
 
-class LeadCreate(BaseModel):
-    project_name: str = Field(min_length=2, max_length=255)
-    source_type: int = 7
-    intent_amount: float | None = None
-    owner_user_id: int | None = None
-    contact_name: str | None = Field(default=None, max_length=128)
-    contact_mobile: str | None = Field(default=None, max_length=32)
-    tender_code: str | None = Field(default=None, max_length=128)
-    estimate_bid_date: str | None = None
-    industry: str | None = None
-    project_type: str | None = None
+# 请求模型移至 crm_schemas.py（W3.4 拆分）；本文件通过导入使用。
 
 
-class EstablishBody(BaseModel):
-    customer_name: str | None = Field(default=None, max_length=255)
-    social_credit_code: str | None = Field(default=None, max_length=32)
-
-
-class FollowBody(BaseModel):
-    activity_type: int = Field(ge=1, le=12)
-    activity_type_id: int
-    content: str | None = None
-    next_time: str | None = None
-    category: str = "follow"
-    lng: float | None = None
-    lat: float | None = None
-    location_text: str | None = None
-
-
-class TaskCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=255)
-    description: str | None = None
-    owner_user_id: int | None = None
-    deadline: str | None = None
-    related: dict | None = None
-
-
-def _lead_dto(lead: CrmLead) -> dict:
-    return {
-        "id": lead.id, "lead_unique_code": lead.lead_unique_code, "project_name": lead.project_name,
-        "source_type": lead.source_type, "status": lead.status, "intent_amount": lead.intent_amount,
-        "owner_user_id": lead.owner_user_id, "contact_name": lead.contact_name,
-        "contact_mobile_mask": lead.contact_mobile_mask, "tender_code": lead.tender_code,
-        "estimate_bid_date": lead.estimate_bid_date, "last_time": lead.last_time,
-        "stale": bool((lead.ext or {}).get("stale")), "project_id": lead.project_id,
-        "customer_id": lead.customer_id, "gmt_create_time": lead.gmt_create_time,
-    }
-
-
-def _opp_dto(opp: CrmOpportunity) -> dict:
-    return {
-        "id": opp.id, "project_name": opp.project_name, "customer_id": opp.customer_id,
-        "stage_code": opp.stage_code, "win_rate": opp.win_rate, "estimate_amount": opp.estimate_amount,
-        "owner_user_id": opp.owner_user_id, "end_type": opp.end_type,
-        "close_reason_code": opp.close_reason_code, "end_reason": opp.end_reason,
-        "estimate_bid_date": opp.estimate_bid_date, "tender_code": opp.tender_code,
-        "bidding_type": opp.bidding_type, "tender_opening_time": opp.tender_opening_time,
-        "window_expired": bool((opp.ext or {}).get("window_expired")), "lead_id": opp.lead_id,
-        "last_time": opp.last_time, "gmt_create_time": opp.gmt_create_time,
-    }
+# DTO 映射移至 crm_dto.py（W3.4 拆分）；此处保留 _lead_dto/_opp_dto 别名以不改调用点。
 
 
 # ---------------- 线索（P03/P04） ----------------
@@ -360,16 +307,6 @@ async def advance_stage(opp_id: int, body: dict, session: AsyncSession = Depends
     return {"code": "OK", "data": _opp_dto(opp)}
 
 
-class OppUpdate(BaseModel):
-    """投标关键信息编辑（阶段准入闸门的补全落点）。"""
-
-    estimate_bid_date: str | None = None
-    bidding_type: int | None = Field(default=None, ge=1, le=3)  # 1公开/2邀请/3定向议标
-    tender_opening_time: str | None = None
-    estimate_amount: float | None = None
-    tender_code: str | None = Field(default=None, max_length=128)
-
-
 @router.patch("/opportunities/{opp_id}")
 async def update_opportunity(opp_id: int, body: OppUpdate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """编辑投标关键信息（仅负责人/全租户权限者；字段级编辑落审计）。"""
@@ -437,37 +374,7 @@ async def list_activities(
 
 # ---------------- 直连建档 ----------------
 
-class CustomerCreate(BaseModel):
-    customer_name: str = Field(min_length=2, max_length=255)
-    social_credit_code: str | None = Field(default=None, max_length=32)
-    mobile: str | None = Field(default=None, max_length=32)
-    telephone: str | None = None
-    email: str | None = None
-    website: str | None = None
-    address: str | None = None
-    enterprise_category: int | None = None
-    enterprise_nature: int | None = None
-
-
-class OppCreate(BaseModel):
-    project_name: str = Field(min_length=2, max_length=255)
-    customer_id: int
-    estimate_amount: float | None = None
-    estimate_bid_date: str | None = None
-    tender_code: str | None = None
-    bidding_type: int | None = Field(default=None, ge=1, le=3)
-    tender_opening_time: str | None = None
-
-
-class ContactCreate(BaseModel):
-    customer_id: int | None = None  # 路径参数注入；body 不再要求
-    name: str = Field(min_length=1, max_length=128)
-    mobile: str | None = Field(default=None, max_length=32)
-    telephone: str | None = None
-    email: str | None = None
-    post: str | None = None
-    decision_role: int | None = None
-    is_primary: bool = False
+# 请求模型移至 crm_schemas.py（W3.4 拆分）。
 
 
 @router.post("/customers", status_code=201)
@@ -522,10 +429,7 @@ async def create_contact(customer_id: int, body: ContactCreate, session: AsyncSe
     await session.commit()
     return {"code": "OK", "data": {"id": contact.id, "name": contact.name, "mobile_mask": contact.mobile_mask}}
 
-class OppEnd(BaseModel):
-    end_type: int  # 1赢单/2输单/3关闭
-    close_reason_code: str | None = None
-    end_reason: str | None = None
+# OppEnd 移至 crm_schemas.py（W3.4 拆分）。
 
 
 @router.post("/opportunities/{opp_id}/end")
@@ -1085,6 +989,27 @@ async def ai_runs(session: AsyncSession = Depends(provide_session), principal: P
                                     "latency_ms": r.latency_ms, "first_token_ms": r.first_token_ms,
                                     "error": r.error,
                                     "time": r.gmt_create_time} for r in rows]}
+
+
+@router.get("/ai/runs/{run_id}")
+async def ai_run_detail(run_id: int, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
+    """单条 Agent 运行详情（W2.3 会话恢复用；越权与不存在同为 404）。"""
+    from ai.ledger import AgentRun
+
+    row = (await session.execute(select(AgentRun).where(
+        AgentRun.id == run_id, AgentRun.tenant_id == principal.tenant_id,
+        AgentRun.deleted_at.is_(None)))).scalars().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    return {"code": "OK", "data": {"id": str(row.id), "agent_id": row.agent_id, "skill": row.skill,
+                                     "skill_version": row.skill_version, "status": row.status,
+                                     "trigger": row.trigger, "queue_class": row.queue_class,
+                                     "turns": row.turns, "tool_calls": row.tool_calls,
+                                     "degraded": row.degraded, "degrade_reason": row.degrade_reason,
+                                     "tokens_in": row.tokens_in, "tokens_out": row.tokens_out,
+                                     "model": row.model, "endpoint_id": row.endpoint_id,
+                                     "latency_ms": row.latency_ms, "first_token_ms": row.first_token_ms,
+                                     "error": row.error, "time": row.gmt_create_time}}
 
 
 @router.get("/ai/usage")

@@ -272,6 +272,8 @@ services:
       dockerfile: Dockerfile
     image: novacrm-api:i0
     container_name: novacrm-api
+    # 注：`--scale api=N` 需移除 container_name 并配唯一 NOVA_MACHINE_ID（或主机名 -N 后缀）；
+    # 默认保留固定名以兼容既有 `docker exec novacrm-api ...` 运维习惯。
     <<: *app-hardening
     mem_limit: 4g  # 上传整包读入 + 本地 embedding 模型：限制峰值，防止 OOM 拖垮宿主
     # dev 口径：源码挂载（热更新；生产为镜像内置）+ 本地 embedding 模型只读挂载（I3）
@@ -331,6 +333,28 @@ services:
       timeout: 5s
       retries: 12
     restart: unless-stopped
+
+  # ── W3.1 独立迁移 job：避免多副本 api 启动时并发跑 alembic（迁移走 owner 角色）。
+  #   手动：docker compose -f deploy/docker-compose.yml run --rm migrate
+  #   多副本：api 设 NOVA_SKIP_MIGRATE=1 并先跑本 job（entrypoint 已支持该开关）。
+  migrate:
+    image: novacrm-api:i0
+    <<: *app-hardening
+    profiles: ["tools"]
+    volumes:
+      - ../server:/app
+    command: ["alembic", "-c", "migrations/alembic.ini", "upgrade", "head"]
+    env_file: ../.env
+    environment:
+      <<: *nova_app_env
+      NOVA_ROLE: migrate
+      NOVA_SKIP_MIGRATE: "1"
+      NOVA_MIGRATION_URL: ${NOVA_MIGRATION_URL:-postgresql+psycopg://novacrm_owner:novacrm_dev_pw@postgres-primary:5432/novacrm}
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      internal:
 
   # I0 单 worker（interactive 队列）；I2 起按三档拆分（OPS §1.2 同镜像不同 TASKIQ_QUEUE）
   worker-interactive:
@@ -511,7 +535,7 @@ services:
     environment:
       <<: *nova_app_env
       NOVA_ROLE: scheduler
-      NOVA_MACHINE_ID: "3"
+      NOVA_MACHINE_ID: "6"
       NOVA_DB_POOL_SIZE: "5"
       NOVA_DB_MAX_OVERFLOW: "5"
     depends_on:

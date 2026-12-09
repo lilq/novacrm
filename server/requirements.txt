@@ -54,3 +54,6 @@ opentelemetry-exporter-otlp>=1.28
 paddlepaddle==3.0.0
 paddleocr==3.2.0
 paddlex==3.2.1
+
+# W2.1 PydanticAI runner（模型仍经自研 LLM Gateway 的 GatewayModel，不绕过治理）
+pydantic-ai>=2.80

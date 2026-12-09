@@ -1,8 +1,8 @@
 """check_manifest.py：登记表差集断言（TECH 原则 10「未登记即不可引入」〔T98〕；GATE-0 G0-2）。
 
 断言：
-  1. requirements.txt 的每个包都在登记表（deploy/manifests/python.yaml）中
-  2. deploy/docker-compose.yml 引用的每个镜像都在登记表（deploy/manifests/images.yaml）中
+  1. requirements.txt 的每个包都在登记表（deploy/manifests/registry.yaml 的 packages 段）中
+  2. deploy/docker-compose.yml 引用的每个镜像都在登记表（deploy/manifests/registry.yaml 的 images 段）中
   3. 权重/模型引用禁裸名：必须 owner/repo@revision + sha256（TECH 原则 12；I0 无权重，登记表为空）
   4. ENDPOINT_ID 硬编码回归断言（A-P0-1 / A-04 验收）：server/ 生产代码出现 ENDPOINT_ID
      模块常量即 fail——路由键是端点解析的唯一入口（model_routes.yaml），硬编码常量回潮 =

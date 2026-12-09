@@ -2,6 +2,8 @@
  * 与 PC 同源契约：access 15min + refresh 一次性；401 → 自动 refresh → 重试一次。 */
 
 import { createApiClient, ApiError, readableMessage, wsProtocols } from "@nova/api-client";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { buildWsUrl } from "@nova/shared";
 
 const BASE_URL = "http://127.0.0.1:18080/api/v1"; // 经 adb reverse tcp:18080→WSL nginx
 
@@ -9,6 +11,9 @@ let token: string | null = null;
 let refreshToken: string | null = null;
 // 租户 id 是 18 位雪花 ID：按字符串保存（JS 数值一过 2^53 即丢精度）
 let tenantId: string | null = null;
+// W2.3：WS 补发游标（内存 + AsyncStorage 持久化）
+const LAST_EVENT_KEY = "nova_ws_last_event";
+let lastEventId: string | null = null;
 let onAuthLost: (() => void) | null = null;
 let onMfaRequired: (() => void) | null = null;
 
@@ -34,6 +39,7 @@ export const session = {
     token = t;
     tenantId = tid;
     refreshToken = rt ?? null;
+    void session.hydrateLastEventId();
   },
   /** WS 连接等需要直接读凭证的场景（TECH §7〔T13〕） */
   auth(): { token: string | null; tenantId: string | null } {
@@ -41,13 +47,27 @@ export const session = {
   },
   wsUrl(): string {
     // 凭据不进 URL（会落 nginx access log）——由 wsProtocols() 走子协议头。
-    const q: string[] = [];
-    if (tenantId) q.push(`X-Tenant-Id=${tenantId}`);
-    return `ws://127.0.0.1:18080/ws${q.length ? `?${q.join("&")}` : ""}`;
+    // 复用共享 buildWsUrl；带 last_event_id 供断线重连补发。
+    if (!tenantId) return "ws://127.0.0.1:18080/ws";
+    return buildWsUrl({ secure: false, host: "127.0.0.1:18080", tenantId, lastEventId });
   },
   /** WS 子协议：nova.v1 为协议名，nova.bearer.<jwt> 承载凭据（AI_SECURITY §3.2）。 */
   wsProtocols(): string[] {
     return wsProtocols(token);
+  },
+  /** W2.3：记录 WS event_id（内存 + 异步持久化），供重连带 last_event_id 补发。 */
+  noteEventId(id?: string | number | null): void {
+    if (id === undefined || id === null || id === "") return;
+    lastEventId = String(id);
+    void AsyncStorage.setItem(LAST_EVENT_KEY, lastEventId).catch(() => undefined);
+  },
+  /** 登录后水合上次游标（best-effort）。 */
+  async hydrateLastEventId(): Promise<void> {
+    try {
+      lastEventId = await AsyncStorage.getItem(LAST_EVENT_KEY);
+    } catch {
+      /* 存储不可用则忽略（下次重连从头补发） */
+    }
   },
   setAuthLostHandler(fn: () => void) {
     onAuthLost = fn;
@@ -60,6 +80,8 @@ export const session = {
     token = null;
     refreshToken = null;
     tenantId = null;
+    lastEventId = null;
+    void AsyncStorage.removeItem(LAST_EVENT_KEY).catch(() => undefined);
   },
   /** 显式登出：清凭证并触发回登录页（App 侧 authLost handler 负责 setAuthed(false)）。 */
   logout() {
