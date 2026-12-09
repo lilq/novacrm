@@ -35,9 +35,6 @@ CRITICAL = [
     ("pypdf", "pypdf"),
     ("openpyxl", "openpyxl"),
     ("boto3", "boto3"),
-    ("rapidocr-onnxruntime", "rapidocr_onnxruntime"),
-    ("pypdfium2", "pypdfium2"),
-    ("pillow", "PIL"),
     ("python-docx", "docx"),
     ("sqlglot", "sqlglot"),
     ("pydantic-graph", "pydantic_graph"),          # C-R03 标书管道
@@ -45,6 +42,14 @@ CRITICAL = [
     ("mcp", "mcp"),                                # C-W02 MCP 客户端
     ("opentelemetry-sdk", "opentelemetry.sdk"),    # P1-01：观测可缺失运行，但声明了就必须可导入
     ("opentelemetry-exporter-otlp", "opentelemetry.exporter.otlp"),
+]
+
+# 可选/重型依赖：CI 精简安装会剔除（torch 链路/OCR/光栅化/图像），缺位不算环境漂移——
+# 这些能力相关路径均为懒加载，缺库时功能降级而非门禁红。仅提示，不阻断。
+OPTIONAL_HEAVY = [
+    ("rapidocr-onnxruntime", "rapidocr_onnxruntime"),
+    ("pypdfium2", "pypdfium2"),
+    ("pillow", "PIL"),
 ]
 
 
@@ -57,6 +62,12 @@ def main() -> int:
         except Exception as exc:
             missing.append(f"{label} ({mod}): {type(exc).__name__}: {str(exc)[:80]}")
             print(f"  MISSING {label} —— {type(exc).__name__}: {str(exc)[:80]}")
+    for label, mod in OPTIONAL_HEAVY:
+        try:
+            importlib.import_module(mod)
+            print(f"  ok*     {label}（可选/重型）")
+        except Exception as exc:
+            print(f"  SKIP    {label}（可选/重型，CI 精简安装可缺）—— {type(exc).__name__}")
     if missing:
         print(f"\ncheck_deps: FAIL —— {len(missing)} 个关键依赖不可导入（pip install -r server/requirements.txt）")
         return 1

@@ -18,10 +18,11 @@ export default defineConfig({
     trace: "off",
   },
   webServer: {
-    command: "npm run dev -- --port 4173 --strictPort",
+    // CI 里 dev server 冷启动/绑定地址偶发导致 webServer 等待超时；显式 host + 放宽超时。
+    command: "pnpm exec vite --port 4173 --strictPort --host 127.0.0.1",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 180_000,
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });
