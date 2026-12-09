@@ -140,7 +140,7 @@ def test_gateway_requireserving_blocks_cloud_endpoint(monkeypatch):
 
     async def run():
         return await chat_completion(
-            tenant_id=1, endpoint_id="ep_qwen3_8b_local_dev",
+            tenant_id=1, endpoint_id="ep_qwen4_a3b_local_dev",  # 2026-12-09 端点切换（27B 档已 inactive）
             system="s", user_content="u",
             require_serving="cloud")  # 端点 serving=local ≠ cloud → 必须在发起 HTTP 前拒
 
@@ -342,7 +342,7 @@ def test_gateway_local_only_resolver_bypass_guard(monkeypatch):
             return gw.LlmResult(content="ok", run_id=1, endpoint_id=kw["endpoint_id"], model="m",
                                 tokens_in=0, tokens_out=0, latency_ms=1)
         monkeypatch.setattr(gw, "_chat_call", fake_call)
-        r = await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen3_8b_local_dev",
+        r = await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen4_a3b_local_dev",  # 2026-12-09 端点切换（27B 档已 inactive）
                                      system="s", user_content="u")
         assert r.content == "ok"
 
@@ -363,7 +363,7 @@ def test_gateway_resolver_fail_closed(monkeypatch):
     monkeypatch.setattr(gw, "_flag_resolver", bad_resolver)
 
     async def run():
-        await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen3_8b_local_dev",
+        await gw.chat_completion(tenant_id=7, endpoint_id="ep_qwen4_a3b_local_dev",  # 2026-12-09 端点切换（27B 档已 inactive）
                                  system="s", user_content="u")
 
     with pytest.raises(Exception):

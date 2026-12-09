@@ -18,14 +18,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("agent_runs", sa.Column("trace_id", sa.String(32), nullable=True))
-    op.add_column("llm_calls", sa.Column("trace_id", sa.String(32), nullable=True))
-    op.create_index("ix_agent_runs_trace", "agent_runs", ["trace_id"])
-    op.create_index("ix_llm_calls_trace", "llm_calls", ["trace_id"])
+    # 幂等化（2026-12-09 全新库从零重建实证）：e521559949eb（i0_core_tables）的建表 DDL 已并入
+    # agent_runs.trace_id——本迁移的 add_column 对全新库抛 DuplicateColumn（历史上仅对演进库有效，
+    # d9f2c4e8b6a1 幂等补丁的同类先例）。IF NOT EXISTS 对演进库零影响；既有列宽 64 保持（32 hex 写入无影响）。
+    op.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS trace_id VARCHAR(32)")
+    op.execute("ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS trace_id VARCHAR(32)")
+    op.execute("CREATE INDEX IF NOT EXISTS ix_agent_runs_trace ON agent_runs (trace_id)")
+    op.execute("CREATE INDEX IF NOT EXISTS ix_llm_calls_trace ON llm_calls (trace_id)")
 
 
 def downgrade() -> None:
-    op.drop_index("ix_llm_calls_trace", table_name="llm_calls")
-    op.drop_index("ix_agent_runs_trace", table_name="agent_runs")
-    op.drop_column("llm_calls", "trace_id")
-    op.drop_column("agent_runs", "trace_id")
+    op.execute("DROP INDEX IF EXISTS ix_llm_calls_trace")
+    op.execute("DROP INDEX IF EXISTS ix_agent_runs_trace")
+    op.execute("ALTER TABLE llm_calls DROP COLUMN IF EXISTS trace_id")
+    op.execute("ALTER TABLE agent_runs DROP COLUMN IF EXISTS trace_id")

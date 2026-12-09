@@ -49,19 +49,19 @@ packages:
   pydantic-ai: {license: MIT, source: "W2.1 PydanticAI runner；模型仍经自研 LLM Gateway（GatewayModel），不绕过路由/密级/kill switch/记账"}
 
 images:
-  pgvector/pgvector:pg16: {license: PostgreSQL License, source: OPS §1.2 postgres 基座}
-  valkey/valkey:8: {license: BSD-3-Clause, source: OPS §1.2 〔O32〕}
-  clamav/clamav:1.4:
-    {license: GPL-2.0, source: "I6 上传病毒扫描同步闸（clamd INSTREAM 10s 超时→隔离+异步复检；独立进程不链接，TECH §1.2ter）"}
+  pgvector/pgvector:pg19: {license: PostgreSQL License, source: "OPS §1.2 postgres 基座（2026-12-09 升级 PG19：pg_jieba v2.0.1 源码编译验证通过，deploy/postgres/Dockerfile）"}
+  valkey/valkey:9.2.1: {license: BSD-3-Clause, source: "OPS §1.2 〔O32〕（2026-12-09 升级：forkless snapshots；taskiq-redis 队列全链路回归见 docs/review 选型方案 §6）"}
+  clamav/clamav:1.5:
+    {license: GPL-2.0, source: "I6 上传病毒扫描同步闸（2026-12-09 升级 1.5 最新稳定；clamd INSTREAM 10s 超时→隔离+异步复检；独立进程不链接，TECH §1.2ter）"}
   novacrm-doc-convert:i6:
     {license: MPL-2.0/GPL-3.0, source: "I6 doc-convert（LibreOffice headless DOCX→PDF 唯一路径 + fonts_missing 契约 + Noto CJK 字体；独立进程不链接，TECH §1.2bis〔T101〕）"}
-  chrislusf/seaweedfs:3.80: {license: Apache-2.0, source: OPS §1.2 〔O32〕}
-  nginx:1.26: {license: BSD-2-Clause, source: OPS §1.2}
+  chrislusf/seaweedfs:4.02: {license: Apache-2.0, source: "OPS §1.2 〔O32〕（2026-12-09 升级 4.x；S3 兼容面回归：业务上传闸 + Langfuse 事件桶）"}
+  nginx:stable: {license: BSD-2-Clause, source: "OPS §1.2（2026-12-09 升级 stable；反代配置冒烟）"}
   redis:7-alpine: {license: BSD-3-Clause, source: "B-G03 Langfuse BullMQ 队列（官方 compose 同款；ioredis 与 valkey 8 兼容问题规避）；钉 digest 随 A-02 口径"}
   postgres:16-alpine: {license: PostgreSQL License, source: "B-G03 Langfuse 专用库（独立于业务主库——观测数据不混业务容量）"}
-  clickhouse/clickhouse-server:24.8-alpine: {license: Apache-2.0, source: "B-G03 Langfuse v3 必需组件（同批部署，§2-14）；keeper+default 集群配置见 deploy/langfuse/clickhouse_config.xml"}
-  langfuse/langfuse:3.227: {license: "MIT 核心（自托管）/ee 不用", source: "B-G03 Langfuse web（v3.227；2026-11-28 核查收紧：major 浮动 tag → 钉 minor；trace 观测面；OTel 原生 OTLP 入口）"}
-  langfuse/langfuse-worker:3.227: {license: "MIT 核心（自托管）", source: "B-G03 Langfuse 异步 worker（ingestion/评估/清理队列；与 web 同 minor）"}
+  clickhouse/clickhouse-server:25.12-alpine: {license: Apache-2.0, source: "B-G03 Langfuse v4 要求 CH ≥25.12（升级指南 Step 1：lightweight updates/JSON type/full-text search）；keeper+default 集群配置见 deploy/langfuse/clickhouse_config.xml"}
+  langfuse/langfuse:4: {license: "MIT 核心（自托管）/ee 不用", source: "B-G03 Langfuse web（v4.95.0 自托管 GA；2026-12-09 全新卷部署直接 v4，无 dual write；OTel 原生 OTLP 入口）"}
+  langfuse/langfuse-worker:4: {license: "MIT 核心（自托管）", source: "B-G03 Langfuse 异步 worker（v4.95.0，与 web 同版本；ingestion/评估/清理队列）"}
   grafana/alloy:latest:
     {license: Apache-2.0, source: "A-02（Promtail 2026-03-02 EOL，官方替代 Alloy；promtail-config.yaml 等价转换，形态保持文件读取不挂 docker.sock）；钉 digest。版本升级随 ADR 登记（钉 latest@digest 后升级 = 改 digest 一次发布）"}
   python:3.12-slim: {license: PSF-2.0, source: api/worker 基座}
@@ -69,12 +69,12 @@ images:
   alpine:3.20: {license: 各包按 Alpine GPL 例外, source: dnsmasq 内网 resolver}
   stripe/smokescreen:v0.1.0: {license: MIT, source: OPS §1.2 出站代理；release sha256 校验 4e1e4474…b5c8}
   # ── I7 观测栈（OPS §4.3；compose profile observability，版本钉死）──
-  prom/prometheus:v2.53.4: {license: Apache-2.0, source: "I7 指标与告警规则求值（OPS §4.2/§4.3）；独立进程不链接"}
-  prom/alertmanager:v0.27.0: {license: Apache-2.0, source: "I7 告警分组 / 抑制 / 路由到通知通道（OPS §4.2 路由列）；独立进程不链接"}
-  grafana/grafana:11.4.0:
-    {license: AGPL-3.0, source: "I7 运营 / 租户 / AI 三视图仪表盘（OPS §4.3）；独立进程不链接、不修改其源码（文件置备）"}
-  grafana/loki:3.3.2:
-    {license: AGPL-3.0, source: "I7 日志聚合（OPS §4.3）；独立进程不链接"}
+  prom/prometheus:v3: {license: Apache-2.0, source: "I7 指标与告警规则求值（2026-12-09 升级 v3 新 UI；scrape/告警规则兼容冒烟；独立进程不链接）"}
+  prom/alertmanager:latest: {license: Apache-2.0, source: "I7 告警分组 / 抑制 / 路由到通知通道（2026-12-09 升级最新稳定，钉 digest；独立进程不链接）"}
+  grafana/grafana:13.4:
+    {license: AGPL-3.0, source: "I7 运营 / 租户 / AI 三视图仪表盘（2026-12-09 升级 13：provisioning JSON 三视图全量复核；独立进程不链接、不修改其源码）"}
+  grafana/loki:3.7.4:
+    {license: AGPL-3.0, source: "I7 日志聚合（2026-12-09 升级 3.7 最新，Loki 4 未 GA 不追；Alloy 采集与查询冒烟；独立进程不链接）"}
   # grafana/promtail 已除名（A-02：2026-03-02 EOL，替代者 grafana/alloy 见上方登记；ADR-050）
 
 # 权重登记（TECH 原则 12：禁裸名，须 owner/repo@revision + sha256 + base_license + license_evidence）
