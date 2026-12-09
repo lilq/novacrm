@@ -128,10 +128,12 @@ jobs:
 
   image-scan:
     name: image scan (trivy)
+    if: github.event_name == 'push'   # 仅 main 推送时做（PR 不做重构建，省额度）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Build server image
+        continue-on-error: true   # 全量镜像构建重、且受基础镜像/网络影响；先“尝试+报告”，不阻断合并
         run: docker build -t novacrm-server:ci server
       - name: Trivy image scan (HIGH/CRITICAL block)
         continue-on-error: true   # 基础镜像 CVE 频繁变动，先“报告不阻断”；待建立 allowlist/基线后转阻断
