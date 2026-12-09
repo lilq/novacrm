@@ -1,6 +1,6 @@
 # NovaCRM 本地无 Docker 部署问题清单与解决方案
 
-> 基线：`main` HEAD 3fda13a（1208 版 + 本地开发环境修复）
+> 基线：`main` 1208 版（含本地开发环境修复）
 > 部署环境：WSL2 Ubuntu-24.04（20C/15G/156G 可用），约束：初始无 Docker、sudo 需密码、国内网络
 > 部署时间：2026-11-23 ～ 2026-12-09（1122→1129→1206→1208 四轮版本迭代全程实录）
 > 文档目的：记录在无 Docker 环境下从零到「web + Android 模拟器双端跑通」遇到的所有问题与解法，
@@ -45,7 +45,7 @@
 - **现象**：Metro 报 `Unable to resolve module @nova/api-client`，app 红屏
 - **根因**：1208 重构后 `apps/mobile/src/api/client.ts` 引入工作区包，但 `apps/mobile/package.json`
   未声明依赖。npm workspaces 会自动把全部工作区包符号链接到根 node_modules，pnpm 则**必须显式声明**
-- **修复**：`apps/mobile/package.json` 增加 `"@nova/api-client": "workspace:*"`（3fda13a）
+- **修复**：`apps/mobile/package.json` 增加 `"@nova/api-client": "workspace:*"`
 - **状态**：✅ 已合入 main
 
 ### B3：network_security_config 未放行 RN 模拟器 dev server 地址（1208 回归，P1）
@@ -56,7 +56,7 @@
   固定用 **`10.0.2.2`**（QEMU 宿主别名）做 dev server 探测与拉包——被应用自身的明文策略拦截，
   21ms 内快速失败并回退 assets。注意：`adb shell nc` 不受 networkSecurityConfig 约束，
   连通性测试全通，极易误判为网络问题
-- **修复**：domain-config 增补 `<domain>10.0.2.2</domain>`（3fda13a）+ 重编 APK
+- **修复**：domain-config 增补 `<domain>10.0.2.2</domain>`）+ 重编 APK
 - **状态**：✅ 已合入 main
 
 > 附注：1124 引入的 `react-native-audio-recorder-player`（`react-native:+` 远古构件 + 裸
