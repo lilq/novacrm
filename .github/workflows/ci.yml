@@ -96,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Trivy fs - server python deps
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: server
@@ -105,7 +105,7 @@ jobs:
           exit-code: "1"
           skip-dirs: node_modules,server/.venv
       - name: Trivy fs - frontend deps
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: apps
@@ -114,7 +114,7 @@ jobs:
           exit-code: "1"
           skip-dirs: node_modules
       - name: SBOM (CycloneDX)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: server
@@ -134,7 +134,7 @@ jobs:
       - name: Build server image
         run: docker build -t novacrm-server:ci server
       - name: Trivy image scan (HIGH/CRITICAL block)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: novacrm-server:ci
           scanners: vuln
