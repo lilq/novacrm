@@ -1,6 +1,7 @@
 # NovaCRM
 
 [![CI](https://github.com/lilq/novacrm/actions/workflows/ci.yml/badge.svg)](https://github.com/lilq/novacrm/actions/workflows/ci.yml)
+[![iOS Build](https://github.com/lilq/novacrm/actions/workflows/ios-build.yml/badge.svg)](https://github.com/lilq/novacrm/actions/workflows/ios-build.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -50,7 +51,7 @@ NovaCRM 同时是 **AI 能力验证与实验平台**：提示词/Skill、结构�
 |---|---|
 | ![线索管理](docs/screenshots/06-leads.png) | ![AI 质量看板](docs/screenshots/08-ai-quality.png) |
 
-**移动端（React Native，Android 模拟器实截，与 PC 同源接口）**
+**移动端（React Native，Android 模拟器实截；iOS 已补齐原生工程并经云端 macOS 模拟器 E2E 验证「登录→工作台」，与 PC 同源接口）**
 
 | 移动工作台（AI 卡片 + 降级可见） | 线索列表 | Inbox 收口（待办 / AI 建议 / 消息） |
 |---|---|---|
@@ -70,7 +71,7 @@ NovaCRM 同时是 **AI 能力验证与实验平台**：提示词/Skill、结构�
 | 层 | 选型 |
 |---|---|
 | Web | React 19 + Vite + TypeScript + shadcn/ui（Radix 底座，**接入中**：Button/Card/Input 已落地，RHF+Zod 表单逐步替换）+ TanStack Query（SPA） |
-| 移动端 | React Native（与 Web 共享 TS 逻辑层：WS/ai-ui 已抽取至 `@nova/shared`；组件层 1:1 **接入中**） |
+| 移动端 | React Native 0.88（**Android + iOS 双端原生工程**）；共享 TS 逻辑层 `@nova/shared`（WS / ai-ui / 表单 schema）；iOS 经云端 macOS(macos-latest / Xcode 16) 构建 + 模拟器「登录→工作台」端到端验证（Maestro）；组件层 1:1 **接入中** |
 | 服务端 | Python 3.12 模块化单体：FastAPI + SQLAlchemy 2 (async) + Pydantic v2 |
 | 异步/定时 | Taskiq（worker 三档：interactive/standard/batch）+ APScheduler |
 | 数据 | PostgreSQL 16（pgvector + pg_jieba + pg_trgm）· Valkey · SeaweedFS（S3） |
@@ -154,6 +155,19 @@ make doctor
 pnpm install && pnpm --filter @nova/web dev
 ```
 
+**移动端（Android / iOS）**：
+
+```bash
+# Android：需 Android SDK + 模拟器
+cd apps/mobile && pnpm android
+
+# iOS：需 macOS + Xcode 16（RN 0.88 要求）
+cd apps/mobile && bundle install && (cd ios && bundle exec pod install) && npx react-native run-ios
+```
+
+- 后端地址由 `apps/mobile/src/api/host.ts` 决定：**iOS 模拟器直连宿主 `127.0.0.1:8000`；Android 走 `adb reverse tcp:18080 tcp:8000`**。
+- 无本地 Mac 时 iOS 走云端：`.github/workflows/ios-build.yml`（macos-latest 编译 + 内置最小后端桩 + Maestro「登录→工作台」截图，产物 `ios-e2e-artifacts`）。
+
 配置经环境变量注入，参考 `.env.example`（开发默认值均可本地直用，生产环境须替换并从密钥管理注入）。
 
 > 无 Docker 的本机原生部署（conda PG16 + Redis + 用户级 Android SDK + 模拟器）另见
@@ -179,10 +193,25 @@ BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh   # 本机原生模式（u
 
 | 命令 | 范围 |
 |---|---|
-| `make gate` | 本地快速门禁：静态机检（架构/契约/清单/未定义名/双端导出对齐）+ 红线评测 + 单测 |
+| `make gate` | 本地快速门禁：静态机检（架构/契约/清单/未定义名/双端导出对齐/文件大小棘轮/静默 except 棘轮）+ **依赖自检 deps-check** + 红线评测 + 单测（`-m "not db"`） |
 | `make gate-full` | 完整门禁：gate + 治理列断言 + RLS 双租户 db 测试 + golden + E2E（需 compose 栈在跑） |
-| `make nightly` | gate-full + golden 报告落盘 |
+| `make nightly` | gate-full + golden 报告落盘（`server/reports/`，可入库举证） |
 | `make release-gate` | gate-full + 评测资产严格 lint + G1 门禁结论落库 |
+| `make gen-locks` | uv 由 `requirements.in` 生成 base/dev/heavy 三份锁（单一事实源） |
+| `make kb-ablation` | 检索路线消融（关某路量化边际影响） |
+| `make migration-roundtrip` | 迁移回滚演练（head → -1 → head） |
+| `make perf-smoke` | k6 最小压测（首字 P95 / 检索 P95 SLA） |
+
+### 持续集成（GitHub Actions）
+
+| Job（`ci.yml`） | 内容 |
+|---|---|
+| server gate | 静态机检 + 依赖自检(deps-check) + 红线评测 + 单测 |
+| web build / web e2e | tsc+vite 构建；Playwright 视觉回归（Linux 容器基线，CI 只比对不自动更新） |
+| workspace tests | `pnpm -r test`（Web + Mobile） |
+| security | gitleaks 密钥扫描 · Trivy 依赖 + CycloneDX SBOM · Trivy 镜像扫描（非阻断，报告制） |
+
+另有 `ios-build.yml`：`macos-latest`（Xcode 16）编译 RN 0.88，并以最小后端桩 + Maestro 在 iOS 模拟器验证「登录→工作台」（截图入库 `ios-e2e-artifacts`）。
 
 ## 文档索引
 
@@ -202,7 +231,7 @@ BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh   # 本机原生模式（u
 
 ## 项目状态与 Roadmap
 
-活跃开发中（110+ 提交）。当前进度：I0–I8 迭代主体落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁平台 G1–G4、安全基线加固）。后续波次：
+活跃开发中（160+ 提交）。当前进度：I0–I8 迭代主体落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁平台 G1–G4、安全基线加固）；2026-12 补齐 **iOS 双端原生工程 + 云端 macOS 构建/模拟器 E2E**，并完成 **CI 门禁加固**（pnpm workspace、uv 依赖锁、deps-check、静默 except/文件大小棘轮、镜像构建修复）。后续波次：
 
 - [ ] W2：预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
 - [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 接入
