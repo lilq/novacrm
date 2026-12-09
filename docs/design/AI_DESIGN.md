@@ -517,7 +517,7 @@ kb_search_log(id, tenant_id, mid, run_id, query_hash, filters, hits, returned,
 幂等：doc.uri+version 已存在则跳过；失败分块可单块重跑
 ```
 
-- 〔AI23〕**本段是 v1 起步链路，产品主战场（垂直行业标书/资质扫描件）不够用**：扫描件 OCR + 表格结构识别、跨页表合并、Excel 工程量清单、Word 修订痕迹、条款编号与内容不可分离、OCR 低置信进人工兜底 —— 全部规范在 `AI_KB_DESIGN.md` §4.3–§4.4（N16 / K6）。此外流水线之后必须接**待审区**（`proposed → active`，K3），外部来源与 AI 派生一律待审，不允许解析完直接可被检索。
+- 〔AI23〕**本段是 v1 起步链路，产品主战场（标书/资质扫描件）不够用**：扫描件 OCR + 表格结构识别、跨页表合并、Excel 工程量清单、Word 修订痕迹、条款编号与内容不可分离、OCR 低置信进人工兜底 —— 全部规范在 `AI_KB_DESIGN.md` §4.3–§4.4（N16 / K6）。此外流水线之后必须接**待审区**（`proposed → active`，K3），外部来源与 AI 派生一律待审，不允许解析完直接可被检索。
 
 ### 7.3 检索服务（内部 API：`kb.search(query, tenant, scope, k)`）
 
@@ -1024,7 +1024,7 @@ ai/evals/
 | AI57 | §7.3 | 检索写「tsv rank」，未说明中文分词、非 BM25、过滤 HNSW 的召回缺陷、reranker 无承载 | 补 pg_jieba/`ts_rank_cd`、pgvector 0.8 iterative scan、TEI rerank 与降级 | 不写这三条会表现为“库里有却答没有/关键词路失效/重排落不了地”（N98/N99/N100） | KB〔K25〕、TECH〔T62/T63〕 |
 | AI58 | §8.1 | ASR 默认云服务、多模态待定 GLM-4V，与“框架/平台必须开源”冲突 | 默认 FunASR（MIT）+ Qwen2.5-VL（Apache-2.0 @ vLLM）；云服务仅可选例外 | 默认档决定大多数租户的数据流向与成本（N102） | TECH〔T66〕、OPS〔O33〕 |
 | AI59 | §11.1（新增） | 四份专项只有“自研/思路”，没有实现级库/服务/接缝 | 新增五份专项实现栈表（记忆/KB/Skill/Tools-MCP/Eval），含许可证与代码接缝 | 实现方按架构图仍不知道装什么、写哪个文件（N96） | TECH〔T60〕 |
-| AI60 | §7.2 | 解析只写「pypdfium2+启发式 / RAGFlow 式 P2」，扫描件与表格无具体栈 | 定 PaddleOCR PP-StructureV3 + Docling 兜底；MinerU 仅隔离评估 | 产品主战场是垂直行业标书/资质扫描件，启发式不够（N104） | KB〔K26〕 |
+| AI60 | §7.2 | 解析只写「pypdfium2+启发式 / RAGFlow 式 P2」，扫描件与表格无具体栈 | 定 PaddleOCR PP-StructureV3 + Docling 兜底；MinerU 仅隔离评估 | 产品主战场是标书/资质扫描件，启发式不够（N104） | KB〔K26〕 |
 | AI61 | §8.1 | `embed` 走 Ollama，无生产吞吐方案 | 生产改 TEI，Ollama 仅开发档 | embedding 是入库/检索热路径，Ollama 单进程吞吐不足（N100） | OPS〔O33〕 |
 | AI62 | §11 | Langfuse 写「v4」且未标 MIT 核心/EE 边界 | 改“当前稳定 minor + MIT 核心，`/ee` 不用” | 平台 EE 功能不能默认可用；版本写死会与 OPS 发布单漂移（N106） | EVAL〔E37〕 |
 | AI63 | §10.1 | 观测拓扑残留「单 Project + tenant_id」 | 改三 Project（dev/staging/prod）+ tenant_id 标签 | 评测流量污染生产统计（N111） | OPS〔O38〕 |
