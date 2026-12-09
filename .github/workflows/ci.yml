@@ -109,7 +109,7 @@ jobs:
           format: cyclonedx
           output: sbom-server.json
       - name: Upload SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-server
           path: sbom-server.json
