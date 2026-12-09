@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
-import { leadImportRowSchema } from "@nova/shared";
+import { leadImportRowSchema } from "@/lib/schemas";
 
 interface PreviewRow {
   row: number; project_name: string; contact_name: string; contact_mobile: string;
