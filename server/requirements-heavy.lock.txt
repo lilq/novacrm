@@ -114,7 +114,7 @@ modelscope==1.40.3
     # via paddlex
 modelscope-hub==0.7.3
     # via modelscope
-mpmath==1.3.0
+mpmath==1.4.1
     # via sympy
 narwhals==2.31.0
     # via scikit-learn
