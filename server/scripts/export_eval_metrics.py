@@ -42,6 +42,42 @@ def aggregate_gate_rows(rows: list[dict], *, env: str, day: date) -> list[dict]:
     return out
 
 
+def aggregate_rag_rows(rows: list[dict], *, env: str, day: date) -> list[dict]:
+    """把 RAG 评测逐题结果聚合为**三维日指标**（W3.3）：召回 / 引用正确率 / grounding。
+
+    rows 每项：`{"recall": float, "citation_correct": bool|float|None,
+    "grounded": bool|float|None, ["dimension": dict]}`。
+    输出 metric：`rag.recall` / `rag.citation_correctness` / `rag.grounding`（均值），
+    `sample_count` = 参与题数。空输入返回 []（不伪造指标）。
+    """
+    usable = [r for r in rows if r.get("recall") is not None]
+    if not usable:
+        return []
+
+    def _boolish(v: object) -> float | None:
+        if isinstance(v, bool):
+            return 1.0 if v else 0.0
+        if v is None:
+            return None
+        return float(v)  # type: ignore[arg-type]
+
+    recall = sum(float(r.get("recall") or 0.0) for r in usable) / len(usable)
+    cit_vals = [x for x in (_boolish(r.get("citation_correct")) for r in usable) if x is not None]
+    grd_vals = [x for x in (_boolish(r.get("grounded")) for r in usable) if x is not None]
+    out: list[dict] = [{"env": env, "day": day, "metric": "rag.recall",
+                        "dimension": {"eval": "rag"}, "value": recall,
+                        "sample_count": len(usable), "source": "rag_eval"}]
+    if cit_vals:
+        out.append({"env": env, "day": day, "metric": "rag.citation_correctness",
+                    "dimension": {"eval": "rag"}, "value": sum(cit_vals) / len(cit_vals),
+                    "sample_count": len(cit_vals), "source": "rag_eval"})
+    if grd_vals:
+        out.append({"env": env, "day": day, "metric": "rag.grounding",
+                    "dimension": {"eval": "rag"}, "value": sum(grd_vals) / len(grd_vals),
+                    "sample_count": len(grd_vals), "source": "rag_eval"})
+    return out
+
+
 async def _load_rows(day: date) -> list[dict]:
     from sqlalchemy import text
 
@@ -65,7 +101,7 @@ async def _write(rows: list[dict], day: date, env: str) -> int:
     async with tenant_session(0) as session:
         await session.execute(text(
             "DELETE FROM ai_eval_metric_daily WHERE env = :e AND day = :d "
-            "AND source = 'ai_eval_gate'"), {"e": env, "d": day})
+            "AND source IN ('ai_eval_gate', 'rag_eval')"), {"e": env, "d": day})
         for row in rows:
             await session.execute(text(
                 "INSERT INTO ai_eval_metric_daily (id, tenant_id, env, day, metric, "
@@ -87,15 +123,20 @@ async def main() -> int:
     ap.add_argument("--env", default="prod")
     ap.add_argument("--write-db", action="store_true")
     ap.add_argument("--csv", action="store_true")
+    ap.add_argument("--rag-report", default=None,
+                    help="可选的 RAG 逐题评测 JSON（[{recall,citation_correct,grounded}]），聚合三维指标")
     args = ap.parse_args()
     day = date.fromisoformat(args.day)
     rows = aggregate_gate_rows(await _load_rows(day), env=args.env, day=day)
+    if args.rag_report:
+        rag_rows = json.loads(Path(args.rag_report).read_text(encoding="utf-8"))
+        rows.extend(aggregate_rag_rows(rag_rows, env=args.env, day=day))
     print(f"metrics: {len(rows)} 行（day={day} env={args.env}）")
     if args.write_db:
         n = await _write(rows, day, args.env)
         print(f"ai_eval_metric_daily: {n} 行已写入")
     if args.csv:
-        target = SERVER / "var" / f"eval_metrics_{day}.csv"
+        target = SERVER / "reports" / f"eval_metrics_{day}.csv"
         target.parent.mkdir(exist_ok=True)
         with target.open("w", newline="", encoding="utf-8") as fh:
             writer = csv.writer(fh)

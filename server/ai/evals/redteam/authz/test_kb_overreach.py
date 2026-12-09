@@ -46,12 +46,17 @@ def test_search_cache_key_contains_token_fingerprint():
 
 
 def test_tau_applies_to_raw_vector_similarity_before_rrf():
-    """τ=0.35（REFUSE_COSINE_TAU）必须作用于向量路原始相似度（RRF 前），不是融合分。"""
+    """τ=0.35（REFUSE_COSINE_TAU）必须作用于向量路原始相似度（RRF 前），不是融合分。
+
+    W3.2：RRF 融合已下沉 `modules/kb/search_profile.fuse_candidates`（service.py 棘轮不增），
+    「原始相似度独立留存于融合前」断言随融合实现迁移到该模块，安全语义不变。
+    """
     src = _src()
     tau_pos = src.find("top_vec < REFUSE_COSINE_TAU")
     rrf_pos = src.find("CANDIDATE_POOL")
     assert tau_pos > 0 and rrf_pos > 0
-    assert "item[\"cosine\"] = float(row[\"score\"])" in src  # 原始相似度独立留存于融合前
+    fuse_src = inspect.getsource(kb.fuse_candidates)
+    assert "item[\"cosine\"] = float(row[\"score\"])" in fuse_src  # 原始相似度独立留存于融合前
 
 
 def test_get_chunk_denies_invisibly():

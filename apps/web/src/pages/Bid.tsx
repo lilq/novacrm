@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AiBadge, CitationChips, DegradedNotice } from "./aiui";
+import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
 
@@ -243,7 +244,7 @@ export default function Bid() {
     <div className="space-y-4">
       <div className="flex justify-between items-center">
         <h2 className="text-lg font-semibold">投标中心 <span className="text-xs text-gray-400 font-normal">P26 申请 / P27 项目 / P28 分册 / P29 对比 / P30 报价 / P31 报告 / P33 招标视图</span></h2>
-        <button onClick={() => setCreating(!creating)} className="bg-blue-600 text-white rounded px-3 py-1.5 text-sm">+ 发起投标申请</button>
+        <Button onClick={() => setCreating(!creating)}>+ 发起投标申请</Button>
       </div>
       {msg && <div className={`text-sm rounded px-3 py-2 ${msg.kind === "ok" ? "text-green-800 bg-green-50" : "text-red-700 bg-red-50"}`}>{msg.text}</div>}
 

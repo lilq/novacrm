@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.cache import get_valkey
 from infra.config import get_settings
 from infra.db import bind_tenant, provide_session
+from infra.degrade import DegradeReason, degrade
 from infra.security import decode_access_token
 from modules.identity.service import PrincipalContext, resolve_membership
 
@@ -42,8 +43,8 @@ async def invalidate_principal_cache(user_id: int, tenant_id: int) -> None:
     最坏情况是按 TTL 过期，不因缓存故障让变更接口 500）。"""
     try:
         await get_valkey().delete(principal_cache_key(user_id, tenant_id))
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 —— 缓存不可用不应阻断变更接口（最坏按 TTL 过期）
+        degrade(DegradeReason.OTHER, role="api", where="invalidate_principal_cache", error=str(exc))
 
 
 def _ws_raise(code: str, status: int = 401):

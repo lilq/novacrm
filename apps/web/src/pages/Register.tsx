@@ -1,27 +1,34 @@
-/** P47 注册引导（W1 静态向导：创建租户 + 管理员）。 */
+/** P47 注册引导（W1 静态向导：创建租户 + 管理员）。步骤 0 表单校验走 RHF + Zod（W1.3，schema 来自 @nova/shared）。 */
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
+import { registerSchema, type RegisterInput } from "@nova/shared";
 
 export default function Register() {
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
-  const [form, setForm] = useState({ tenant_name: "", admin_email: "", admin_password: "", admin_name: "" });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const setSession = useAuthStore((s) => s.setSession);
   const navigate = useNavigate();
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<RegisterInput>({ resolver: zodResolver(registerSchema) });
 
   const STEPS = [t("register.steps.0"), t("register.steps.1"), t("register.steps.2")];
 
-  const submit = async () => {
+  const submit = handleSubmit(async (values) => {
     setError(null);
     setLoading(true);
     try {
-      await api.post("/auth/register", form);
-      const { data } = await api.post<never>("/auth/login", { email: form.admin_email, password: form.admin_password });
+      await api.post("/auth/register", values);
+      const { data } = await api.post<never>("/auth/login", { email: values.admin_email, password: values.admin_password });
       setSession(data as never);
       setStep(1);
     } catch (err) {
@@ -29,7 +36,7 @@ export default function Register() {
     } finally {
       setLoading(false);
     }
-  };
+  });
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-100">
@@ -43,11 +50,15 @@ export default function Register() {
         {step === 0 && (
           <div className="space-y-3">
             {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.tenantName")} value={form.tenant_name} onChange={(e) => setForm({ ...form, tenant_name: e.target.value })} />
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminEmail")} value={form.admin_email} onChange={(e) => setForm({ ...form, admin_email: e.target.value })} />
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminName")} value={form.admin_name} onChange={(e) => setForm({ ...form, admin_name: e.target.value })} />
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminPassword")} type="password" value={form.admin_password} onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
-            <button disabled={loading || !form.tenant_name || !form.admin_email || form.admin_password.length < 8} onClick={submit} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.tenantName")} {...register("tenant_name")} />
+            {errors.tenant_name && <div className="text-xs text-red-600">{errors.tenant_name.message}</div>}
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminEmail")} {...register("admin_email")} />
+            {errors.admin_email && <div className="text-xs text-red-600">{errors.admin_email.message}</div>}
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminName")} {...register("admin_name")} />
+            {errors.admin_name && <div className="text-xs text-red-600">{errors.admin_name.message}</div>}
+            <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("register.adminPassword")} type="password" {...register("admin_password")} />
+            {errors.admin_password && <div className="text-xs text-red-600">{errors.admin_password.message}</div>}
+            <button disabled={loading} onClick={submit} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">
               {loading ? t("register.creating") : t("register.submit")}
             </button>
             <div className="text-xs text-gray-500 text-center">

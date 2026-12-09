@@ -296,8 +296,8 @@ class ToolRegistry:
                 try:
                     await get_valkey().set(idem_key, json.dumps(prior, ensure_ascii=False, default=str),
                                            ex=IDEM_TTL_SECONDS)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 —— 幂等缓存回写为尽力而为，失败不影响已判定重放
+                    await log.awarning("idem cache set (replay) failed", tool=tool_id, error=str(exc))
                 await self._audit_call(ctx, tool_id, spec, tool_id, "replayed",
                                        args=args, declared=spec.effect.value,
                                        decided=decision.effect.value, result=prior,
@@ -350,7 +350,7 @@ class ToolRegistry:
                 try:
                     ctx.taint = max(int(ctx.taint or 0), int(result.get("taint") or 0))
                 except (TypeError, ValueError):
-                    pass
+                    log.debug("taint cast skipped", tool=tool_id)
                 # READ 字段治理（D4）：hidden/masked/aggregate_only 在结果出口统一执行
                 result = self._apply_field_policies(spec, result)
                 result = self._spill_large_result(ctx, spec, result)
@@ -362,8 +362,8 @@ class ToolRegistry:
                     try:
                         await get_valkey().set(idem_key, json.dumps(result, ensure_ascii=False, default=str),
                                                ex=IDEM_TTL_SECONDS)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 —— 幂等缓存回写为尽力而为
+                        await log.awarning("idem cache set failed", tool=tool_id, error=str(exc))
                 await self._audit_call(ctx, tool_id, spec, tool_id, "executed",
                                        args=args, declared=spec.effect.value,
                                        decided=decision.effect.value, result=result,

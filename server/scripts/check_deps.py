@@ -41,6 +41,7 @@ CRITICAL = [
     ("python-docx", "docx"),
     ("sqlglot", "sqlglot"),
     ("pydantic-graph", "pydantic_graph"),          # C-R03 标书管道
+    ("pydantic-ai", "pydantic_ai"),                # W2.1 AgentRunner（PydanticAI runner）
     ("mcp", "mcp"),                                # C-W02 MCP 客户端
     ("opentelemetry-sdk", "opentelemetry.sdk"),    # P1-01：观测可缺失运行，但声明了就必须可导入
     ("opentelemetry-exporter-otlp", "opentelemetry.exporter.otlp"),

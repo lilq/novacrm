@@ -69,12 +69,12 @@ NovaCRM 同时是 **AI 能力验证与实验平台**：提示词/Skill、结构�
 
 | 层 | 选型 |
 |---|---|
-| Web | React 19 + Vite + TypeScript + shadcn/ui + TanStack Query（SPA） |
-| 移动端 | React Native（与 Web 共享 TS 逻辑层，双端 1:1） |
+| Web | React 19 + Vite + TypeScript + shadcn/ui（Radix 底座，**接入中**：Button/Card/Input 已落地，RHF+Zod 表单逐步替换）+ TanStack Query（SPA） |
+| 移动端 | React Native（与 Web 共享 TS 逻辑层：WS/ai-ui 已抽取至 `@nova/shared`；组件层 1:1 **接入中**） |
 | 服务端 | Python 3.12 模块化单体：FastAPI + SQLAlchemy 2 (async) + Pydantic v2 |
 | 异步/定时 | Taskiq（worker 三档：interactive/standard/batch）+ APScheduler |
 | 数据 | PostgreSQL 16（pgvector + pg_jieba + pg_trgm）· Valkey · SeaweedFS（S3） |
-| AI | Pydantic AI v2 为主编排；自研 LLM Gateway；本地开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
+| AI | Pydantic AI v2 为主编排（**接入中**：`AgentRunner` 协议 + 单/多步 + PydanticAI runner 已落地，默认仍用手搓 runner 灰度）；自研 LLM Gateway（原生 tools/tool_calls）；本地开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
 | 观测 | OpenTelemetry（OTLP 双导出）+ Langfuse（自托管）+ Prometheus / Grafana / Loki / Alloy |
 | 部署 | Docker Compose（nginx / api / worker / scheduler / postgres / valkey / seaweedfs / egress-proxy / langfuse / 观测栈） |
 
@@ -134,7 +134,7 @@ graph TB
 
 ## 快速开始
 
-环境要求：Python 3.12、Node 20+、pnpm、Docker Compose。
+环境要求：Python 3.12、Node 22+（根 `engines` ≥22.11）、pnpm、Docker Compose。
 
 ```bash
 # 1. 服务端虚拟环境

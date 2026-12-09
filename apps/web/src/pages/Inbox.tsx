@@ -6,6 +6,7 @@ import { api } from "@/api/client";
 import { fmtDate, fmtTime } from "@/i18n";
 import { AiBadge, AiEvidencePanel, AiUiRenderer, DegradedNotice, InvestigationData,
   UiComponentSpec, UndoCard } from "./aiui";
+import { Button } from "@/components/ui/button";
 
 /** C-R10：B-R06「今日该处理什么」AI 摘要卡（受打扰预算〔E45〕——每日一次摘要，不逐条打扰）。 */
 function InboxSummary() {
@@ -114,19 +115,19 @@ export default function Inbox() {
       <InboxSummary />
       <h2 className="text-lg font-semibold">{t("inbox.title")}</h2>
       <div className="flex gap-2">
-        <button onClick={() => setTab("todos")} className={`px-3 py-1.5 text-sm rounded ${tab === "todos" ? "bg-blue-600 text-white" : "bg-white border"}`}>
+        <Button variant={tab === "todos" ? "default" : "outline"} size="sm" onClick={() => setTab("todos")}>
           {t("inbox.todos")}（{todos.data?.data?.length ?? 0}）
-        </button>
-        <button onClick={() => setTab("suggestions")} className={`px-3 py-1.5 text-sm rounded ${tab === "suggestions" ? "bg-blue-600 text-white" : "bg-white border"}`}>
+        </Button>
+        <Button variant={tab === "suggestions" ? "default" : "outline"} size="sm" onClick={() => setTab("suggestions")}>
           AI 建议（{suggestions.length}）
-        </button>
-        <button onClick={() => setTab("messages")} className={`px-3 py-1.5 text-sm rounded ${tab === "messages" ? "bg-blue-600 text-white" : "bg-white border"}`}>
+        </Button>
+        <Button variant={tab === "messages" ? "default" : "outline"} size="sm" onClick={() => setTab("messages")}>
           {t("inbox.messages")}{unread > 0 && `（${unread}）`}
-        </button>
+        </Button>
         {tab === "messages" && unread > 0 && (
-          <button onClick={() => readAll.mutate()} className="px-3 py-1.5 text-sm border rounded hover:bg-gray-50">
+          <Button variant="outline" size="sm" onClick={() => readAll.mutate()}>
             {t("inbox.readAll")}
-          </button>
+          </Button>
         )}
       </div>
       {tab === "todos" ? (
@@ -138,7 +139,7 @@ export default function Inbox() {
                 <span>{td.title}</span>
                 <span className="text-xs text-gray-400">{fmtDate(td.deadline) ?? t("common.noDeadline")}</span>
               </div>
-              <button onClick={() => complete.mutate(td.id)} className="text-sm border rounded px-3 py-1 hover:bg-gray-50">{t("tasks.complete")}</button>
+              <Button variant="outline" size="sm" onClick={() => complete.mutate(td.id)}>{t("tasks.complete")}</Button>
             </div>
           ))}
           {!todos.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("inbox.allDone")}</div>}
