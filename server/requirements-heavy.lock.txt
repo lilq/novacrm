@@ -155,7 +155,7 @@ nvidia-cuda-runtime==13.2.86
     # via cuda-toolkit
 nvidia-cudnn-cu13==9.26.0.51
     # via torch
-nvidia-cufft==12.2.0.57
+nvidia-cufft==12.5.0.14
     # via cuda-toolkit
 nvidia-cufile==1.17.1.22
     # via cuda-toolkit
