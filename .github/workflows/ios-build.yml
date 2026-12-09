@@ -1,0 +1,87 @@
+name: iOS Build (macOS)
+
+# 云端 macOS 构建验证：绕过本机（2016 Intel / macOS12 / Xcode14）工具链天花板。
+# runner macos-14 = Apple Silicon + Xcode 16，满足 RN 0.88 要求。
+on:
+  workflow_dispatch:
+  push:
+    branches: [ ci/ios-build ]
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          echo "--- available iPhone simulators ---"
+          xcrun simctl list devices available | grep -i iphone | head
+
+      - name: Install JS deps
+        run: pnpm install --frozen-lockfile
+
+      - name: pod install
+        working-directory: apps/mobile/ios
+        run: |
+          pod --version
+          pod install
+
+      - name: Build (Release · iphonesimulator)
+        working-directory: apps/mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace NovaMobile.xcworkspace \
+            -scheme NovaMobile \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log | tail -120
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: apps/mobile/ios/build.log
+          if-no-files-found: ignore
+
+      - name: Launch in simulator + screenshot
+        continue-on-error: true
+        working-directory: apps/mobile/ios
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphonesimulator/NovaMobile.app"
+          ls -d "$APP"
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone" | grep -oE "[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}" | head -1)
+          echo "device=$DEVICE"
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b || true
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl launch "$DEVICE" com.novamobile || true
+          sleep 10
+          xcrun simctl io "$DEVICE" screenshot ios-login.png
+          ls -l ios-login.png
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshot
+          path: apps/mobile/ios/ios-login.png
+          if-no-files-found: ignore
