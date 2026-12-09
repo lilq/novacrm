@@ -1,10 +1,11 @@
 /**
  * 表单/请求 schema（W1.3）：已下沉到 `@nova/shared/src/schemas`，此处保留再导出以兼容既有引用。
- * 新增校验一律改 `packages/shared/src/schemas`。
+ * 通过**子路径** `@nova/shared/schemas` 引入，避免 zod 混入 `@nova/shared` 入口（移动端不打包 zod）。
  */
 export {
   loginSchema,
   registerSchema,
   leadCreateSchema,
-} from "@nova/shared";
-export type { LoginInput, RegisterInput, LeadCreateInput } from "@nova/shared";
+  leadImportRowSchema,
+} from "@nova/shared/schemas";
+export type { LoginInput, RegisterInput, LeadCreateInput, LeadImportRow } from "@nova/shared/schemas";

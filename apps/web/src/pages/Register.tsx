@@ -6,7 +6,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
-import { registerSchema, type RegisterInput } from "@nova/shared";
+import { registerSchema, type RegisterInput } from "@/lib/schemas";
 
 export default function Register() {
   const { t } = useTranslation();

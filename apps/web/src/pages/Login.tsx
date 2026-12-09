@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
-import { loginSchema, type LoginInput } from "@nova/shared";
+import { loginSchema, type LoginInput } from "@/lib/schemas";
 
 export default function Login() {
   const { t } = useTranslation();

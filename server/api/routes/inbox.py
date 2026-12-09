@@ -15,6 +15,7 @@ from sqlalchemy import func, select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
+from infra.degrade import DegradeReason, degrade
 from infra.snowflake import new_id
 from modules.crm.models import CrmTask
 from modules.notification.models import Notification
@@ -157,6 +158,12 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
         interp = parse_json_object(result.content) or {}
         degraded = False
     except (LlmUnavailable, LocalPoolFull, QuotaExceeded) as exc:
+        interp = {"summary": f"今日待处理：任务逾期 {agg.get('task_due', 0)} 件、今日到期 "
+                             f"{agg.get('task_today', 0)} 件、待审批 {agg.get('approval_pending', 0)} 件、"
+                             f"近 3 日 AI 卡片 {agg.get('ai_cards', 0)} 张。"}
+        degraded = True
+    except Exception as exc:  # noqa: BLE001 —— 任何未归类的模型/解析异常都降级，绝不 500（B-R06 可用性）
+        degrade(DegradeReason.OTHER, role="api", where="inbox_summary", error=str(exc))
         interp = {"summary": f"今日待处理：任务逾期 {agg.get('task_due', 0)} 件、今日到期 "
                              f"{agg.get('task_today', 0)} 件、待审批 {agg.get('approval_pending', 0)} 件、"
                              f"近 3 日 AI 卡片 {agg.get('ai_cards', 0)} 张。"}

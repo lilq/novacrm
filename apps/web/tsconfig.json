@@ -14,7 +14,8 @@
     "paths": {
       "@/*": ["src/*"],
       "@nova/api-client": ["../../packages/api-client/src"],
-      "@nova/shared": ["../../packages/shared/src"]
+      "@nova/shared": ["../../packages/shared/src"],
+      "@nova/shared/*": ["../../packages/shared/src/*"]
     }
   },
   "include": ["src", "../../packages/**/*.ts"]
