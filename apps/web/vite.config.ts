@@ -17,8 +17,9 @@ export default defineConfig({
     port: 5173,
     fs: { allow: [path.resolve(__dirname, "../..")] },
     proxy: {
-      "/api": { target: "http://127.0.0.1:80", changeOrigin: true },
-      "/ws": { target: "ws://127.0.0.1:80", ws: true },
+      // 本地无 nginx（docker compose 才有），dev 直连 uvicorn :8000
+      "/api": { target: "http://127.0.0.1:8000", changeOrigin: true },
+      "/ws": { target: "ws://127.0.0.1:8000", ws: true },
     },
   },
   build: { outDir: "dist", sourcemap: false },
