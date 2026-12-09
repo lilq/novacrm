@@ -29,18 +29,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ai.contracts import EFFECT_ORDER
 from ai.ledger import Base
+from ai.skill_config import (AUTONOMY_ORDER, COOLING_HOURS, OVERLAY_PATCH_KEYS,
+                             OVERLAY_STATES, SKILL_STATUSES, TIGHTEN_KEYS)
 from ai.skill_loader import SkillSpec, get_skill, load_skills
 from infra.db import AuditMixin
 from infra.log import get_logger
 
 log = get_logger("skill-registry")
 
-SKILL_STATUSES = ("draft", "candidate", "gray", "active", "deprecated", "retired", "quarantined")
-OVERLAY_STATES = ("pending_confirm", "effective", "rejected", "withdrawn", "needs_reconfirm", "suspended")
-OVERLAY_PATCH_KEYS = {"disable", "max_effect", "autonomy", "tighten", "context_vars", "locale"}
-TIGHTEN_KEYS = {"tools.deny", "max_output_items", "forbid_words", "require_human_confirm_on"}
-AUTONOMY_ORDER = {"L0": 0, "L1": 1}
-COOLING_HOURS = 24
+# 常量/白名单移至 ai/skill_config.py（W3.4 拆分）；此处经导入复用。
 
 
 class SkillNotAvailable(RuntimeError):
