@@ -12,7 +12,8 @@
 # P2-06：PY 支持 ?= 环境覆盖（make gate PY=$HOME/other-venv/bin/python）；
 # 默认 server/.venv 不存在时给出明确指引而非 python not found（环境漂移可发现）。
 PY ?= $(CURDIR)/server/.venv/bin/python
-ifeq ($(wildcard $(PY)),)
+# 用 command -v 判断（绝对路径或 PATH 命令名如 python3 均可）；$(wildcard) 对裸命令名恒空会误报
+ifeq ($(shell command -v "$(PY)" 2>/dev/null),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
