@@ -79,4 +79,17 @@ images:
 
 # 权重登记（TECH 原则 12：禁裸名，须 owner/repo@revision + sha256 + base_license + license_evidence）
 # I0 无模型权重（AI 未上线）；I1 登记云 LLM（商业例外表），I6 起登记本地权重。
-weights: {}
+weights:
+  # 2026-12-09 本地全功能部署（选型方案 §7.1；sha256 为本地落盘实测，revision=下载时仓库 HEAD）
+  ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF@5ad37d0:
+    {sha256: "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033", base_license: Apache-2.0,
+     note: "主模型 IQ3_XXS-00001（含 --ple ngram-Q8_0 537fac73… / mmproj-BF16 93d26db1… 附属分片）"}
+  Qwen/Qwen3-Reranker-0.6B-Q8_0.gguf@local-convert:
+    {sha256: "51d44915e83d57229d19d26f148fb11b0b1e256a928ca2c80df2362e3bbb6efc", base_license: Apache-2.0,
+     note: "Qwen3-Reranker-0.6B 官方 safetensors 本地 convert_hf_to_gguf 转换（I6 先例）"}
+  Qwen/Qwen3-Embedding-0.6B-GGUF@370f27d:
+    {sha256: "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439", base_license: Apache-2.0,
+     note: "embedding HTTP 档 Q8_0（pooling=last；一致性校验 cos≈1 见选型方案 §7.4-3）"}
+  iic/SenseVoiceSmall@master:
+    {sha256: "833ca2dcfdf8ec91bd4f31cfac36d6124e0c459074d5e909aec9cabe6204a3ea", base_license: Apache-2.0,
+     note: "FunASR ASR 主档（ModelScope；含 FSMN-VAD b3be75be… / CAM++ 3388cf5f… 附属模型）"}
