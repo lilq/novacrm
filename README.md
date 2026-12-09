@@ -89,8 +89,10 @@ graph TB
         W["apps/web<br/>React 19 SPA"]
         M["apps/mobile<br/>React Native"]
     end
-    W --> NG["nginx"]
-    M --> NG
+    W -- "部署态" --> NG["nginx"]
+    M -- "部署态" --> NG
+    W -. "开发态：vite 代理 :8000" .-> API
+    M -. "开发态：adb reverse :18080→:8000<br/>（iOS 模拟器直连 :8000）" .-> API
     NG --> API["api · FastAPI 模块化单体<br/>/api/v1 + /ws"]
     API --> MOD["modules/<br/>CRM 业务模块"]
     API --> RUL["rules/<br/>确定性规则引擎<br/>（禁止 import ai/）"]
@@ -108,6 +110,8 @@ graph TB
 ```
 
 > v1 常驻服务 6–8 个：nginx、api、worker、scheduler、postgres、valkey、seaweedfs、egress-proxy（出站默认拒绝）。模块边界、GATE 门槛与全部数值口径见 `docs/build/BUILD_ARCHITECTURE.md` 与 `BUILD_CONTRACTS.md`。
+>
+> **两种接入面**：实线 = 部署态（compose/生产），nginx 为统一入口（TLS/限流/静态资源）；虚线 = 本地开发态，双端直连 uvicorn `:8000`——Web 经 vite 代理（`apps/web/vite.config.ts`）、Android 经 `adb reverse tcp:18080 tcp:8000`、iOS 模拟器直连宿主 `:8000`（载体：`apps/mobile/src/api/host.ts`），均不经 nginx。
 
 ## 目录结构
 
