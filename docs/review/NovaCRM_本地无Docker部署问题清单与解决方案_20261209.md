@@ -107,11 +107,19 @@
 
 ---
 
-## 4. 一键脚本
+## 4. 一键脚本与招聘考察通道（原生模式用法）
 
 | 脚本 | 用途 |
 |---|---|
 | `~/novacrm-services/setup-novacrm.sh` | 版本覆盖/GitHub 重克隆后的全量恢复：本地配置重做（vite 代理/metro watchFolders/.npmrc/workspace overrides）→ pnpm install → RN 符号链接 → 音频库补丁 → network_config 放行 10.0.2.2 → sqlglot 补装 → 服务启动 → 迁移+种子（owner 角色）→ Metro |
 | `~/novacrm-services/start-novacrm.sh` | 日常启动：PG/Redis/SeaweedFS/API×2/Web（幂等跳过已启动） |
+
+README「招聘方快速考察通道」三条在本机原生模式下的验证结论（2026-12-09）：
+
+| 通道 | 原生模式用法 | 结果 |
+|---|---|---|
+| 5 分钟看懂架构 | `docs/build/BUILD_ARCHITECTURE.md` | ✅ 文档随仓库分发 |
+| 3 分钟跑通业务闭环 | `BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh`（compose 模式不加 BASE） | ✅ 六步全过：登录→建线索（三列制加密）→立项→跟进+任务→审计→规则引擎 8 条全执行 |
+| 10 分钟验证工程质量 | `make gate PY=<venv>/bin/python`（或建符号链接 `server/.venv`） | ✅ PASS：411 passed + 48 db 用例按标记跳过 + 红线评测/7 个静态机检全绿 |
 
 后续代码更新流程：`git pull` → `setup-novacrm.sh` →（仅原生依赖变化时）`gradlew assembleDebug`。
