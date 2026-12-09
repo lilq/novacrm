@@ -39,6 +39,7 @@ static-checks:
 	cd server && $(PY) scripts/check_manifest.py
 	cd server && $(PY) scripts/check_undefined_names.py
 	cd server && $(PY) scripts/check_component_parity.py  # C-R10 双端 aiui 导出集合 1:1（P1-05 机检）
+	cd server && $(PY) scripts/check_file_size_ratchet.py  # W3.4 文件大小棘轮（现有不增、新增≤500）
 
 # ORM ↔ DB 列集合/默认值比对（§7.1：迁移漏列在提交前暴露，不等接口 500）。
 # 需 owner 通道（ALTER 权限无关，读 information_schema 即可；app 角色即可跑）。
@@ -53,6 +54,25 @@ loop-engineering:
 
 unit-tests:
 	cd server && $(PY) -m pytest -m "not db" -q
+
+# 依赖锁生成（W0.1）：uv pip compile 产出 base/dev（带 hash）与 heavy（无 hash）
+gen-locks:
+	cd server && $(PY) -m uv pip compile requirements.in -o requirements.lock.txt --generate-hashes
+	cd server && $(PY) -m uv pip compile requirements.in requirements-dev.txt -o requirements-dev.lock.txt --generate-hashes
+	cd server && $(PY) -m uv pip compile requirements-heavy.in -o requirements-heavy.lock.txt
+
+# 自治评审（W2.4）：直连 DB 生成晋级建议（需 PG；离线用 scripts/autonomy_review.py --metrics-file）
+TENANT ?= 0
+autonomy-review:
+	cd server && $(PY) scripts/autonomy_review.py --db --tenant $(TENANT)
+
+# 迁移回滚演练（W3.5）：head -> -1 -> head（需 NOVA_MIGRATION_URL）
+migration-roundtrip:
+	cd server && $(PY) scripts/migration_roundtrip.py
+
+# 最小压测（W3.5）：需 k6 与栈在跑
+perf-smoke:
+	k6 run tools/perf/k6_smoke.js
 
 # ── 环境自检与一键起摊（P1-09 / P2-06 / §7.8 / §7.9）──────────────────
 

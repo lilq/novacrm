@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate } from "@/i18n";
+import { Button } from "@/components/ui/button";
 
 interface Lead {
   id: number; lead_unique_code: string; project_name: string; source_type: number;
@@ -50,7 +51,7 @@ export default function Leads() {
         </div>
         <div className="flex gap-2">
           <input className="border rounded px-3 py-1.5 text-sm w-56" placeholder={t("leads.searchPlaceholder")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-          <button onClick={() => setShowNew(true)} className="bg-blue-600 text-white rounded px-4 py-1.5 text-sm">{t("leads.new")}</button>
+          <Button onClick={() => setShowNew(true)}>{t("leads.new")}</Button>
         </div>
       </div>
 
@@ -106,9 +107,10 @@ function NewLeadDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (
         <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.tenderCode")} value={form.tender_code} onChange={(e) => setForm({ ...form, tender_code: e.target.value })} />
         <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.intentAmount")} type="number" value={form.intent_amount} onChange={(e) => setForm({ ...form, intent_amount: e.target.value })} />
         <div className="flex justify-end gap-2 pt-2">
-          <button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</button>
-          <button disabled={!form.project_name} onClick={() => onSubmit({ ...form, intent_amount: form.intent_amount ? Number(form.intent_amount) : null })}
-            className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">{t("common.create")}</button>
+          <Button variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button disabled={!form.project_name} onClick={() => onSubmit({ ...form, intent_amount: form.intent_amount ? Number(form.intent_amount) : null })}>
+            {t("common.create")}
+          </Button>
         </div>
       </div>
     </div>

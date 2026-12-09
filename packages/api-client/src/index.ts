@@ -14,6 +14,8 @@ import { ApiError, readableMessage } from "../../shared/src/index";
 
 export { ApiError, ERROR_CODES, CONSENT_TYPES, readableMessage, wsProtocols } from "../../shared/src/index";
 export type { ConsentType, KnownErrorCode } from "../../shared/src/index";
+// W1.4：OpenAPI 生成的 path/query/类型（pnpm --filter @nova/api-client gen 生成）
+export type { components, paths } from "./generated";
 
 export interface AuthSnapshot {
   token: string | null;

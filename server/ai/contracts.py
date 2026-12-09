@@ -92,6 +92,8 @@ def load_endpoints() -> list[dict]:
         # data_class_max/tier/byok——capabilities 消费者（路由解析）落地后不再是死字段
         "streaming", "structured_json", "tool_calling", "first_token_p95_ms",
         "data_class_max", "tier", "byok",
+        # W2.5：思考开关/模板覆盖按端点声明，去全局硬编码
+        "enable_thinking", "chat_template",
     }
     out = []
     for ep in data.get("endpoints", []):

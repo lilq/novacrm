@@ -62,6 +62,7 @@ export default function AskScreen() {
     ws.onmessage = (ev) => {
       try {
         const m = JSON.parse(ev.data as string);
+        if (m.event_id) session.noteEventId(m.event_id);
         if (m.type === "ai.stream.begin") {
           runRef.current = m.run_id;
           setStream({ status: "streaming", text: "" });

@@ -97,6 +97,8 @@ SECURITY_EVENTS = _Counter("nova_security_events_total", "安全事件台账写�
                            ("severity", "source"))
 SECURITY_CONTROL_REJECTS = _Counter("nova_security_control_rejects_total",
                                     "安全控制拒绝次数（写限流/导出并发等）", ("control",))
+# 降级可观测（W0.4）：业务/AI 降级统一计数（观测采集失败不得计入，避免污染）
+DEGRADED = _Counter("nova_degraded_total", "业务/AI 降级次数（按原因、角色）", ("reason", "role"))
 
 _ID_SEGMENT = re.compile(r"/\d{3,}(?=/|$)")
 

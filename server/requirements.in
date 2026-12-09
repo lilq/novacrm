@@ -1,0 +1,37 @@
+# Python 依赖的“直接依赖”输入（uv pip compile 的唯一源；W0.1）
+#
+# 说明：重包（torch / transformers / sentence-transformers / faster-whisper /
+# rapidocr-onnxruntime / pypdfium2 / pillow / paddlepaddle / paddleocr / paddlex / av）
+# 体积大、哈希化会拉取 GB 级 wheel，故单列到 requirements-heavy.in，用无 hash 的 heavy 锁。
+# 本文件 = 原 requirements.txt 去掉重包后的可快速锁定集（CI 轻量段）。
+fastapi>=0.115
+uvicorn[standard]>=0.32
+sqlalchemy[asyncio]>=2.0.36
+alembic>=1.14
+psycopg[binary]>=3.2
+pydantic>=2.9
+pydantic-settings>=2.6
+PyJWT>=2.10
+argon2-cffi>=23.1
+pyotp>=2.9
+taskiq>=0.13,<0.14
+taskiq-redis>=1.0
+APScheduler>=3.11,<4
+structlog>=24.4
+PyYAML>=6.0
+jsonschema>=4.23
+httpx>=0.28
+python-multipart>=0.0.12
+cryptography>=43.0
+websockets>=13
+pypdf>=5.1
+openpyxl>=3.1
+boto3>=1.35
+sqlglot>=26.33,<27
+pydantic-graph>=2.7,<3
+mcp>=2.3,<3
+opentelemetry-sdk>=1.28
+opentelemetry-api>=1.28
+opentelemetry-exporter-otlp>=1.28
+# W2.1 PydanticAI runner（模型经 GatewayModel 走自研网关）
+pydantic-ai>=2.80

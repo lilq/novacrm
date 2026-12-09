@@ -7,6 +7,7 @@ import { api, ApiError } from "@/api/client";
 import { fmtDate } from "@/i18n";
 import AiCaptureDialog from "./AiCapture";
 import CopilotDialog from "./Copilot";
+import { Button } from "@/components/ui/button";
 
 interface Task { id: number; title: string; deadline: string | null; status: number; overdue: boolean }
 interface Lead { id: number; project_name: string; status: number; stale: boolean }
@@ -65,12 +66,12 @@ export default function Dashboard() {
   return (
     <div className="space-y-6">
       <div className="flex justify-end gap-2">
-        <button onClick={() => setShowCopilot(true)} className="border rounded px-4 py-2 text-sm hover:bg-gray-50">
+        <Button variant="outline" onClick={() => setShowCopilot(true)}>
           {"🧩 AI 助手（建任务/跟进/补要素 → 提案确认）"}
-        </button>
-        <button onClick={() => setShowCapture(true)} className="bg-blue-600 text-white rounded px-4 py-2 text-sm">
+        </Button>
+        <Button onClick={() => setShowCapture(true)}>
           {"🤖 AI 录入（粘贴记录 → 自动建线索）"}
-        </button>
+        </Button>
       </div>
       {showCopilot && (
         <CopilotDialog onClose={() => setShowCopilot(false)} />

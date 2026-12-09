@@ -33,78 +33,17 @@ from uuid import uuid4
 from ai.contracts import EFFECT_ORDER, load_tool_registry
 from ai.policy.kernel import Decision, Effect, declare_effect
 from ai.policy.rbac import has as rbac_has
+from ai.tools.spec import (CONSECUTIVE_FAIL_LIMIT, IDEM_TTL_SECONDS, MAX_RESULT_CHARS,
+                           MAX_RESULT_SUMMARY_CHARS, WRITE_EFFECTS, _HIDDEN, ToolBadArgs,
+                           ToolBlacklisted, ToolBusy, ToolError, ToolNotFound, ToolPermDenied,
+                           ToolSpec, ToolTimeout, ToolUpstream)
 from infra.cache import get_valkey
 from infra.config import get_settings
 from infra.log import get_logger
 
 log = get_logger("ai.tools")
 
-MAX_RESULT_CHARS = 50_000          # 工具结果 >50k 字符落盘（AI_DESIGN §9-5；上下文硬顶）
-MAX_RESULT_SUMMARY_CHARS = 600
-CONSECUTIVE_FAIL_LIMIT = 5          # 同工具连续 5 次失败 → 本次 run 拉黑（TOOLS §8.3）
-IDEM_TTL_SECONDS = 24 * 3600        # 幂等持久 24h（GATE-1 G1-6 口径）
-WRITE_EFFECTS = {Effect.AUTO_WRITE, Effect.CONFIRM_WRITE}
-_HIDDEN = object()                  # field_policies=hidden 的删除哨兵
-
-
-class ToolError(Exception):
-    code = "TOOL.ERROR"
-
-    def __init__(self, msg: str) -> None:
-        super().__init__(msg)
-        self.message = msg
-
-
-class ToolNotFound(ToolError):
-    code = "TOOL.NOT_REGISTERED"
-
-
-class ToolPermDenied(ToolError):
-    code = "TOOL.PERM_DENIED"  # 不重试（TOOLS §8.3）；产受限说明
-
-
-class ToolBlacklisted(ToolError):
-    code = "TOOL.BLACKLISTED"
-
-
-class ToolTimeout(ToolError):
-    code = "TOOL.TIMEOUT"
-
-
-class ToolBadArgs(ToolError):
-    code = "TOOL.BAD_ARGS"
-
-
-class ToolUpstream(ToolError):
-    code = "TOOL.UPSTREAM_ERROR"
-
-
-class ToolBusy(ToolError):
-    """并发/幂等执行中（可重试，非故障）；crm_routes 映射 409。"""
-    code = "TOOL.BUSY"
-
-
-@dataclass
-class ToolSpec:
-    id: str
-    description: str
-    effect: Effect
-    effect_source: str
-    required_permission: str
-    trust_class: str
-    result_provenance: str
-    timeout_ms: int
-    queue_class: str
-    max_result_bytes: int
-    idempotency: dict
-    protected_fields: list[str]
-    args_schema: dict
-    result_schema: dict
-    audit: dict
-    max_effect_cap: Effect | None = None  # 〔D24〕外部来源/平台硬上限：任何 overlay/skill 只能更低
-    field_policies: dict | list = field(default_factory=dict)  # READ 结果字段治理（hidden/masked/aggregate_only）
-    concurrency: dict | None = None  # lock_scope: object|tenant|none（空 = 不加锁）
-    handler: Callable | None = None  # 组装层注入（api/tool_handlers.py）
+# 常量/错误码/ToolSpec 移至 ai/tools/spec.py（W3.4 拆分）；此处经导入复用。
 
 
 @dataclass

@@ -216,6 +216,7 @@ class LlmResult:
     degraded_reason: str | None = None
     cost: float | None = None  # B-W04：本次调用折算 token（tokens×档位系数；byok=0）
     trace_id: str | None = None  # B-G03：OTel trace id hex（llm_calls/agent_runs 同值贯穿）
+    tool_calls: list[dict] | None = None  # W2.0：原生工具调用（一级：非流式解析）
     evidence_tier: str = "smoke"  # kind=dev 端点固定 smoke（ADR-011）
 
 
@@ -236,6 +237,23 @@ def _llm_api_key(ep: dict) -> str:
     if ep.get("kind") == "dev":
         return os.environ.get("NOVA_LLM_LOCAL_KEY", "dev-local-key")
     return os.environ.get(ep.get("api_key_env") or "NOVA_LLM_CLOUD_KEY", "")
+
+
+def _chat_template_kwargs(ep: dict) -> dict | None:
+    """按端点声明构造 `chat_template_kwargs`（W2.5）：不再全局硬编码 enable_thinking。
+
+    - `ep.chat_template` 给出映射（高级覆盖）→ 直接使用；
+    - `ep.enable_thinking` 显式设置 → `{"enable_thinking": bool}`；
+    - 都未声明 → None（不注⼊，交端点默认，避免对非 Qwen 权重强加 Qwen 专有字段）。
+    兼容：dev Qwen 端点在 yaml 显式写 `enable_thinking: false`，保持抽取关闭思考的原行为。
+    """
+    ct = ep.get("chat_template")
+    if isinstance(ct, dict) and ct:
+        return ct
+    et = ep.get("enable_thinking")
+    if et is not None:
+        return {"enable_thinking": bool(et)}
+    return None
 
 
 class LocalPoolFull(RuntimeError):
@@ -331,6 +349,8 @@ async def _preflight_budget(*, tenant_id: int, ep: dict, agent_id: str, kind: st
 
 async def _invoke(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
                   system: str, user_content: str, temperature: float, max_tokens: int,
+                  messages: list[dict] | None = None, tools: list[dict] | None = None,
+                  tool_choice: str | dict | None = None,
                   response_json: bool, agent_id: str, skill_version: str,
                   run_id: int | None, state_truncated: bool | None,
                   route_key: str | None, trace_id: str | None, kind: str,
@@ -343,6 +363,7 @@ async def _invoke(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, mode
         tenant_id=tenant_id, ep=ep, endpoint_id=endpoint_id, base=base, model=model,
         system=system, user_content=user_content, temperature=temperature,
         max_tokens=max_tokens, response_json=response_json, agent_id=agent_id,
+        messages=messages, tools=tools, tool_choice=tool_choice,
         skill_version=skill_version, run_id=run_id, state_truncated=state_truncated,
         route_key=route_key, trace_id=trace_id, kind=kind, call_data_class=call_data_class,
         degraded=degraded, degraded_reason=degraded_reason,
@@ -363,8 +384,11 @@ async def _invoke(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, mode
 async def chat_completion(
     *,
     tenant_id: int,
-    system: str,
-    user_content: str,
+    system: str = "",
+    user_content: str = "",
+    messages: list[dict] | None = None,
+    tools: list[dict] | None = None,
+    tool_choice: str | dict | None = None,
     route_key: str | None = None,
     endpoint_id: str | None = None,
     temperature: float = 0.2,
@@ -464,6 +488,7 @@ async def chat_completion(
                 tenant_id=tenant_id, ep=ep, endpoint_id=eid, base=base, model=model,
                 system=system, user_content=user_content, temperature=temperature,
                 max_tokens=max_tokens, response_json=response_json, agent_id=agent_id,
+                messages=messages, tools=tools, tool_choice=tool_choice,
                 skill_version=skill_version, run_id=run_id, state_truncated=state_truncated,
                 route_key=route_key, trace_id=trace_id, kind=kind, call_data_class=dc,
                 required=required, pool_wait_s=pool_wait_s,
@@ -544,6 +569,8 @@ def _pool_slot(endpoint_id: str, limit: int, wait_s: float = 0.0):
 async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, model: str,
                      system: str, user_content: str, temperature: float, max_tokens: int,
                      response_json: bool, agent_id: str, skill_version: str,
+                     messages: list[dict] | None = None, tools: list[dict] | None = None,
+                     tool_choice: str | dict | None = None,
                      run_id: int | None, state_truncated: bool | None = None,
                      route_key: str | None = None,
                      trace_id: str | None = None, kind: str = "business",
@@ -560,14 +587,23 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
 
     payload: dict[str, Any] = {
         "model": model,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+        "messages": messages if messages is not None else [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_content},
+        ],
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if tools:
+        payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
     if response_json:
         payload["response_format"] = {"type": "json_object"}
-    # Qwen3 系列 thinking 模式：结构化抽取关闭思考（reasoning 会耗尽 max_tokens 且 content 为空）
-    payload["chat_template_kwargs"] = {"enable_thinking": False}
+    # 思考开关/模板按端点声明（W2.5）：不再全局硬编码 enable_thinking；未声明则不注入。
+    ct_kwargs = _chat_template_kwargs(ep)
+    if ct_kwargs is not None:
+        payload["chat_template_kwargs"] = ct_kwargs
 
     # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
     # 不读进程环境代理变量（宿主机 HTTP_PROXY 劫持 172.30.* 直连；GATE-0 口径 = 出站显式配置）
@@ -613,7 +649,10 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
             log.error("llm call failed", endpoint=endpoint_id, status=resp.status_code, body=text)
             raise LlmUnavailable(f"LLM 调用失败 HTTP {resp.status_code}: {text[:120]}")
         data = resp.json()
-        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        choice = (data.get("choices") or [{}])[0] or {}
+        message = choice.get("message", {}) or {}
+        content = message.get("content") or ""
+        tool_calls = message.get("tool_calls")
         usage = data.get("usage", {}) or {}
 
     latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -646,6 +685,7 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
         tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
         first_token_ms=first_token_ms, cost=cost, trace_id=trace_id,
         degraded=degraded, degraded_reason=degraded_reason,
+        tool_calls=tool_calls,
         evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
     )
 
@@ -654,8 +694,11 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
 async def stream_chat_completion(
     *,
     tenant_id: int,
-    system: str,
-    user_content: str,
+    system: str = "",
+    user_content: str = "",
+    messages: list[dict] | None = None,
+    tools: list[dict] | None = None,
+    tool_choice: str | dict | None = None,
     route_key: str,
     temperature: float = 0.2,
     max_tokens: int = 2048,
@@ -714,17 +757,27 @@ async def stream_chat_completion(
         t0 = time.perf_counter()
         first_token_ms: int | None = None
         chunks: list[str] = []
+        tool_acc: dict[int, dict] = {}
         tokens_in = 0
         tokens_out = 0
         payload: dict[str, Any] = {
             "model": model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+            "messages": messages if messages is not None else [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user_content},
+            ],
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},  # OpenAI 兼容：末帧带 usage
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        if tools:
+            payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
+        ct_kwargs = _chat_template_kwargs(ep)
+        if ct_kwargs is not None:
+            payload["chat_template_kwargs"] = ct_kwargs
         pool = "interactive" if pool_wait_s <= 0 else "queued"
         limit = int(ep.get("max_concurrency") or 4)
         slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
@@ -755,7 +808,18 @@ async def stream_chat_completion(
                             if usage := obj.get("usage"):
                                 tokens_in = int(usage.get("prompt_tokens", 0))
                                 tokens_out = int(usage.get("completion_tokens", 0))
-                            delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content")
+                            choice_delta = (obj.get("choices") or [{}])[0].get("delta", {}) or {}
+                            for tc in (choice_delta.get("tool_calls") or []):
+                                tidx = int(tc.get("index", 0) or 0)
+                                acc = tool_acc.setdefault(tidx, {"id": "", "name": "", "arguments": ""})
+                                if tc.get("id"):
+                                    acc["id"] = str(tc["id"])
+                                tfn = tc.get("function") or {}
+                                if tfn.get("name"):
+                                    acc["name"] = str(tfn["name"])
+                                if tfn.get("arguments"):
+                                    acc["arguments"] += str(tfn["arguments"])
+                            delta = choice_delta.get("content")
                             if delta:
                                 if first_token_ms is None:
                                     first_token_ms = int((time.perf_counter() - t0) * 1000) - int(slot.waited * 1000)
@@ -796,10 +860,16 @@ async def stream_chat_completion(
             await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
             await accrue_agent(tenant_id, agent_id, cost)
         # 末帧汇总（调用方 run 记账用；非 delta 事件）
+        tool_calls = [
+            {"id": acc["id"], "type": "function",
+             "function": {"name": acc["name"], "arguments": acc["arguments"]}}
+            for _idx, acc in sorted(tool_acc.items())
+        ] or None
         yield {"run_id": rid, "final": True, "content": "".join(chunks),
                "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": cost,
                "latency_ms": latency_ms, "first_token_ms": first_token_ms,
                "endpoint_id": endpoint_id, "model": model, "trace_id": trace_id,
+               "tool_calls": tool_calls,
                "degraded": degraded, "degraded_reason": degraded_reason}
         return
 

@@ -27,6 +27,7 @@ endpoints:
     streaming: true
     structured_json: true   # llama-server --jinja + response_format json_object
     tool_calling: false     # 工具调用经 ai/tools 组装层，端点原生 tool_call 未启用
+    enable_thinking: false  # W2.5：Qwen3 结构化抽取关闭思考（按端点声明，替代网关全局硬编码）
     tier: local             # local | cloud-masked | cloud
     byok: false
     model: /home/lileiqiang/models/Qwen/Qwen3.8-27B-GGUF-unsloth/Qwen3.8-27B-UD-Q4_K_XL.gguf

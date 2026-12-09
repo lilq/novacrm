@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/auth";
 import { refreshNow } from "@/api/client";
+import { buildWsUrl, parseWsFrame } from "@nova/shared";
 
 const LS_KEY = "nova_ws_last_event";
 
@@ -25,23 +26,19 @@ export function useWsEvents() {
       if (!live) return;
       const last = localStorage.getItem(LS_KEY) ?? "";
       // 凭据走子协议头而非 URL：URL 会进入 nginx access log 与浏览器历史（AI_SECURITY §3.2）
-      const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(
-        `${proto}://${location.host}/ws?X-Tenant-Id=${tenantId}${last ? `&last_event_id=${encodeURIComponent(last)}` : ""}`,
+        buildWsUrl({ secure: location.protocol === "https:", host: location.host, tenantId, lastEventId: last }),
         ["nova.v1", `nova.bearer.${live}`],
       );
       ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.event_id) localStorage.setItem(LS_KEY, String(msg.event_id));
-          if (msg.type === "notification") {
-            void qc.invalidateQueries({ queryKey: ["inbox-messages"] });
-            void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
-          }
-          // ping 帧忽略（服务端 20s 心跳）
-        } catch {
-          /* 非 JSON 帧忽略 */
+        const msg = parseWsFrame(ev.data);
+        if (!msg) return; // 非 JSON / 非对象帧忽略
+        if (msg.event_id) localStorage.setItem(LS_KEY, String(msg.event_id));
+        if (msg.type === "notification") {
+          void qc.invalidateQueries({ queryKey: ["inbox-messages"] });
+          void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
         }
+        // ping 帧忽略（服务端 20s 心跳）
       };
       ws.onclose = () => {
         if (closed) return;

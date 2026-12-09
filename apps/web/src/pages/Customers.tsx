@@ -5,6 +5,8 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate } from "@/i18n";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 interface Customer { id: number; customer_code: string; customer_name: string; owner_user_id: number | null; mobile_mask: string | null; last_time: string | null }
 
@@ -27,8 +29,8 @@ export default function Customers() {
       <div className="flex justify-between">
         <h2 className="text-lg font-semibold">{t("customers.title")}</h2>
         <div className="flex gap-2">
-          <input className="border rounded px-3 py-1.5 text-sm w-56" placeholder={t("customers.searchPlaceholder")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-          <button onClick={() => setShowNew(true)} className="bg-blue-600 text-white rounded px-4 py-1.5 text-sm">{t("customers.new")}</button>
+          <Input className="w-56" placeholder={t("customers.searchPlaceholder")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <Button onClick={() => setShowNew(true)}>{t("customers.new")}</Button>
         </div>
       </div>
       <div className="bg-white rounded-lg shadow overflow-hidden">
@@ -73,17 +75,16 @@ export function CustomerForm({ onSubmit, submitting, error }: { onSubmit: (p: Re
   return (
     <>
       {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
-      <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.name")} value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })} />
-      <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.scc")} value={form.social_credit_code} onChange={(e) => setForm({ ...form, social_credit_code: e.target.value })} />
-      <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.mobile")} value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
-      <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.address")} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+      <Input placeholder={t("customers.form.name")} value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })} />
+      <Input placeholder={t("customers.form.scc")} value={form.social_credit_code} onChange={(e) => setForm({ ...form, social_credit_code: e.target.value })} />
+      <Input placeholder={t("customers.form.mobile")} value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+      <Input placeholder={t("customers.form.address")} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" onClick={() => undefined} className="px-4 py-1.5 text-sm border rounded hidden" />
-        <button disabled={!form.customer_name || submitting}
-          onClick={() => onSubmit({ ...form, mobile: form.mobile || null, social_credit_code: form.social_credit_code || null, address: form.address || null })}
-          className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">
+        <Button disabled={!form.customer_name || submitting}
+          onClick={() => onSubmit({ ...form, mobile: form.mobile || null, social_credit_code: form.social_credit_code || null, address: form.address || null })}>
           {submitting ? t("common.loading") : t("common.create")}
-        </button>
+        </Button>
       </div>
     </>
   );

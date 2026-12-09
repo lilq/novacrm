@@ -1,0 +1,13 @@
+# Python lint 配置（W0.4）
+#
+# 目标：先聚焦“静默 except”类债务（方案 W0.4），逐批清零后再并入 make gate / CI。
+# 运行：ruff check server --config server/ruff.toml
+#
+# 注：仓库现存约 38 处静默 except，初次启用会有告警；这是待清理清单，暂不阻断合并。
+target-version = "py312"
+line-length = 120
+
+[lint]
+# BLE001 = flake8-blind-except（捕获 Exception 未记录）
+# S110   = flake8-bandit try-except-pass（吞异常）
+select = ["BLE001", "S110"]

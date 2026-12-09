@@ -1,0 +1,13 @@
+# 自治晋级目标（W2.4）：平台审批用。本文件只登记“目标与阈值”，不自动改运行配置。
+# 晋级由平台/Git 配置 + 人工审批落地；overlay 只降级。
+contract_version: 1
+targets:
+  - agent_id: a3_project
+    skill_id: project.capture
+    level: L0            # observe | L0 | L1
+  - agent_id: a3_project
+    skill_id: task.create
+    level: L1
+  - agent_id: a1_lead
+    skill_id: lead.evaluate
+    level: observe
