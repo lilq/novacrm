@@ -820,3 +820,23 @@
 2. **镜像版本升级**（prometheus 2.53→3.x、alertmanager 0.27→0.35、loki 3.3→3.7）：属发布事件〔R96〕，
    需在 staging 重放 16 条告警触发证据后进行——当前无 staging 环境，登记为环境就绪后的待办。
 3. **rules-pending 26 条**：口径不变（数据源落地一条、迁一条、触发一次）；当前无新数据源落地，不迁。
+
+## ADR-051 · 前端选型翻转与“目标态/接入中”标注（W0.5 / 全局改进方案 §0）
+
+**日期**：2026-12-09 ｜ **状态**：已决策（翻转 `docs/review/NovaCRM_技术架构选型复核与开发决策_20261208.md` §3.3/§6 的“暂缓”）
+
+### A. 决策
+
+1. **shadcn/ui（保 Radix 底座）→ 实施**：`apps/web/components.json` 用 `-b radix` + `style=new-york`；已落地 Button/Card/Input 与视觉回归基线（Linux 容器生成入库）。RHF+Zod 表单替换逐步推进（Login/Register/LeadImport/AiCapture）。
+2. **React Hook Form + Zod → 实施**：schema 下沉 `packages/shared/src/schemas`，错误码 `COMMON.INVALID` 加契约断言防漂移。
+3. **ECharts → 按需（不列必做）**：契约条件（Dashboard/Reports 无图表）曾不成立；仅在出现趋势图需求时用 `echarts/core` 轻封装，**不用 `echarts-for-react`**。
+4. **openapi-typescript → 维持暂缓**：只生成 path/query 参数类型；`response_model` 治理登记为 backlog。
+
+### B. 原则 10 收窄（显式声明）
+
+登记差集从“lock 全集”**收窄为“直接依赖已登记”**：传递依赖不可能也不应全部等于登记表，原口径不可执行；`check_manifest.py` 的 `check_python` 固定读直接依赖源。
+
+### C. 文档回写
+
+README（技术栈表）与 `TECH_DESIGN.md §1.2` 对这些项标注“目标态 / 接入中”，实现后转“已实现”；**不把 WS 改 SSE**（TECH §11〔T56〕）。
+

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 /* NovaCRM 基础主题（I0：简洁中文后台风格） */
 :root {

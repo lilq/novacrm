@@ -25,8 +25,8 @@ RAG_EMBED_MODEL_PATH ?= /home/lileiqiang/models/Qwen/Qwen3-Embedding-0.6B
 # 轨迹评测租户（0 = 评测租户；试点租户可按需覆盖）
 TRAJECTORY_TENANT ?= 0
 
-gate: static-checks unit-tests
-	@echo "== gate: PASS（静态机检 + 单测；完整门禁跑 make gate-full）=="
+gate: static-checks deps-check unit-tests
+	@echo "== gate: PASS（静态机检 + 依赖自检 + 单测；完整门禁跑 make gate-full）=="
 
 static-checks:
 	cd server && $(PY) scripts/run_redteam.py            # B-R08 红线 authz 组(离线确定性;〔E23〕规模随复核增长)
@@ -40,6 +40,7 @@ static-checks:
 	cd server && $(PY) scripts/check_undefined_names.py
 	cd server && $(PY) scripts/check_component_parity.py  # C-R10 双端 aiui 导出集合 1:1（P1-05 机检）
 	cd server && $(PY) scripts/check_file_size_ratchet.py  # W3.4 文件大小棘轮（现有不增、新增≤500）
+	cd server && $(PY) scripts/check_lint_ratchet.py       # W0.4 静默 except 棘轮（S110/BLE001 只降不升）
 
 # ORM ↔ DB 列集合/默认值比对（§7.1：迁移漏列在提交前暴露，不等接口 500）。
 # 需 owner 通道（ALTER 权限无关，读 information_schema 即可；app 角色即可跑）。
@@ -69,6 +70,10 @@ autonomy-review:
 # 迁移回滚演练（W3.5）：head -> -1 -> head（需 NOVA_MIGRATION_URL）
 migration-roundtrip:
 	cd server && $(PY) scripts/migration_roundtrip.py
+
+# 检索消融（W3.2）：对比关掉某召回路的 top-k 差异（需活库+模型）
+kb-ablation:
+	cd server && $(PY) scripts/kb_ablation.py --tenant 0
 
 # 最小压测（W3.5）：需 k6 与栈在跑
 perf-smoke:
@@ -236,9 +241,9 @@ trajectory-eval:
 	  $(PY) scripts/eval_trajectory.py --tenant $(TRAJECTORY_TENANT) --days 7
 
 nightly: gate-full
-	@mkdir -p server/var && ts=$$(date +%Y%m%d_%H%M%S) && \
+	@mkdir -p server/reports && ts=$$(date +%Y%m%d_%H%M%S) && \
 	  cd server && NOVA_EVAL_MODE=1 NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  NOVA_LLM_LOCAL_URL=http://172.30.0.1:8088/v1 NOVA_LLM_LOCAL_KEY=$(RAG_LLM_KEY) $(PY) scripts/eval_capture.py \
-	  > var/nightly_golden_$${ts}.txt && \
-	  echo "== nightly: golden 报告 → server/var/nightly_golden_$${ts}.txt（gate2_evidence G2-4 读取）=="
+	  > reports/nightly_golden_$${ts}.txt && \
+	  echo "== nightly: golden 报告 → server/reports/nightly_golden_$${ts}.txt（可入库举证；gate2_evidence G2-4 读取）=="
 	@$(MAKE) trajectory-eval

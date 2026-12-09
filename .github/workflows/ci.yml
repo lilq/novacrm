@@ -31,40 +31,52 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       - name: Install
-        run: npm ci
-        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
       - name: Build (tsc -b && vite build)
-        run: npm run build
-        working-directory: apps/web
+        run: pnpm --filter @nova/web build
       - name: Test (vitest)
-        run: npm test
-        working-directory: apps/web
+        run: pnpm --filter @nova/web test
+
+  workspace-test:
+    name: workspace unit tests (web + mobile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Test all workspaces
+        run: pnpm -r --if-present test
 
   web-e2e:
     name: web e2e (playwright visual)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       - name: Install
-        run: npm ci
-        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
       - name: Install Playwright chromium
-        run: npx playwright install --with-deps chromium
-        working-directory: apps/web
+        run: pnpm --filter @nova/web exec playwright install --with-deps chromium
       - name: Run visual regression
-        run: npm run test:e2e
-        working-directory: apps/web
+        run: pnpm --filter @nova/web test:e2e
 
   secret-scan:
     name: secret scan (gitleaks)
@@ -113,3 +125,18 @@ jobs:
         with:
           name: sbom-server
           path: sbom-server.json
+
+  image-scan:
+    name: image scan (trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build server image
+        run: docker build -t novacrm-server:ci server
+      - name: Trivy image scan (HIGH/CRITICAL block)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: novacrm-server:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"

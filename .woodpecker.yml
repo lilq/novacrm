@@ -18,7 +18,7 @@ when:
 
 steps:
   static-checks:
-    image: python:3.13-alpine
+    image: python:3.12-alpine
     commands:
       - pip install --quiet pyyaml
       - cd server
@@ -34,7 +34,7 @@ steps:
 
   # 红线 runner + 单测（同一依赖集，避免重复安装重型依赖）
   unit-tests:
-    image: python:3.13-slim
+    image: python:3.12-slim
     commands:
       - cd server
       - pip install --quiet -r requirements.txt -r requirements-dev.txt
@@ -44,7 +44,7 @@ steps:
 
   # LE-P1-1：Loop Engineering 六要素自动判定（每次 push；静态断言不依赖平台）
   loop-engineering:
-    image: python:3.13-alpine
+    image: python:3.12-alpine
     commands:
       - pip install --quiet pyyaml
       - python tools/e2e/gate_loop_engineering_test.py
@@ -62,9 +62,12 @@ steps:
     image: aquasec/trivy:0.58.2
     commands:
       - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress server
+      - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress --skip-dirs '**/node_modules' apps
       - trivy fs --format cyclonedx --output sbom-server.json --no-progress server
+      - trivy fs --format cyclonedx --output sbom-frontend.json --no-progress --skip-dirs '**/node_modules' apps
     artifacts:
       - sbom-server.json
+      - sbom-frontend.json
 
   # ── 以下仅 main / 每夜：需要库与服务 ──────────────────────────────
   db-tests:
@@ -72,7 +75,7 @@ steps:
       - event: push
         branch: main
       - event: cron
-    image: python:3.13-slim
+    image: python:3.12-slim
     environment:
       NOVA_DATABASE_URL: postgresql+psycopg://novacrm_app:novacrm_dev_pw@postgres:5432/novacrm
       NOVA_VALKEY_URL: redis://127.0.0.1:1/0   # db 用例不依赖缓存；指拒连端口走降级

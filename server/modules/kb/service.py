@@ -40,6 +40,7 @@ from modules.identity.models import SysAuditLog
 from .chunker import split_chunks
 from .classify import effective_data_class
 from .models import KbChunk, KbDocument, KbFeedback, KbSearchLog, KbSpace, SysFile
+from .search_profile import enabled_paths, fuse_candidates
 
 log = get_logger("kb")
 
@@ -694,7 +695,7 @@ async def search(
     session: AsyncSession, tenant_id: int, user_id: int, query: str, *,
     space_key: str | None = None, space_keys: list[str] | None = None,
     k: int = TOP_K, caller_tokens: list[str] | None = None,
-    data_class_max: int = 3,
+    data_class_max: int = 3, search_profile: str = "full",
 ) -> dict:
     """混合检索：三路召回 → RRF → 候选 40 → rerank（真载体，降级显式留痕）→ 融合权重 → 复核权限 → top k → 日志/缓存。
 
@@ -705,8 +706,9 @@ async def search(
     t0 = time.perf_counter()
     qhash = hashlib.sha256(query.encode()).hexdigest()[:16]
     tokens = caller_tokens or _tenant_principals(tenant_id)
+    paths = enabled_paths(search_profile)
     scope_key = space_key or (",".join(sorted(space_keys)) if space_keys else "*")
-    cache_key = (f"kb:search:{tenant_id}:{scope_key}:{data_class_max}:"
+    cache_key = (f"kb:search:{tenant_id}:{scope_key}:{data_class_max}:{search_profile}:"
                  f"{_token_fingerprint(tokens)}:{qhash}")
 
     # 检索上限（v1 等价「单 run ≤6」，ADR-033）：60s 窗口按租户×用户计数；系统调用（user_id=0，
@@ -829,21 +831,11 @@ async def search(
         ORDER BY c.seq LIMIT :k
     """), params)).mappings().all()
 
-    # RRF 融合（k=60 常数；三路各自排名）
-    pool: dict[int, dict] = {}
-    for path_rows, key in ((kw_rows, "kw"), (vec_rows, "vec"), (meta_rows, "meta")):
-        for rank, row in enumerate(path_rows, start=1):
-            item = pool.setdefault(row["chunk_id"], {
-                "row": dict(row), "kw": 0.0, "vec": 0.0, "meta": 0.0, "cosine": None, "ts": 0.0})
-            item[key] += 1.0 / (60 + rank)
-            if key == "vec":
-                item["cosine"] = float(row["score"])
-            elif key == "kw":
-                item["ts"] = max(item["ts"], float(row["score"]))
-    for item in pool.values():
-        item["rrf"] = item["kw"] + item["vec"] + item["meta"]
-
-    candidates = sorted(pool.values(), key=lambda x: -x["rrf"])[:CANDIDATE_POOL]
+    # RRF 融合（k=60；按 search_profile 关停路径）——融合逻辑下沉 modules/kb/search_profile.py（W3.2 棘轮：service.py 不增）。
+    if "kw" not in paths: kw_rows = []
+    if "vec" not in paths: vec_rows = []
+    if "meta" not in paths: meta_rows = []
+    candidates = fuse_candidates(kw_rows, vec_rows, meta_rows, CANDIDATE_POOL)
 
     # 被采纳率（kb_feedback 聚合；冷启动 0）
     adoption: dict[int, float] = {}

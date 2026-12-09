@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
+import { leadImportRowSchema } from "@nova/shared";
 
 interface PreviewRow {
   row: number; project_name: string; contact_name: string; contact_mobile: string;
@@ -40,12 +41,22 @@ export default function LeadImport() {
     onError: (e) => setMsg(e instanceof Error ? e.message : "上传失败"),
   });
   const confirm = useMutation({
-    mutationFn: () => api.post("/leads/import/confirm", {
-      rows: (preview?.rows ?? []).filter((r) => selected.has(r.row)).map((r) => ({
-        project_name: r.project_name, contact_name: r.contact_name, contact_mobile: r.contact_mobile,
-        tender_code: r.tender_code, intent_amount: r.intent_amount,
-      })),
-    }),
+    mutationFn: () => {
+      const picked = (preview?.rows ?? []).filter((r) => selected.has(r.row));
+      // W1.3：确认导入前用共享 schema 兜底校验（与服务端 LeadCreate 同口径）。
+      for (const r of picked) {
+        const parsed = leadImportRowSchema.safeParse({ project_name: r.project_name, contact_mobile: r.contact_mobile });
+        if (!parsed.success) {
+          throw new Error(`第 ${r.row} 行：${parsed.error.issues[0]?.message ?? "数据校验失败"}`);
+        }
+      }
+      return api.post("/leads/import/confirm", {
+        rows: picked.map((r) => ({
+          project_name: r.project_name, contact_name: r.contact_name, contact_mobile: r.contact_mobile,
+          tender_code: r.tender_code, intent_amount: r.intent_amount,
+        })),
+      });
+    },
     onSuccess: (r) => {
       const d = r.data as { created: number; skipped: { reason: string }[] };
       setMsg(`导入完成：新建 ${d.created} 条${d.skipped.length ? `，跳过 ${d.skipped.length} 条` : ""}`);

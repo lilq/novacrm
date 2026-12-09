@@ -3,6 +3,7 @@
  * 项目没有组件库（Tailwind + 手写类名），这里只收敛重复的类名与回执逻辑，不引入新依赖。 */
 import { useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 export const TH = "text-left px-4 py-2.5 font-normal";
 export const TD = "px-4 py-2.5";
@@ -65,13 +66,14 @@ export function PageHead({ page, title, desc, right }: { page: string; title: st
 export function WideModal({ title, children, onClose, width = "max-w-2xl" }: {
   title: string; children: ReactNode; onClose: () => void; width?: string;
 }) {
+  // W1.1：迁移到设计系统 Dialog（Radix 底座）——对外 props 不变，消费方无需改动。
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className={`bg-white rounded-lg p-6 w-full ${width} mx-4 max-h-[90vh] overflow-auto space-y-3`} onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-medium">{title}</h3>
-        {children}
-      </div>
-    </div>
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className={width} aria-describedby={undefined}>
+        <DialogTitle>{title}</DialogTitle>
+        <div className="space-y-3">{children}</div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

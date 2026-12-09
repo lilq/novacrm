@@ -1,14 +1,15 @@
-/** 登录页：支持 MFA 二次输入与「忘记密码」申请。 */
+/** 登录页：支持 MFA 二次输入与「忘记密码」申请。表单校验走 RHF + Zod（W1.3，schema 来自 @nova/shared）。 */
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
+import { loginSchema, type LoginInput } from "@nova/shared";
 
 export default function Login() {
   const { t } = useTranslation();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [mfaCode, setMfaCode] = useState("");
   const [mfaNeeded, setMfaNeeded] = useState(false);
   const [forgotMsg, setForgotMsg] = useState<string | null>(null);
@@ -16,14 +17,19 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const setSession = useAuthStore((s) => s.setSession);
   const navigate = useNavigate();
+  const {
+    register,
+    handleSubmit,
+    getValues,
+    formState: { errors },
+  } = useForm<LoginInput>({ resolver: zodResolver(loginSchema) });
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = handleSubmit(async (values) => {
     setError(null);
     setLoading(true);
     try {
       const { data } = await api.post<never>("/auth/login", {
-        email, password, mfa_code: mfaCode || undefined,
+        email: values.email, password: values.password, mfa_code: mfaCode || undefined,
       });
       setSession(data as never);
       navigate("/");
@@ -37,11 +43,12 @@ export default function Login() {
     } finally {
       setLoading(false);
     }
-  };
+  });
 
   const forgot = async () => {
     setError(null);
     setForgotMsg(null);
+    const email = getValues("email");
     if (!email) {
       setError("请先填写邮箱");
       return;
@@ -61,8 +68,10 @@ export default function Login() {
         <h1 className="text-xl font-semibold text-center">{t("login.title")}</h1>
         {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
         {forgotMsg && <div className="text-sm text-green-700 bg-green-50 rounded px-3 py-2">{forgotMsg}</div>}
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.email")} value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.password")} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.email")} {...register("email")} />
+        {errors.email && <div className="text-xs text-red-600">{errors.email.message}</div>}
+        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.password")} type="password" {...register("password")} />
+        {errors.password && <div className="text-xs text-red-600">{errors.password.message}</div>}
         {mfaNeeded && (
           <input className="w-full border rounded px-3 py-2 text-sm" placeholder="MFA 验证码 / 恢复码" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} autoFocus />
         )}

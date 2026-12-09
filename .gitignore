@@ -16,6 +16,7 @@ dist/
 /build/
 .turbo/
 *.tsbuildinfo
+coverage/
 
 # Env / secrets
 .env

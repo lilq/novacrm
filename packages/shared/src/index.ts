@@ -69,3 +69,4 @@ export function wsProtocols(token: string | null): string[] {
 
 export * from "./ws";
 export * from "./ai-ui";
+export * from "./schemas";
