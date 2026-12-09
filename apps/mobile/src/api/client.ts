@@ -4,8 +4,9 @@
 import { createApiClient, ApiError, readableMessage, wsProtocols } from "@nova/api-client";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { buildWsUrl } from "@nova/shared";
+import { API_HOST } from "./host";
 
-const BASE_URL = "http://127.0.0.1:18080/api/v1"; // 经 adb reverse tcp:18080→WSL nginx
+const BASE_URL = `http://${API_HOST}/api/v1`; // iOS 模拟器 :8000；Android adb reverse :18080（见 ./host）
 
 let token: string | null = null;
 let refreshToken: string | null = null;
@@ -48,8 +49,8 @@ export const session = {
   wsUrl(): string {
     // 凭据不进 URL（会落 nginx access log）——由 wsProtocols() 走子协议头。
     // 复用共享 buildWsUrl；带 last_event_id 供断线重连补发。
-    if (!tenantId) return "ws://127.0.0.1:18080/ws";
-    return buildWsUrl({ secure: false, host: "127.0.0.1:18080", tenantId, lastEventId });
+    if (!tenantId) return `ws://${API_HOST}/ws`;
+    return buildWsUrl({ secure: false, host: API_HOST, tenantId, lastEventId });
   },
   /** WS 子协议：nova.v1 为协议名，nova.bearer.<jwt> 承载凭据（AI_SECURITY §3.2）。 */
   wsProtocols(): string[] {
