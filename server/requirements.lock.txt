@@ -2718,9 +2718,9 @@ sqlalchemy==2.1.10 \
     # via
     #   -r requirements.in
     #   alembic
-sqlglot==26.33.0 \
-    --hash=sha256:031cee20c0c796a83d26d079a47fdce667604df430598c7eabfa4e4dfd147033 \
-    --hash=sha256:2817278779fa51d6def43aa0d70690b93a25c83eb18ec97130fdaf707abc0d73
+sqlglot==30.38.0 \
+    --hash=sha256:14821a4d618c2882fee96dd10cf96ec04b6a6acc34eba01ed83292a06b47feb1 \
+    --hash=sha256:ceb92eb0718d698417327b3b00c5490f20ba5e3f2915a1835f55d1d4d35fcf30
     # via -r requirements.in
 sse-starlette==3.7.1 \
     --hash=sha256:9a8256e3e80a0fdc8d1dec14f2bb0b3f304c99f23a6d4d26c61ff50145761597 \
