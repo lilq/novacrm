@@ -112,11 +112,11 @@ def ocr_bytes(raw: bytes, ext: str) -> tuple[str, float]:
 
 def strip_exif(raw: bytes, ext: str) -> bytes:
     """剥离 EXIF/GPS（拍照上传入口用）。无 EXIF 或非图片时原样返回，不做有损重编码。"""
-    from PIL import Image
-
     ext = (ext or "").lower().lstrip(".")
     if ext not in IMAGE_EXTS:
         return raw
+    from PIL import Image  # 懒加载：非图片早退不需要 pillow（精简 CI 无 pillow 也能调用本函数）
+
     with Image.open(io.BytesIO(raw)) as im:
         if not im.getexif():
             return raw
