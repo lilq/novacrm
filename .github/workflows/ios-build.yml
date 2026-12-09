@@ -1,7 +1,6 @@
 name: iOS Build (macOS)
 
-# 云端 macOS 构建验证：绕过本机（2016 Intel / macOS12 / Xcode14）工具链天花板。
-# runner macos-14 = Apple Silicon + Xcode 16，满足 RN 0.88 要求。
+# 云端 macOS：编译 RN0.88 + 模拟器“登录→工作台”端到端验证（CI 内置最小后端桩 + Maestro）。
 on:
   workflow_dispatch:
   push:
@@ -10,7 +9,7 @@ on:
 jobs:
   ios:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
 
@@ -19,11 +18,15 @@ jobs:
         with:
           node-version: "22"
           cache: "pnpm"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
       - name: Toolchain info
         run: |
           xcodebuild -version
-          echo "--- available iPhone simulators ---"
+          java -version
           xcrun simctl list devices available | grep -i iphone | head
 
       - name: Install JS deps
@@ -57,27 +60,43 @@ jobs:
           path: apps/mobile/ios/build.log
           if-no-files-found: ignore
 
-      - name: Launch in simulator + screenshot
-        continue-on-error: true
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Boot simulator + install app
         working-directory: apps/mobile/ios
         run: |
           set -e
           APP="build/Build/Products/Release-iphonesimulator/NovaMobile.app"
           ls -d "$APP"
-          DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone" | grep -oE "[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}" | head -1)
-          echo "device=$DEVICE"
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone" | grep -oE "[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}")
+          echo "device=$DEVICE" > "$GITHUB_WORKSPACE/ci-device.txt"
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b || true
           xcrun simctl install "$DEVICE" "$APP"
-          xcrun simctl launch "$DEVICE" com.novamobile || true
-          sleep 10
-          xcrun simctl io "$DEVICE" screenshot ios-login.png
-          ls -l ios-login.png
 
-      - name: Upload screenshot
+      - name: E2E login -> workspace (stub + Maestro)
+        run: |
+          set -e
+          # 启动最小后端桩（模拟器经宿主 loopback 访问 127.0.0.1:8000）
+          python3 "$GITHUB_WORKSPACE/tools/ci/ios_api_stub.py" & STUB=$!
+          echo "stub pid=$STUB"
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8000/api/v1/inbox/todos >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:8000/api/v1/inbox/todos >/dev/null && echo "stub ready"
+          export PATH="$HOME/.maestro/bin:$PATH"
+          mkdir -p ci-artifacts && cd ci-artifacts
+          maestro test "$GITHUB_WORKSPACE/tools/ci/maestro-ios-login.yaml"
+          ls -la
+
+      - name: Upload e2e screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ios-screenshot
-          path: apps/mobile/ios/ios-login.png
+          name: ios-e2e-artifacts
+          path: ci-artifacts/**
           if-no-files-found: ignore

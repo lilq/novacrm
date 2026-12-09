@@ -83,7 +83,7 @@ export default function LoginScreen({ onLogin, onRegister }: { onLogin: (token: 
       {mfaNeeded && (
         <TextInput style={styles.input} placeholder="MFA 验证码 / 恢复码" value={mfaCode} onChangeText={setMfaCode} autoCapitalize="characters" />
       )}
-      <TouchableOpacity style={styles.button} onPress={login} disabled={loading}>
+      <TouchableOpacity testID="login-btn" style={styles.button} onPress={login} disabled={loading}>
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>登录</Text>}
       </TouchableOpacity>
       {onRegister && (

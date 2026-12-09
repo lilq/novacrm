@@ -1,0 +1,12 @@
+# iOS “登录 → 工作台”端到端（CI）：登录页邮箱/密码已预填，点击登录后应进入工作台。
+appId: com.novamobile
+---
+- launchApp:
+    clearState: true
+- assertVisible: "NovaCRM"
+- tapOn:
+    id: "login-btn"
+- extendedWaitUntil:
+    visible: "工作台"
+    timeout: 30000
+- takeScreenshot: ios-workspace
