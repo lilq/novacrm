@@ -1,59 +1,140 @@
 # NovaCRM I0 依赖（登记表 = TECH §1.2 选型总表的机器可读子集，scripts/check_manifest.py 校验差集）
-fastapi>=0.115
-uvicorn[standard]>=0.32
-sqlalchemy[asyncio]>=2.0.36
-alembic>=1.14
-psycopg[binary]>=3.2
-pydantic>=2.9
-pydantic-settings>=2.6
-PyJWT>=2.10
-argon2-cffi>=23.1
-pyotp>=2.9  # P51 MFA（TOTP；PRD §5.0.2〔R82〕MFA 前置）
-taskiq>=0.13,<0.14   # A-09：钉 0.13.x（0.13 起不再支持 Pydantic v1；本项目已是 v2，全量回归通过）
-taskiq-redis>=1.0
-APScheduler>=3.11,<4   # A-09（2026-11-28 核查收紧）：钉 3.11 稳定线并封 4.x——4.0 是破坏性重写（alpha）
-structlog>=24.4
-PyYAML>=6.0
-jsonschema>=4.23
-httpx>=0.28
-python-multipart>=0.0.12
-cryptography>=43.0
-websockets>=13
-
-# I3 知识库（embedding/解析）
-torch>=2.5
-transformers>=4.51
-sentence-transformers>=3.4
-pypdf>=5.1
-openpyxl>=3.1
-
-# I6 投标/文件闸门/语音（登记表同步 deploy/manifests/registry.yaml）
-boto3>=1.35
-faster-whisper>=1.0
-av>=11,<14          # faster-whisper 音频解码（av14+ 移除 metadata_errors 参数，锁 13.x）
-rapidocr-onnxruntime>=1.2   # PaddleOCR 模型 ONNX 运行时版（doc-parse CPU 小批量，OPS 〔O50〕）
-pypdfium2>=5.0      # 扫描件光栅化（150dpi）
-pillow>=11.0
-python-docx>=1.1    # 标书三分册 DOCX 合成（导出唯一版式路径入参）
-sqlglot>=26.33,<27  # I7 NL2SQL 安全层：SQL AST 校验（AI_DESIGN §7.4；纯 Python 无额外依赖）
-pydantic-graph>=2.7,<3  # C-R03 标书管道（AI_DESIGN §11-2 选型；持久化由 kb_pipeline_run 落库承载——§2-1）
-
-# B-G01 MCP 客户端底座（官方 SDK v2.x；2026-07-28 协议；仅客户端——服务端 P2 不做）
-mcp>=2.3,<3
-# B-G03 观测（OTel GenAI 快照钉扎：gen_ai.* 仍 Development 且规范仓未打 tag——代码内记录对照快照标识）
-opentelemetry-sdk>=1.28
-opentelemetry-api>=1.28
-# B-G03 OTLP HTTP 导出器（infra/otel.py 的 NOVA_OTEL_ENDPOINT→Langfuse /api/public/otel 通路；
-# 此前缺失 = import 失败静默降级，span 永不导出，Langfuse 只见容器不见 trace）
-opentelemetry-exporter-otlp>=1.28
-
-# C-R04 paddle 完整版（可选装配位，2026-11-27 真实版面样本验收过：NOVA_DOCPARSE_PADDLE=1 启用；
-# 组合钉版——paddleocr 3.3+ 默认 PaddleOCR-VL 需要 paddle 3.2 的 fused_rms_norm_ext（3.0 CPU 无）：
-# paddleocr==3.2.0 的 PP-StructureV3 传统流水线 + paddlepaddle 3.0 CPU 实证可跑；
-# 不进 check_deps CRITICAL（部署侧装配位，缺失时引擎链如实降级 rapid/text）
-paddlepaddle==3.0.0
-paddleocr==3.2.0
-paddlex==3.2.1
-
-# W2.1 PydanticAI runner（模型仍经自研 LLM Gateway 的 GatewayModel，不绕过治理）
-pydantic-ai>=2.80
+aiofile==3.12.3
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+alembic==1.20.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anthropic==2.18.0
+anyio==4.16.0
+apscheduler==3.11.3
+argcomplete==3.8.0
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+attrs==26.1.0
+authlib==1.9.11
+beartype==0.23.1
+boto3==1.44.21
+botocore==1.44.21
+cachetools==8.0.5
+caio==0.12.10
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==51.0.1
+distro==1.9.0
+dnspython==2.9.2
+docstring-parser==0.18.0
+email-validator==2.4.0
+et-xmlfile==2.0.0
+exceptiongroup==1.3.2
+executing==2.3.0
+fastapi==0.166.0
+fastmcp-slim[client]==4.2.5
+frozenlist==1.8.0
+genai-prices==0.3.0
+google-auth[requests]==2.63.4
+google-genai==2.34.0
+googleapis-common-protos==1.76.0
+greenlet==3.5.6
+griffelib==2.4.1
+grpcio==1.86.0
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.18.1
+httptools==0.9.0
+httpx==0.29.0
+httpx2==2.18.1
+idna==3.21
+jiter==0.19.0
+jmespath==1.1.0
+joserfc==1.8.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+logfire[httpx]==6.2.0
+logfire-api==6.2.0
+logfire-cli==0.1.21
+logfire-sdk[httpx,rich]==6.2.0
+mako==1.4.3
+markdown-it-py==4.3.0
+markupsafe==3.0.4
+mcp==2.3.0
+mcp-types==2.3.0
+mdurl==0.1.2
+multidict==7.2.1
+openai==3.66.0
+openpyxl==3.1.5
+opentelemetry-api==1.45.3
+opentelemetry-exporter-http-transport[requests]==0.66b3
+opentelemetry-exporter-otlp==1.45.3
+opentelemetry-exporter-otlp-common==0.66b3
+opentelemetry-exporter-otlp-proto-common==1.45.3
+opentelemetry-exporter-otlp-proto-grpc==1.45.3
+opentelemetry-exporter-otlp-proto-http==1.45.3
+opentelemetry-instrumentation==0.66b3
+opentelemetry-instrumentation-httpx==0.66b3
+opentelemetry-proto==1.45.3
+opentelemetry-sdk==1.45.3
+opentelemetry-semantic-conventions==0.66b3
+opentelemetry-util-http==0.66b3
+packaging==26.4
+platformdirs==4.14.10
+prompt-toolkit==3.0.53
+propcache==0.5.4
+protobuf==7.36.2
+psycopg[binary]==3.3.10
+psycopg-binary==3.3.10
+py-key-value-aio[filetree,memory]==0.5.0
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+pycparser==3.12
+pycron==3.3.0
+pydantic[email]==2.14.4
+pydantic-ai==2.80.0
+pydantic-ai-slim[anthropic,cli,evals,google,logfire,mcp,openai,web]==2.80.0
+pydantic-core==2.50.5
+pydantic-evals==2.80.0
+pydantic-graph==2.80.0
+pydantic-settings==2.16.4
+pygments==2.21.0
+pyjwt[crypto]==2.15.1
+pyotp==2.12.4
+pypdf==7.3.1
+pyperclip==1.11.0
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.4
+python-multipart==0.0.34
+pyyaml==6.0.4
+redis==8.2.0
+referencing==0.37.0
+regex==2026.12.8
+requests==2.34.2
+rich==15.0.0
+rpds-py==2026.9.1
+s3transfer==0.19.3
+six==1.17.0
+sniffio==1.3.1
+sqlalchemy[asyncio]==2.1.10
+sqlglot==30.38.0
+sse-starlette==3.7.1
+starlette==1.10.0
+structlog==26.1.0
+taskiq==0.13.0
+taskiq-dependencies==1.5.7
+taskiq-redis==1.2.4
+tenacity==9.1.4
+tiktoken==0.14.0
+truststore==0.10.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzlocal==5.4.5
+urllib3==2.8.0
+uvicorn[standard]==0.56.0
+uvloop==0.24.0
+watchfiles==1.3.0
+wcwidth==0.9.6
+websockets==17.4
+wrapt==2.5.2
+yarl==1.25.1
