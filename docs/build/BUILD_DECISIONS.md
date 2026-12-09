@@ -840,3 +840,23 @@
 
 README（技术栈表）与 `TECH_DESIGN.md §1.2` 对这些项标注“目标态 / 接入中”，实现后转“已实现”；**不把 WS 改 SSE**（TECH §11〔T56〕）。
 
+## ADR-052 · iOS 双端原生工程 + 云端 macOS 构建/模拟器 E2E 与 CI 门禁加固（2026-12-09）
+
+**日期**：2026-12-09 ｜ **状态**：已实施（iOS 构建 + 端到端验证 CI 全绿；依赖升级已合并）
+
+### A. iOS 原生与端到端
+- 补齐 `apps/mobile/ios/`（RN 0.88.1 模板；`displayName=NovaMobile`、bundle id `com.novamobile`）；`Info.plist` 加相机/相册/麦克风/定位用途说明 + `NSAllowsLocalNetworking` ATS 本地放行。
+- 跨平台后端主机：新增 `apps/mobile/src/api/host.ts`（iOS 模拟器直连宿主 `127.0.0.1:8000`；Android 走 `adb reverse tcp:18080→8000`），`client.ts` 统一使用。
+- 云端验证：`.github/workflows/ios-build.yml`（`macos-latest` / Xcode 16）——`pnpm install → pod install → xcodebuild(Release) → simctl 启动`；内置最小后端桩 `tools/ci/ios_api_stub.py` + Maestro `tools/ci/maestro-ios-login.yaml`，实测「登录→工作台」并截图（artifact `ios-e2e-artifacts`）。
+- 边界：本机 2016 Intel / macOS12 / Xcode14 无法构建 RN0.88，故 iOS 走云端；Android 走本地模拟器。
+
+### B. CI 门禁加固（`ci.yml` / `Dockerfile` / `Makefile`）
+- `Makefile`：`PY` 守卫改 `command -v`，使 `make gate PY=python3` 生效（此前误报“Python 不存在”→ server gate 长期红）。
+- `check_deps.py`：`rapidocr-onnxruntime/pypdfium2/pillow` 移入非阻塞 `OPTIONAL_HEAVY`（精简 CI 缺库只提示）；`infra/ocr.py` 的 `strip_exif` 懒加载 PIL。
+- Playwright `webServer`：`pnpm exec vite --host 127.0.0.1` + 超时 180s，修 CI 视觉回归 webServer 超时。
+- `Dockerfile`：**先升级 pip**（基础镜像 pip 过旧致 `ResolutionImpossible` 误判）并用 **`&&` 串联**（此前 `;` 把 `pip install` 失败掩盖成“构建成功”→ 产出缺依赖的坏镜像）。
+- `image-scan`：仅 main push 触发 + 构建/扫描 `continue-on-error`（报告制，CVE 频繁变动不阻断合并）。
+
+### C. 依赖升级（合并 dependabot）
+- GitHub Actions → v7、trivy-action → v0.36.0；pip：`sqlglot 30.38`、`mpmath 1.4.1`、`nvidia-cufft 12.5`、`nvidia-cufile 1.20`、`otel-exporter-otlp-proto-http 1.46.1`（锁文件取 dependabot 生成的正确 version+hash 块）。sqlglot 30 已过 NL2SQL guard 运行时回归与全量单测。
+
