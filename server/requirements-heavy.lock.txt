@@ -175,7 +175,7 @@ nvidia-nvjitlink==13.5.79
     #   nvidia-cufft
     #   nvidia-cusolver
     #   nvidia-cusparse
-nvidia-nvshmem-cu13==3.7.2
+nvidia-nvshmem-cu13==3.8.0
     # via torch
 nvidia-nvtx==13.2.86
     # via cuda-toolkit
