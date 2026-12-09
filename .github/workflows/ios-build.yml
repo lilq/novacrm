@@ -89,9 +89,14 @@ jobs:
           done
           curl -sf http://127.0.0.1:8000/api/v1/inbox/todos >/dev/null && echo "stub ready"
           export PATH="$HOME/.maestro/bin:$PATH"
-          mkdir -p ci-artifacts && cd ci-artifacts
+          OUT="$GITHUB_WORKSPACE/ci-artifacts"; mkdir -p "$OUT"
+          DEVICE=$(sed 's/device=//' "$GITHUB_WORKSPACE/ci-device.txt")
           maestro test "$GITHUB_WORKSPACE/tools/ci/maestro-ios-login.yaml"
-          ls -la
+          # 无论 Maestro 自带截图落在哪，补一张 simctl 真实截图（此时应停在工作台）
+          xcrun simctl io "$DEVICE" screenshot "$OUT/workspace.png" || true
+          # 收集 Maestro 自身产物（截图/日志）
+          mkdir -p "$OUT/maestro" && cp -R "$HOME/.maestro/tests/." "$OUT/maestro/" 2>/dev/null || true
+          ls -laR "$OUT"
 
       - name: Upload e2e screenshots
         if: always()
