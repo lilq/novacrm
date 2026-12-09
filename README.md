@@ -228,7 +228,7 @@ BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh   # 本机原生模式（u
 
 📧 **lileiqiang-123@163.com** · GitHub：[@lilq](https://github.com/lilq)
 
-> 欢迎岗位机会、技术交流与项目合作；如需架构 walkthrough 或 live demo，邮件即可约时间。
+> 欢迎岗位机会、技术交流与项目合作；如需架构走读或现场演示，邮件即可约时间。
 
 ## License
 
