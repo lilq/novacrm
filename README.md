@@ -151,17 +151,22 @@ make bootstrap
 make doctor
 
 # 5. 前端
-cd apps/web && npm install && npm run dev
+pnpm install && pnpm --filter @nova/web dev
 ```
 
 配置经环境变量注入，参考 `.env.example`（开发默认值均可本地直用，生产环境须替换并从密钥管理注入）。
+
+> 无 Docker 的本机原生部署（conda PG16 + Redis + 用户级 Android SDK + 模拟器）另见
+> [`docs/review/NovaCRM_本地无Docker部署问题清单与解决方案_20261209.md`](docs/review/NovaCRM_本地无Docker部署问题清单与解决方案_20261209.md)，
+> 含 20+ 项环境问题清单与一键恢复脚本。
 
 ## 3 分钟跑通业务闭环
 
 内置演示脚本，适合快速验证与面试演示：
 
 ```bash
-bash deploy/demo.sh
+bash deploy/demo.sh                # compose 模式（nginx :80 入口）
+BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh   # 本机原生模式（uvicorn 直连）
 ```
 
 演示动线：**管理员登录 → 建线索（手机号三列制加密存储）→ 立项（一个事务生成客户+联系人+商机并回填链路）→ 记跟进 → 建任务 → 审计可见**。演示账号 `demo@nova.cn`（种子数据，仅本地开发档）。
