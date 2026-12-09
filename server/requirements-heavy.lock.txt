@@ -187,7 +187,7 @@ opencv-contrib-python==4.10.0.84
     # via paddlex
 opencv-python==5.1.0.95
     # via rapidocr-onnxruntime
-opt-einsum==3.3.0
+opt-einsum==3.4.0
     # via paddlepaddle
 packaging==26.4
     # via
