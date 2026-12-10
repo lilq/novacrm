@@ -1,0 +1,55 @@
+name: 功能建议
+description: 提出新能力或改进现有行为（请先开 issue 对齐范围，再提 PR）
+title: "[feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本项目以 issue 反馈为主；外部 PR 请先在此对齐范围与方向，避免返工。
+        设计约束见 `docs/design/TECH_DESIGN.md` §1 与 `docs/build/BUILD_CONTRACTS.md`。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 业务场景
+      description: 谁在什么情况下遇到什么问题，当前怎么绕过的
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 期望的行为；如涉及 AI 侧，请说明是模型能力还是确定性代码
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: 影响面（勾选所有适用项）
+      options:
+        - label: 涉及 server/rules/（确定性规则，禁止依赖模型）
+        - label: 涉及 server/ai/policy 或权限四源、密级/污点两闸
+        - label: 涉及契约（需在 BUILD_CONTRACTS.md 留兼容说明）
+        - label: 涉及依赖引入（需先在 TECH_DESIGN.md §1 登记）
+        - label: 涉及双端（apps/web 与 apps/mobile 需保持 1:1）
+        - label: 涉及数据库迁移（Alembic，需可回滚）
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案与取舍
+    validations:
+      required: false
+
+  - type: dropdown
+    id: willing
+    attributes:
+      label: 是否愿意提交 PR
+      options:
+        - 愿意，先确认方向
+        - 只提建议，由维护者实现
+        - 暂不确定
+    validations:
+      required: true

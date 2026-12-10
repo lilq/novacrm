@@ -1,0 +1,50 @@
+name: Docs
+
+# 独立于 ci.yml 的文档站流水线：只在文档/站点配置变更时构建。
+# 前置条件：仓库 Settings → Pages → Source 必须已选 GitHub Actions，否则 deploy job 会失败。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - mkdocs.yml
+      - README.md
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install MkDocs (pinned)
+        run: pip install "mkdocs>=1.6,<2" "mkdocs-material==9.6.9"
+      - name: Build
+        run: mkdocs build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: deploy to Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

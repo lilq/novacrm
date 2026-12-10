@@ -1,0 +1,88 @@
+site_name: NovaCRM
+site_description: AI-First 多租户 CRM —— 多 Agent「数字营销团队」自治运行销售全流程
+site_url: https://lilq.github.io/novacrm/
+docs_dir: docs
+edit_uri: https://github.com/lilq/novacrm/edit/main/docs/
+copyright: MIT Licensed · NovaCRM
+
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+    - toc.follow
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search:
+      lang:
+        - zh
+        - en
+
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+  links:
+    not_found: warn
+    absolute_links: info
+    unrecognized_links: info
+
+# 正式站只收产品与架构文档；评审草稿、历史快照、过程记录不进站。
+# 不在 nav 里不等于不发布，因此未进 nav 的文件必须在此显式排除。
+exclude_docs: |
+  legacy/
+  review/
+  design/REVIEW_FINDINGS.md
+  design/NovaCRM_AI-First改造方案_v2.2.md
+  design/NovaCRM_AI-First改造方案_v3.0.md
+  build/BUILD_REVIEW_R16_DRAFT.md
+  build/BUILD_REVIEW_R17.md
+  build/BUILD_REVIEW_R18.md
+  build/AI_FIRST_V3_IMPLEMENTATION_PLAN.md
+  build/ALERT_DRILL_RECORD.md
+  build/BACKUP_DRILL_RECORD.md
+  build/I0_ACCEPTANCE.md
+  build/NovaCRM_AI-First实施路线与I7-I9衔接方案_v1.2.md
+
+nav:
+  - 概览: index.md
+  - 产品:
+      - PRD: design/PRD.md
+  - 架构:
+      - 技术架构: design/TECH_DESIGN.md
+      - AI 总纲: design/AI_DESIGN.md
+      - Skills: design/AI_SKILLS_DESIGN.md
+      - Tools / MCP: design/AI_TOOLS_MCP_DESIGN.md
+      - 知识库: design/AI_KB_DESIGN.md
+      - 记忆: design/AI_MEMORY_DESIGN.md
+      - 评测: design/AI_EVAL_DESIGN.md
+      - 安全基线: design/AI_SECURITY_DESIGN.md
+      - 部署运营: design/OPS_DESIGN.md
+  - 施工与治理:
+      - 施工图: build/BUILD_ARCHITECTURE.md
+      - 契约与门槛: build/BUILD_CONTRACTS.md
+      - 迭代计划: build/BUILD_ITERATIONS.md
+      - 需求追溯: build/BUILD_TRACEABILITY.md
+      - 决策记录: build/BUILD_DECISIONS.md

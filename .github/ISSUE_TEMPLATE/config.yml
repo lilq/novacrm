@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用与部署问答
+    url: https://github.com/lilq/novacrm/discussions
+    about: 环境搭建、部署、演示脚本等使用问题，请在 Discussions 提问
+  - name: 安全问题私密报告
+    url: https://github.com/lilq/novacrm/blob/main/SECURITY.md
+    about: 请勿用公开 issue 报告安全缺陷，按 SECURITY.md 的渠道联系
+  - name: 参与与门禁说明
+    url: https://github.com/lilq/novacrm/blob/main/CONTRIBUTING.md
+    about: 提交前必须通过的 make gate / gate-full 与代码边界

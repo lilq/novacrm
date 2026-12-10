@@ -48,3 +48,7 @@ tools/migration/output/
 deploy/backup/data/
 deploy/backup/keys/
 server/.venv
+
+# Docs site (MkDocs)
+.venv-docs/
+site/

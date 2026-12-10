@@ -1,0 +1,78 @@
+name: 缺陷报告
+description: 报告可复现的缺陷（安全问题请勿使用本表单，见 SECURITY.md）
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先确认：
+        1. 已按 `README.md` 的快速开始跑通环境，`make doctor` 无阻塞项；
+        2. 已搜索过现有 issue 与 Discussions；
+        3. 安全问题请走 [SECURITY.md](https://github.com/lilq/novacrm/blob/main/SECURITY.md) 的私密渠道。
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 运行形态
+      options:
+        - compose 部署态（deploy/docker-compose.yml）
+        - 本机原生（无 Docker，conda PG + uvicorn）
+        - 仅跑门禁/单测（make gate）
+        - 移动端（Android / iOS）
+    validations:
+      required: true
+
+  - type: input
+    id: module
+    attributes:
+      label: 影响模块
+      description: 目录或子系统，如 server/modules/crm、server/ai/policy、apps/web
+      placeholder: server/modules/...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从登录/种子数据开始，按顺序写清操作
+      placeholder: |
+        1. 登录 demo@nova.cn
+        2. 打开 ...
+        3. 点击 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果与日志
+      description: 报错栈、`trace_id`、相关接口返回；日志请贴文本而非截图
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: make doctor 输出
+      description: 可选但强烈建议，便于排除环境问题
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: 提交版本
+      description: "`git rev-parse --short HEAD` 的结果"
+      placeholder: 6b76632
+    validations:
+      required: true
