@@ -33,6 +33,14 @@ make gate-full   # 需 compose 栈在跑：+ 治理断言 + RLS 双租户 db 测
 - 双端共享逻辑（`packages/shared`）改动须保持导出对齐（双端导出机检）。
 - 不提交密钥、令牌、真实客户数据；本地演示只用种子数据。
 
+## 依赖升级与分支策略
+
+- **依赖只走锁文件**：Python 由 `make gen-locks` 从 `requirements*.in` 生成 `requirements*.lock.txt`（base/dev/heavy 三份），JS 由 `pnpm-lock.yaml` 统一。锁文件是**生成物**，不手工编辑。
+- **不按单包机器人 PR 升级**：dependabot 的 PR/分支仅作版本提示，维护者统一关闭，需要升级时改 `requirements*.in` 或 `package.json` 后重跑 `make gen-locks` / `pnpm install` 并提交锁。理由：`requirements-heavy.lock.txt` 里的 `nvidia-*`、`opt-einsum` 等是 torch 等上游的解析结果，单行合并会被下次重锁覆盖，且容易与 torch 版本不兼容。
+- **合并前必须绿**：任一依赖变更都要求 `make gate`（含 deps-check 锁一致性断言）通过。
+- **分支模型**：长期只有 `main`（产出）与 `ci/ios-build`（手动触发 `.github/workflows/ios-build.yml` 的云端 iOS 构建专用分支）；特性分支以 `<type>/<scope>-<summary>` 命名，合并后删除，不留残枝。
+- **版本发布**：在 `main` 的发布提交上打 annotated tag（如 `v0.1.0`），Release 正文取自 [`.github/RELEASE_NOTES_v0.1.0.md`](.github/RELEASE_NOTES_v0.1.0.md) 这类发布说明文件；tag 不随后续提交移动。
+
 ## 提交信息规范
 
 ```
