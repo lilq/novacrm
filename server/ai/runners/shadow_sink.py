@@ -15,7 +15,9 @@ import json
 
 from ai.ledger import AiRunnerShadowPair
 from ai.runtime import AgentResult
-from infra.log import log
+from infra.log import get_logger
+
+log = get_logger("shadow_sink")
 
 
 def _diff_fields(a: dict | None, b: dict | None) -> dict:

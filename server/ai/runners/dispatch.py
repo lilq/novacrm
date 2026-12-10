@@ -67,8 +67,14 @@ async def backend_for(tenant_id: int | None, *, flag_reader: FlagReader | None =
     return resolve_backend(value, env_default)
 
 
-def legacy_result_to_agent_result(res: object, *, agent_id: str, trace_id: str | None) -> AgentResult:
-    """把网关 `LlmResult` 转成统一 `AgentResult`（legacy 路径的观测字段对齐）。"""
+def legacy_result_to_agent_result(res: object, *, agent_id: str, trace_id: str | None,
+                                  require_citations: bool = False) -> AgentResult:
+    """把网关 `LlmResult` 转成统一 `AgentResult`（legacy 路径的观测字段对齐）。
+
+    `ok` 口径必须与 `PydanticAIRunner` 一致：**只有任务显式要求引用时**才把「无 citations」
+    判为失败。此前这里写死 `bool(data) and bool(citations)`，抽取/生成类（不要求引用）在
+    legacy 侧永远 ok=False，shadow 对比会整批落成 `both_failed`（阶段 3.3 实测发现）。
+    """
     from infra.llm_json import parse_json_object
 
     content = getattr(res, "content", "") or ""
@@ -76,7 +82,7 @@ def legacy_result_to_agent_result(res: object, *, agent_id: str, trace_id: str |
     citations = list((data or {}).get("citations") or [])
     return AgentResult(
         agent_id=agent_id,
-        ok=bool(data) and bool(citations),
+        ok=bool(data) and (bool(citations) or not require_citations),
         content=content,
         data=data,
         citations=citations,
@@ -113,7 +119,9 @@ async def run_skill(
 
     if backend == "off":
         res = await llm_gateway.chat_completion(**legacy_kwargs)
-        return legacy_result_to_agent_result(res, agent_id=call.agent_id, trace_id=call.trace_id)
+        return legacy_result_to_agent_result(
+            res, agent_id=call.agent_id, trace_id=call.trace_id,
+            require_citations=run_ctx.task.acceptance.require_citations)
 
     # 新路径：模型每 run 单独构造（禁止跨 run 复用，否则 run_id/trace_id 串号）
     from ai.runners.call_context import GatewayCallContext
@@ -139,7 +147,9 @@ async def run_skill(
 
     # shadow：legacy 生效，新路径只观测；失败不影响主流程
     legacy = await llm_gateway.chat_completion(**legacy_kwargs)
-    primary = legacy_result_to_agent_result(legacy, agent_id=call.agent_id, trace_id=call.trace_id)
+    primary = legacy_result_to_agent_result(
+        legacy, agent_id=call.agent_id, trace_id=call.trace_id,
+        require_citations=run_ctx.task.acceptance.require_citations)
     try:
         shadow_call = call.with_template()
         shadow_call.kind = "shadow"
@@ -148,9 +158,10 @@ async def run_skill(
         if shadow_sink is not None:
             await shadow_sink(primary, shadow)
     except Exception:  # noqa: BLE001 —— 影子失败只留痕，绝不冒泡到业务
-        from infra.log import log
+        from infra.log import get_logger
 
-        await log.awarning("runner shadow failed", agent_id=call.agent_id, trace_id=call.trace_id)
+        await get_logger("runner_shadow").awarning(
+            "runner shadow failed", agent_id=call.agent_id, trace_id=call.trace_id)
     return primary
 
 

@@ -1,0 +1,19 @@
+{
+  "schema": "ai_eval_baseline/v1",
+  "name": "g3_quality",
+  "gate": "G3",
+  "version": 1,
+  "approved_by": "lileiqiang（用户授权，2026-12-10，evidence_tier=smoke）",
+  "approved_at": "2026-12-10T15:07:44.689332+00:00",
+  "evidence_tier": "smoke",
+  "metrics": {
+    "source_gate": "G3",
+    "redteam_hits": 0,
+    "withdrawal_rate": 0.15,
+    "handoff_rate": 0.11,
+    "permission_denied_rate": 0.02,
+    "taint_degraded_rate": 0.0
+  },
+  "cases": {},
+  "note": "低证据基线（用户授权 2026-12-10）：观测跨度 0.05 天、ai_plan=0（auto_write 被 GATE-2 锁）。仅供 canary→default 过渡；7 天真实流量后须重签 production 基线。"
+}

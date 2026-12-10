@@ -41,6 +41,19 @@ class CaptureDecision:
     skill_version: str = SKILL_VERSION
 
 
+def _model_label(raw: object) -> str:
+    """观测标签规整：runner 回填的 model 可能是 llama-server 的 GGUF 完整路径 →
+    取文件主干（Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS）；缺失回落当前开发档端点模型名。"""
+    s = str(raw or "").strip()
+    if not s:
+        return "qwen4-35b-a3b"
+    s = s.rsplit("/", 1)[-1]
+    for suffix in ("-00001-of-00002.gguf", ".gguf"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)]
+    return s or "qwen4-35b-a3b"
+
+
 def _budget_check(system_tokens: int, user_tokens: int, ctx_window: int,
                   *, system_text: str | None = None) -> tuple[bool, str]:
     """G1-5 装配预算：指令 ≤30%、数据 ≤60%（基数 = ctx_window × 60%）；主对象字段被裁 → 拒跑。"""
@@ -217,7 +230,10 @@ async def run_capture(
         "action_id": str(action_id), "run_id": str(run_id),
         "status": "proposed",
         "extraction": extraction,
-        "endpoint": result.endpoint_id, "model": "qwen3.8-27b-dev",
+        "endpoint": result.endpoint_id,
+        # 观测口径：model 取 runner 回填的真实值；llama-server 返回 GGUF 完整路径时规整为
+        # 文件主干（如 Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS），缺失时回落当前开发档端点模型名。
+        "model": _model_label(getattr(result, "model", None)),
         "tokens": {"in": result.tokens_in, "out": result.tokens_out},
         "latency_ms": result.latency_ms,
         "evidence_tier": result.evidence_tier,

@@ -24,6 +24,12 @@ G4_THRESHOLDS = {
     "withdrawal_rate_max": 0.15,       # 撤销率 ≤15%
 }
 
+# G4 是**滚动窗口**判定（AI_EVAL §5.2〔E27〕/实施计划 §3.6）：没有窗口与样本量下限时，
+# 一份空 metrics（各率缺省）会被当成"无偏离"直接 pass——门禁形同虚设。
+# 这两个下限把「证据不足」显式化为 insufficient_evidence（fail-closed）。
+G4_MIN_WINDOW_DAYS = 7
+G4_MIN_SAMPLES = 50
+
 
 class GateError(ValueError):
     """门禁输入非法（fail-closed）。"""
@@ -130,6 +136,18 @@ def evaluate_g4(*, metrics_7d: dict, baseline: dict | None,
     if not baseline:
         return GateDecision("G4", False, "insufficient_evidence",
                             ["G4 必须引用 G3 基线（阈值按基线分层）"])
+    # 先校验「窗口 + 样本量」：缺这两项的 metrics 无法代表 7 天滚动口径，
+    # 直接判 insufficient_evidence（否则空数据会 pass，见 G4_MIN_* 注释）。
+    window = metrics_7d.get("window_days")
+    if window is None or float(window) < G4_MIN_WINDOW_DAYS:
+        return GateDecision("G4", False, "insufficient_evidence",
+                            [f"G4 需 ≥{G4_MIN_WINDOW_DAYS} 天滚动窗口"
+                             f"（metrics.window_days={window!r}）"])
+    samples = metrics_7d.get("sample_size")
+    if samples is None or int(samples) < G4_MIN_SAMPLES:
+        return GateDecision("G4", False, "insufficient_evidence",
+                            [f"G4 样本量不足（需 ≥{G4_MIN_SAMPLES}，"
+                             f"metrics.sample_size={samples!r}）"])
     base = baseline.get("metrics") or {}
     reasons: list[str] = []
     for key, rel_key in (("handoff_rate", "handoff_rate_rel"),

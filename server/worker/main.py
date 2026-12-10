@@ -23,9 +23,10 @@ from infra import llm_gateway
 # 精简环境缺模块时回落 NOVA_RUNNER_BACKEND，只捕 ImportError，不吞其它异常。
 try:  # pragma: no cover - 装配代码
     from infra.model_call import configure_flag_reader
-    from modules.identity.service import is_flag_on as _is_flag_on
+    from modules.identity.service import is_flag_value as _is_flag_value
 
-    configure_flag_reader(_is_flag_on)
+    # 三态开关需要原始值（off/shadow/on）；is_flag_on 的布尔合并会让租户无法回退
+    configure_flag_reader(_is_flag_value)
 except ImportError:  # pragma: no cover
     pass
 from infra.config import get_settings

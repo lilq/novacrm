@@ -47,9 +47,11 @@ async def lifespan(app: FastAPI):
     # 阶段 3.4：runner 三态开关需要开关读取器——`ai/` 不能 import `modules/*`（分层红线），
     # 只能在启动时注入（worker 侧在 worker/main.py 同样注入）。
     from infra.model_call import configure_flag_reader
-    from modules.identity.service import is_flag_on
+    from modules.identity.service import is_flag_value
 
-    configure_flag_reader(is_flag_on)
+    # 注入「原始值」读取器而非 is_flag_on：三态开关（off/shadow/on）不能被
+    # 「平台级 ∪ 租户级任一开即 on」压平，且平台默认开后租户需要能显式回退（实施计划 3.4）。
+    configure_flag_reader(is_flag_value)
     try:
         from ai.skill_registry import sync_registry
         from infra.db import get_session_factory

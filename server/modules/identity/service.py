@@ -319,3 +319,42 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     except Exception:
         pass
     return on
+
+
+async def is_flag_value(tenant_id: int | None, flag_key: str) -> bool | str | None:
+    """三态开关的原始值读取（阶段 3.4 / ADR-054）。
+
+    与 `is_flag_on` 的关键差别：**不做**「平台级 ∪ 租户级任一开即 on」的合并。
+    三态开关（off/shadow/on）需要租户级**显式回退**——平台默认开时租户仍可置 off，
+    否则 `is_flag_on` 的或运算会让回退永久失效（实施计划 3.4 指出的缺口）。
+
+    取值优先级：租户行 > 平台行 > None（交环境变量 `NOVA_RUNNER_BACKEND`）。
+    行内 `value` 列优先（off/shadow/on），无值时回落 `enabled` 布尔（沿用旧语义）。
+    """
+    from sqlalchemy import or_
+
+    from infra.db import bind_tenant, provide_session
+    from .models import SysFeatureFlag
+
+    session_gen = provide_session()
+    session = await session_gen.__anext__()
+    try:
+        # I7 RLS：显式绑定租户——策略为「平台级行(tenant_id IS NULL) ∪ 本租户行」
+        await bind_tenant(session, tenant_id)
+        conds = [SysFeatureFlag.flag_key == flag_key]
+        if tenant_id is None:
+            conds.append(SysFeatureFlag.tenant_id.is_(None))
+        else:
+            conds.append(or_(SysFeatureFlag.tenant_id.is_(None), SysFeatureFlag.tenant_id == tenant_id))
+        rows = (await session.execute(select(SysFeatureFlag).where(*conds))).scalars().all()
+    finally:
+        await session_gen.aclose()
+
+    tenant_row = next((r for r in rows if tenant_id is not None and r.tenant_id == tenant_id), None)
+    platform_row = next((r for r in rows if r.tenant_id is None), None)
+    row = tenant_row or platform_row
+    if row is None:
+        return None
+    if row.value is not None:
+        return row.value  # type: ignore[return-value] —— JSON 列：字符串三态 / 数值 / 布尔
+    return bool(row.enabled)

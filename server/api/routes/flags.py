@@ -45,6 +45,10 @@ I0_FLAG_KEYS = [
     "ff_nl2sql",  # I7 AI 问数（附录 D；默认关）
     "ff_memory",  # I7 记忆读写（附录 D；默认关；地基 DDL/RLS 不受本 flag 控制）
     "ff_local_only",  # I6 仅本地租户（GATE-2 第 4 条 /〔D44〕：本地池打满只排队/拒新，禁止溢出云端；BYOK 不豁免）
+    # 阶段 3.4：runner 三态开关（off/shadow/on）。不属止血/自动执行类 → 不进 step-up 清单；
+    # 平台级默认开只能走 Alembic 数据迁移（本 API 对 scope=platform 一律 403），
+    # 租户级显式回退/白名单在 canary 阶段通过本键操作。影子写入另由 ai_runner_shadow_pair 留痕。
+    "ff_runner_pydantic",  # Pydantic AI runner：off | shadow | on（ADR-054）
 ]
 
 
@@ -80,13 +84,18 @@ async def list_flags(principal: PrincipalContext = Depends(require_principal), s
     by_key = {}
     for r in rows:
         if r.tenant_id is None or r.tenant_id == principal.tenant_id:
-            by_key.setdefault(r.flag_key, []).append({"tenant_id": r.tenant_id, "enabled": r.enabled})
+            by_key.setdefault(r.flag_key, []).append({
+                "tenant_id": r.tenant_id, "enabled": r.enabled, "value": r.value,
+            })
     return {"code": "OK", "data": {k: by_key.get(k, []) for k in I0_FLAG_KEYS}}
 
 
 class FlagUpdate(BaseModel):
     flag_key: str
     enabled: bool
+    # 值型开关载体（阶段 3.4）：runner 三态 off/shadow/on 落 value 列；
+    # 不传则保留原值，兼容「只切 enabled」的旧调用方。
+    value: str | None = None
     scope: str = "tenant"  # tenant（默认，租户级）/ platform（平台级；P65 平台运营前仅 dev 演示用）
 
 
@@ -110,6 +119,9 @@ async def set_flag(body: FlagUpdate, request: Request,
                               session=session, principal=principal)
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
+    if body.value is not None and body.flag_key.startswith("ff_runner_") and body.value not in ("off", "shadow", "on"):
+        raise HTTPException(status_code=400, detail={
+            "code": "COMMON.INVALID", "reason": "runner 三态开关只接受 off / shadow / on"})
     if body.scope == "platform":
         # I7 RLS：平台级行（tenant_id IS NULL）对租户上下文只读——平台级开关归 P65 平台运营后台（I8）
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
@@ -123,11 +135,15 @@ async def set_flag(body: FlagUpdate, request: Request,
         SysFeatureFlag.tenant_id.is_(None) if scope_tenant_id is None else SysFeatureFlag.tenant_id == scope_tenant_id,
     ))).scalar_one_or_none()
     if row is None:
-        row = SysFeatureFlag(id=new_id(), tenant_id=scope_tenant_id, flag_key=body.flag_key, enabled=body.enabled)
+        row = SysFeatureFlag(id=new_id(), tenant_id=scope_tenant_id, flag_key=body.flag_key,
+                             enabled=body.enabled, value=body.value)
         session.add(row)
     else:
         row.enabled = body.enabled
+        if body.value is not None:
+            row.value = body.value
     await session.commit()
     await get_valkey().delete(f"flag:None:{body.flag_key}")
     await get_valkey().delete(f"flag:{principal.tenant_id}:{body.flag_key}")
-    return {"code": "OK", "data": {"flag_key": body.flag_key, "enabled": body.enabled, "scope": body.scope}}
+    return {"code": "OK", "data": {"flag_key": body.flag_key, "enabled": body.enabled,
+                                   "value": body.value, "scope": body.scope}}
