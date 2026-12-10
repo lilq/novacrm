@@ -10,9 +10,15 @@ appId: com.novamobile
 - extendedWaitUntil:
     visible: "工作台"
     timeout: 30000
-- tapOn: "Inbox"
+# 工作台首屏的 AI 摘要/待办聚合卡（testID=inbox-summary 实际在 WorkbenchScreen，
+# 切到 Inbox Tab 后即卸载——断言的屏必须是 Inbox 自己的 inbox-screen）
 - extendedWaitUntil:
     visible:
       id: "inbox-summary"
+    timeout: 20000
+- tapOn: "Inbox"
+- extendedWaitUntil:
+    visible:
+      id: "inbox-screen"
     timeout: 20000
 - takeScreenshot: ios-inbox

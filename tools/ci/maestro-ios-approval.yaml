@@ -3,17 +3,24 @@ appId: com.novamobile
 ---
 - launchApp:
     clearState: true
+# 冷启动需等登录页渲染，否则 tapOn 可能落在启动屏
+- extendedWaitUntil:
+    visible: "NovaCRM"
+    timeout: 30000
 - tapOn:
     id: "login-btn"
 - extendedWaitUntil:
     visible: "工作台"
     timeout: 30000
-- tapOn: "全部功能"
-- tapOn: "审批中心"
+- tapOn:
+    id: "shortcut-Approval"
 - extendedWaitUntil:
     visible:
       id: "approval-tab-todo"
     timeout: 20000
 - tapOn:
     id: "approval-tab-mine"
+# 已办（本轮新增的只读面）也应可切换
+- tapOn:
+    id: "approval-tab-done"
 - takeScreenshot: ios-approval

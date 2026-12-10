@@ -3,12 +3,17 @@ appId: com.novamobile
 ---
 - launchApp:
     clearState: true
+# 冷启动需等登录页渲染，否则 tapOn 可能落在启动屏
+- extendedWaitUntil:
+    visible: "NovaCRM"
+    timeout: 30000
 - tapOn:
     id: "login-btn"
 - extendedWaitUntil:
     visible: "工作台"
     timeout: 30000
-- tapOn: "AI 录入"
+- tapOn:
+    id: "workbench-ai-capture"
 - extendedWaitUntil:
     visible:
       id: "ai-capture-input"

@@ -3,13 +3,16 @@ appId: com.novamobile
 ---
 - launchApp:
     clearState: true
+- assertVisible: "NovaCRM"
 - tapOn:
     id: "login-btn"
 - extendedWaitUntil:
     visible: "工作台"
     timeout: 30000
 - tapOn: "线索"
+# 断言列表屏自身（testID），不用 Tab 标签文本——否则「点之前就可见」等于没断言
 - extendedWaitUntil:
-    visible: "线索"
+    visible:
+      id: "leads-screen"
     timeout: 20000
 - takeScreenshot: ios-leads
