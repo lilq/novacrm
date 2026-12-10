@@ -110,7 +110,7 @@ def warmup() -> bool:
         _load()
         return True
     except Exception as exc:
-        log.awarning("embedding warmup failed——检索将走 keyword-only", error=str(exc))
+        log.warning("embedding warmup failed——检索将走 keyword-only", error=str(exc))
         return False
 
 
