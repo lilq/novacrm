@@ -12,6 +12,7 @@
 
 | 组件 | 官方路径 | 本机路径 | 说明 |
 |---|---|---|---|
+
 | PostgreSQL 16 | compose `novacrm-postgres:pg16-jieba` | conda-forge `postgresql=16` | + 源码编译 pgvector 0.8.1 / pg_jieba 1.1.1，pg_trgm 自带 |
 | Redis/Valkey | compose `valkey:8` | conda-forge `redis-server 8.10` | 协议兼容，`--save ""` 关持久化 |
 | SeaweedFS | compose `seaweedfs:3.80` | 官方二进制 `weed` | master+volume+filer+s3 单进程 |
