@@ -5,6 +5,9 @@
   2. modules/ 不 import ai/ 之外的 AI 模块（即 modules 禁 import ai）
   3. ai/ 不直接 import modules 的业务实现（只允许经 Tool 接口——I0 阶段 ai/ 只 import infra/contracts 相关）
   4. 业务代码不直连 litellm / langfuse SDK（api/ modules/ rules/ ws/ worker/）
+  5. 模型出口只经 `infra/model_call.call_model` 适配层（阶段 3.5 永久白名单）：
+     白名单外出现 `chat_completion` / `stream_chat_completion` 直调即红——防止迁移回退
+     与「新文件绕过治理上下文（密级/截断/服务约束）」的静默回归。
 
 零第三方依赖（TECH §1.2ter）：只用标准库 ast。
 红 = 阻断合并（exit 1）。
@@ -18,6 +21,21 @@ from pathlib import Path
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 FORBIDDEN_SDK = {"litellm", "langfuse", "langfuse.client", "langfuse_python"}
+
+# 断言 5：模型出口直调白名单（阶段 3.5）。
+# 业务侧统一走 `infra/model_call.call_model`（内部构造 GatewayCallContext 再调网关）。
+# 下列为「合理例外」，新增条目必须在 ADR/实施计划里写明理由，否则应改调用点而非扩白名单。
+MODEL_CALL_NAMES = {"chat_completion", "stream_chat_completion"}
+MODEL_CALL_WHITELIST_FILES = {
+    Path("infra/llm_gateway.py"),        # 定义处（网关自身）
+    Path("infra/model_call.py"),         # 适配层：阶段 3.5 的唯一业务出口
+    Path("ai/copilot.py"),               # 流式：GatewayModel 未实现 request_stream，ADR-054 保留 legacy
+    Path("modules/docparse/layout.py"),  # 同步解析：asyncio.run 包裹，ADR-054 保留 legacy
+}
+MODEL_CALL_WHITELIST_DIRS = {
+    Path("ai/runners"),  # runner 自身（GatewayRunner / SingleStep / MultiStep / PydanticAI）
+    Path("scripts"),     # 评测脚本（tenant_id=0，不占租户额度）
+}
 
 # 边界矩阵：允许 FROM / 禁止 FROM
 # - rules/ → ai/ 禁止
@@ -50,6 +68,48 @@ def _resolve_relative(pkg_dir: Path, module: str) -> str:
     if module:
         parts += module.split(".")
     return ".".join(parts) if parts else ""
+
+
+def _is_model_call_whitelisted(rel: Path) -> bool:
+    if rel in MODEL_CALL_WHITELIST_FILES:
+        return True
+    return any(rel.parts[: len(d.parts)] == d.parts for d in MODEL_CALL_WHITELIST_DIRS)
+
+
+def check_model_exit(path: Path) -> list[str]:
+    """断言 5：白名单外的 `chat_completion` / `stream_chat_completion` 直调即红。
+
+    同时覆盖两种写法：`from infra.llm_gateway import chat_completion`（import 级）
+    与 `gw.chat_completion(...)` / `llm_gateway.chat_completion(...)`（调用级）。
+    """
+    rel = path.relative_to(SERVER_ROOT)
+    if _is_model_call_whitelisted(rel):
+        return []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return []  # 语法错误由 check_file 报，避免重复
+
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("llm_gateway"):
+            for alias in node.names:
+                if alias.name in MODEL_CALL_NAMES:
+                    problems.append(
+                        f"{rel}:{node.lineno} import {alias.name} —— 业务代码必须经 infra/model_call.call_model"
+                        "（阶段 3.5：直调会丢治理上下文）"
+                    )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else (
+                func.attr if isinstance(func, ast.Attribute) else ""
+            )
+            if name in MODEL_CALL_NAMES:
+                problems.append(
+                    f"{rel}:{node.lineno} 直调 {name}() —— 业务代码必须经 infra/model_call.call_model"
+                    "（阶段 3.5：直调会丢治理上下文）"
+                )
+    return problems
 
 
 def check_file(path: Path) -> list[str]:
@@ -91,6 +151,7 @@ def main() -> int:
             continue
         scanned += 1
         problems += check_file(py)
+        problems += check_model_exit(py)
 
     if problems:
         print(f"check_architecture: FAIL（{scanned} 文件，{len(problems)} 处违规）")

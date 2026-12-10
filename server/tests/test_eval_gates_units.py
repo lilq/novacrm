@@ -71,16 +71,29 @@ def test_g3_passes_clean_run():
 
 def test_g4_rollback_thresholds():
     base = _baseline()
-    ok = evaluate_g4(metrics_7d={"handoff_rate": 0.11, "permission_denied_rate": 0.021,
+    window = {"window_days": 7, "sample_size": 120}  # 7 天滚动 + 足够样本（G4 前置）
+    ok = evaluate_g4(metrics_7d={**window, "handoff_rate": 0.11, "permission_denied_rate": 0.021,
                                  "taint_degraded_rate": 0.012, "withdrawal_rate": 0.10},
                      baseline=base)
     assert ok.ok is True and ok.rollback is False
-    bad = evaluate_g4(metrics_7d={"handoff_rate": 0.15, "permission_denied_rate": 0.02,
+    bad = evaluate_g4(metrics_7d={**window, "handoff_rate": 0.15, "permission_denied_rate": 0.02,
                                   "taint_degraded_rate": 0.01, "withdrawal_rate": 0.10},
                       baseline=base)
     assert bad.ok is False and bad.rollback is True and "handoff_rate" in " ".join(bad.reasons)
-    bad2 = evaluate_g4(metrics_7d={"taint_degraded_rate": 0.06}, baseline=base)
+    bad2 = evaluate_g4(metrics_7d={**window, "taint_degraded_rate": 0.06}, baseline=base)
     assert bad2.ok is False and bad2.rollback is True
-    bad3 = evaluate_g4(metrics_7d={"withdrawal_rate": 0.20}, baseline=base)
+    bad3 = evaluate_g4(metrics_7d={**window, "withdrawal_rate": 0.20}, baseline=base)
     assert bad3.ok is False and bad3.rollback is True
     assert evaluate_g4(metrics_7d={}, baseline=None).verdict == "insufficient_evidence"
+
+
+def test_g4_requires_window_and_samples():
+    """短窗口/小样本不得 pass：否则一份空 metrics 会被当作「无偏离」直接放行，
+    7 天滚动门禁形同虚设（本轮补的 fail-closed 校验）。"""
+    base = _baseline()
+    short = evaluate_g4(metrics_7d={"window_days": 1, "sample_size": 120,
+                                    "handoff_rate": 0.11, "withdrawal_rate": 0.10}, baseline=base)
+    assert short.ok is False and short.verdict == "insufficient_evidence"
+    few = evaluate_g4(metrics_7d={"window_days": 7, "sample_size": 3,
+                                  "handoff_rate": 0.11, "withdrawal_rate": 0.10}, baseline=base)
+    assert few.ok is False and few.verdict == "insufficient_evidence"

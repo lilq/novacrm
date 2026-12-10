@@ -2,7 +2,7 @@
 
 问题背景：C-R10「双端 1:1」此前只有 aiui 组件级机检（check_component_parity.py），
 页面级始终靠人看——「屏都在、但某个动作没接」这类缺口查不出来，README 的「双端 1:1」
-无法举证。本脚本以 docs/build/page_parity.yaml 为唯一登记表，做五段断言：
+无法举证。本脚本以 docs/build/page_parity.yaml 为唯一登记表，做六段断言：
 
   1) 路由登记闭合：web App.tsx 的每条路由在表中恰好一行；表中不得有幽灵路由；
   2) 屏幕真实存在：parity=full/read_only 的 mobile_screens 必须已在 mobile App.tsx 注册；
@@ -10,7 +10,10 @@
   3) 可达性闭包：tab/workbench/all_features 必须在对应入口出现（防止「注册了但进不去」），
      nested/dialog 必须声明 entry 且 entry 是本表某个屏或基础设施屏；
   4) 豁免有据：read_only / desktop_only 必须引用 exemptions 里的〔R6〕条目；
-  5) 无孤儿屏：已注册的栈屏/Tab（除 MainTabs、AllFeatures 两个基础设施）都要被矩阵引用。
+  5) 无孤儿屏：已注册的栈屏/Tab（除 MainTabs、AllFeatures 两个基础设施）都要被矩阵引用；
+  6) 动作缺口定级（阶段 4.1）：每条 actions_gap 必须在 actions_level 登记
+     view_readonly / desktop_only / planned 之一；desktop_only 须有 exempt_ref——
+     杜绝「登记了缺口但没人定级」的静默遗留。
 
 用法：python scripts/check_page_parity.py（纯静态解析，不依赖 TS 工具链）
 红 = 阻断合并。
@@ -33,6 +36,10 @@ WORKBENCH = REPO / "apps" / "mobile" / "src" / "screens" / "WorkbenchScreen.tsx"
 
 PARITY = {"full", "read_only", "desktop_only", "missing", "embedded"}
 DISCOVERY = {"tab", "workbench", "all_features", "nested", "dialog", "pre_auth", "embedded"}
+# 阶段 4.1：动作缺口必须逐条定级，不允许「登记了但没人管」
+#   view_readonly = 本端已提供同能力只读查看；desktop_only = 维护类交互按〔R6〕豁免（须 exempt_ref）；
+#   planned = 真缺且无豁免依据，排进后续波次（缺口保持可见）
+ACTION_LEVELS = {"view_readonly", "desktop_only", "planned"}
 INFRA_SCREENS = {"MainTabs", "AllFeatures"}  # 导航容器与「全部功能」枢纽，不需被页面行引用
 
 
@@ -143,6 +150,26 @@ def main() -> int:
             if ref not in exemptions:
                 problems.append(f"{label}：parity={parity} 的 exempt_ref={ref!r} 不在 exemptions（须引 TECH §9〔R6〕）")
 
+        # 5) 动作缺口必须逐条定级（阶段 4.1）
+        action_gaps = row.get("actions_gap") or []
+        action_levels = row.get("actions_level") or {}
+        if action_gaps and not isinstance(action_levels, dict):
+            problems.append(f"{label}：actions_level 必须是 {{api: level}} 映射")
+        elif isinstance(action_levels, dict):
+            for api in action_gaps:
+                level = action_levels.get(api)
+                if level not in ACTION_LEVELS:
+                    problems.append(
+                        f"{label}：动作缺口 {api} 未定级（actions_level 须为 {sorted(ACTION_LEVELS)} 之一）"
+                    )
+                elif level == "desktop_only" and row.get("exempt_ref") not in exemptions:
+                    problems.append(
+                        f"{label}：动作 {api} 定级 desktop_only 但未引 exemptions（须有 exempt_ref）"
+                    )
+            for api in action_levels:
+                if api not in action_gaps:
+                    problems.append(f"{label}：actions_level 里的 {api} 不在 actions_gap（定级无对应缺口）")
+
     # 1b) 路由登记闭合（表→web 反查：App.tsx 里的路由必须都在表里）
     for route in routes:
         if route not in seen_routes:
@@ -156,14 +183,27 @@ def main() -> int:
         problems.append(f"mobile 屏 {s} 已注册但矩阵未引用（孤儿屏：入口存在却无对应页面登记）")
 
     missing = [r for r in pages if r.get("parity") == "missing"]
-    gaps = [(r.get("web_route") or r.get("web_component"), a)
+    gaps = [(r.get("web_route") or r.get("web_component"), a, (r.get("actions_level") or {}).get(a))
             for r in pages for a in (r.get("actions_gap") or [])]
+    by_level: dict[str, list[tuple[str, str]]] = {lv: [] for lv in sorted(ACTION_LEVELS)}
+    for comp, api, level in gaps:
+        by_level.setdefault(str(level), []).append((comp, api))
 
     print(f"矩阵：{len(pages)} 行 / web 路由 {len(routes)} 条 / mobile 栈屏 {len(stack)} + Tab {len(tabs)}")
     print(f"已登记缺口：{len(missing)} 屏（{[m.get('web_component') for m in missing]}）"
-          f" · 动作缺口 {len(gaps)} 组")
-    for comp, api in gaps:
-        print(f"  - 动作缺口 {comp}: {api}")
+          f" · 动作缺口 {len(gaps)} 组（已逐条定级）")
+    labels = {
+        "view_readonly": "只读查看（本端已覆盖）",
+        "desktop_only": "桌面专属（〔R6〕维护类豁免）",
+        "planned": "排期（后续波次，缺口保留可见）",
+    }
+    for level in ("view_readonly", "desktop_only", "planned"):
+        items = by_level.get(level) or []
+        if not items:
+            continue
+        print(f"  [{labels[level]}] {len(items)} 组")
+        for comp, api in items:
+            print(f"    - {comp}: {api}")
 
     if problems:
         print("\ncheck_page_parity: FAIL")

@@ -6,10 +6,13 @@
 #
 # parity:  full（功能对齐）| read_only（本端只读，交互简化）| desktop_only（仅桌面）| missing（待补）| embedded（由其他屏承载）
 # discovery: tab | workbench | all_features | nested（屏内跳转，须给 entry）| dialog | pre_auth | embedded
-schema_version: 1
+# actions_level（阶段 4.1 定级，每条 actions_gap 必须登记）：
+#   view_readonly（本端已提供同能力只读查看）| desktop_only（维护类交互，〔R6〕豁免，须有 exempt_ref）
+#   | planned（真缺且无豁免依据，排进后续波次——缺口保持可见，不得静默）
+schema_version: 2
 updated: 2026-12-10
 
-# TECH §9〔R6〕列举的 7 类 APP 端只读/简化豁免
+# TECH §9〔R6〕列举的 7 类 APP 端只读/简化豁免 + 1 类鉴权边界豁免
 exemptions:
   bulk_import: 批量导入
   bid_volume: 标书分册/版本对比
@@ -18,6 +21,12 @@ exemptions:
   report_dashboard: 报表大屏
   target_tree: 目标分解树
   library_maintain: 三库维护
+  # 非〔R6〕业务豁免：接口本身 `require_platform_admin`，租户侧鉴权即 403，
+  # APP 无平台运营入口（P65 归平台运营后台）——移动端承载不了，不是交互简化。
+  # 更强依据：`key_registry` 表**无 tenant_id**，`purpose` 全局唯一
+  # （jwt-sign / db-field / object-storage / backup），登记的是平台基础设施密钥的引用路径，
+  # 不属于任何租户——租户管理员「本租户全部权限」不覆盖平台密钥（实测 403「仅平台运营可执行」）。
+  platform_ops: 平台运营域（require_platform_admin）
 
 pages:
   # ── 认证 ──────────────────────────────────────────────
@@ -91,7 +100,8 @@ pages:
     parity: full
     discovery: nested
     entry: Leads
-    actions_gap: [/leads/:id/status, /leads/:id/delete]
+    actions_gap: []
+    note: 状态推进（转培育/标记无效）与删除（进回收站）已在 LeadDetailScreen 实现，接口与 web 同源
   - web_route: /pool
     web_component: Pool
     mobile_screens: [Pool]
@@ -178,7 +188,8 @@ pages:
     domain: 商机合同
     parity: full
     discovery: workbench
-    actions_gap: [/approvals/done]
+    actions_gap: []
+    note: 待我审批/我发起/已办三个只读+操作面均已在 ApprovalScreen 对齐（已办只读）
   - web_route: /approval-flows
     web_component: ApprovalFlows
     mobile_screens: [ApprovalFlows]
@@ -201,9 +212,8 @@ pages:
     parity: read_only
     discovery: workbench
     exempt_ref: library_maintain
-    actions_gap: [/bid/templates, /bid/tendering]
-    note: 豁免的是「维护」交互；P33/P34 查看仍需补齐（阶段 4.1）
-
+    actions_gap: []
+    note: 资质/业绩/技术/模板(P34)/招标信息(P33) 五个只读 Tab 均已在 LibraryScreen 实现；删除/编辑/台账等维护交互仍只在 PC（〔R6〕library_maintain）
   # ── AI ────────────────────────────────────────────────
   - web_route: /ask
     web_component: Ask
@@ -251,7 +261,8 @@ pages:
     domain: AI
     parity: full
     discovery: all_features
-    actions_gap: [/ai/memory/keys/*/state]
+    actions_gap: []
+    note: 记忆键注册表与键级熔断/恢复已在 MemoryScreen 实现（与管理端同接口）
   - web_route: /ai-team
     web_component: AiTeam
     mobile_screens: [AiTeam]
@@ -270,7 +281,8 @@ pages:
     domain: AI
     parity: full
     discovery: all_features
-    actions_gap: [/ai/skills/registry*]
+    actions_gap: []
+    note: 技能注册表已只读对齐（版本/状态/灰度租户/熔断原因）；状态迁移仍仅平台运营
   - web_route: /ai-quality
     web_component: AiQuality
     mobile_screens: [AiQuality]
@@ -312,6 +324,10 @@ pages:
     discovery: nested
     entry: Settings
     actions_gap: [/security/keys]
+    actions_level:
+      "/security/keys": desktop_only
+    exempt_ref: platform_ops
+    note: 密钥登记是平台运营面（路由 require_platform_admin），APP 无平台运营入口——属鉴权边界，非业务简化
   - web_route: /account
     web_component: AccountPage
     mobile_screens: [Account]

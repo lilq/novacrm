@@ -19,7 +19,7 @@ ifeq ($(shell command -v "$(PY)" 2>/dev/null),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
-.PHONY: gate web-check gate-all mobile-bundle mobile-e2e static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
+.PHONY: gate web-check gate-all mobile-bundle mobile-e2e static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate g4-collect runner-default-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
 
 # 本地模型与 reranker 联调凭据（可用环境覆盖；生产档由 .env/密钥管理注入）
 RAG_LLM_KEY ?= nova-dev-local-key
@@ -168,9 +168,21 @@ g3-gate:
 
 # G4 灰度判定（7 天滚动指标）
 EVAL_G4_METRICS ?= var/g4_metrics_7d.json
+# 指标采集（真实表 → var/g4_metrics_7d.json；window_days 不足即 exit 1）
+# 用法：make g4-collect NOVA_TENANT_ID=<租户ID>
+g4-collect:
+	cd server && $(PY) scripts/g4_collect.py --tenant $(NOVA_TENANT_ID) --out ../$(EVAL_G4_METRICS)
 g4-gate:
 	cd server && $(PY) scripts/eval_gate.py g4 --baseline $(EVAL_BASELINE) \
 	  --metrics $(EVAL_G4_METRICS) --evidence-tier production --record
+
+# runner 转默认门禁（阶段 3.6）：shadow 样本量 / 不劣于 legacy / G4 pass / 平台默认开
+# 任一不满足即 exit 1——转默认不再靠人读报告（平台默认开只能走 Alembic 数据迁移）
+# 用法：make runner-default-gate NOVA_TENANT_ID=<租户ID>（影子表按租户 RLS）
+NOVA_TENANT_ID ?= 0
+# ALLOW_SMOKE=1：用户授权的低证据通道（读 var/g4_decision.json，不写 ai_eval_gate）
+runner-default-gate:
+	cd server && NOVA_TENANT_ID=$(NOVA_TENANT_ID) $(PY) scripts/check_runner_default_gate.py $(if $(ALLOW_SMOKE),--allow-smoke,)
 
 # Effect 七断言（需 PG；RUN_ID/PRINCIPALS 由调用方给）
 RUN_ID ?= 0
