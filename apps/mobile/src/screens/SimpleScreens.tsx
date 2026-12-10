@@ -4,7 +4,11 @@ import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiGetFull, apiPost, refreshSession, session } from "../api/client";
+import { createWsSession, type WsLike } from "@nova/shared";
+import { EmptyState } from "../components/ui";
 import { AiBadge, AiEvidencePanel, AiUiRenderer, InvestigationData, UiComponentSpec, UndoCard } from "../components/aiui";
+import { API_HOST } from "../api/host";
+import { colors, extraColors } from "../theme/tokens";
 
 const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
@@ -33,7 +37,7 @@ export function LeadsScreen({ navigation }: { navigation: { navigate: (s: string
         )}
       />
       <TouchableOpacity style={styles.fab} onPress={() => setShowNew(true)}>
-        <Text style={{ color: "#fff", fontSize: 24 }}>＋</Text>
+        <Text style={{ color: extraColors.white, fontSize: 24 }}>＋</Text>
       </TouchableOpacity>
       <NewLeadModal visible={showNew} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); load(); }} />
     </View>
@@ -67,7 +71,7 @@ function NewLeadModal({ visible, onClose, onCreated }: { visible: boolean; onClo
           <TextInput style={styles.input} placeholder="招标编号" value={form.tender_code} onChangeText={(v) => setForm({ ...form, tender_code: v })} />
           <TextInput style={styles.input} placeholder="意向金额（元）" keyboardType="number-pad" value={form.intent_amount} onChangeText={(v) => setForm({ ...form, intent_amount: v })} />
           <View style={{ flexDirection: "row", gap: 10 }}>
-            <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={onClose}>
+            <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: extraColors.hairline }]} onPress={onClose}>
               <Text style={{ textAlign: "center" }}>取消</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.button, { flex: 1 }]} onPress={create} disabled={busy || !form.project_name}>
@@ -105,7 +109,7 @@ export function Customer360Screen() {
           </View>
         )}
       />
-      <Text style={styles.hint}>客户由线索立项生成（双端 1:1 口径：不直接新增客户）</Text>
+      <EmptyState text="客户由线索立项生成（双端 1:1 口径：不直接新增客户）" />
     </View>
   );
 }
@@ -144,21 +148,21 @@ export function TasksScreen() {
         renderItem={({ item }) => (
           <View style={styles.row}>
             <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={[styles.rowTitle, item.status === 1 && { color: "#9ca3af" }]}>{item.title}</Text>
-              <Text style={[styles.meta, item.status === 2 && { color: "#dc2626" }]}>
+              <Text style={[styles.rowTitle, item.status === 1 && { color: extraColors.subtle }]}>{item.title}</Text>
+              <Text style={[styles.meta, item.status === 2 && { color: colors.destructive }]}>
                 {st[item.status]} · {item.deadline?.slice(0, 10) ?? "无期限"}
               </Text>
             </View>
             {item.status !== 1 && (
               <TouchableOpacity style={styles.miniButton} onPress={() => complete(item.id)}>
-                <Text style={{ color: "#2563eb" }}>完成</Text>
+                <Text style={{ color: colors.primary }}>完成</Text>
               </TouchableOpacity>
             )}
           </View>
         )}
       />
       <TouchableOpacity style={styles.fab} onPress={() => setShowNew(true)}>
-        <Text style={{ color: "#fff", fontSize: 24 }}>＋</Text>
+        <Text style={{ color: extraColors.white, fontSize: 24 }}>＋</Text>
       </TouchableOpacity>
       <Modal visible={showNew} transparent animationType="slide" onRequestClose={() => setShowNew(false)}>
         <View style={styles.modalMask}>
@@ -167,7 +171,7 @@ export function TasksScreen() {
             <TextInput style={styles.input} placeholder="任务标题 *" value={title} onChangeText={setTitle} />
             <TextInput style={styles.input} placeholder="期限（YYYY-MM-DD HH:MM，可空）" value={deadline} onChangeText={setDeadline} />
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setShowNew(false)}>
+              <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: extraColors.hairline }]} onPress={() => setShowNew(false)}>
                 <Text style={{ textAlign: "center" }}>取消</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.button, { flex: 1 }]} onPress={create} disabled={busy || !title}>
@@ -219,35 +223,26 @@ export function InboxScreen() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // WS 实时（TECH §7〔T13〕）：notification 事件 → 刷新未读；断线重连前先续期 token
-  //（WS 握手被拒不经过 REST 401 拦截器，旧实现会拿过期 token 5s 高频空转——API 日志已实证）
+  // WS 实时（TECH §7〔T13〕）：notification 帧 → 刷新未读。
+  // 阶段 4.2：连接/重连/续期/去重全部走共享 WsSession（与 web 同一份实现，避免三处各写一遍）。
   React.useEffect(() => {
-    let ws: WebSocket | null = null;
-    let closed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failBackoff = 5000; // token 续期失败退 60s，防过期会话无限重连
-    const connect = () => {
-      if (closed) return;
-      ws = new WebSocket(session.wsUrl(), session.wsProtocols());
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data as string);
-          if (msg.event_id) session.noteEventId(msg.event_id);
-          if (msg.type === "notification") load();
-        } catch { /* 忽略非 JSON 帧（ping） */ }
-      };
-      ws.onclose = () => {
-        if (closed) return;
-        timer = setTimeout(async () => {
-          const ok = await refreshSession();
-          failBackoff = ok ? 5000 : 60000;
-          connect(); // 被拒则再入 onclose 链，按当前 failBackoff 慢速重试
-        }, failBackoff);
-      };
-      ws.onerror = () => ws?.close();
-    };
-    connect();
-    return () => { closed = true; if (timer) clearTimeout(timer); ws?.close(); };
+    const ws = createWsSession({
+      tenantId: session.auth().tenantId ?? "",
+      secure: false,
+      host: API_HOST,
+      protocols: () => session.wsProtocols(),
+      connect: (url, protocols) => new WebSocket(url, protocols) as unknown as WsLike,
+      readCursor: () => null, // 游标由 session 内存镜像维护（AsyncStorage 持久化在 session 内）
+      writeCursor: (id) => session.noteEventId(id),
+      schedule: (fn, ms) => setTimeout(fn, ms),
+      cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+      refresh: refreshSession,
+      onFrame: (msg) => {
+        if (msg.type === "notification") load();
+      },
+    });
+    ws.start();
+    return () => ws.stop();
   }, [load]);
 
   const markRead = async (id: number) => {
@@ -303,7 +298,7 @@ export function InboxScreen() {
               <Text style={styles.meta}>{item.deadline?.slice(0, 10) ?? "无期限"}</Text>
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.empty}>🎉 没有待办</Text>}
+          ListEmptyComponent={<EmptyState text="🎉 没有待办" />}
         />
       ) : tab === "suggestions" ? (
         <FlatList
@@ -326,13 +321,13 @@ export function InboxScreen() {
                   <AiEvidencePanel investigation={item.investigation} />
                   <View style={{ flexDirection: "row", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                     <TouchableOpacity style={styles.miniButton} onPress={() => suggestionTask(item)}>
-                      <Text style={{ color: "#2563eb", fontSize: 12 }}>采纳并建任务</Text>
+                      <Text style={{ color: colors.primary, fontSize: 12 }}>采纳并建任务</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.miniButton} onPress={() => suggestionFeedback(item.id, "accept")}>
-                      <Text style={{ color: "#2563eb", fontSize: 12 }}>采纳</Text>
+                      <Text style={{ color: colors.primary, fontSize: 12 }}>采纳</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.miniButton} onPress={() => suggestionFeedback(item.id, "ignore")}>
-                      <Text style={{ color: "#6b7280", fontSize: 12 }}>忽略</Text>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>忽略</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -344,10 +339,10 @@ export function InboxScreen() {
                   <Text style={styles.meta} numberOfLines={3}>{JSON.stringify(item.diff ?? {})}</Text>
                   <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
                     <TouchableOpacity style={styles.miniButton} onPress={() => decidePlan(item.id, true)}>
-                      <Text style={{ color: "#2563eb", fontSize: 12 }}>确认执行</Text>
+                      <Text style={{ color: colors.primary, fontSize: 12 }}>确认执行</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.miniButton} onPress={() => decidePlan(item.id, false)}>
-                      <Text style={{ color: "#6b7280", fontSize: 12 }}>拒绝</Text>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>拒绝</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -358,13 +353,13 @@ export function InboxScreen() {
               )}
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.empty}>今天没有需要 AI 帮你判断的事</Text>}
+          ListEmptyComponent={<EmptyState text="今天没有需要 AI 帮你判断的事" />}
         />
       ) : (
         <View style={{ flex: 1 }}>
           {unread > 0 && (
             <TouchableOpacity style={styles.readAllButton} onPress={readAll}>
-              <Text style={{ color: "#2563eb", fontSize: 13 }}>全部已读</Text>
+              <Text style={{ color: colors.primary, fontSize: 13 }}>全部已读</Text>
             </TouchableOpacity>
           )}
           <FlatList
@@ -379,14 +374,14 @@ export function InboxScreen() {
               >
                 <Text style={{ fontSize: 16, marginRight: 8 }}>{ICON[item.category] ?? "📣"}</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.rowTitle, item.read && { color: "#6b7280" }]}>{item.title}</Text>
+                  <Text style={[styles.rowTitle, item.read && { color: colors.mutedForeground }]}>{item.title}</Text>
                   {item.content ? <Text style={styles.meta}>{item.content}</Text> : null}
-                  <Text style={[styles.meta, { color: "#d1d5db" }]}>{item.time?.slice(0, 16).replace("T", " ")}</Text>
+                  <Text style={[styles.meta, { color: colors.border }]}>{item.time?.slice(0, 16).replace("T", " ")}</Text>
                 </View>
                 {!item.read && <View style={styles.unreadDot} />}
               </TouchableOpacity>
             )}
-            ListEmptyComponent={<Text style={styles.empty}>暂无消息</Text>}
+            ListEmptyComponent={<EmptyState text="暂无消息" />}
           />
         </View>
       )}
@@ -395,26 +390,24 @@ export function InboxScreen() {
 }
 
 const styles = StyleSheet.create({
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  suggCard: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8 },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  suggCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8 },
   rowUnread: { backgroundColor: "#eff6ff" },
-  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#2563eb" },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
   readAllButton: { alignItems: "flex-end", paddingHorizontal: 16, paddingTop: 12 },
   tabs: { flexDirection: "row", padding: 12, gap: 8 },
-  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 10, padding: 8, alignItems: "center" },
-  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  tabText: { fontSize: 13, color: "#374151" },
-  tabTextOn: { color: "#fff", fontWeight: "600" },
+  tab: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 8, alignItems: "center" },
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { fontSize: 13, color: extraColors.foregroundSoft },
+  tabTextOn: { color: extraColors.white, fontWeight: "600" },
   rowTitle: { fontSize: 14, flexShrink: 1, marginRight: 8 },
-  meta: { fontSize: 12, color: "#6b7280" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
-  hint: { fontSize: 12, color: "#9ca3af", textAlign: "center", padding: 12 },
-  fab: { position: "absolute", right: 20, bottom: 24, width: 52, height: 52, borderRadius: 26, backgroundColor: "#2563eb", alignItems: "center", justifyContent: "center", elevation: 4 },
-  miniButton: { borderWidth: 1, borderColor: "#2563eb", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
+  meta: { fontSize: 12, color: colors.mutedForeground },
+  fab: { position: "absolute", right: 20, bottom: 24, width: 52, height: 52, borderRadius: 26, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center", elevation: 4 },
+  miniButton: { borderWidth: 1, borderColor: colors.primary, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20 },
   modalTitle: { fontSize: 16, fontWeight: "600", marginBottom: 12 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
-  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 13, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
+  button: { backgroundColor: colors.primary, borderRadius: 10, padding: 13, alignItems: "center" },
+  buttonText: { color: extraColors.white, fontWeight: "600" },
 });

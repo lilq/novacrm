@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 
 from infra.db import bind_tenant, dispose_engine, get_session_factory
 from infra.security import hash_password
-from modules.crm.models import CrmLead, CrmReceivables, CrmReceivablesPlan
+from modules.crm.models import CrmReceivables, CrmReceivablesPlan
 from modules.crm import service as crm
 from modules.identity.models import SysMembership, SysRole, SysTenant, SysUser
 

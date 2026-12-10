@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import ARRAY, JSON, BigInteger, DateTime, String, Text
+from sqlalchemy import ARRAY, BigInteger, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import Base

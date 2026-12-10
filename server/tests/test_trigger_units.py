@@ -100,7 +100,7 @@ async def test_inferred_task_no_business_write(db_ready):
       - crm_lead 行**未被修改**（version/字段不变——业务写 = 0）
     """
     from api.tool_handlers import register_all  # noqa: F401
-    from infra.db import get_session_factory, tenant_session
+    from infra.db import tenant_session
     from infra.snowflake import new_id
     from modules.crm.models import CrmLead
     from worker.trigger_tasks import run_trigger_task_safe

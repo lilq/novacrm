@@ -1,5 +1,6 @@
 /** P10 客户合并（I7）：两条重复档案并成一条——来源客户的联系人/商机/合同/拜访/跟进/任务改挂到保留客户，
  *  空字段由来源补齐，来源客户进回收站（可恢复）。仅租户管理员可执行；执行前必须先看合并预览。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -58,21 +59,21 @@ export default function MergeCustomers() {
   const name = (id: string) => list.find((c) => c.id === id)?.customer_name ?? id;
   const pick = (
     <div className={`${CARD} p-3 flex flex-wrap gap-2 items-end text-sm`}>
-      <input className={`${INPUT} w-40`} placeholder="按名称筛选" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-      <label className="text-xs text-gray-500">
+      <Input className={`${INPUT} w-40`} placeholder="按名称筛选" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+      <label className="text-xs text-muted-foreground">
         来源客户（被合并）
-        <select className={`${INPUT} ml-2 w-52`} value={sourceId} onChange={(e) => { setSourceId(e.target.value); setConfirmed(false); }}>
+        <NativeSelect className={`${INPUT} ml-2 w-52`} value={sourceId} onChange={(e) => { setSourceId(e.target.value); setConfirmed(false); }}>
           <option value="">选择</option>
           {list.filter((c) => c.id !== targetId).map((c) => <option key={c.id} value={c.id}>{c.customer_name} · {c.customer_code}</option>)}
-        </select>
+        </NativeSelect>
       </label>
-      <button className={BTN_PLAIN} title="交换来源与保留" onClick={() => { setSourceId(targetId); setTargetId(sourceId); setConfirmed(false); }}>⇄ 交换</button>
-      <label className="text-xs text-gray-500">
+      <Button className={BTN_PLAIN} title="交换来源与保留" onClick={() => { setSourceId(targetId); setTargetId(sourceId); setConfirmed(false); }}>⇄ 交换</Button>
+      <label className="text-xs text-muted-foreground">
         保留客户
-        <select className={`${INPUT} ml-2 w-52`} value={targetId} onChange={(e) => { setTargetId(e.target.value); setConfirmed(false); }}>
+        <NativeSelect className={`${INPUT} ml-2 w-52`} value={targetId} onChange={(e) => { setTargetId(e.target.value); setConfirmed(false); }}>
           <option value="">选择</option>
           {list.filter((c) => c.id !== sourceId).map((c) => <option key={c.id} value={c.id}>{c.customer_name} · {c.customer_code}</option>)}
-        </select>
+        </NativeSelect>
       </label>
     </div>
   );
@@ -100,30 +101,30 @@ export default function MergeCustomers() {
             <div className={`${CARD} p-4 text-sm space-y-1`}>
               <div className="font-medium">来源 → 改挂后进回收站</div>
               <div>{p.source.name} <span className="text-gray-400">{p.source.code}</span></div>
-              <div className="text-gray-500">建档 {fmtTime(p.source.created_at)}</div>
+              <div className="text-muted-foreground">建档 {fmtTime(p.source.created_at)}</div>
             </div>
             <div className={`${CARD} p-4 text-sm space-y-1`}>
               <div className="font-medium">保留</div>
               <div>{p.target.name} <span className="text-gray-400">{p.target.code}</span></div>
-              <div className="text-gray-500">建档 {fmtTime(p.target.created_at)}</div>
+              <div className="text-muted-foreground">建档 {fmtTime(p.target.created_at)}</div>
             </div>
           </div>
           <div className={`${CARD} overflow-hidden`}>
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-500">
-                <tr><th className={TH}>字段</th><th className={TH}>来源</th><th className={TH}>保留</th><th className={TH}>处理</th></tr>
-              </thead>
-              <tbody>
+            <Table className="w-full text-sm">
+              <TableHeader className="bg-secondary text-muted-foreground">
+                <TableRow><TableHead className={TH}>字段</TableHead><TableHead className={TH}>来源</TableHead><TableHead className={TH}>保留</TableHead><TableHead className={TH}>处理</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
                 {p.diff.map((d) => (
-                  <tr key={d.field} className="border-t">
-                    <td className={TD}>{FIELD_LABELS[d.field] ?? d.field}</td>
-                    <td className={`${TD} text-gray-500`}>{d.source ?? "-"}</td>
-                    <td className={TD}>{d.target ?? "-"}</td>
-                    <td className={TD}>{d.action}</td>
-                  </tr>
+                  <TableRow key={d.field} className="border-t">
+                    <TableCell className={TD}>{FIELD_LABELS[d.field] ?? d.field}</TableCell>
+                    <TableCell className={`${TD} text-muted-foreground`}>{d.source ?? "-"}</TableCell>
+                    <TableCell className={TD}>{d.target ?? "-"}</TableCell>
+                    <TableCell className={TD}>{d.action}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
           <div className={`${CARD} p-4 text-sm`}>
             <div className="font-medium mb-2">将改挂到保留客户的关联对象</div>
@@ -135,12 +136,12 @@ export default function MergeCustomers() {
           </div>
           <div className="flex items-center gap-3 text-sm">
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              <Input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
               我已核对预览，确认把「{name(sourceId)}」合并到「{name(targetId)}」
             </label>
-            <button className={BTN} disabled={!confirmed || merge.isPending} onClick={() => merge.mutate()}>
+            <Button className={BTN} disabled={!confirmed || merge.isPending} onClick={() => merge.mutate()}>
               {merge.isPending ? "合并中…" : "执行合并"}
-            </button>
+            </Button>
           </div>
         </>
       )}

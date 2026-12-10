@@ -67,7 +67,6 @@ async def _search_retry(session, _user, q, k=3):
 
 
 async def main() -> int:
-    from sqlalchemy import text
     from infra.db import get_session_factory, bind_tenant
     from modules.kb import service as kb
 

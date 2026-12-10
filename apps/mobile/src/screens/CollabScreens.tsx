@@ -7,7 +7,10 @@
 import React, { useCallback, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { leadImportRowSchema } from "@nova/shared/schemas";
+import { colors, extraColors } from "../theme/tokens";
 
 const money = (v: number | string | null | undefined) =>
   v == null || v === "" ? "-" : `${Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`;
@@ -69,30 +72,30 @@ export function ReportsScreen() {
     <View style={{ flex: 1 }}>
       <View style={S.regBar}>
         <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="周期(YYYY / YYYY-Qn / YYYY-MM)" value={period} onChangeText={setPeriod} />
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => loadReport(current, period)}><Text style={{ color: "#fff", fontSize: 12 }}>查询</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => loadReport(current, period)}><Text style={{ color: extraColors.white, fontSize: 12 }}>查询</Text></TouchableOpacity>
       </View>
       <View style={S.tabRowWrap}>
         {reports.map((r) => (
           <TouchableOpacity key={r.key} style={[S.chip, current === r.key && S.chipActive]} onPress={() => { setCurrent(r.key); loadReport(r.key, period); }}>
-            <Text style={{ fontSize: 11, color: current === r.key ? "#fff" : "#374151" }}>{r.name}</Text>
+            <Text style={{ fontSize: 11, color: current === r.key ? extraColors.white : extraColors.foregroundSoft }}>{r.name}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      {error ? <Text style={S.empty}>{error}</Text> : (
+      {error ? <EmptyState text={error} /> : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
           {data && (
             <>
               <View style={S.card}>
                 {data.columns.map(([col, label]) => (
                   <View key={col} style={[S.timelineRow, { borderTopWidth: 0 }]}>
-                    <Text style={{ width: 110, fontSize: 12, color: "#6b7280" }}>{label}</Text>
+                    <Text style={{ width: 110, fontSize: 12, color: colors.mutedForeground }}>{label}</Text>
                     {data.rows.map((row, i) => (
-                      <Text key={i} style={{ fontSize: 12, color: "#374151", minWidth: 84 }}>{cellText(col, row[col])}</Text>
+                      <Text key={i} style={{ fontSize: 12, color: extraColors.foregroundSoft, minWidth: 84 }}>{cellText(col, row[col])}</Text>
                     ))}
                   </View>
                 ))}
               </View>
-              {data.rows.length === 0 && <Text style={S.empty}>查询结果为空</Text>}
+              {data.rows.length === 0 && <EmptyState text="查询结果为空" />}
               {data.summary && (
                 <View style={S.card}>
                   <Text style={S.cardTitle}>汇总</Text>
@@ -168,7 +171,7 @@ export function MergeCustomersScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       {me && !admin && <Text style={S.notice}>仅租户管理员可执行客户合并(数据范围=全租户或 tenant_admin 角色)。</Text>}
       <View style={S.regBar}>
         <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="按名称筛选" value={keyword} onChangeText={(v) => { setKeyword(v); void load(v); }} />
@@ -178,7 +181,7 @@ export function MergeCustomersScreen() {
         <View style={S.pickerRow}>
           {customers.filter((c) => c.id !== targetId).map((c) => (
             <TouchableOpacity key={c.id} style={[S.chip, sourceId === c.id && S.chipActive]} onPress={() => { setSourceId(c.id); setConfirmed(false); void loadPreview(c.id, targetId); }}>
-              <Text style={{ fontSize: 11, color: sourceId === c.id ? "#fff" : "#374151" }}>{c.customer_name} · {c.customer_code}</Text>
+              <Text style={{ fontSize: 11, color: sourceId === c.id ? extraColors.white : extraColors.foregroundSoft }}>{c.customer_name} · {c.customer_code}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -186,7 +189,7 @@ export function MergeCustomersScreen() {
         <View style={S.pickerRow}>
           {customers.filter((c) => c.id !== sourceId).map((c) => (
             <TouchableOpacity key={c.id} style={[S.chip, targetId === c.id && S.chipActive]} onPress={() => { setTargetId(c.id); setConfirmed(false); void loadPreview(sourceId, c.id); }}>
-              <Text style={{ fontSize: 11, color: targetId === c.id ? "#fff" : "#374151" }}>{c.customer_name} · {c.customer_code}</Text>
+              <Text style={{ fontSize: 11, color: targetId === c.id ? extraColors.white : extraColors.foregroundSoft }}>{c.customer_name} · {c.customer_code}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -207,14 +210,14 @@ export function MergeCustomersScreen() {
             <TouchableOpacity
               style={[S.btn, admin ? S.btnPrimary : S.btnPlain, { marginTop: 8 }]}
               onPress={() => (confirmed ? merge() : setConfirmed(true))}>
-              <Text style={{ color: admin ? (confirmed ? "#fff" : "#2563eb") : "#9ca3af", fontSize: 13 }}>
+              <Text style={{ color: admin ? (confirmed ? extraColors.white : colors.primary) : extraColors.subtle, fontSize: 13 }}>
                 {confirmed ? "⚠️ 确认执行合并(不可自动撤销)" : "已核对预览,允许合并"}
               </Text>
             </TouchableOpacity>
           </>
         )}
         {sourceId && targetId && !preview && <Text style={S.meta}>加载预览中…</Text>}
-        {!customers.length && <Text style={S.empty}>暂无客户</Text>}
+        {!customers.length && <EmptyState text="暂无客户" />}
       </ScrollView>
     </View>
   );
@@ -271,7 +274,7 @@ export function CollisionsScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       {joined === false && <Text style={S.notice}>本企业尚未接入集团——集团查重只在同一集团的子公司之间进行,请先在集团工作台接入。</Text>}
       <View style={{ padding: 12 }}>
         <TextInput style={S.input} placeholder="项目名称" value={form.project_name} onChangeText={(v) => setForm({ ...form, project_name: v })} />
@@ -279,7 +282,7 @@ export function CollisionsScreen() {
         <TouchableOpacity
           style={[S.btn, S.btnPrimary, (!form.project_name && !form.tender_code) || joined === false ? { opacity: 0.5 } : {}]}
           onPress={check}>
-          <Text style={{ color: "#fff", fontSize: 13 }}>集团查重</Text>
+          <Text style={{ color: extraColors.white, fontSize: 13 }}>集团查重</Text>
         </TouchableOpacity>
       </View>
       {hits && (
@@ -290,7 +293,7 @@ export function CollisionsScreen() {
               <Text style={S.cardTitle}>{h.tenant_name} · {h.project_name_mask}(阶段 {h.stage_code})</Text>
               <Text style={S.meta}>命中依据:{HIT_BY[h.hit_by] ?? h.hit_by}</Text>
               <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 6, alignSelf: "flex-start" }]} onPress={() => { setHit(h); void apiGet<{ id: string; project_name: string }[]>(`/opportunities?keyword=${encodeURIComponent(oppKw)}&page_size=200`).then(setOpps); }}>
-                <Text style={{ fontSize: 12, color: "#2563eb" }}>申请仲裁</Text>
+                <Text style={{ fontSize: 12, color: colors.primary }}>申请仲裁</Text>
               </TouchableOpacity>
             </View>
           ))}
@@ -302,8 +305,8 @@ export function CollisionsScreen() {
           <View key={r.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{r.project_name}</Text>
-              <Text style={[S.badge, { backgroundColor: r.status === 0 ? "#fef3c7" : "#dcfce7", color: r.status === 0 ? "#b45309" : "#166534" }]}>{CSTATUS[r.status] ?? r.status}</Text>
-              {r.escalated_at && <Text style={[S.badge, { backgroundColor: "#fee2e2", color: "#991b1b" }]}>已升级</Text>}
+              <Text style={[S.badge, { backgroundColor: r.status === 0 ? "#fef3c7" : extraColors.successBg, color: r.status === 0 ? extraColors.warning : extraColors.success }]}>{CSTATUS[r.status] ?? r.status}</Text>
+              {r.escalated_at && <Text style={[S.badge, { backgroundColor: extraColors.dangerBg, color: extraColors.dangerStrong }]}>已升级</Text>}
             </View>
             <Text style={S.meta}>我的角色 {CROLE[r.my_role] ?? r.my_role} · 对方 {r.peer_tenant_name} · SLA {fmtTime(r.sla_due_at)}</Text>
             <Text style={S.meta}>{r.decision_note ?? r.reason ?? "-"}</Text>
@@ -324,14 +327,14 @@ export function CollisionsScreen() {
               <View style={S.pickerRow}>
                 {opps.map((o) => (
                   <TouchableOpacity key={o.id} style={[S.chip, req.opp_id === o.id && S.chipActive]} onPress={() => setReq({ ...req, opp_id: o.id })}>
-                    <Text style={{ fontSize: 11, color: req.opp_id === o.id ? "#fff" : "#374151" }} numberOfLines={1}>{o.project_name}</Text>
+                    <Text style={{ fontSize: 11, color: req.opp_id === o.id ? extraColors.white : extraColors.foregroundSoft }} numberOfLines={1}>{o.project_name}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
               <TextInput style={S.input} placeholder="申请理由(同一招标项目的依据)" multiline value={req.reason} onChangeText={(v) => setReq({ ...req, reason: v })} />
               <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setHit(null)}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
-                <TouchableOpacity style={[S.btn, S.btnPrimary, !req.opp_id && { opacity: 0.5 }]} onPress={submit}><Text style={{ color: "#fff" }}>提交申请</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setHit(null)}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPrimary, !req.opp_id && { opacity: 0.5 }]} onPress={submit}><Text style={{ color: extraColors.white }}>提交申请</Text></TouchableOpacity>
               </View>
             </View>
           </ScrollView>
@@ -365,6 +368,17 @@ export function LeadImportScreen() {
   const confirm = async () => {
     const rows = parse();
     if (!rows.length) { e.setMsg({ ok: false, text: "没有可导入的行(第一列为项目名称)" }); return; }
+    // 阶段 4.4：提交前用**双端同一份** schema 兜底（与 web 的导入向导、服务端 LeadCreate 同口径）。
+    // 不引 RHF：RN 侧只做 safeParse，避免把表单库拖进 Metro。
+    for (const r of rows) {
+      const parsed = leadImportRowSchema.safeParse({
+        project_name: r.project_name, contact_mobile: r.contact_mobile,
+      });
+      if (!parsed.success) {
+        e.setMsg({ ok: false, text: `「${r.project_name || "空行"}」：${parsed.error.issues[0]?.message ?? "校验失败"}` });
+        return;
+      }
+    }
     setBusy(true);
     try {
       const d = await apiPost<ConfirmResult>("/leads/import/confirm", { rows });
@@ -376,7 +390,7 @@ export function LeadImportScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         <Text style={S.meta}>每行一条线索,字段顺序:项目名称,联系人,手机,招标编号,金额(仅项目名称必填)。查重口径:招标编号精确 / 项目名前 12 字相似,重复行由服务端跳过并回执〔R20〕。XLSX/CSV 文件上传与逐行预览在 PC 端导入向导。</Text>
         <TextInput
@@ -384,7 +398,7 @@ export function LeadImportScreen() {
           placeholder={"示例:\n幕墙幕墙项目,张三,13800000001,TB-2026-001,500000"}
           value={csv} multiline onChangeText={setCsv} />
         <TouchableOpacity style={[S.btn, S.btnPrimary, busy && { opacity: 0.5 }, { marginTop: 10 }]} onPress={confirm} disabled={busy}>
-          <Text style={{ color: "#fff", fontSize: 13 }}>{busy ? "导入中…" : "确认导入"}</Text>
+          <Text style={{ color: extraColors.white, fontSize: 13 }}>{busy ? "导入中…" : "确认导入"}</Text>
         </TouchableOpacity>
         {result && (
           <View style={S.card}>
@@ -398,26 +412,25 @@ export function LeadImportScreen() {
 }
 
 const S = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#fffbeb", color: "#b45309" },
-  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
+  notice: { fontSize: 12, padding: 10, backgroundColor: "#fffbeb", color: extraColors.warning },
+  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
   tabRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10 },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  sectionTitle: { fontSize: 13, fontWeight: "600", color: "#374151", marginTop: 10, marginBottom: 6 },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft, marginTop: 10, marginBottom: 6 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 14, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 20 },
   modalBoxScroll: { maxHeight: "85%", flexGrow: 0 },
-  modalBoxWide: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: "#111827" },
+  modalBoxWide: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: colors.foreground },
   timelineRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 7 },
 });

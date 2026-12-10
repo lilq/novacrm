@@ -21,14 +21,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra import storage
-from infra.llm_gateway import LlmUnavailable, chat_completion
-from infra.llm_json import parse_json_object, squash
+from infra.llm_gateway import LlmUnavailable
+from infra.llm_json import parse_json_object
 from infra.ocr import OCR_MIN_CONFIDENCE, ocr_bytes
-from infra.snowflake import new_id
 from modules.bid.models import BidRequest, TenderDoc
-from modules.bid.service import (PARSE_DONE, PARSE_FAILED, PARSE_LOWCONF, PARSE_PENDING,
-                                 PARSE_RUNNING)
+from modules.bid.service import (PARSE_DONE, PARSE_FAILED, PARSE_LOWCONF, PARSE_RUNNING)
 from modules.kb.models import SysFile
+from infra.model_call import call_model
 
 log = logging.getLogger("nova.bid.extract")
 
@@ -152,7 +151,7 @@ async def llm_extract(text: str, tenant_id: int, *, skill_body: str | None = Non
     system = (skill_body or
               "你是严格的招标信息抽取器：只输出 JSON，不编造原文没有的内容"
               "（forbid_claim_without_grounding）。")
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
         system=system,
         user_content=_extract_prompt(text), response_json=True, max_tokens=2500, temperature=0.1,

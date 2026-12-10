@@ -1,9 +1,11 @@
 /** 问一问（P02，双端 1:1）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40）。 */
 
+import { EmptyState } from "../components/ui";
 import React, { useRef, useState } from "react";
 import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Switch } from "react-native";
 import { apiGet, apiPost, ApiError, session } from "../api/client";
 import { AgenticTrace, AgenticTraceData, AiBadge, CitationList, DegradedNotice, SourcePanel } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Hit {
   chunk_id: string; doc_id: string; doc_version: number; seq: number;
@@ -43,6 +45,11 @@ const SPACE_LABELS: Record<string, string> = {
   competitor: "竞对情报", manual_upload: "个人上传",
 };
 
+type StreamFrame = {
+  type?: string; run_id?: string; delta?: string; seq?: number;
+  status?: string; error?: string; event_id?: string;
+};
+
 export default function AskScreen() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
@@ -57,23 +64,21 @@ export default function AskScreen() {
   const askDirect = async (query: string) => {
     setStream({ status: "pending", text: "" });
     runRef.current = null;
+    session.resetWsDedupe();
     const ws = new WebSocket(session.wsUrl(), session.wsProtocols());
     wsRef.current = ws;
     ws.onmessage = (ev) => {
-      try {
-        const m = JSON.parse(ev.data as string);
-        if (m.event_id) session.noteEventId(m.event_id);
-        if (m.type === "ai.stream.begin") {
-          runRef.current = m.run_id;
-          setStream({ status: "streaming", text: "" });
-        } else if (m.type === "ai.stream.delta" && (!runRef.current || m.run_id === runRef.current)) {
-          setStream((s) => ({ status: "streaming", text: s.text + (m.delta ?? "") }));
-        } else if (m.type === "ai.stream.end" && (!runRef.current || m.run_id === runRef.current)) {
-          setStream({ status: m.status === "ok" ? "done" : "error", text: "", error: m.error });
-          ws.close();
-        }
-      } catch {
-        /* 非 JSON 帧忽略 */
+      // 阶段 4.2：解析/去重/游标统一走共享会话（重复帧与补发重放在这里被丢弃）
+      const m = session.acceptFrame(ev.data) as StreamFrame | null;
+      if (!m) return;
+      if (m.type === "ai.stream.begin") {
+        runRef.current = String(m.run_id ?? "");
+        setStream({ status: "streaming", text: "" });
+      } else if (m.type === "ai.stream.delta" && (!runRef.current || String(m.run_id) === runRef.current)) {
+        setStream((prev) => ({ status: "streaming", text: prev.text + (m.delta ?? "") }));
+      } else if (m.type === "ai.stream.end" && (!runRef.current || String(m.run_id) === runRef.current)) {
+        setStream({ status: m.status === "ok" ? "done" : "error", text: "", error: m.error });
+        ws.close();
       }
     };
     ws.onerror = () => setStream((s) => (s.status === "done" ? s : { status: "error", text: "", error: "WS 断开" }));
@@ -143,7 +148,7 @@ export default function AskScreen() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={{ flex: 1 }}>
         {kbDisabled && (
-          <View style={styles.disabledBar}><Text style={{ color: "#b45309", fontSize: 12 }}>知识问答未开启（ff_rag）：请到「设置」开启</Text></View>
+          <View style={styles.disabledBar}><Text style={{ color: extraColors.warning, fontSize: 12 }}>知识问答未开启（ff_rag）：请到「设置」开启</Text></View>
         )}
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
           <View style={{ flexDirection: "row", marginBottom: 12 }}>
@@ -167,9 +172,9 @@ export default function AskScreen() {
               <View style={styles.answerCard}>
                 <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 6 }}><AiBadge /></View>
                 {stream.status === "error" ? (
-                  <Text style={{ color: "#dc2626", fontSize: 13 }}>{stream.error ?? "直答失败"}</Text>
+                  <Text style={{ color: colors.destructive, fontSize: 13 }}>{stream.error ?? "直答失败"}</Text>
                 ) : (
-                  <Text style={{ fontSize: 13, color: "#1f2937", lineHeight: 20 }}>
+                  <Text style={{ fontSize: 13, color: colors.sidebarAccent, lineHeight: 20 }}>
                     {stream.text || (stream.status === "pending" ? "受理中…" : "")}
                     {stream.status === "streaming" ? "▍" : ""}
                   </Text>
@@ -179,12 +184,12 @@ export default function AskScreen() {
             </View>
           )}
           {mode === "kb" && !turns.length && (
-            <Text style={styles.empty}>向知识库提问，答案带原文引用；没有依据的问题会被拒答（不编造）。{"\n\n"}例：「幕墙龙骨装好后要做哪些试验？」</Text>
+            <EmptyState>向知识库提问，答案带原文引用；没有依据的问题会被拒答（不编造）。{"\n\n"}例：「幕墙龙骨装好后要做哪些试验？」</EmptyState>
           )}
           {mode === "kb" && turns.map((t, i) => (
             <View key={i} style={{ marginBottom: 14 }}>
               <View style={styles.qBubble}>
-                <Text style={{ color: "#fff", fontSize: 14 }}>{t.q}</Text>
+                <Text style={{ color: extraColors.white, fontSize: 14 }}>{t.q}</Text>
               </View>
               {t.error ? (
                 <View style={styles.errBox}><Text style={styles.errText}>{t.error}</Text></View>
@@ -192,13 +197,13 @@ export default function AskScreen() {
                 <View style={{ marginTop: 8 }}>
                   {t.resp.refused ? (
                     <View style={styles.refuseBox}>
-                      <Text style={{ color: "#b45309", fontSize: 13, lineHeight: 19 }}>⚠️ {t.resp.refuse_reason}</Text>
+                      <Text style={{ color: extraColors.warning, fontSize: 13, lineHeight: 19 }}>⚠️ {t.resp.refuse_reason}</Text>
                     </View>
                   ) : (
                     <>
                     {t.resp.answer_refused ? (
                       <View style={styles.refuseBox}>
-                        <Text style={{ color: "#b45309", fontSize: 13, lineHeight: 19 }}>
+                        <Text style={{ color: extraColors.warning, fontSize: 13, lineHeight: 19 }}>
                           ⚠️ 资料不足以作答：{t.resp.answer_refuse_reason ?? "未找到与问题相关的依据"}（下方为最相关片段）
                         </Text>
                       </View>
@@ -210,7 +215,7 @@ export default function AskScreen() {
                             <Text style={styles.degradeBadge}>答案降级：{t.resp.answer_degraded_reason ?? "模型暂不可用"}</Text>
                           ) : null}
                         </View>
-                        <Text style={{ fontSize: 13, color: "#1f2937", lineHeight: 20 }}>{t.resp.answer}</Text>
+                        <Text style={{ fontSize: 13, color: colors.sidebarAccent, lineHeight: 20 }}>{t.resp.answer}</Text>
                         {/* C-R10/P1-05：引用列表走共享组件（逐字回指；命中片段交互保留在下方 hits 区 */}
                         <CitationList
                           citations={(t.resp.citations ?? []).map((c) => {
@@ -257,23 +262,23 @@ export default function AskScreen() {
                             {fullChunk[h.chunk_id] && fullChunk[h.chunk_id] !== "loading" && (
                               <>
                                 {(fullChunk[h.chunk_id] as ChunkFull).stale_note && (
-                                  <Text style={{ color: "#b45309", fontSize: 11, marginTop: 4 }}>{(fullChunk[h.chunk_id] as ChunkFull).stale_note}</Text>
+                                  <Text style={{ color: extraColors.warning, fontSize: 11, marginTop: 4 }}>{(fullChunk[h.chunk_id] as ChunkFull).stale_note}</Text>
                                 )}
-                                <Text style={{ fontSize: 12, color: "#374151", marginTop: 6, lineHeight: 19 }}>
+                                <Text style={{ fontSize: 12, color: extraColors.foregroundSoft, marginTop: 6, lineHeight: 19 }}>
                                   {(fullChunk[h.chunk_id] as ChunkFull).text}
                                 </Text>
                               </>
                             )}
                             <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
                               {fbDone[h.chunk_id] ? (
-                                <Text style={{ color: "#9ca3af", fontSize: 12 }}>已反馈 ✓</Text>
+                                <Text style={{ color: extraColors.subtle, fontSize: 12 }}>已反馈 ✓</Text>
                               ) : (
                                 <>
                                   <TouchableOpacity style={styles.fbBtn} onPress={() => sendFeedback(t.q, h, true)}>
-                                    <Text style={{ fontSize: 12, color: "#166534" }}>👍 有用</Text>
+                                    <Text style={{ fontSize: 12, color: extraColors.success }}>👍 有用</Text>
                                   </TouchableOpacity>
                                   <TouchableOpacity style={styles.fbBtn} onPress={() => sendFeedback(t.q, h, false)}>
-                                    <Text style={{ fontSize: 12, color: "#991b1b" }}>👎 不准确</Text>
+                                    <Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>👎 不准确</Text>
                                   </TouchableOpacity>
                                 </>
                               )}
@@ -302,7 +307,7 @@ export default function AskScreen() {
             onSubmitEditing={ask}
           />
           <TouchableOpacity style={[styles.askBtn, (busy || q.trim().length < 2) && { opacity: 0.5 }]} onPress={ask} disabled={busy}>
-            <Text style={{ color: "#fff", fontWeight: "600", fontSize: 14 }}>{busy ? "…" : "提问"}</Text>
+            <Text style={{ color: extraColors.white, fontWeight: "600", fontSize: 14 }}>{busy ? "…" : "提问"}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -311,28 +316,27 @@ export default function AskScreen() {
 }
 
 const styles = StyleSheet.create({
-  modeBtn: { paddingVertical: 5, paddingHorizontal: 12, borderWidth: 1, borderColor: "#e5e7eb", backgroundColor: "#fff" },
-  modeBtnActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  modeBtnText: { color: "#6b7280", fontSize: 12 },
-  modeBtnTextActive: { color: "#fff", fontWeight: "600" },
+  modeBtn: { paddingVertical: 5, paddingHorizontal: 12, borderWidth: 1, borderColor: extraColors.hairline, backgroundColor: extraColors.white },
+  modeBtnActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  modeBtnText: { color: colors.mutedForeground, fontSize: 12 },
+  modeBtnTextActive: { color: extraColors.white, fontWeight: "600" },
   answerCard: { backgroundColor: "#eff6ff", borderColor: "#bfdbfe", borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
-  aiBadge: { color: "#fff", backgroundColor: "#2563eb", fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  degradeBadge: { color: "#b45309", backgroundColor: "#fffbeb", borderColor: "#fde68a", borderWidth: 1, fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 6, overflow: "hidden" },
-  citeBtn: { backgroundColor: "#fff", borderColor: "#93c5fd", borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32, lineHeight: 21 },
+  aiBadge: { color: extraColors.white, backgroundColor: colors.primary, fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
+  degradeBadge: { color: extraColors.warning, backgroundColor: "#fffbeb", borderColor: "#fde68a", borderWidth: 1, fontSize: 10, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, marginLeft: 6, overflow: "hidden" },
+  citeBtn: { backgroundColor: extraColors.white, borderColor: "#93c5fd", borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
   disabledBar: { backgroundColor: "#fffbeb", borderBottomWidth: 1, borderBottomColor: "#fcd34d", padding: 10 },
-  qBubble: { alignSelf: "flex-end", backgroundColor: "#2563eb", borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 8, maxWidth: "85%" },
+  qBubble: { alignSelf: "flex-end", backgroundColor: colors.primary, borderRadius: 14, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 8, maxWidth: "85%" },
   errBox: { backgroundColor: "#fef2f2", borderRadius: 10, padding: 10, marginTop: 8 },
-  errText: { color: "#dc2626", fontSize: 13 },
+  errText: { color: colors.destructive, fontSize: 13 },
   refuseBox: { backgroundColor: "#fffbeb", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 10, padding: 10, marginTop: 8 },
-  hitCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  hitTitle: { fontSize: 13, fontWeight: "600", color: "#374151" },
-  hitPath: { fontSize: 11, color: "#3b82f6", marginTop: 2 },
-  hitQuote: { fontSize: 12, color: "#6b7280", marginTop: 4, lineHeight: 18 },
-  hitRef: { fontSize: 11, color: "#9ca3af", marginTop: 6, backgroundColor: "#f5f6f8", padding: 6, borderRadius: 6 },
-  fbBtn: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
-  meta: { fontSize: 10, color: "#d1d5db", textAlign: "right", marginTop: 2 },
-  inputRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: "#fff", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb" },
-  input: { flex: 1, backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, fontSize: 14 },
-  askBtn: { backgroundColor: "#2563eb", borderRadius: 10, paddingHorizontal: 16, justifyContent: "center" },
+  hitCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  hitTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft },
+  hitPath: { fontSize: 11, color: colors.ring, marginTop: 2 },
+  hitQuote: { fontSize: 12, color: colors.mutedForeground, marginTop: 4, lineHeight: 18 },
+  hitRef: { fontSize: 11, color: extraColors.subtle, marginTop: 6, backgroundColor: extraColors.surfaceAlt, padding: 6, borderRadius: 6 },
+  fbBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  meta: { fontSize: 10, color: colors.border, textAlign: "right", marginTop: 2 },
+  inputRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: extraColors.white, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: extraColors.hairline },
+  input: { flex: 1, backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 12, fontSize: 14 },
+  askBtn: { backgroundColor: colors.primary, borderRadius: 10, paddingHorizontal: 16, justifyContent: "center" },
 });

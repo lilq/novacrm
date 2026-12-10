@@ -35,6 +35,7 @@ const SECTIONS: Section[] = [
     { target: "CollectionSources", label: "采集源管理", note: "P68 · manual/mcp/http_import(仅管理员)", ai: true },
     { target: "FetchLogs", label: "抓取日志", note: "P69 · 粘贴条目触发抓取", ai: true },
     { target: "ReviewQueue", label: "复核队列", note: "P70 · 低置信条目采纳/拒绝", ai: true },
+    { target: "Provenance", label: "出处与失效", note: "P39 · 文档版本/审核留痕/反馈采纳率", ai: true },
   ] },
   { domain: "组织与审计", data: [
     { target: "Account", label: "账号与安全", note: "P51 · 个人资料/改密/会话设备管理" },
@@ -59,7 +60,7 @@ const SECTIONS: Section[] = [
 export function AllFeaturesScreen({ navigation }: { navigation?: { navigate?: (s: string, p?: object) => void } }) {
   return (
     <SectionList
-      style={{ flex: 1, backgroundColor: "#f5f6f8" }}
+      style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }}
       contentContainerStyle={{ paddingBottom: 20 }}
       sections={SECTIONS}
       keyExtractor={(i) => i.target}
@@ -75,7 +76,7 @@ export function AllFeaturesScreen({ navigation }: { navigation?: { navigate?: (s
             </View>
             {item.note ? <Text style={st.note}>{item.note}</Text> : null}
           </View>
-          <Text style={{ color: "#d1d5db", fontSize: 16 }}>›</Text>
+          <Text style={{ color: colors.border, fontSize: 16 }}>›</Text>
         </TouchableOpacity>
       )}
     />
@@ -85,6 +86,7 @@ export function AllFeaturesScreen({ navigation }: { navigation?: { navigate?: (s
 /** P47 注册引导(创建租户 + 管理员):POST /auth/register → 自动登录 → 进入工作台。 */
 import { useState } from "react";
 import { apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 export function RegisterScreen({ onDone }: { onDone?: () => void }) {
   const [form, setForm] = useState({ tenant_name: "", admin_email: "", admin_name: "", admin_password: "" });
@@ -106,7 +108,7 @@ export function RegisterScreen({ onDone }: { onDone?: () => void }) {
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: "#f5f6f8" }} contentContainerStyle={{ padding: 20 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }} contentContainerStyle={{ padding: 20 }}>
       <Text style={st.title}>创建新工作区</Text>
       <Text style={st.note}>注册租户与第一个管理员;注册成功后返回登录页,用新管理员账号登录。</Text>
       {error ? <Text style={st.err}>{error}</Text> : null}
@@ -123,10 +125,10 @@ export function RegisterScreen({ onDone }: { onDone?: () => void }) {
           style={[st.btn, (!form.tenant_name || !form.admin_email || form.admin_password.length < 8 || busy) && { opacity: 0.5 }]}
           onPress={submit}
           disabled={busy}>
-          <Text style={{ color: "#fff", fontWeight: "600" }}>{busy ? "创建中…" : "创建工作区"}</Text>
+          <Text style={{ color: extraColors.white, fontWeight: "600" }}>{busy ? "创建中…" : "创建工作区"}</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => onDone?.()}>
-          <Text style={{ color: "#2563eb", fontSize: 13, textAlign: "center", marginTop: 12 }}>已有工作区?返回登录</Text>
+          <Text style={{ color: colors.primary, fontSize: 13, textAlign: "center", marginTop: 12 }}>已有工作区?返回登录</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -134,15 +136,15 @@ export function RegisterScreen({ onDone }: { onDone?: () => void }) {
 }
 
 const st = StyleSheet.create({
-  domain: { fontSize: 12, fontWeight: "700", color: "#6b7280", paddingHorizontal: 14, paddingTop: 16, paddingBottom: 6 },
-  row: { flexDirection: "row", alignItems: "center", backgroundColor: "#fff", paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#f3f4f6" },
-  label: { fontSize: 15, fontWeight: "500", color: "#1f2937" },
-  note: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
-  title: { fontSize: 20, fontWeight: "700", color: "#111827" },
-  note2: { fontSize: 12, color: "#6b7280", marginTop: 4 },
-  label2: { fontSize: 12, color: "#6b7280", marginTop: 10 },
-  input: { backgroundColor: "#fff", borderWidth: 1, borderColor: "#e5e7eb", borderRadius: 10, padding: 12, fontSize: 14, marginTop: 4 },
-  card: { backgroundColor: "#fff", borderRadius: 14, padding: 16, marginTop: 14 },
-  btn: { backgroundColor: "#2563eb", borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 16 },
-  err: { color: "#dc2626", fontSize: 13, backgroundColor: "#fef2f2", padding: 10, borderRadius: 8, marginTop: 10 },
+  domain: { fontSize: 12, fontWeight: "700", color: colors.mutedForeground, paddingHorizontal: 14, paddingTop: 16, paddingBottom: 6 },
+  row: { flexDirection: "row", alignItems: "center", backgroundColor: extraColors.white, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.secondary },
+  label: { fontSize: 15, fontWeight: "500", color: colors.sidebarAccent },
+  note: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
+  title: { fontSize: 20, fontWeight: "700", color: colors.foreground },
+  note2: { fontSize: 12, color: colors.mutedForeground, marginTop: 4 },
+  label2: { fontSize: 12, color: colors.mutedForeground, marginTop: 10 },
+  input: { backgroundColor: extraColors.white, borderWidth: 1, borderColor: extraColors.hairline, borderRadius: 10, padding: 12, fontSize: 14, marginTop: 4 },
+  card: { backgroundColor: extraColors.white, borderRadius: 14, padding: 16, marginTop: 14 },
+  btn: { backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 16 },
+  err: { color: colors.destructive, fontSize: 13, backgroundColor: "#fef2f2", padding: 10, borderRadius: 8, marginTop: 10 },
 });

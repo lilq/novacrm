@@ -192,7 +192,6 @@ async def memory_daily_jobs() -> dict:
     from sqlalchemy import text as sql_text
 
     from modules.memory import service as memory
-    from modules.notification.service import notify
 
     total = {"expired": 0, "purged": 0, "merged": 0, "offboard_purged": 0}
     for tid in await _active_tenant_ids():
@@ -740,14 +739,12 @@ async def quota_reconcile_job() -> dict:
     丢消息/重启场景由此收敛（偏差 ≤2% 验收的对账路径）。"""
     from sqlalchemy import text as _t
 
-    from infra.quota import reconcile
 
     factory = get_session_factory()
     async with factory() as session:
         await bind_tenant(session, None, **{"app.system_job": 1})  # 系统作业会话
         # reconcile 里按 tenant_id GROUP BY——系统作业 GUC 不解锁 RLS（app.tenant_id 为空仍读不到行），
         # 因此这里改为逐表 owner 通道：fn 不可用（无此函数），v1 用 owner 连接环境变量直连（迁移作业同源）。
-        from sqlalchemy import create_engine
         from sqlalchemy.ext.asyncio import create_async_engine
 
         from infra.config import get_settings
@@ -863,11 +860,10 @@ async def trigger_scan_job() -> dict:
 
     增量游标（trigger_cursor）记录上次处理点；巡检发现的变更对象逐个 dispatch cron 事件
     （引擎匹配规则 → TaskCard 下发 → worker 执行体推理产卡）。多租户逐个处理。"""
-    from datetime import timedelta
 
     from sqlalchemy import select as _select
 
-    from infra.db import bind_tenant, get_session_factory, tenant_session
+    from infra.db import get_session_factory, tenant_session
     from modules.identity.models import SysTenant
     from modules.trigger.engine import cursor_advance, cursor_last_obj_id, match
 

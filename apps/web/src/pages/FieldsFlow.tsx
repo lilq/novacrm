@@ -22,7 +22,7 @@ export default function FieldsFlow() {
   return (
     <div className="space-y-4 max-w-4xl">
       <h2 className="text-lg font-semibold">{t("fieldsFlow.title")}</h2>
-      <div className="bg-white rounded-lg shadow p-5">
+      <div className="bg-background rounded-lg shadow p-5">
         <div className="text-sm font-medium mb-1">{t("fieldsFlow.stageTemplate")}</div>
         {template.data?.data && (
           <div className="text-xs text-gray-400 mb-3">
@@ -32,8 +32,8 @@ export default function FieldsFlow() {
         <div className="flex flex-wrap items-center gap-2">
           {(stages.data?.data ?? []).map((s, i) => (
             <div key={s.code} className="flex items-center gap-2">
-              {i > 0 && <span className="text-gray-300">→</span>}
-              <div className={`px-3 py-1.5 text-sm rounded border ${s.is_terminal ? "border-gray-300 bg-gray-50 text-gray-500" : "border-blue-200 bg-blue-50"}`}>
+              {i > 0 && <span className="text-muted-foreground">→</span>}
+              <div className={`px-3 py-1.5 text-sm rounded border ${s.is_terminal ? "border-border bg-secondary text-muted-foreground" : "border-blue-200 bg-blue-50"}`}>
                 <div>{s.name}</div>
                 <div className="text-xs text-gray-400">{s.rate}%{s.is_terminal && s.end_type ? ` · ${t(`opportunities.endType.${END_TYPE_KEYS[s.end_type]}`)}` : ""}</div>
               </div>
@@ -42,12 +42,12 @@ export default function FieldsFlow() {
         </div>
         <div className="text-xs text-gray-400 mt-3">{t("fieldsFlow.systemDrivenNote")}</div>
       </div>
-      <div className="bg-white rounded-lg shadow p-5">
+      <div className="bg-background rounded-lg shadow p-5">
         <div className="text-sm font-medium mb-2">{t("fieldsFlow.builtinFields")}</div>
         {BUILTIN_FIELDS.map((f) => (
           <div key={f.obj} className="py-2 border-b last:border-0 text-sm">
-            <div className="font-medium text-gray-700">{f.obj}</div>
-            <div className="text-xs text-gray-500 mt-0.5 font-mono">{f.fields}</div>
+            <div className="font-medium text-foreground">{f.obj}</div>
+            <div className="text-xs text-muted-foreground mt-0.5 font-mono">{f.fields}</div>
           </div>
         ))}
       </div>

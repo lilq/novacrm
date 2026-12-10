@@ -183,7 +183,6 @@ def test_search_guards_include_embed_profile():
 @pytest.mark.asyncio
 async def test_rerank_degrades_when_tei_absent(monkeypatch):
     """TEI 不可达 → 显式降级（degraded=True、RRF 序透传）——不得伪造 rerank_degraded=false。"""
-    import httpx
     import modules.kb.service as svc
 
     monkeypatch.setenv("NOVA_RERANK_URL", "http://127.0.0.1:1")  # 必然拒连

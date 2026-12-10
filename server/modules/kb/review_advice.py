@@ -13,11 +13,12 @@ import difflib
 from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
+from infra.llm_gateway import LlmUnavailable, LocalPoolFull
 from infra.log import get_logger
 from infra.quota import QuotaExceeded
 
 from .classify import LEVEL_LABEL, detect_data_class, scan_sensitive
+from infra.model_call import call_model
 
 log = get_logger("kb.review")
 
@@ -108,7 +109,7 @@ async def build_advice(
     )
     call_dc = max(1, min(int(doc["data_class"] or 2), 3))
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key="chat.assistant", system=system,
             user_content=f"标题：{doc['title']}\n空间：{doc['space_key']}\n正文：\n{content[:_MAX_AI_CHARS]}",
             temperature=0.1, max_tokens=700, agent_id="m0_copilot", skill_version="v1",

@@ -1,6 +1,7 @@
 /** I4/I5 Copilot 面板（P01 增强）：自由文本 → M0 意图路由 → 提案卡（人确认→确定性执行）。
  * 口径：M0 不直接写库——CONFIRM_WRITE 写意图 I5 起单轨落 ai_plan（ADR-019），确认走
  * /ai/gov/plans/{id}/accept|reject；AI 录入等遗留 capture 卡仍走 /ai/actions/{id}/confirm。 */
+import { Button, Textarea } from "@/components/ui";
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -72,26 +73,26 @@ export default function CopilotDialog({
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-[680px] max-h-[85vh] overflow-auto space-y-4" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-[680px] max-h-[85vh] overflow-auto space-y-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h3 className="font-medium">🤖 AI 助手（建任务 / 写跟进 / 补全要素——全部先提案、你确认才执行）</h3>
           <div className="flex items-center gap-2">
             {context && <span className="text-[10px] text-gray-400">上下文: {JSON.stringify(context)}</span>}
-            <button aria-label="关闭" onClick={onClose}
-              className="w-7 h-7 rounded hover:bg-gray-100 text-gray-500 text-sm">✕</button>
+            <Button aria-label="关闭" onClick={onClose}
+              className="w-7 h-7 rounded hover:bg-secondary text-muted-foreground text-sm">✕</Button>
           </div>
         </div>
 
-        <textarea
+        <Textarea
           className="w-full border rounded px-3 py-2 text-sm" rows={4}
           placeholder="例如：给客户建个任务：下周三前提交技术方案，截止2026-11-25"
           value={text} onChange={(e) => setText(e.target.value)} autoFocus
         />
         <div className="flex items-center gap-2">
-          <button disabled={text.trim().length < 10 || ask.isPending} onClick={() => ask.mutate()}
-            className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">
+          <Button disabled={text.trim().length < 10 || ask.isPending} onClick={() => ask.mutate()}
+            className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">
             {ask.isPending ? "路由解析中…" : "让助手规划"}
-          </button>
+          </Button>
           {resp && <span className="text-xs text-gray-400">
             路由：{resp.classify_mode === "llm" ? "模型意图分类" : "规则兜底"}
             {resp.replayed ? " · 同内容重放" : ""}
@@ -99,7 +100,7 @@ export default function CopilotDialog({
           {resp?.degraded && <DegradedNotice reason="模型不可用——本轮为规则兜底（关键词意图分类），产出仍走人工确认" fallbackNote="模型恢复后可重新发起" />}
         </div>
 
-        {err && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{err}</div>}
+        {err && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{err}</div>}
 
         {resp?.clarify && (
           <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">❓ {resp.clarify}</div>
@@ -118,34 +119,34 @@ export default function CopilotDialog({
         {(resp?.actions ?? []).map((a) => (
           <div key={a.action_id} className="border rounded-lg p-3 text-sm space-y-2">
             <div className="flex items-center gap-2">
-              <span className="font-medium text-gray-700">{TOOL_LABEL[a.tool_id] ?? a.tool_id}</span>
+              <span className="font-medium text-foreground">{TOOL_LABEL[a.tool_id] ?? a.tool_id}</span>
               <AiBadge />
               <span className="text-[10px] text-gray-400">{a.tool_id} · {a.effect}</span>
               {decided[a.action_id] && (
-                <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : decided[a.action_id] === "execution_failed" ? "text-red-600" : "text-gray-500"}`}>
+                <span className={`ml-auto text-xs ${decided[a.action_id] === "executed" ? "text-green-700" : decided[a.action_id] === "execution_failed" ? "text-destructive" : "text-muted-foreground"}`}>
                   {decided[a.action_id] === "executed" ? "已执行 ✓"
                     : decided[a.action_id] === "execution_failed" ? "执行失败"
                     : decided[a.action_id] === "rejected" ? "已拒绝" : decided[a.action_id]}
                 </span>
               )}
             </div>
-            <div className="text-gray-500 text-xs">{a.description}</div>
-            <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>
+            <div className="text-muted-foreground text-xs">{a.description}</div>
+            <pre className="bg-secondary rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>
             {a.evidence && <div className="text-xs text-green-700">原文依据：「{a.evidence}」</div>}
             {!decided[a.action_id] && (
               <div className="flex gap-2 justify-end">
-                <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50"
-                  onClick={() => decide.mutate({ action: a, confirm: false })}>拒绝</button>
-                <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50"
+                <Button className="px-3 py-1.5 text-xs border rounded hover:bg-secondary"
+                  onClick={() => decide.mutate({ action: a, confirm: false })}>拒绝</Button>
+                <Button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50"
                   disabled={decide.isPending}
-                  onClick={() => decide.mutate({ action: a, confirm: true })}>✅ 确认执行</button>
+                  onClick={() => decide.mutate({ action: a, confirm: true })}>✅ 确认执行</Button>
               </div>
             )}
           </div>
         ))}
 
         {(resp?.restricted ?? []).length > 0 && (
-          <div className="text-xs text-gray-500 bg-gray-50 rounded p-2 space-y-1">
+          <div className="text-xs text-muted-foreground bg-secondary rounded p-2 space-y-1">
             {resp!.restricted.map((x, i) => (
               <div key={i}>⛔ {x.tool_id}：{x.reason}（权限/治理拒绝是正确行为，不会重试）</div>
             ))}

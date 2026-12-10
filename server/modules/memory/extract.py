@@ -8,8 +8,8 @@
 from __future__ import annotations
 
 from infra.memory_registry import load_keys
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"  # A-04：记忆候选抽取快档（生产代码只引用路由键）
 AUTHOR_AGENT = "a8_coach"
@@ -56,12 +56,11 @@ async def extract_candidates(*, tenant_id: int, run_id: int, text: str, anchors:
                              skill_data_class: int | None = None,
                              exclude_keys: set[str] | None = None) -> list[dict]:
     """调 LLM 产出候选（经网关）；输出形状不对时按「无候选」处理，不抛裸异常给调用方以外的层。"""
-    import json
 
     anchor_lines = [f"{a.get('type')}:{a.get('id')}" for a in anchors if a.get("id") is not None]
     user = (f"成员输入（唯一的事实来源）：\n{text[:MAX_TEXT_CHARS]}\n\n"
             f"可锚定对象：{', '.join(anchor_lines) or '（无）'}")
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY,
                                   system=system_prompt(skill_body, exclude_keys),
                                   user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                   agent_id=AUTHOR_AGENT, skill_version=skill_version, run_id=run_id,

@@ -3,7 +3,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, SmallInteger, String, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, SmallInteger, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import Base

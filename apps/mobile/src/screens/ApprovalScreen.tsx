@@ -3,7 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, apiPost, ApiError } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface TodoItem {
   task_id: string; instance_id: string; biz_type: string;
@@ -85,10 +87,10 @@ export default function ApprovalScreen() {
   return (
     <View style={{ flex: 1 }}>
       <View style={styles.tabs}>
-        <TouchableOpacity style={[styles.tab, tab === "todo" && styles.tabOn]} onPress={() => setTab("todo")}>
+        <TouchableOpacity testID="approval-tab-todo" style={[styles.tab, tab === "todo" && styles.tabOn]} onPress={() => setTab("todo")}>
           <Text style={[styles.tabText, tab === "todo" && styles.tabTextOn]}>待我审批（{todo.length}）</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.tab, tab === "mine" && styles.tabOn]} onPress={() => setTab("mine")}>
+        <TouchableOpacity testID="approval-tab-mine" style={[styles.tab, tab === "mine" && styles.tabOn]} onPress={() => setTab("mine")}>
           <Text style={[styles.tabText, tab === "mine" && styles.tabTextOn]}>我发起（{mine.length}）</Text>
         </TouchableOpacity>
       </View>
@@ -105,10 +107,10 @@ export default function ApprovalScreen() {
                 <Text style={styles.cardTitle}>{BIZ_LABEL[t.biz_type] ?? t.biz_type}{t.biz.name ? ` · ${t.biz.name}` : ""}{money(t.biz.money) && ` · ${money(t.biz.money)}`}</Text>
                 <Text style={styles.meta}>发起人 {t.submitter_name ?? `#${t.submitter_id}`} · {t.time?.slice(0, 16).replace("T", " ")} 提交{t.due_at ? " · 有 SLA" : ""}</Text>
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a", flex: 1 }]} onPress={() => approve(t)} disabled={busy}>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.successSolid, flex: 1 }]} onPress={() => approve(t)} disabled={busy}>
                     <Text style={styles.btnText}>同意</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#dc2626", flex: 1 }]}
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: colors.destructive, flex: 1 }]}
                     onPress={() => { setRejecting(t); setComment(""); }} disabled={busy}>
                     <Text style={styles.btnText}>拒绝</Text>
                   </TouchableOpacity>
@@ -121,20 +123,20 @@ export default function ApprovalScreen() {
             <View style={styles.card}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <Text style={styles.cardTitle}>{BIZ_LABEL[m.biz_type] ?? m.biz_type}{m.biz.name ? ` · ${m.biz.name}` : ""}{money(m.biz.money) && ` · ${money(m.biz.money)}`}</Text>
-                <Text style={[styles.stateBadge, { color: m.status === 1 ? "#16a34a" : m.status === 2 ? "#dc2626" : m.status === 3 ? "#9ca3af" : "#2563eb", marginLeft: "auto" }]}>
+                <Text style={[styles.stateBadge, { color: m.status === 1 ? extraColors.successSolid : m.status === 2 ? colors.destructive : m.status === 3 ? extraColors.subtle : colors.primary, marginLeft: "auto" }]}>
                   {INST_STATUS[m.status] ?? m.status}
                 </Text>
               </View>
               <Text style={styles.meta}>{m.time?.slice(0, 16).replace("T", " ")}</Text>
               {m.status === 0 && (
-                <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb", marginTop: 10 }]} onPress={() => withdraw(m.instance_id)} disabled={busy}>
-                  <Text style={{ color: "#374151", fontSize: 13, textAlign: "center" }}>撤回</Text>
+                <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.hairline, marginTop: 10 }]} onPress={() => withdraw(m.instance_id)} disabled={busy}>
+                  <Text style={{ color: extraColors.foregroundSoft, fontSize: 13, textAlign: "center" }}>撤回</Text>
                 </TouchableOpacity>
               )}
             </View>
           );
         }}
-        ListEmptyComponent={<Text style={styles.hint}>{tab === "todo" ? "暂无待审批单据" : "暂无发起记录（合同/回款提交审批后在这里跟踪）"}</Text>}
+        ListEmptyComponent={<EmptyState text={tab === "todo" ? "暂无待审批单据" : "暂无发起记录（合同/回款提交审批后在这里跟踪）"} />}
       />
 
       <Modal visible={!!rejecting} transparent animationType="slide" onRequestClose={() => setRejecting(null)}>
@@ -144,10 +146,10 @@ export default function ApprovalScreen() {
             <TextInput style={[styles.input, { height: 90 }]} multiline
               placeholder="拒绝理由：金额不符 / 材料缺失…" value={comment} onChangeText={setComment} />
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setRejecting(null)}>
-                <Text style={{ textAlign: "center", color: "#374151" }}>取消</Text>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: extraColors.hairline }]} onPress={() => setRejecting(null)}>
+                <Text style={{ textAlign: "center", color: extraColors.foregroundSoft }}>取消</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#dc2626" }]} onPress={doReject} disabled={busy}>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: colors.destructive }]} onPress={doReject} disabled={busy}>
                 <Text style={styles.btnText}>确认拒绝</Text>
               </TouchableOpacity>
             </View>
@@ -160,19 +162,18 @@ export default function ApprovalScreen() {
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: "row", padding: 10, gap: 6 },
-  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingVertical: 8, alignItems: "center" },
-  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  tabText: { fontSize: 13, color: "#374151" },
-  tabTextOn: { color: "#fff", fontWeight: "600" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10 },
+  tab: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingVertical: 8, alignItems: "center" },
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { fontSize: 13, color: extraColors.foregroundSoft },
+  tabTextOn: { color: extraColors.white, fontWeight: "600" },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10 },
   cardTitle: { fontSize: 14, fontWeight: "600" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 3 },
   btn: { borderRadius: 8, paddingVertical: 9, alignItems: "center" },
-  btnText: { color: "#fff", fontSize: 13, fontWeight: "600", textAlign: "center" },
+  btnText: { color: extraColors.white, fontSize: 13, fontWeight: "600", textAlign: "center" },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20 },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
   stateBadge: { fontSize: 11, fontWeight: "600" },
 });

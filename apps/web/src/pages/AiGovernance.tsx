@@ -1,6 +1,7 @@
 /** P44 AI 治理台（I5 首次）：止血/AUTO_WRITE 状态、Plan 确认记录与统计、auto_applied 撤销、
  * overlay 六键（双人确认/只降不升/单管理员 24h 冷却）、observe 窗口达成（GATE-2 机检证据源）、用量。
  * 完整版（止血四档/连接器 consent/批量补救）随 I8。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -48,8 +49,8 @@ interface SkillOverlayRow {
 }
 const PLAN_STATUS: Record<string, [string, string]> = {
   pending: ["待确认", "bg-amber-100 text-amber-700"], accepted: ["已接受", "bg-blue-100 text-blue-700"],
-  modified: ["已修改", "bg-blue-100 text-blue-700"], rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
-  expired: ["已过期", "bg-gray-100 text-gray-400"], stale: ["已失效", "bg-orange-100 text-orange-700"],
+  modified: ["已修改", "bg-blue-100 text-blue-700"], rejected: ["已拒绝", "bg-secondary text-muted-foreground"],
+  expired: ["已过期", "bg-secondary text-gray-400"], stale: ["已失效", "bg-orange-100 text-orange-700"],
   executed: ["已执行", "bg-green-100 text-green-700"], execution_failed: ["执行失败", "bg-red-100 text-red-700"],
 };
 
@@ -155,88 +156,88 @@ export default function AiGovernance() {
       {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
 
       <div className="grid grid-cols-4 gap-3 text-sm">
-        <div className="bg-white rounded-lg shadow px-4 py-3">
+        <div className="bg-background rounded-lg shadow px-4 py-3">
           <div className="text-gray-400 text-xs">全局止血</div>
-          <div className={`text-lg font-semibold ${ov?.kill_switch ? "text-red-600" : "text-green-700"}`}>
+          <div className={`text-lg font-semibold ${ov?.kill_switch ? "text-destructive" : "text-green-700"}`}>
             {ov?.kill_switch ? "止血中" : "正常"}
           </div>
         </div>
-        <div className="bg-white rounded-lg shadow px-4 py-3">
+        <div className="bg-background rounded-lg shadow px-4 py-3">
           <div className="text-gray-400 text-xs">AUTO_WRITE（G2-4 低风险白名单）</div>
           <div className={`text-lg font-semibold ${ov?.auto_write ? "text-blue-700" : "text-gray-400"}`}>
             {ov?.auto_write ? "已开启" : "关闭（提案制）"}
           </div>
-          <button className="text-xs text-blue-600 hover:underline mt-1"
+          <Button className="text-xs text-primary hover:underline mt-1"
             onClick={() => toggleAuto.mutate(!ov?.auto_write)}>
             {ov?.auto_write ? "关闭" : "开启（机检 GATE-2）"}
-          </button>
+          </Button>
         </div>
-        <div className="bg-white rounded-lg shadow px-4 py-3">
+        <div className="bg-background rounded-lg shadow px-4 py-3">
           <div className="text-gray-400 text-xs">自动执行 / 撤销</div>
           <div className="text-lg font-semibold">{ov?.auto_executed ?? 0} / {ov?.undone ?? 0}</div>
           {ov?.undo_rate != null && (
-            <div className={`text-xs ${undoRateBad ? "text-red-600" : "text-gray-400"}`}>
+            <div className={`text-xs ${undoRateBad ? "text-destructive" : "text-gray-400"}`}>
               撤销率 {(ov.undo_rate * 100).toFixed(1)}%（G2-5 阈值 {(ov.g2_5_threshold * 100).toFixed(0)}%）
             </div>
           )}
         </div>
-        <div className="bg-white rounded-lg shadow px-4 py-3">
+        <div className="bg-background rounded-lg shadow px-4 py-3">
           <div className="text-gray-400 text-xs">Plan（待确认/执行/失败）</div>
           <div className="text-lg font-semibold">{pc.pending ?? 0} / {pc.executed ?? 0} / {pc.execution_failed ?? 0}</div>
           <div className="text-xs text-gray-400">tokens {((ov?.usage.tokens_in ?? 0) / 1000).toFixed(0)}k in · {((ov?.usage.tokens_out ?? 0) / 1000).toFixed(0)}k out</div>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <div className="px-4 py-2.5 text-sm font-medium text-gray-600 border-b">Plan 确认记录（P43 提案记录 · ADR-019 单轨 ai_plan）</div>
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2">时间</th><th className="text-left px-4 py-2">op</th>
-              <th className="text-left px-4 py-2">状态</th><th className="text-left px-4 py-2">发起人</th>
-              <th className="text-left px-4 py-2">内容</th><th className="text-left px-4 py-2">操作</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <div className="px-4 py-2.5 text-sm font-medium text-muted-foreground border-b">Plan 确认记录（P43 提案记录 · ADR-019 单轨 ai_plan）</div>
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow>
+              <TableHead className="text-left px-4 py-2">时间</TableHead><TableHead className="text-left px-4 py-2">op</TableHead>
+              <TableHead className="text-left px-4 py-2">状态</TableHead><TableHead className="text-left px-4 py-2">发起人</TableHead>
+              <TableHead className="text-left px-4 py-2">内容</TableHead><TableHead className="text-left px-4 py-2">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {(plans.data?.data?.plans ?? []).map((p) => {
-              const st = PLAN_STATUS[p.status] ?? [p.status, "bg-gray-100"];
+              const st = PLAN_STATUS[p.status] ?? [p.status, "bg-secondary"];
               return (
-                <tr key={p.id} className="border-t hover:bg-gray-50 align-top">
-                  <td className="px-4 py-2 text-gray-500 whitespace-nowrap">{fmtTime(p.time)}</td>
-                  <td className="px-4 py-2 font-mono text-xs">{p.op}<div className="text-[10px] text-gray-400">{p.agent_id}</div></td>
-                  <td className="px-4 py-2"><span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
-                    {p.error && <div className="text-[10px] text-red-500 max-w-[200px]">{p.error}</div>}</td>
-                  <td className="px-4 py-2 text-xs">{p.proposed_name ?? "-"}
-                    <div className="text-[10px] text-gray-400">确认人 {p.confirmed_by ?? "-"}</div></td>
-                  <td className="px-4 py-2 text-xs max-w-[280px]">
+                <TableRow key={p.id} className="border-t hover:bg-secondary align-top">
+                  <TableCell className="px-4 py-2 text-muted-foreground whitespace-nowrap">{fmtTime(p.time)}</TableCell>
+                  <TableCell className="px-4 py-2 font-mono text-xs">{p.op}<div className="text-[10px] text-gray-400">{p.agent_id}</div></TableCell>
+                  <TableCell className="px-4 py-2"><span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
+                    {p.error && <div className="text-[10px] text-destructive max-w-[200px]">{p.error}</div>}</TableCell>
+                  <TableCell className="px-4 py-2 text-xs">{p.proposed_name ?? "-"}
+                    <div className="text-[10px] text-gray-400">确认人 {p.confirmed_by ?? "-"}</div></TableCell>
+                  <TableCell className="px-4 py-2 text-xs max-w-[280px]">
                     <div className="font-mono truncate" title={JSON.stringify(p.diff?.tool_call?.args ?? {})}>
                       {JSON.stringify(p.diff?.tool_call?.args ?? {})}
                     </div>
                     {p.reason && <div className="text-gray-400 text-[10px]">依据：「{p.reason}」</div>}
-                  </td>
-                  <td className="px-4 py-2 space-x-2">
+                  </TableCell>
+                  <TableCell className="px-4 py-2 space-x-2">
                     {p.status === "pending" && (
                       <>
-                        <button className="text-green-700 border border-green-300 rounded px-2 py-0.5 text-xs"
+                        <Button className="text-green-700 border border-green-300 rounded px-2 py-0.5 text-xs"
                           disabled={decidePlan.isPending}
-                          onClick={() => decidePlan.mutate({ id: p.id, action: "accept" })}>确认执行</button>
-                        <button className="text-red-600 border border-red-300 rounded px-2 py-0.5 text-xs"
-                          onClick={() => decidePlan.mutate({ id: p.id, action: "reject", note: "治理台拒绝" })}>拒绝</button>
+                          onClick={() => decidePlan.mutate({ id: p.id, action: "accept" })}>确认执行</Button>
+                        <Button className="text-destructive border border-destructive/40 rounded px-2 py-0.5 text-xs"
+                          onClick={() => decidePlan.mutate({ id: p.id, action: "reject", note: "治理台拒绝" })}>拒绝</Button>
                       </>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {!(plans.data?.data?.plans ?? []).length && (
           <div className="p-6 text-sm text-gray-400 text-center">暂无 Plan（AI 写意图确认后落 ai_plan 账本）</div>
         )}
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <div className="px-4 py-2.5 text-sm font-medium text-gray-600 border-b">自动执行记录（G2-4 白名单 · 撤销窗口 72h）</div>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <div className="px-4 py-2.5 text-sm font-medium text-muted-foreground border-b">自动执行记录（G2-4 白名单 · 撤销窗口 72h）</div>
         <div className="divide-y text-sm">
           {(plans.data?.data?.auto_actions ?? []).map((a) => (
             a.status === "auto_applied" ? (
@@ -252,7 +253,7 @@ export default function AiGovernance() {
             ) : (
               <div key={a.id} className="px-4 py-2 flex items-center gap-3">
                 <span className="font-mono text-xs">{a.tool_id}</span>
-                <span className="text-xs rounded px-1.5 py-0.5 bg-gray-100 text-gray-500">已撤销</span>
+                <span className="text-xs rounded px-1.5 py-0.5 bg-secondary text-muted-foreground">已撤销</span>
                 <span className="text-xs text-gray-400 truncate max-w-[320px]" title={JSON.stringify(a.args ?? {})}>{JSON.stringify(a.args ?? {})}</span>
                 <span className="ml-auto text-xs text-gray-400">{fmtTime(a.time)}</span>
               </div>
@@ -265,34 +266,34 @@ export default function AiGovernance() {
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white rounded-lg shadow p-4 space-y-2">
-          <div className="text-sm font-medium text-gray-600">自治 overlay（六键只降不升 · 双人确认〔R46〕）</div>
+        <div className="bg-background rounded-lg shadow p-4 space-y-2">
+          <div className="text-sm font-medium text-muted-foreground">自治 overlay（六键只降不升 · 双人确认〔R46〕）</div>
           {effective && Object.keys(effective).length > 0 && (
             <div className="text-xs bg-green-50 text-green-800 rounded px-2 py-1 font-mono">
               当前生效：{JSON.stringify(effective)}
             </div>
           )}
           <div className="flex flex-wrap gap-2 items-center text-xs">
-            <input className="border rounded px-2 py-1 w-28" value={ovForm.agent_id} onChange={(e) => setOvForm({ ...ovForm, agent_id: e.target.value })} title="agent_id" />
-            <select className="border rounded px-2 py-1" value={ovForm.max_effect} onChange={(e) => setOvForm({ ...ovForm, max_effect: e.target.value })}>
+            <Input className="border rounded px-2 py-1 w-28" value={ovForm.agent_id} onChange={(e) => setOvForm({ ...ovForm, agent_id: e.target.value })} title="agent_id" />
+            <NativeSelect className="border rounded px-2 py-1" value={ovForm.max_effect} onChange={(e) => setOvForm({ ...ovForm, max_effect: e.target.value })}>
               {["READ", "AUTO_WRITE", "CONFIRM_WRITE"].map((v) => <option key={v} value={v}>max_effect={v}</option>)}
-            </select>
-            <select className="border rounded px-2 py-1" value={ovForm.autonomy} onChange={(e) => setOvForm({ ...ovForm, autonomy: e.target.value })}>
+            </NativeSelect>
+            <NativeSelect className="border rounded px-2 py-1" value={ovForm.autonomy} onChange={(e) => setOvForm({ ...ovForm, autonomy: e.target.value })}>
               {["L0", "observe", "L1"].map((v) => <option key={v} value={v}>autonomy={v}</option>)}
-            </select>
-            <label className="flex items-center gap-1"><input type="checkbox" checked={ovForm.disable}
+            </NativeSelect>
+            <label className="flex items-center gap-1"><Input type="checkbox" checked={ovForm.disable}
               onChange={(e) => setOvForm({ ...ovForm, disable: e.target.checked })} />disable</label>
-            <input className="border rounded px-2 py-1 flex-1" placeholder="备注（可选）" value={ovForm.note}
+            <Input className="border rounded px-2 py-1 flex-1" placeholder="备注（可选）" value={ovForm.note}
               onChange={(e) => setOvForm({ ...ovForm, note: e.target.value })} />
-            <button className="bg-blue-600 text-white rounded px-3 py-1" disabled={proposeOv.isPending}
-              onClick={() => proposeOv.mutate()}>发起</button>
+            <Button className="bg-primary text-white rounded px-3 py-1" disabled={proposeOv.isPending}
+              onClick={() => proposeOv.mutate()}>发起</Button>
           </div>
           <div className="divide-y text-xs">
             {(ovl ?? []).map((r) => (
               <div key={r.id} className="py-1.5 flex items-center gap-2">
                 <span className="font-mono">{r.agent_id}{r.skill ? `@${r.skill}` : ""}</span>
-                <span className="font-mono text-gray-500 truncate max-w-[220px]">{JSON.stringify(r.overlay)}</span>
-                <span className={`rounded px-1.5 py-0.5 ${r.state === "effective" ? "bg-green-100 text-green-700" : r.state === "pending_confirm" ? "bg-amber-100 text-amber-700" : "bg-gray-100 text-gray-500"}`}>
+                <span className="font-mono text-muted-foreground truncate max-w-[220px]">{JSON.stringify(r.overlay)}</span>
+                <span className={`rounded px-1.5 py-0.5 ${r.state === "effective" ? "bg-green-100 text-green-700" : r.state === "pending_confirm" ? "bg-amber-100 text-amber-700" : "bg-secondary text-muted-foreground"}`}>
                   {r.state === "pending_confirm" ? "待确认" : r.state === "effective" ? "生效" : r.state}
                 </span>
                 {r.cooling_until && r.state === "pending_confirm" && (
@@ -301,10 +302,10 @@ export default function AiGovernance() {
                 <span className="ml-auto text-gray-400">{fmtTime(r.time)}</span>
                 {r.state === "pending_confirm" && (
                   <>
-                    <button className="text-green-700 border border-green-300 rounded px-2 py-0.5" disabled={confirmOv.isPending}
-                      onClick={() => confirmOv.mutate({ id: r.id, decision: "confirm" })}>确认</button>
-                    <button className="text-red-600 border border-red-300 rounded px-2 py-0.5"
-                      onClick={() => confirmOv.mutate({ id: r.id, decision: "reject" })}>拒绝</button>
+                    <Button className="text-green-700 border border-green-300 rounded px-2 py-0.5" disabled={confirmOv.isPending}
+                      onClick={() => confirmOv.mutate({ id: r.id, decision: "confirm" })}>确认</Button>
+                    <Button className="text-destructive border border-destructive/40 rounded px-2 py-0.5"
+                      onClick={() => confirmOv.mutate({ id: r.id, decision: "reject" })}>拒绝</Button>
                   </>
                 )}
               </div>
@@ -312,13 +313,13 @@ export default function AiGovernance() {
           </div>
         </div>
 
-        <div className="bg-white rounded-lg shadow p-4 space-y-2">
-          <div className="text-sm font-medium text-gray-600">observe 窗口达成（GATE-2 G2-1 机检：≥7 天或 ≥200 次）</div>
+        <div className="bg-background rounded-lg shadow p-4 space-y-2">
+          <div className="text-sm font-medium text-muted-foreground">observe 窗口达成（GATE-2 G2-1 机检：≥7 天或 ≥200 次）</div>
           <div className="divide-y text-xs">
             {(observe.data?.data ?? []).map((r) => (
               <div key={`${r.agent_id}-${r.skill ?? "-"}`} className="py-1.5 flex items-center gap-2">
                 <span className="font-mono">{r.agent_id}{r.skill ? `@${r.skill}` : ""}</span>
-                <span className="text-gray-500">{r.count} 次 · {r.span_days} 天</span>
+                <span className="text-muted-foreground">{r.count} 次 · {r.span_days} 天</span>
                 <span className={`ml-auto rounded px-1.5 py-0.5 ${r.satisfied ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>
                   {r.satisfied ? "✓ 达成（可配 L1）" : "未达成（L1 被拒）"}
                 </span>
@@ -334,12 +335,12 @@ export default function AiGovernance() {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-2">
-        <div className="text-sm font-medium text-gray-600">
+      <div className="bg-background rounded-lg shadow p-4 space-y-2">
+        <div className="text-sm font-medium text-muted-foreground">
           W3 技能生命周期（active/gray/deprecated/quarantined · 租户 overlay 只收窄 · 运行期 resolve_skill 立即生效）
         </div>
         <div className="flex flex-wrap gap-2 items-center text-xs">
-          <select className="border rounded px-2 py-1 min-w-[240px]" value={skillForm.key}
+          <NativeSelect className="border rounded px-2 py-1 min-w-[240px]" value={skillForm.key}
             onChange={(e) => setSkillForm({ ...skillForm, key: e.target.value })}>
             <option value="">选择技能版本…</option>
             {skillRows.map((r) => (
@@ -347,26 +348,26 @@ export default function AiGovernance() {
                 {r.skill_id}@{r.version} · {r.status}
               </option>
             ))}
-          </select>
-          <select className="border rounded px-2 py-1" value={skillForm.status}
+          </NativeSelect>
+          <NativeSelect className="border rounded px-2 py-1" value={skillForm.status}
             onChange={(e) => setSkillForm({ ...skillForm, status: e.target.value })}>
             {["active", "gray", "candidate", "deprecated", "quarantined"].map((v) => <option key={v} value={v}>{v}</option>)}
-          </select>
-          <button className="border border-gray-300 rounded px-2 py-1" disabled={!skillForm.key || changeSkillStatus.isPending}
-            onClick={() => changeSkillStatus.mutate()}>提交状态（平台运营）</button>
-          <span className="text-gray-300">|</span>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={skillForm.disable}
+          </NativeSelect>
+          <Button className="border border-border rounded px-2 py-1" disabled={!skillForm.key || changeSkillStatus.isPending}
+            onClick={() => changeSkillStatus.mutate()}>提交状态（平台运营）</Button>
+          <span className="text-muted-foreground">|</span>
+          <label className="flex items-center gap-1"><Input type="checkbox" checked={skillForm.disable}
             onChange={(e) => setSkillForm({ ...skillForm, disable: e.target.checked })} />disable</label>
-          <select className="border rounded px-2 py-1" value={skillForm.max_effect}
+          <NativeSelect className="border rounded px-2 py-1" value={skillForm.max_effect}
             onChange={(e) => setSkillForm({ ...skillForm, max_effect: e.target.value })}>
             <option value="">max_effect 不变</option>
             {["READ", "AUTO_WRITE", "CONFIRM_WRITE", "FORBIDDEN"].map((v) => <option key={v} value={v}>{v}</option>)}
-          </select>
-          <input className="border rounded px-2 py-1 flex-1" placeholder="原因/备注（可选）" value={skillForm.note}
+          </NativeSelect>
+          <Input className="border rounded px-2 py-1 flex-1" placeholder="原因/备注（可选）" value={skillForm.note}
             onChange={(e) => setSkillForm({ ...skillForm, note: e.target.value })} />
-          <button className="bg-blue-600 text-white rounded px-3 py-1"
+          <Button className="bg-primary text-white rounded px-3 py-1"
             disabled={!skillForm.key || (!skillForm.disable && !skillForm.max_effect) || proposeSkillOverlay.isPending}
-            onClick={() => proposeSkillOverlay.mutate()}>发起租户 overlay</button>
+            onClick={() => proposeSkillOverlay.mutate()}>发起租户 overlay</Button>
         </div>
         <div className="grid grid-cols-2 gap-4 text-xs">
           <div>
@@ -379,9 +380,9 @@ export default function AiGovernance() {
                     r.status === "active" ? "bg-green-100 text-green-700"
                       : r.status === "gray" ? "bg-amber-100 text-amber-700"
                         : r.status === "quarantined" ? "bg-red-100 text-red-700"
-                          : "bg-gray-100 text-gray-500"}`}>{r.status}</span>
+                          : "bg-secondary text-muted-foreground"}`}>{r.status}</span>
                   {r.gray_tenants.length > 0 && <span className="text-gray-400">灰度 {r.gray_tenants.length} 租户</span>}
-                  {r.quarantine_reason && <span className="text-red-500 truncate max-w-[180px]">{r.quarantine_reason}</span>}
+                  {r.quarantine_reason && <span className="text-destructive truncate max-w-[180px]">{r.quarantine_reason}</span>}
                   <span className="ml-auto text-gray-400">{fmtTime(r.time)}</span>
                 </div>
               ))}
@@ -394,25 +395,25 @@ export default function AiGovernance() {
               {skOverlays.map((r) => (
                 <div key={r.id} className="py-1.5 flex items-center gap-2">
                   <span className="font-mono">{r.skill_id}@{r.base_version}</span>
-                  <span className="font-mono text-gray-500 truncate max-w-[160px]">{JSON.stringify(r.patch)}</span>
+                  <span className="font-mono text-muted-foreground truncate max-w-[160px]">{JSON.stringify(r.patch)}</span>
                   <span className={`rounded px-1.5 py-0.5 ${
                     r.state === "effective" ? "bg-green-100 text-green-700"
                       : r.state === "pending_confirm" ? "bg-amber-100 text-amber-700"
                         : r.state === "needs_reconfirm" ? "bg-orange-100 text-orange-700"
-                          : "bg-gray-100 text-gray-500"}`}>{r.state}</span>
+                          : "bg-secondary text-muted-foreground"}`}>{r.state}</span>
                   {!r.compatible && <span className="text-orange-600" title={r.compatibility_reason ?? ""}>不兼容</span>}
                   {r.cooling_until && r.state === "pending_confirm" && (
                     <span className="text-gray-400">冷却至 {fmtTime(r.cooling_until)}</span>)}
                   <span className="ml-auto text-gray-400">{fmtTime(r.time)}</span>
                   {(r.state === "pending_confirm" || r.state === "needs_reconfirm" || !r.compatible) && (
-                    <button className="text-green-700 border border-green-300 rounded px-2 py-0.5"
+                    <Button className="text-green-700 border border-green-300 rounded px-2 py-0.5"
                       disabled={confirmSkillOverlay.isPending}
-                      onClick={() => confirmSkillOverlay.mutate(r.id)}>确认</button>
+                      onClick={() => confirmSkillOverlay.mutate(r.id)}>确认</Button>
                   )}
                   {r.state === "effective" && (
-                    <button className="text-red-600 border border-red-300 rounded px-2 py-0.5"
+                    <Button className="text-destructive border border-destructive/40 rounded px-2 py-0.5"
                       disabled={suspendSkillOverlay.isPending}
-                      onClick={() => suspendSkillOverlay.mutate(r.id)}>暂停</button>
+                      onClick={() => suspendSkillOverlay.mutate(r.id)}>暂停</Button>
                   )}
                 </div>
               ))}

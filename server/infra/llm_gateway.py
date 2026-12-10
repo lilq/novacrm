@@ -14,13 +14,12 @@ import functools
 import json
 import os
 import time
-import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from ai.contracts import ContractError, get_endpoint
+from ai.contracts import ContractError
 from infra.log import get_logger
 from infra.snowflake import new_id
 

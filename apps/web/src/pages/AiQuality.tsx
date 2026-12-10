@@ -1,5 +1,6 @@
 /** P46 AI 质量承诺页（D-07；AI_EVAL §7.8）：对租户只出脱敏聚合——采纳率/撤销率/可用性，
  * 不暴露 judge 分、评测用例与 trace 明细。指标全部来自事实表聚合（真实可查）。 */
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { PageHead, Panel, TD, TH } from "./i7ui";
@@ -78,24 +79,24 @@ export default function AiQuality() {
         </div>
       )}
       <Panel title="质量指标（事实表聚合，真实可查）">
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              <th className={TH}>指标</th>
-              <th className={TH}>当前值</th>
-              <th className={TH}>口径与门禁</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table className="w-full text-sm">
+          <TableHeader>
+            <TableRow>
+              <TableHead className={TH}>指标</TableHead>
+              <TableHead className={TH}>当前值</TableHead>
+              <TableHead className={TH}>口径与门禁</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {rows.map(([k, v, note]) => (
-              <tr key={k}>
-                <td className={TD}>{k}</td>
-                <td className={TD + " font-medium"}>{v}</td>
-                <td className={TD + " text-gray-400 text-xs"}>{note}</td>
-              </tr>
+              <TableRow key={k}>
+                <TableCell className={TD}>{k}</TableCell>
+                <TableCell className={TD + " font-medium"}>{v}</TableCell>
+                <TableCell className={TD + " text-gray-400 text-xs"}>{note}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </Panel>
       <Panel title="轨迹质量（V3-P0-4：评过程，不只看输出）">
         <TrajectoryPanel data={traj.data?.data} />
@@ -104,7 +105,7 @@ export default function AiQuality() {
         <CostPanel data={cost.data?.data} />
       </Panel>
       <Panel title="承诺边界">
-        <ul className="text-xs text-gray-600 space-y-1 list-disc pl-4">
+        <ul className="text-xs text-muted-foreground space-y-1 list-disc pl-4">
           <li>AI 产出均为建议/派生层——业务写入按 Effect 分级，写操作可撤销（72h 窗口）。</li>
           <li>所有 AI 生成内容带显式标识（不可自助关闭）+ 元数据隐式三要素。</li>
           <li>确定性规则（鉴权/账龄/状态机/公海回收）不经 LLM——AI 关停照常运行。</li>

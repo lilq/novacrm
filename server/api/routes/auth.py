@@ -443,7 +443,6 @@ async def mfa_setup(request: Request, session: AsyncSession = Depends(provide_se
 async def mfa_enable(body: dict, session: AsyncSession = Depends(provide_session),
                      principal: identity.PrincipalContext = Depends(require_principal)):
     """确认启用 MFA：用认证器当前验证码校验（±1 窗口容差）→ totp_enabled=1。"""
-    import pyotp
 
     user = await session.get(identity.SysUser, principal.user_id)
     totp = _totp_now(user) if user else None
@@ -616,7 +615,6 @@ async def password_reset(body: ResetPasswordBody, request: Request,
 async def list_consents(session: AsyncSession = Depends(provide_session),
                         principal: identity.PrincipalContext = Depends(require_principal)):
     """隐私同意逐项状态（〔R63〕）：当前态 = 各类型最近一条事件 + 轨迹同意兼容 sys_membership.track_consent_at。"""
-    import uuid as _uuid
 
     from sqlalchemy import text as sql_text
 

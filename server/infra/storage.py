@@ -14,7 +14,6 @@ import hashlib
 import os
 import re
 import logging
-from functools import lru_cache
 
 from .config import get_settings
 

@@ -18,7 +18,6 @@ from ai.ledger import AgentRun
 from ai.tools.registry import ToolCallContext, ToolError, get_registry
 from infra.db import provide_session
 from infra.llm_gateway import LlmUnavailable
-from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext, is_flag_on
 from modules.nl2sql import service as nl

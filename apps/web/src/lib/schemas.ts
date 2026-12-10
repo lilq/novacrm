@@ -7,5 +7,6 @@ export {
   registerSchema,
   leadCreateSchema,
   leadImportRowSchema,
+  aiCaptureSchema,
 } from "@nova/shared/schemas";
-export type { LoginInput, RegisterInput, LeadCreateInput, LeadImportRow } from "@nova/shared/schemas";
+export type { LoginInput, RegisterInput, LeadCreateInput, LeadImportRow, AiCaptureInput } from "@nova/shared/schemas";

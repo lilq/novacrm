@@ -3,7 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface PoolRow {
   id: number;
@@ -60,7 +62,7 @@ export default function PoolScreen() {
         </TouchableOpacity>
       </View>
       {disabled ? (
-        <Text style={styles.hint}>公海功能未开启：请管理员在 PC 端「设置」页开启 ff_pool_rules</Text>
+        <EmptyState text="公海功能未开启：请管理员在 PC 端「设置」页开启 ff_pool_rules" />
       ) : (
         <FlatList
           data={rows}
@@ -88,7 +90,7 @@ export default function PoolScreen() {
               )}
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.hint}>公海暂无在池记录（退池/超期回收后自动出现在这里）</Text>}
+          ListEmptyComponent={<EmptyState text="公海暂无在池记录（退池/超期回收后自动出现在这里）" />}
         />
       )}
     </View>
@@ -97,15 +99,14 @@ export default function PoolScreen() {
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: "row", padding: 12, gap: 8 },
-  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 10, padding: 8, alignItems: "center" },
-  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  tabText: { fontSize: 13, color: "#374151" },
-  tabTextOn: { color: "#fff", fontWeight: "600" },
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  tab: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 8, alignItems: "center" },
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { fontSize: 13, color: extraColors.foregroundSoft },
+  tabTextOn: { color: extraColors.white, fontWeight: "600" },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   rowTitle: { fontSize: 14, fontWeight: "600", marginBottom: 2 },
-  meta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
-  claimButton: { backgroundColor: "#2563eb", borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 },
-  claimText: { color: "#fff", fontSize: 13, fontWeight: "600" },
-  cooldown: { fontSize: 12, color: "#9ca3af" },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24, lineHeight: 20 },
+  meta: { fontSize: 12, color: colors.mutedForeground, marginTop: 2 },
+  claimButton: { backgroundColor: colors.primary, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 },
+  claimText: { color: extraColors.white, fontSize: 13, fontWeight: "600" },
+  cooldown: { fontSize: 12, color: extraColors.subtle },
 });

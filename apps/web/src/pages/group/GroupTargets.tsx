@@ -1,5 +1,6 @@
 /** P59 集团目标 / 分解 / 达成（I7，PRD §5.6）：集团制定目标并分解到管辖内的子公司，看跨子公司的达成。
  * 分解时在子公司租户落只读镜像（SECURITY DEFINER 函数），Σ下级 ≥ 上级由服务端校验；实际值经集团安全视图聚合。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -47,16 +48,16 @@ export default function GroupTargets() {
     <GroupGate roles={["manager"]}>
       <div className="space-y-4">
         <PageHead page="P59" title="集团目标" desc="分解时下级合计须 ≥ 上级目标；子公司侧只能看到下发给自己的只读镜像。"
-          right={<><PeriodPicker value={period} onChange={setPeriod} /><button className={BTN} onClick={() => { setForm({ dimension: 1, amount: "", note: "" }); setShowNew(true); }}>制定集团目标</button></>} />
+          right={<><PeriodPicker value={period} onChange={setPeriod} /><Button className={BTN} onClick={() => { setForm({ dimension: 1, amount: "", note: "" }); setShowNew(true); }}>制定集团目标</Button></>} />
         <Notice msg={m.msg} />
         <div className={`${CARD} overflow-hidden`}>
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr><th className={TH}>目标</th><th className={TH}>维度</th><th className={TH}>目标值</th><th className={TH}>下级合计</th><th className={TH}>实际</th><th className={TH}>达成率</th><th className={TH}>状态</th><th className={TH}>操作</th></tr>
-            </thead>
-            <tbody>
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow><TableHead className={TH}>目标</TableHead><TableHead className={TH}>维度</TableHead><TableHead className={TH}>目标值</TableHead><TableHead className={TH}>下级合计</TableHead><TableHead className={TH}>实际</TableHead><TableHead className={TH}>达成率</TableHead><TableHead className={TH}>状态</TableHead><TableHead className={TH}>操作</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((r) => (
-                <tr key={r.id} className="border-t hover:bg-gray-50">
+                <TableRow key={r.id} className="border-t hover:bg-secondary">
                   <TableCell>
                     <span style={{ display: "inline-block", width: `${r.depth * 20}px` }} />
                     <span className="font-medium">{r.owner_name}</span><span className="text-xs text-gray-400 ml-1">{r.owner_type_label}</span>
@@ -67,7 +68,7 @@ export default function GroupTargets() {
                   <TableCell>{fmtVal(r.dimension, r.actual)}</TableCell>
                   <TableCell>{r.achievement_rate === null ? <span className="text-gray-400">-</span> : (
                     <div className="flex items-center gap-2 min-w-36">
-                      <div className="flex-1 h-2 bg-gray-100 rounded overflow-hidden">
+                      <div className="flex-1 h-2 bg-secondary rounded overflow-hidden">
                         <div className={`h-full ${r.achievement_rate >= 100 ? "bg-green-500" : r.achievement_rate >= 60 ? "bg-blue-500" : "bg-amber-500"}`}
                           style={{ width: `${Math.min(100, Math.max(0, r.achievement_rate))}%` }} />
                       </div>
@@ -77,13 +78,13 @@ export default function GroupTargets() {
                   <TableCell><StatusBadge status={r.status} label={r.status_label} /></TableCell>
                   <TableCell>
                     {r.owner_type === 1 && r.status === 0 && !r.readonly && (
-                      <button className={BTN_PLAIN} onClick={() => { setParent(r); setItems({}); }}>分解到子公司</button>
+                      <Button className={BTN_PLAIN} onClick={() => { setParent(r); setItems({}); }}>分解到子公司</Button>
                     )}
                   </TableCell>
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {tree.isSuccess && !rows.length && <div className="p-8 text-sm text-gray-400 text-center">{period} 暂无集团目标</div>}
         </div>
       </div>
@@ -91,14 +92,14 @@ export default function GroupTargets() {
       {showNew && (
         <WideModal title={`制定集团目标 · ${period}`} onClose={() => setShowNew(false)}>
           <Notice msg={m.msg} />
-          <select className={`${INPUT} w-full`} value={form.dimension} onChange={(e) => setForm({ ...form, dimension: Number(e.target.value) })}>
+          <NativeSelect className={`${INPUT} w-full`} value={form.dimension} onChange={(e) => setForm({ ...form, dimension: Number(e.target.value) })}>
             {[1, 2, 3].map((d) => <option key={d} value={d}>{DIMENSIONS[d]}</option>)}
-          </select>
-          <input className={`${INPUT} w-full`} type="number" min="0.01" step="0.01" placeholder="目标值" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <input className={`${INPUT} w-full`} placeholder="备注（可选）" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          </NativeSelect>
+          <Input className={`${INPUT} w-full`} type="number" min="0.01" step="0.01" placeholder="目标值" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+          <Input className={`${INPUT} w-full`} placeholder="备注（可选）" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
           <div className="flex justify-end gap-2">
-            <button className={BTN_PLAIN} onClick={() => setShowNew(false)}>取消</button>
-            <button className={BTN} disabled={Number(form.amount) <= 0 || create.isPending} onClick={() => create.mutate()}>创建草稿</button>
+            <Button className={BTN_PLAIN} onClick={() => setShowNew(false)}>取消</Button>
+            <Button className={BTN} disabled={Number(form.amount) <= 0 || create.isPending} onClick={() => create.mutate()}>创建草稿</Button>
           </div>
         </WideModal>
       )}
@@ -109,16 +110,16 @@ export default function GroupTargets() {
           {(subs.data?.data ?? []).map((s) => (
             <label key={s.tenant_id} className="flex items-center justify-between gap-3 text-sm">
               <span>{s.name}</span>
-              <input className={`${INPUT} w-40`} type="number" min="0" step="0.01" placeholder="分配目标值（留空 = 不下发）" value={items[s.tenant_id] ?? ""}
+              <Input className={`${INPUT} w-40`} type="number" min="0" step="0.01" placeholder="分配目标值（留空 = 不下发）" value={items[s.tenant_id] ?? ""}
                 onChange={(e) => setItems({ ...items, [s.tenant_id]: e.target.value })} />
             </label>
           ))}
-          <div className={`text-xs ${tooSmall ? "text-red-600" : "text-gray-500"}`}>
+          <div className={`text-xs ${tooSmall ? "text-destructive" : "text-muted-foreground"}`}>
             本次分配合计 {fmtVal(parent.dimension, String(sum))}；已有下级合计 {fmtVal(parent.dimension, parent.children_sum)}；要求 Σ下级 ≥ {fmtVal(parent.dimension, parent.amount)}
           </div>
           <div className="flex justify-end gap-2">
-            <button className={BTN_PLAIN} onClick={() => setParent(null)}>取消</button>
-            <button className={BTN} disabled={sum <= 0 || dispatch.isPending} onClick={() => dispatch.mutate()}>下发</button>
+            <Button className={BTN_PLAIN} onClick={() => setParent(null)}>取消</Button>
+            <Button className={BTN} disabled={sum <= 0 || dispatch.isPending} onClick={() => dispatch.mutate()}>下发</Button>
           </div>
         </WideModal>
       )}

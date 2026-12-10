@@ -20,10 +20,26 @@
 
 ```bash
 make gate        # 静态机检 + deps-check + 红线评测 + 单测（-m "not db"）
+make web-check   # 前端：tsc -b + vitest run + vite build（CI 的 web job 跑同一条）
+make gate-all    # gate + web-check（本地全量）
 make gate-full   # 需 compose 栈在跑：+ 治理断言 + RLS 双租户 db 测试 + golden + E2E
 ```
 
 `make gate` 为 fail-closed：环境不满足即红，不允许跳过或改成告警。其余命令见根 [`Makefile`](Makefile)。
+前端单独一个目标是因为 `server-gate` job 不装 node——把 `web-check` 并入 `gate` 只会让该 job 永久红。
+
+## 文档状态词（四态，禁止自创）
+
+README / TECH §1.2 / CHANGELOG 里描述能力状态时**只用这四个词**，且每个词都要有可举证依据：
+
+| 状态词 | 含义 | 举证要求 |
+|---|---|---|
+| 未开始 | 只在设计文档里，仓内无代码 | — |
+| 接入中 | 已有代码但未覆盖到验收面（如组件已落地但页面未迁完） | 需写明已覆盖 / 待覆盖的范围 |
+| 灰度中 | 已实现且有开关，但**不是默认路径** | 必须指名开关（`sys_feature_flag` 键或环境变量）与回滚方式 |
+| 已实现 | 默认生效，且有机检断言守着 | 必须指出是哪条 `scripts/check_*.py` 或 `--write-baseline` 基线 |
+
+标注只在证据齐备时移除；某波延期时按上表**退回**对应状态词，并在 PR 里写明原因（不允许含糊成“优化中”这类第五种说法）。
 
 ## 代码边界（硬约束）
 

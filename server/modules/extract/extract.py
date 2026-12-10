@@ -12,8 +12,8 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"  # 快档：结构化抽取小输出
 AGENT_ID = "a4_intel"
@@ -206,7 +206,7 @@ async def run_extract(session, tenant_id: int, kind: str, text: str, *,
     if kind not in SCHEMAS:
         raise ValueError(f"kind {kind} 不在抽取清单：{sorted(SCHEMAS)}")
     system, user = build_prompt(kind, text, skill_body)
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=1600, temperature=0.1,
                                    call_data_class=skill_data_class,

@@ -2,6 +2,7 @@
  *
  * 个人记忆（我的回复风格偏好）**只有本人可见**——由数据库层的限制性策略强制，不是界面过滤；
  * 待确认的记忆需你确认后才生效；失效与删除都保留墓碑元数据供审计。 */
+import { Button, Input, NativeSelect } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -31,14 +32,14 @@ function MemoryGraphCard() {
     <div className={`${CARD} p-4 text-sm space-y-2`}>
       <div className="font-medium">记忆关系 <span className="text-xs text-gray-400 font-normal">客户/项目/联系人 1 跳关系与有效期</span></div>
       <div className="flex flex-wrap gap-2">
-        <select className={`${INPUT} w-28`} value={atype} onChange={(e) => setAtype(e.target.value)}>
+        <NativeSelect className={`${INPUT} w-28`} value={atype} onChange={(e) => setAtype(e.target.value)}>
           <option value="customer">客户</option><option value="project">项目</option><option value="contact">联系人</option>
-        </select>
-        <input className={`${INPUT} flex-1 min-w-48`} placeholder="对象 ID" value={aid} onChange={(e) => setAid(e.target.value)} />
-        <button className={BTN} disabled={!aid.trim() || extract.isPending} onClick={() => extract.mutate()}>从记忆抽取</button>
+        </NativeSelect>
+        <Input className={`${INPUT} flex-1 min-w-48`} placeholder="对象 ID" value={aid} onChange={(e) => setAid(e.target.value)} />
+        <Button className={BTN} disabled={!aid.trim() || extract.isPending} onClick={() => extract.mutate()}>从记忆抽取</Button>
       </div>
       <Notice msg={m.msg} />
-      {graph.isError && <div className="text-xs text-red-500">{errMsg(graph.error, "关系加载失败")}</div>}
+      {graph.isError && <div className="text-xs text-destructive">{errMsg(graph.error, "关系加载失败")}</div>}
       {aid.trim() ? <RelationTimeline edges={graph.data?.data?.items} /> : <div className="text-xs text-gray-400">输入对象 ID 查看关系</div>}
     </div>
   );
@@ -79,16 +80,16 @@ function MemoryPolicyCard({ keys, metrics, onChanged }: {
           <div key={k.mem_key} className="flex flex-wrap items-center gap-2">
             <span className="min-w-40">{MEM_KEY_LABELS[k.mem_key] ?? k.mem_key}</span>
             <label className="flex items-center gap-1 text-xs">
-              <input type="checkbox" checked={k.enabled !== false}
+              <Input type="checkbox" checked={k.enabled !== false}
                      onChange={(e) => save.mutate({ key: k.mem_key, enabled: e.target.checked, ttl: k.ttl_days })} />
               启用
             </label>
-            <input type="number" min={1} max={3650} defaultValue={k.ttl_days} className={`${INPUT} w-24`}
+            <Input type="number" min={1} max={3650} defaultValue={k.ttl_days} className={`${INPUT} w-24`}
                    onBlur={(e) => save.mutate({ key: k.mem_key, enabled: k.enabled !== false, ttl: Number(e.target.value) })} />
             <span className="text-xs text-gray-400">天</span>
-            <button className={`${BTN} ml-auto`} onClick={() => trip.mutate({ key: k.mem_key, tripped: !k.tripped })}>
+            <Button className={`${BTN} ml-auto`} onClick={() => trip.mutate({ key: k.mem_key, tripped: !k.tripped })}>
               {k.tripped ? "恢复" : "熔断"}
-            </button>
+            </Button>
           </div>
         ))}
       </div>
@@ -140,10 +141,10 @@ export default function Memory() {
       <MemoryGraphCard />
       <div className={`${CARD} p-4 text-sm space-y-3`}>
         <div className="font-medium">AI 对我的了解 <span className="text-xs text-gray-400 font-normal">仅本人可见（数据库层强制）</span></div>
-        <div className="text-xs text-gray-500">告诉 AI 你希望它怎么回复你，例如「回复请简洁分点」「先给结论再给依据」。随时可以修改或删除。</div>
+        <div className="text-xs text-muted-foreground">告诉 AI 你希望它怎么回复你，例如「回复请简洁分点」「先给结论再给依据」。随时可以修改或删除。</div>
         <div className="flex flex-wrap gap-2">
-          <input className={`${INPUT} flex-1 min-w-64`} placeholder="我的回复风格偏好（一句话）" maxLength={500} value={value} onChange={(e) => setValue(e.target.value)} />
-          <button className={BTN} disabled={value.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>记下</button>
+          <Input className={`${INPUT} flex-1 min-w-64`} placeholder="我的回复风格偏好（一句话）" maxLength={500} value={value} onChange={(e) => setValue(e.target.value)} />
+          <Button className={BTN} disabled={value.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>记下</Button>
         </div>
         {mine.length ? (
           <ul className="space-y-1">
@@ -161,15 +162,15 @@ export default function Memory() {
       )}
 
       <div className="flex flex-wrap gap-2 items-center text-sm">
-        <select className={INPUT} value={status} onChange={(e) => setStatus(e.target.value === "" ? "" : Number(e.target.value))}>
+        <NativeSelect className={INPUT} value={status} onChange={(e) => setStatus(e.target.value === "" ? "" : Number(e.target.value))}>
           <option value="">全部状态{pending ? `（待确认 ${pending}）` : ""}</option>
           <option value={0}>待确认</option><option value={1}>生效</option><option value={2}>已被取代</option>
           <option value={3}>已失效</option><option value={4}>已清除</option><option value={5}>已过期</option>
-        </select>
-        <select className={INPUT} value={keyFilter} onChange={(e) => setKeyFilter(e.target.value)}>
+        </NativeSelect>
+        <NativeSelect className={INPUT} value={keyFilter} onChange={(e) => setKeyFilter(e.target.value)}>
           <option value="">全部类型</option>
           {(keys.data?.data ?? []).map((k) => <option key={k.mem_key} value={k.mem_key}>{MEM_KEY_LABELS[k.mem_key] ?? k.mem_key}</option>)}
-        </select>
+        </NativeSelect>
       </div>
       {list.isError && <Notice msg={{ kind: "err", text: errMsg(list.error, "记忆加载失败") }} />}
       <div className={`${CARD} overflow-hidden`}>

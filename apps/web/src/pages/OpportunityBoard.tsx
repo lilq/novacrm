@@ -1,5 +1,6 @@
 /** P12 商机看板：阶段分组 + 拖拽推进（阶段准入闸门：缺业务要素当场补全；终态拖入 → 中标/失标分析报告表单）。
  *  阶段流（legacy PRD §5.3 + 用户 2026-11-22 定案）：有效项目 → 投标中 → 已开标 → 中标/失标（终态）。 */
+import { Button, Input, NativeSelect, Textarea } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -44,13 +45,13 @@ function GateModal({ opp, stage, stageName, missing, onDone, onClose }: {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-[460px] space-y-3" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-[460px] space-y-3" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium text-sm">进阶「{stageName || stage}」需先补全业务要素 — {opp.project_name}</h3>
         {missing.filter((m) => m.type !== "prerequisite").map((m) => (
           <div key={m.field}>
-            <label className="text-xs text-gray-500 block mb-1">{m.label} *</label>
+            <label className="text-xs text-muted-foreground block mb-1">{m.label} *</label>
             {m.type === "select" ? (
-              <select
+              <NativeSelect
                 className="w-full border rounded px-3 py-2 text-sm"
                 value={values[m.field] ?? ""}
                 onChange={(e) => setValues({ ...values, [m.field]: e.target.value })}
@@ -59,9 +60,9 @@ function GateModal({ opp, stage, stageName, missing, onDone, onClose }: {
                 {(m.options ?? []).map((o) => (
                   <option key={String(o)} value={String(o)}>{BIDDING_LABELS[String(o)] ?? String(o)}</option>
                 ))}
-              </select>
+              </NativeSelect>
             ) : (
-              <input
+              <Input
                 className="w-full border rounded px-3 py-2 text-sm"
                 type={m.type === "datetime" ? "datetime-local" : m.type === "date" ? "date" : "text"}
                 value={values[m.field] ?? ""}
@@ -75,16 +76,16 @@ function GateModal({ opp, stage, stageName, missing, onDone, onClose }: {
             {missing.find((m) => m.type === "prerequisite")?.label}
           </div>
         )}
-        {err && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{err}</div>}
+        {err && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{err}</div>}
         <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">取消</button>
-          <button
+          <Button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">取消</Button>
+          <Button
             disabled={save.isPending}
             onClick={() => save.mutate()}
-            className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50"
+            className="px-4 py-1.5 text-sm bg-primary text-white rounded disabled:opacity-50"
           >
             {save.isPending ? "保存中…" : "补全并推进"}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -136,15 +137,15 @@ function ReportModal({ opp, endType, endTypeName, onDone, onClose }: {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-[520px] space-y-3 max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-[520px] space-y-3 max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium text-sm">置「{endTypeName}」需先归档{isWon ? "中标" : "失标"}分析报告 — {opp.project_name}</h3>
         <div>
-          <label className="text-xs text-gray-500 block mb-1">
+          <label className="text-xs text-muted-foreground block mb-1">
             分析摘要（必填，≥10 字）* <span className={(form.summary ?? "").trim().length >= 10 ? "text-green-600" : "text-amber-600"}>
               当前 {(form.summary ?? "").trim().length} 字
             </span>
           </label>
-          <textarea
+          <Textarea
             className="w-full border rounded px-3 py-2 text-sm" rows={3}
             placeholder={isWon ? "赢点小结：为什么中标…" : "输点小结：为什么失标…"}
             value={form.summary ?? ""}
@@ -153,35 +154,35 @@ function ReportModal({ opp, endType, endTypeName, onDone, onClose }: {
         </div>
         {dims.map(([k, label]) => (
           <div key={k}>
-            <label className="text-xs text-gray-500 block mb-1">{label}</label>
-            <input className="w-full border rounded px-3 py-2 text-sm" value={form[k] ?? ""}
+            <label className="text-xs text-muted-foreground block mb-1">{label}</label>
+            <Input className="w-full border rounded px-3 py-2 text-sm" value={form[k] ?? ""}
               onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
           </div>
         ))}
         {!isWon && (
           <>
             <div>
-              <label className="text-xs text-gray-500 block mb-1">输单原因 *</label>
-              <select className="w-full border rounded px-3 py-2 text-sm" value={form.close_reason_code ?? ""}
+              <label className="text-xs text-muted-foreground block mb-1">输单原因 *</label>
+              <NativeSelect className="w-full border rounded px-3 py-2 text-sm" value={form.close_reason_code ?? ""}
                 onChange={(e) => setForm({ ...form, close_reason_code: e.target.value })}>
                 <option value="">请选择</option>
                 {LOST_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
-              </select>
+              </NativeSelect>
             </div>
             <div>
-              <label className="text-xs text-gray-500 block mb-1">输单备注</label>
-              <input className="w-full border rounded px-3 py-2 text-sm" value={form.end_reason ?? ""}
+              <label className="text-xs text-muted-foreground block mb-1">输单备注</label>
+              <Input className="w-full border rounded px-3 py-2 text-sm" value={form.end_reason ?? ""}
                 onChange={(e) => setForm({ ...form, end_reason: e.target.value })} />
             </div>
           </>
         )}
-        {err && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{err}</div>}
+        {err && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{err}</div>}
         <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">取消</button>
-          <button disabled={save.isPending} onClick={() => save.mutate()}
+          <Button onClick={onClose} className="px-4 py-1.5 text-sm border rounded">取消</Button>
+          <Button disabled={save.isPending} onClick={() => save.mutate()}
             className={`px-4 py-1.5 text-sm text-white rounded disabled:opacity-50 ${isWon ? "bg-green-600" : "bg-red-600"}`}>
             {save.isPending ? "归档中…" : `归档报告并置「${endTypeName}」`}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -250,7 +251,7 @@ export default function OpportunityBoard() {
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">{t("board.title")}</h2>
-      {msg && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{msg}</div>}
+      {msg && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{msg}</div>}
       <div className="text-xs text-gray-400">{t("board.gateHint")}</div>
       <div className="flex gap-3 overflow-x-auto pb-2">
         {cols.map((s) => {
@@ -259,13 +260,13 @@ export default function OpportunityBoard() {
           return (
             <div
               key={s.code}
-              className={`w-60 shrink-0 rounded-lg p-2 ${s.is_terminal ? "bg-gray-200/70" : "bg-gray-100"}`}
+              className={`w-60 shrink-0 rounded-lg p-2 ${s.is_terminal ? "bg-secondary/70" : "bg-secondary"}`}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => drop(s)}
             >
-              <div className="flex items-center justify-between px-2 py-1.5 text-sm font-medium text-gray-600">
+              <div className="flex items-center justify-between px-2 py-1.5 text-sm font-medium text-muted-foreground">
                 <span>{s.name}{s.rate ? `（${s.rate}%）` : ""}</span>
-                <span className="text-xs bg-white rounded px-1.5 py-0.5 text-gray-500">{list.length + endedList.length}</span>
+                <span className="text-xs bg-background rounded px-1.5 py-0.5 text-muted-foreground">{list.length + endedList.length}</span>
               </div>
               <div className="space-y-2 mt-1 min-h-24">
                 {list.map((c) => (
@@ -273,7 +274,7 @@ export default function OpportunityBoard() {
                     key={c.id}
                     draggable
                     onDragStart={() => setDragId(c.id)}
-                    className="bg-white rounded shadow-sm px-3 py-2 text-sm cursor-grab active:cursor-grabbing hover:shadow"
+                    className="bg-background rounded shadow-sm px-3 py-2 text-sm cursor-grab active:cursor-grabbing hover:shadow"
                   >
                     <div className="font-medium truncate">{c.project_name}</div>
                     <div className="text-xs text-gray-400 mt-0.5">
@@ -286,14 +287,14 @@ export default function OpportunityBoard() {
                     key={c.id}
                     draggable={c.end_type === 1}
                     onDragStart={() => c.end_type === 1 && setDragId(c.id)}
-                    className={`bg-gray-50 rounded px-3 py-2 text-sm ${c.end_type === 1 ? "cursor-grab opacity-75" : "opacity-60"}`}
+                    className={`bg-secondary rounded px-3 py-2 text-sm ${c.end_type === 1 ? "cursor-grab opacity-75" : "opacity-60"}`}
                     title={c.end_type === 1 ? "中标后拖至「合同签订」列完成签约" : undefined}
                   >
                     <div className="font-medium truncate line-through">{c.project_name}</div>
                     {c.end_type === 1 && <div className="text-[10px] text-gray-400 mt-0.5">可拖至「合同签订」</div>}
                   </div>
                 ))}
-                {!list.length && !endedList.length && <div className="text-xs text-gray-300 text-center py-4">{t("board.emptyCol")}</div>}
+                {!list.length && !endedList.length && <div className="text-xs text-muted-foreground text-center py-4">{t("board.emptyCol")}</div>}
               </div>
             </div>
           );

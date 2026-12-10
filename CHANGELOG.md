@@ -12,10 +12,31 @@
 - W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 接入
 - 行业包（垂直行业）阶段模板覆盖
 
+### Added
+
+- **设计系统全量落地**（ADR-053）：19 个原子组件 + `components/ui/index.ts` 唯一入口；55 条路由调色板→语义 token（62 文件 856 处）；新增 `check_ui_atoms.py` 机检（禁裸原子标签与中性/品牌色阶），接入 `make static-checks`
+- **双端页面能力矩阵**（ADR-055）：`docs/build/page_parity.yaml` + `check_page_parity.py` 五段断言（路由闭合/屏存在/可达性闭包/豁免有据/无孤儿屏）；补齐 mobile P39「出处与失效」屏，**缺口 0 屏**、动作缺口 8 组显式登记
+- **Runner 治理上下文与三态开关**（ADR-054）：`GatewayCallContext` 透传 12 个治理参数（此前 `response_json` 写死 False、密级/截断/服务约束全丢）；`run_skill` 支持 off/shadow/on；新增 `ai_runner_shadow_pair` 影子对比表（只存指针与差异）
+- **前端门禁**：`make web-check`（tsc + vitest + build，CI web job 同为一条命令）+ `make gate-all`；文件大小棘轮扩到 `apps/*/src`
+- **依赖登记补齐 npm 面**：`registry.yaml` 新增 `node_packages`，`check_manifest.check_node` 差集断言（48 项直接依赖）；对账记录见 `docs/build/NPM_DEPENDENCY_AUDIT.md`
+- **视觉基线基建**：确定性 mock + `page.clock` 冻结时间 + 容器内重录 workflow（`playwright:v1.65.2-noble` + `fonts-noto-cjk`）
+
+### Fixed
+
+- `infra/quota.reconcile()` 聚合补齐 `kind='business'` 过滤——此前 eval/judge/ingest 的成本每 5 分钟被算进租户额度，与实时累加口径不一致
+- 设计 token 在生产构建中丢失（`:root` 自定义属性被构建链丢弃）——改为 `@theme` 直接声明，Playwright 读 `getComputedStyle` 断言实际颜色
+
+- **RN 设计 token 与组件层**（阶段 4.3/4.5）：`tokens.json` 为唯一事实源，RN 侧 1224 处裸 hex 收敛为 token（1023 处迁移 + 201 处登记为业务标签色）；新增 `apps/mobile/src/components/ui`（Card/Button/Notice/EmptyState/Badge），`check_tokens.py` 双向校验并禁止未登记色值
+- **双端 WS 内核与 ai-ui 逻辑同源**（阶段 4.2）：`ws-session.ts`（`WsSession`/`EventDeduper`）收敛四处重连实现；`ai-ui.ts` 下沉 `AI_BADGE_TEXT`、`formatCitationQuote`（截断统一 60，修正 web/mobile 60 vs 50 不一致）、`formatCitationSource`、`formatScore`、`formatPercent`、`normalizeDegradeReason`、`formatUndoDeadline`；`check_component_parity` 新增两条断言防回流
+- **mobile 共享表单 schema**（阶段 4.4）：RN 侧 `safeParse` 生效；修通 Metro 对 zod v4 ESM 的转译（babel 插件 + transformIgnorePatterns + 子路径映射），`make mobile-bundle` 实证产物 2.18MB
+
 ### In progress
 
-- Web 端 shadcn/ui 逐步替换手搓组件（Button/Card/Input 已落地，RHF+Zod 表单迁移中）
-- 移动端组件层与 Web 1:1 对齐；Pydantic AI v2 编排从灰度转默认
+- RHF+Zod 表单收口：Login / Register / AiCapture 已切 RHF；LeadImport 按形态定案为「逐行 schema 校验」（非 RHF 场景）
+- RN 组件层已铺开：26/34 屏接入 `EmptyState`，局部空态样式清零（`check_ui_atoms` 新增 RN 段机检）
+- Maestro 五链路已写就（`tools/ci/maestro-ios-*.yaml` + `make mobile-e2e`），待 macOS 模拟器 + 演示种子账号执行
+- Runner 转默认：33 处业务调用点分批迁到 `run_skill`（批 1 建议卡类 → 批 4 平台类）
+- 全站 55 条路由视觉基线（需容器内生成）
 
 ## [0.1.0] - 2026-12-10
 

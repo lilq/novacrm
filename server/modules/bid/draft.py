@@ -19,10 +19,10 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
 from modules.bid import service as bid
 from modules.bid.models import BidRequest, Quote
+from infra.model_call import call_model
 
 log = logging.getLogger("nova.bid.draft")
 
@@ -103,7 +103,7 @@ async def _draft_credit(session: AsyncSession, tenant_id: int, req: BidRequest,
     if kb_lines:
         lines += ["", *kb_lines]
 
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid",
         skill_version=skill_version, call_data_class=skill_data_class,
         system="你是严格的标书起草器：只输出 JSON，不编造素材没有的内容（forbid_claim_without_grounding）。",
@@ -142,7 +142,7 @@ async def _draft_tech(session: AsyncSession, tenant_id: int, req: BidRequest,
     kb_lines = _kb_lines(kb_hits, refs)
     if kb_lines:
         lines += ["", *kb_lines]
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid",
         skill_version=skill_version, call_data_class=skill_data_class,
         system="你是严格的标书起草器：只输出 JSON，不编造素材没有的内容（forbid_claim_without_grounding）。",
@@ -183,7 +183,7 @@ async def _draft_commercial(session: AsyncSession, tenant_id: int, req: BidReque
     kb_lines = _kb_lines(kb_hits, refs)
     if kb_lines:
         lines += ["", *kb_lines]
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid",
         skill_version=skill_version, call_data_class=skill_data_class,
         system="你是商务标报价测算助手：只输出 JSON，只基于给定信息给建议区间与理由，不编造成本数据。",

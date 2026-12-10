@@ -3,10 +3,24 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@nova/api-client": ["../../packages/api-client/src"],
-      "@nova/shared": ["../../packages/shared/src"]
+      "@nova/api-client": [
+        "../../packages/api-client/src"
+      ],
+      "@nova/shared": [
+        "../../packages/shared/src"
+      ],
+      "@nova/shared/schemas": [
+        "../../packages/shared/src/schemas"
+      ]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx", "../../packages/**/*.ts"],
-  "exclude": ["**/node_modules", "**/Pods"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    "../../packages/**/*.ts"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/Pods"
+  ]
 }

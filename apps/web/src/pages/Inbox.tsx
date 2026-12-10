@@ -23,8 +23,8 @@ function InboxSummary() {
       <div className="flex items-center gap-2"><AiBadge />
         <span className="text-xs text-gray-400">今日该处理什么（每日本摘要，不逐条打扰）</span></div>
       {d.degraded && <DegradedNotice fallbackNote="AI 摘要暂不可用——以下为确定性聚合结果" />}
-      <div className="text-gray-800">{d.summary ?? "暂无待处理事项"}</div>
-      {d.reason && <div className="text-xs text-gray-500">排序理由：{d.reason}</div>}
+      <div className="text-foreground">{d.summary ?? "暂无待处理事项"}</div>
+      {d.reason && <div className="text-xs text-muted-foreground">排序理由：{d.reason}</div>}
     </div>
   );
 }
@@ -131,11 +131,11 @@ export default function Inbox() {
         )}
       </div>
       {tab === "todos" ? (
-        <div className="bg-white rounded-lg shadow">
+        <div className="bg-background rounded-lg shadow">
           {(todos.data?.data ?? []).map((td) => (
             <div key={td.id} className="flex items-center justify-between px-4 py-3 border-b last:border-0 text-sm">
               <div className="flex items-center gap-2">
-                {td.overdue && <span className="text-red-500 text-xs">⚠</span>}
+                {td.overdue && <span className="text-destructive text-xs">⚠</span>}
                 <span>{td.title}</span>
                 <span className="text-xs text-gray-400">{fmtDate(td.deadline) ?? t("common.noDeadline")}</span>
               </div>
@@ -147,7 +147,7 @@ export default function Inbox() {
       ) : tab === "suggestions" ? (
         <div className="space-y-2">
           {suggestions.map((s) => (
-            <div key={`${s.type}-${s.id}`} className="bg-white rounded-lg shadow p-3 text-sm">
+            <div key={`${s.type}-${s.id}`} className="bg-background rounded-lg shadow p-3 text-sm">
               {s.type === "derived" && (
                 <>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -157,18 +157,18 @@ export default function Inbox() {
                     {s.confidence != null && <span className="text-xs text-gray-400">置信度 {s.confidence.toFixed(2)}</span>}
                   </div>
                   <div className="mt-1"><AiUiRenderer components={s.ui ? [s.ui] : []} /></div>
-                  {s.reason && <div className="text-xs text-gray-500">理由：{s.reason}</div>}
+                  {s.reason && <div className="text-xs text-muted-foreground">理由：{s.reason}</div>}
                   <AiEvidencePanel investigation={s.investigation} />
                   <div className="flex flex-wrap gap-2 mt-2">
-                    <button onClick={() => suggestionTask.mutate(s)} disabled={suggestionTask.isPending}
-                      className="text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700 disabled:opacity-50">
+                    <Button onClick={() => suggestionTask.mutate(s)} disabled={suggestionTask.isPending}
+                      className="text-xs bg-primary text-primary-foreground rounded px-2 py-1 hover:bg-primary/90 disabled:opacity-50">
                       采纳并建任务
-                    </button>
-                    <button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "accept" })}
-                      className="text-xs border rounded px-2 py-1 hover:bg-gray-50">采纳</button>
-                    <button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "ignore" })}
-                      className="text-xs border rounded px-2 py-1 hover:bg-gray-50">忽略</button>
-                    <span className="text-xs text-gray-300 self-center">{fmtTime(s.time)}</span>
+                    </Button>
+                    <Button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "accept" })}
+                      className="text-xs border rounded px-2 py-1 hover:bg-secondary">采纳</Button>
+                    <Button onClick={() => suggestionFeedback.mutate({ id: s.id, decision: "ignore" })}
+                      className="text-xs border rounded px-2 py-1 hover:bg-secondary">忽略</Button>
+                    <span className="text-xs text-muted-foreground self-center">{fmtTime(s.time)}</span>
                   </div>
                 </>
               )}
@@ -179,11 +179,11 @@ export default function Inbox() {
                     <span className="font-medium">{s.op}</span>
                     <span className="text-xs text-gray-400">{s.target_type}{s.target_id ? `#${s.target_id}` : ""}</span>
                   </div>
-                  {s.reason && <div className="text-xs text-gray-500 mt-1">理由：{s.reason}</div>}
-                  <pre className="text-xs bg-gray-50 rounded p-2 mt-1 overflow-auto max-h-32">{JSON.stringify(s.diff ?? {}, null, 2)}</pre>
+                  {s.reason && <div className="text-xs text-muted-foreground mt-1">理由：{s.reason}</div>}
+                  <pre className="text-xs bg-secondary rounded p-2 mt-1 overflow-auto max-h-32">{JSON.stringify(s.diff ?? {}, null, 2)}</pre>
                   <div className="flex gap-2 mt-2">
-                    <button onClick={() => planAccept.mutate(s.id)} className="text-xs bg-blue-600 text-white rounded px-2 py-1 hover:bg-blue-700">确认执行</button>
-                    <button onClick={() => planReject.mutate(s.id)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">拒绝</button>
+                    <Button onClick={() => planAccept.mutate(s.id)} className="text-xs bg-primary text-primary-foreground rounded px-2 py-1 hover:bg-primary/90">确认执行</Button>
+                    <Button onClick={() => planReject.mutate(s.id)} className="text-xs border rounded px-2 py-1 hover:bg-secondary">拒绝</Button>
                   </div>
                 </>
               )}
@@ -196,7 +196,7 @@ export default function Inbox() {
           {!suggestions.length && <div className="p-8 text-sm text-gray-400 text-center">今天没有需要 AI 帮你判断的事</div>}
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow">
+        <div className="bg-background rounded-lg shadow">
           {(msgs.data?.data ?? []).map((m) => (
             <div
               key={m.id}
@@ -208,25 +208,25 @@ export default function Inbox() {
             >
               <span className="text-base leading-5">{CATEGORY_ICON[m.category] ?? "📣"}</span>
               <span className="flex-1">
-                <span className={`block ${m.read ? "text-gray-600" : "font-medium"}`}>{m.title}</span>
+                <span className={`block ${m.read ? "text-muted-foreground" : "font-medium"}`}>{m.title}</span>
                 {m.content && <span className="block text-xs text-gray-400 mt-0.5">{m.content}</span>}
                 {m.ref?.obj_type === "agent_memory" && m.ref.obj_id && (m.ref.actions?.length ?? 0) > 0 && (
                   <span className="flex gap-2 mt-2">
                     {m.ref.actions!.map((a) => (
-                      <button
+                      <Button
                         key={a.op + a.label}
                         onClick={(e) => {
                           e.stopPropagation();
                           memoryAction.mutate({ id: String(m.ref?.obj_id), body: a.body ?? {} });
                         }}
-                        className="text-xs border rounded px-2 py-0.5 hover:bg-gray-50"
+                        className="text-xs border rounded px-2 py-0.5 hover:bg-secondary"
                       >
                         {a.label}
-                      </button>
+                      </Button>
                     ))}
                   </span>
                 )}
-                <span className="block text-xs text-gray-300 mt-0.5">{fmtTime(m.time)}</span>
+                <span className="block text-xs text-muted-foreground mt-0.5">{fmtTime(m.time)}</span>
               </span>
               {!m.read && <span className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />}
             </div>

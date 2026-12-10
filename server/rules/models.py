@@ -1,6 +1,6 @@
 """rules/ 域 ORM：rule_job_log（TECH §6：rules/ 执行留痕，供「为什么被回收/为什么自动推进」追溯）。"""
 
-from sqlalchemy import BigInteger, Index, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin

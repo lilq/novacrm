@@ -91,10 +91,18 @@ class RunContext(BaseModel):
     task: TaskCard
     memory_scope: MemoryScope = Field(default_factory=MemoryScope)
     locale: str = "zh-CN"
+    # 〔阶段 3.1〕run 归因：网关记账（llm_calls.run_id）与 agent_runs 对齐的入口。
+    # 不传则网关自生成——但那样同一 run 的多次调用无法 join 回 agent_runs。
+    run_id: int | None = None
 
 
 class AgentResult(BaseModel):
-    """统一结果；`confidence` 由代码计算回填（不采信模型自报，〔R30〕）。"""
+    """统一结果；`confidence` 由代码计算回填（不采信模型自报，〔R30〕）。
+
+    阶段 3.1：补齐调用点实际读取的观测字段——此前 11 处读 `.endpoint_id`、7 处读
+    `.latency_ms`、4 处读 `.first_token_ms`、2 处读 `.evidence_tier`/`.cost`，
+    而 AgentResult 根本没有这些列，切 runner 后只能赋 None。
+    """
 
     agent_id: str
     ok: bool
@@ -109,6 +117,11 @@ class AgentResult(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     trace_id: str | None = None
+    endpoint_id: str | None = None
+    latency_ms: int | None = None
+    first_token_ms: int | None = None
+    evidence_tier: str | None = None
+    cost: float | None = None
 
 
 def compute_confidence(*, required_fields: list[str], data: dict | None,

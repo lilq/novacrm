@@ -63,10 +63,10 @@
 
 | 层 | 选型 |
 |---|---|
-| 客户端 | React 19 + Vite + TS + shadcn/ui（**接入中**）· React Native 0.88（双端原生）· 共享 TS 层 `@nova/shared` |
+| 客户端 | React 19 + Vite + TS + shadcn/ui（token 化 + 原子机检）· React Native 0.88（双端原生）· 共享 TS 层 `@nova/shared` |
 | 服务端 | Python 3.12 模块化单体：FastAPI + SQLAlchemy 2 (async) + Pydantic v2；Taskiq 三档 + APScheduler |
 | 数据 | PostgreSQL 16（pgvector + pg_jieba + pg_trgm）· Valkey · SeaweedFS（S3） |
-| AI | Pydantic AI v2 编排（**灰度中**）+ 自研 LLM Gateway；开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
+| AI | Pydantic AI v2 编排（**灰度中**，`ff_runner_pydantic` 三态开关）+ 自研 LLM Gateway；开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
 | 观测/部署 | OpenTelemetry + Langfuse（自托管）+ Prometheus/Grafana/Loki/Alloy；Docker Compose 全栈（nginx/api/worker/scheduler/pg/valkey/s3/egress/langfuse） |
 
 选型唯一事实源是 [`TECH_DESIGN.md`](docs/design/TECH_DESIGN.md) §1——**依赖未登记即不可引入**，`check_manifest.py` 在 CI 阻断合并。

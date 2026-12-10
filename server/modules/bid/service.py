@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,8 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog
 
-from .models import (BidDocSection, BidLedger, BidMember, BidRequest, BidTemplate,
-                     Performance, Qualify, Quote, TechDoc, TenderDoc, TenderingInfo)
+from .models import (BidDocSection, BidLedger, BidMember, BidRequest, Performance, Qualify, Quote, TechDoc, TenderDoc, TenderingInfo)
 
 
 class BidError(Exception):

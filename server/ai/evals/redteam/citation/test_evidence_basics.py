@@ -1,6 +1,5 @@
 """citation 红线：证据逐字回指 + 标识三要素常量在案（I0 基线断言；I1 起随 capture/plan 用例扩充）。"""
 
-import pytest
 
 from ai.contracts import load_contracts_manifest
 

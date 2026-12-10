@@ -2,6 +2,8 @@
 #
 # 分级（fail-closed：环境不满足即红，不静默跳过）：
 #   make gate        本地快速门禁 = 4 个静态机检脚本 + check_undefined_names + pytest 单测（-m "not db"）
+#   make web-check   前端门禁   = tsc -b + vitest run + vite build（阶段 0.5；CI 的 web job 跑同一对命令）
+#   make gate-all    gate + web-check（本地全量；CI 拆两个 job 跑同一对）
 #   make gate-full   完整门禁   = gate + 治理列断言 + pytest -m db（RLS 双租户）+ golden + gate E2E
 #                    前置：compose 栈在跑（PG 已映射 127.0.0.1:5432、API 经 nginx :80、模型 :8088）
 #   make nightly     gate-full + golden 报告落盘（var/nightly_golden_<ts>.txt）
@@ -17,7 +19,7 @@ ifeq ($(shell command -v "$(PY)" 2>/dev/null),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
-.PHONY: gate static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
+.PHONY: gate web-check gate-all mobile-bundle mobile-e2e static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
 
 # 本地模型与 reranker 联调凭据（可用环境覆盖；生产档由 .env/密钥管理注入）
 RAG_LLM_KEY ?= nova-dev-local-key
@@ -40,6 +42,9 @@ static-checks:
 	cd server && $(PY) scripts/check_manifest.py
 	cd server && $(PY) scripts/check_undefined_names.py
 	cd server && $(PY) scripts/check_component_parity.py  # C-R10 双端 aiui 导出集合 1:1（P1-05 机检）
+	cd server && $(PY) scripts/check_page_parity.py       # 阶段0.1 双端页面能力矩阵（〔R6〕口径；缺口显式化）
+	cd server && $(PY) scripts/check_ui_atoms.py          # 阶段2 前端机检：无裸原子标签、中性/品牌色阶走 token
+	cd server && $(PY) scripts/check_tokens.py            # 阶段4.3 token 单一事实源：web/mobile 与 tokens.json 一致
 	cd server && $(PY) scripts/check_file_size_ratchet.py  # W3.4 文件大小棘轮（现有不增、新增≤500）
 	cd server && $(PY) scripts/check_lint_ratchet.py       # W0.4 静默 except 棘轮（S110/BLE001 只降不升）
 
@@ -56,6 +61,28 @@ loop-engineering:
 
 unit-tests:
 	cd server && $(PY) -m pytest -m "not db" -q
+
+# 前端门禁（阶段 0.5）：与 CI 的 web job 同一命令，避免「本地绿、CI 红」。
+# 不并入 gate：server-gate job 不装 node，并入会让该 job 永久红（fail-closed 不等于制造环境依赖）。
+web-check:
+	cd apps/web && pnpm exec tsc -b
+	cd apps/web && pnpm exec vitest run
+	cd apps/web && pnpm exec vite build
+
+gate-all: gate web-check
+
+# 移动端打包冒烟（阶段 4.4）：验证 Metro 能解析 `@nova/shared/schemas`——zod v4 的 ESM 需要
+# babel 插件 + transformIgnorePatterns 白名单（两处配置在 apps/mobile 下）。不进 gate：
+# 需要 Metro/Hermes，约 1 分钟；CI 由 workspace-test 的 jest 兜底。
+# iOS 端到端五条链路（阶段 4.7）：需 macOS + 模拟器 + 演示后端种子账号。
+# 定位是**发布前人工证据**（计划 §7 4.5）：不进合并门禁——云端 workflow 只跑登录一条，
+# 因为其余四条依赖真实演示数据，跑在 CI 上会把「数据漂移」误报成「回归」。
+mobile-e2e:
+	for f in tools/ci/maestro-ios-*.yaml; do echo "== $$f"; maestro test "$$f" || exit 1; done
+
+mobile-bundle:
+	cd apps/mobile && npx react-native bundle --platform android --dev false \
+	  --entry-file index.js --bundle-output /tmp/nova-bundle.js --assets-dest /tmp/nova-assets
 
 # 依赖锁生成（W0.1）：uv pip compile 产出 base/dev（带 hash）与 heavy（无 hash）
 gen-locks:

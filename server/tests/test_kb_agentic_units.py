@@ -43,7 +43,7 @@ async def test_plan_degrades_to_single_query_when_llm_unavailable(monkeypatch):
     async def boom(**kwargs):
         raise LlmUnavailable("down")
 
-    monkeypatch.setattr(agentic, "chat_completion", boom)
+    monkeypatch.setattr(agentic, "call_model", boom)
     subs, spaces, degraded, tin, tout, trace = await agentic._plan(
         None, tenant_id=1, query="客户去年买了什么", space_key="bid_lib")
     assert subs == ["客户去年买了什么"]
@@ -61,7 +61,7 @@ async def test_plan_caps_and_filters_spaces(monkeypatch):
                                 "spaces": ["bid_lib", "bogus", "tech_lib"]}),
             tokens_in=10, tokens_out=5, trace_id="trace-1")
 
-    monkeypatch.setattr(agentic, "chat_completion", fake)
+    monkeypatch.setattr(agentic, "call_model", fake)
     subs, spaces, degraded, tin, tout, trace = await agentic._plan(
         None, tenant_id=1, query="原问题", space_key=None)
     assert subs == ["q1", "q2", "q3"]

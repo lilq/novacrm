@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select

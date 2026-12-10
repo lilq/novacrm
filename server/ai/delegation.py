@@ -12,15 +12,14 @@ PRD §5.7.7：子 Agent 结果一律回 M0）。子 Agent 产出 = 建议/派生
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
 from infra.log import get_logger
 from infra.snowflake import new_id
+from infra.model_call import call_model
 
 log = get_logger("delegation")
 
@@ -62,7 +61,7 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
     from infra.otel import new_trace_id
 
     child_trace_id = new_trace_id()
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key="*.evaluate", agent_id=card.target_agent,
         skill_version=resolved.version, system=resolved.body,
         user_content=f"（来自 M0 的委派任务）\n{card.task_text}\n\n按 skill rubric 输出 JSON。",

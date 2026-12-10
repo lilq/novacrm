@@ -16,12 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai.gateway import KillSwitchActive, check_kill_switch
 from ai.ledger import AgentRun
 from infra.db import provide_session
-from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.llm_gateway import LlmUnavailable
 from infra.llm_json import parse_json_object
 from infra.snowflake import new_id
 from modules.identity.service import PrincipalContext, is_flag_on
 
 from ..deps import actor_of, require_principal
+from infra.model_call import call_model
 
 router = APIRouter(prefix="/ai/ops", tags=["ops-ai"])
 
@@ -82,7 +83,7 @@ async def config_audit(session: AsyncSession = Depends(provide_session),
     import json as _json
 
     try:
-        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+        result = await call_model(tenant_id=principal.tenant_id, route_key="*.evaluate",
                                        agent_id=AGENT_ID, skill_version=version,
                                        call_data_class=_dc,
                                        system=body or "你是配置审计助手：只输出 JSON。",
@@ -179,7 +180,7 @@ async def onboard_guide(body: GuideBody, session: AsyncSession = Depends(provide
 
     _t0 = _time.perf_counter()
     try:
-        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+        result = await call_model(tenant_id=principal.tenant_id, route_key="*.evaluate",
                                        agent_id=AGENT_ID, skill_version=version,
                                        call_data_class=_dc,
                                        system=body_text or "你是新人向导：只输出 JSON。",

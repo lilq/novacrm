@@ -22,10 +22,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra import storage
-from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.llm_gateway import LlmUnavailable
 from infra.llm_json import parse_json_object
 from infra.snowflake import new_id
 from modules.kb.models import SysFile
+from infra.model_call import call_model
 
 log = logging.getLogger("nova.voice")
 
@@ -320,7 +321,7 @@ async def transcribe_and_summarize(session: AsyncSession, tenant_id: int, file_i
                   "diarization": "funasr_segments" if diarized else "unavailable",
                   "speaker_count": len({s.get("speaker") for s in speakers}) if diarized else 0}
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a3_project",
             skill_version=skill_version, call_data_class=skill_data_class,
             system="你是销售纪要整理器：只输出 JSON，不编造转写稿没有的内容。",

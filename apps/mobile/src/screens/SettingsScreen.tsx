@@ -1,9 +1,11 @@
 /** 设置（P53 基础版，双端 1:1）：功能开关自助管理（租户级 toggle）。 */
 
+import { EmptyState } from "../components/ui";
 import React, { useCallback, useState } from "react";
 import { ScrollView, View, Text, TextInput, StyleSheet, TouchableOpacity, RefreshControl, Alert, Linking } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { api, apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface FlagsResp { [key: string]: { tenant_id: number | null; enabled: boolean }[] }
 
@@ -117,7 +119,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: "#f5f6f8" }} contentContainerStyle={{ padding: 16 }}
+    <ScrollView style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }} contentContainerStyle={{ padding: 16 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
       {Object.entries(FLAG_LABELS).map(([key, spec]) => {
         const on = isOn(key);
@@ -150,14 +152,14 @@ export default function SettingsScreen() {
             </View>
             <TouchableOpacity style={styles.smallBtn} onPress={() => wfToggle(w)}><Text style={styles.smallBtnText}>{w.enabled ? "停用" : "启用"}</Text></TouchableOpacity>
             <TouchableOpacity style={styles.smallBtn} onPress={() => wfRun(w)}><Text style={styles.smallBtnText}>运行</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.smallBtn} onPress={() => wfDelete(w)}><Text style={[styles.smallBtnText, { color: "#dc2626" }]}>删除</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.smallBtn} onPress={() => wfDelete(w)}><Text style={[styles.smallBtnText, { color: colors.destructive }]}>删除</Text></TouchableOpacity>
           </View>
         ))}
         {!workflows.length && <Text style={styles.meta}>还没有工作流（或当前账号不是租户管理员）</Text>}
         <TextInput style={styles.input} placeholder="工作流名称" value={wfName} onChangeText={setWfName} />
         <TextInput style={[styles.input, styles.dslInput]} multiline placeholder="DSL JSON" value={wfDsl} onChangeText={setWfDsl} />
         <TouchableOpacity style={styles.createBtn} onPress={wfCreate}>
-          <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>新建工作流</Text>
+          <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>新建工作流</Text>
         </TouchableOpacity>
       </View>
       {(mcpServers.length > 0 || mcpAdmin) && (
@@ -185,27 +187,26 @@ export default function SettingsScreen() {
         </View>
       )}
       <TouchableOpacity style={styles.createBtn} onPress={() => nav.navigate("Security")}>
-        <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>安全态势（事件 / 出域 / SLA）</Text>
+        <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>安全态势（事件 / 出域 / SLA）</Text>
       </TouchableOpacity>
-      <Text style={styles.hint}>开关为租户级（仅影响本租户）。用量见「AI 团队」相关页面。</Text>
+      <EmptyState text="开关为租户级（仅影响本租户）。用量见「AI 团队」相关页面。" />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 14, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 14, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   label: { fontSize: 14, fontWeight: "600" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 3, lineHeight: 16 },
-  hint: { fontSize: 12, color: "#9ca3af", textAlign: "center", padding: 16, lineHeight: 18 },
-  switch: { width: 48, height: 26, borderRadius: 13, backgroundColor: "#d1d5db", padding: 2 },
-  switchOn: { backgroundColor: "#2563eb" },
-  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff" },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 3, lineHeight: 16 },
+  switch: { width: 48, height: 26, borderRadius: 13, backgroundColor: colors.border, padding: 2 },
+  switchOn: { backgroundColor: colors.primary },
+  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: extraColors.white },
   knobOn: { marginLeft: 22 },
-  wfCard: { backgroundColor: "#fff", borderRadius: 10, padding: 14, marginTop: 8, marginBottom: 8 },
-  wfRow: { flexDirection: "row", alignItems: "center", gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6", paddingVertical: 8 },
-  smallBtn: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
-  smallBtnText: { fontSize: 11, color: "#374151" },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 8, padding: 10, marginTop: 8, fontSize: 13 },
+  wfCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 14, marginTop: 8, marginBottom: 8 },
+  wfRow: { flexDirection: "row", alignItems: "center", gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary, paddingVertical: 8 },
+  smallBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  smallBtnText: { fontSize: 11, color: extraColors.foregroundSoft },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, padding: 10, marginTop: 8, fontSize: 13 },
   dslInput: { height: 120, textAlignVertical: "top", fontFamily: "monospace", fontSize: 11 },
-  createBtn: { backgroundColor: "#2563eb", borderRadius: 8, paddingVertical: 10, alignItems: "center", marginTop: 8 },
+  createBtn: { backgroundColor: colors.primary, borderRadius: 8, paddingVertical: 10, alignItems: "center", marginTop: 8 },
 });

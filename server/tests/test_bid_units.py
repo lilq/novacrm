@@ -8,8 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from infra.upload_gate import (GateResult, check_pdf, check_size, check_zip,
-                               detect_type, run_gate)
+from infra.upload_gate import (check_pdf, check_size, run_gate)
 from modules.bid import service as bid
 from modules.bid.models import BidRequest, Qualify, Quote
 
@@ -88,7 +87,6 @@ def test_state_machine_transitions():
 
 @pytest.mark.asyncio
 async def test_decide_review_reject_requires_reason():
-    import asyncio
 
     class FakeSession:  # 最小会话桩：不触库，只验证业务规则
         async def execute(self, *a, **k):
@@ -135,7 +133,6 @@ def test_gateway_requireserving_blocks_cloud_endpoint(monkeypatch):
     """仅本地租户 × 云端 endpoint_id → ContractError（溢出断言执行点 fail-closed）。"""
     import asyncio
 
-    from infra import llm_gateway
     from infra.llm_gateway import ContractError, chat_completion
 
     async def run():

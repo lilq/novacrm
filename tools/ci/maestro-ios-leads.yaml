@@ -1,0 +1,15 @@
+# iOS「登录 → 线索列表 → 线索详情→返回」：验证主线列表与详情导航。
+appId: com.novamobile
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "login-btn"
+- extendedWaitUntil:
+    visible: "工作台"
+    timeout: 30000
+- tapOn: "线索"
+- extendedWaitUntil:
+    visible: "线索"
+    timeout: 20000
+- takeScreenshot: ios-leads

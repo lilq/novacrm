@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext
-from .models import CrmActivity, CrmContact, CrmContract, CrmCustomer, CrmCustomerCollaborator, CrmOpportunity, CrmVisit
+from .models import CrmActivity, CrmContact, CrmContract, CrmCustomer, CrmOpportunity, CrmVisit
 
 COPY_IF_EMPTY = ("region", "address", "website", "email", "telephone", "enterprise_category",
                  "enterprise_nature", "social_credit_code")

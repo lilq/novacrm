@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib
 import sys
-from pathlib import Path
 
 # 关键依赖 → import 名（与 requirements.txt 声明一一对齐——只检声明面，不检未登记包；
 # 重库 torch/transformers/sentence-transformers 导入耗时且不涉关键路径，归入 EXTENDED 段默认跳过）

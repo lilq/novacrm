@@ -3,7 +3,7 @@
 
 import { createApiClient, ApiError, readableMessage, wsProtocols } from "@nova/api-client";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { buildWsUrl } from "@nova/shared";
+import { buildWsUrl, EventDeduper, parseWsFrame, type WsFrame } from "@nova/shared";
 import { API_HOST } from "./host";
 
 const BASE_URL = `http://${API_HOST}/api/v1`; // iOS 模拟器 :8000；Android adb reverse :18080（见 ./host）
@@ -14,6 +14,8 @@ let refreshToken: string | null = null;
 let tenantId: string | null = null;
 // W2.3：WS 补发游标（内存 + AsyncStorage 持久化）
 const LAST_EVENT_KEY = "nova_ws_last_event";
+// 阶段 4.2：帧去重与 web 共用同一套规则（单调序号必须更大；uuid 走有界集合）
+let wsDeduper = new EventDeduper();
 let lastEventId: string | null = null;
 let onAuthLost: (() => void) | null = null;
 let onMfaRequired: (() => void) | null = null;
@@ -62,6 +64,18 @@ export const session = {
     lastEventId = String(id);
     void AsyncStorage.setItem(LAST_EVENT_KEY, lastEventId).catch(() => undefined);
   },
+  /** 帧去重 + 游标落库：返回 null 表示非 JSON / 重复帧，调用方直接忽略。 */
+  acceptFrame(raw: unknown): WsFrame | null {
+    const frame = parseWsFrame(raw);
+    if (!frame) return null;
+    if (!wsDeduper.accept(frame.event_id)) return null;
+    session.noteEventId(frame.event_id);
+    return frame;
+  },
+  /** 新会话（AI 流式每轮、重连后）重置去重窗口。 */
+  resetWsDedupe(): void {
+    wsDeduper = new EventDeduper();
+  },
   /** 登录后水合上次游标（best-effort）。 */
   async hydrateLastEventId(): Promise<void> {
     try {
@@ -82,6 +96,7 @@ export const session = {
     refreshToken = null;
     tenantId = null;
     lastEventId = null;
+    wsDeduper = new EventDeduper();
     void AsyncStorage.removeItem(LAST_EVENT_KEY).catch(() => undefined);
   },
   /** 显式登出：清凭证并触发回登录页（App 侧 authLost handler 负责 setAuthed(false)）。 */

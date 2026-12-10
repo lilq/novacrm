@@ -14,8 +14,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ai.skill_loader import get_skill  # noqa: E402
 from infra.db import bind_tenant, get_session_factory  # noqa: E402
-from infra.llm_gateway import chat_completion  # noqa: E402
-from infra.llm_json import parse_json_object  # noqa: E402
 from modules.bid.pipeline import node_align, node_risk, Deps, PipelineState  # noqa: E402
 
 CASES_PATH = Path("ai/skills/bid/bid.draft_section/eval/cases.jsonl")

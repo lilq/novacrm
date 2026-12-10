@@ -7,7 +7,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
-from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog
 from modules.security import service as sec
 from ..deps import actor_of, require_export_slot, require_principal, require_step_up

@@ -1,4 +1,5 @@
 /** P04 线索详情：卡片 + 立项 + 跟进。 */
+import { Button, Input } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "react-router-dom";
@@ -52,14 +53,14 @@ export default function LeadDetail() {
     <div className="space-y-4 max-w-4xl">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">
-          {l.stale && <span className="text-red-500 mr-1" title={t("leads.staleMark")}>●</span>}
+          {l.stale && <span className="text-destructive mr-1" title={t("leads.staleMark")}>●</span>}
           {l.project_name}
           <span className="text-sm text-gray-400 ml-3">{l.lead_unique_code}</span>
         </h2>
-        <Link to="/leads" className="text-sm text-gray-500 hover:text-blue-600">← 返回列表</Link>
+        <Link to="/leads" className="text-sm text-muted-foreground hover:text-primary">← 返回列表</Link>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-5 grid grid-cols-3 gap-y-3 text-sm">
+      <div className="bg-background rounded-lg shadow p-5 grid grid-cols-3 gap-y-3 text-sm">
         <Field label={t("leads.col.status")} value={[t("leads.status.pending"), t("leads.status.following"), t("leads.status.nurture"), t("leads.status.established"), t("leads.status.invalid")][l.status]} />
         <Field label={t("leads.detail.source")} value={[t("leads.source.notice"), t("leads.source.bidPlatform"), t("leads.source.website"), t("leads.source.ads"), t("leads.source.referral"), t("leads.source.import"), t("leads.source.manual")][l.source_type - 1] ?? l.source_type} />
         <Field label={t("leads.detail.intentAmount")} value={l.intent_amount != null ? `¥${Number(l.intent_amount).toLocaleString()}` : "-"} />
@@ -68,50 +69,50 @@ export default function LeadDetail() {
         <Field label={t("opportunities.col.estimateBid")} value={l.estimate_bid_date?.slice(0, 10) ?? "-"} />
         {l.status === 3 && (
           <>
-            <Field label={t("leads.detail.establishedCustomer")} value={<Link className="text-blue-600" to={`/customers/${l.customer_id}`}>{t("opportunities.detail.viewCustomer")}</Link>} />
-            <Field label={t("leads.detail.establishedOpp")} value={<Link className="text-blue-600" to={`/opportunities/${l.project_id}`}>{t("leads.detail.viewOpp")}</Link>} />
+            <Field label={t("leads.detail.establishedCustomer")} value={<Link className="text-primary" to={`/customers/${l.customer_id}`}>{t("opportunities.detail.viewCustomer")}</Link>} />
+            <Field label={t("leads.detail.establishedOpp")} value={<Link className="text-primary" to={`/opportunities/${l.project_id}`}>{t("leads.detail.viewOpp")}</Link>} />
           </>
         )}
       </div>
 
       {l.status !== 3 && l.status !== 4 && (
-        <div className="bg-white rounded-lg shadow p-5 space-y-3">
+        <div className="bg-background rounded-lg shadow p-5 space-y-3">
           <div className="text-sm font-medium">立项（线索转商机：一个事务生成 客户 + 联系人 + 商机，并回填链路）</div>
-          {error && <div className="text-sm text-red-600">{error}</div>}
+          {error && <div className="text-sm text-destructive">{error}</div>}
           <div className="flex gap-2">
-            <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.customerName")} value={estName} onChange={(e) => setEstName(e.target.value)} />
-            <button disabled={establish.isPending} onClick={() => establish.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">
+            <Input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.customerName")} value={estName} onChange={(e) => setEstName(e.target.value)} />
+            <Button disabled={establish.isPending} onClick={() => establish.mutate()} className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">
               {establish.isPending ? t("leads.detail.establishing") : t("leads.detail.establish")}
-            </button>
+            </Button>
           </div>
           <div className="flex gap-2 text-sm">
-            <button onClick={() => setStatus.mutate(2)} className="border rounded px-3 py-1.5">{t("leads.detail.toNurture")}</button>
-            <button onClick={() => setStatus.mutate(4)} className="border rounded px-3 py-1.5 text-red-600">{t("leads.detail.markInvalid")}</button>
+            <Button onClick={() => setStatus.mutate(2)} className="border rounded px-3 py-1.5">{t("leads.detail.toNurture")}</Button>
+            <Button onClick={() => setStatus.mutate(4)} className="border rounded px-3 py-1.5 text-destructive">{t("leads.detail.markInvalid")}</Button>
           </div>
           <div className="pt-2">
-            <button onClick={() => { if (confirm("确定删除该线索？30 天内可在回收站恢复")) del.mutate(); }}
-              className="text-sm text-red-600 border border-red-200 rounded px-3 py-1.5 hover:bg-red-50">删除线索（进回收站）</button>
+            <Button onClick={() => { if (confirm("确定删除该线索？30 天内可在回收站恢复")) del.mutate(); }}
+              className="text-sm text-destructive border border-red-200 rounded px-3 py-1.5 hover:bg-red-50">删除线索（进回收站）</Button>
           </div>
         </div>
       )}
 
-      <div className="bg-white rounded-lg shadow p-5 space-y-3">
+      <div className="bg-background rounded-lg shadow p-5 space-y-3">
         <div className="text-sm font-medium">{t("leads.detail.followTitle")}</div>
         <div className="flex gap-2">
-          <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
+          <Input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
-          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+          <Button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</Button>
         <div className="flex items-center gap-2 text-xs">
-          <button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-gray-50">
+          <Button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-secondary">
             {geo.loading ? "定位中…" : geo.lat ? `📍 ${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}` : "📍 采集定位"}
-          </button>
+          </Button>
           {geo.error && <span className="text-amber-600">{geo.error}（可手动继续，但拜访真实性需定位）</span>}
         </div>
         </div>
         <div>
           {(acts.data?.data ?? []).map((a) => (
             <div key={a.id} className="py-2 border-b last:border-0 text-sm">
-              <div className="text-gray-700">{a.content}</div>
+              <div className="text-foreground">{a.content}</div>
               <div className="text-xs text-gray-400">{fmtTime(a.time)}</div>
             </div>
           ))}

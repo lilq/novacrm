@@ -89,7 +89,6 @@ def test_cost_snapshot_columns_in_model():
 
 def test_agent_runs_cost_written_by_callers():
     """agent_runs.cost 写入方存在（v_group_ai_usage 的数据源——此前有列无写入方）。"""
-    import inspect
     from pathlib import Path
 
     hits = 0

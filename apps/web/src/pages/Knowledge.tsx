@@ -1,4 +1,5 @@
 /** P37 知识库管理：文档列表（五空间 Tab）+ 上传（md/txt/pdf 文本层）+ 粘贴入库 + 批次 2 生命周期操作（更新/失效）。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@/components/ui";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ const STATE_BADGE: Record<string, string> = {
   active: "bg-green-100 text-green-700",
   proposed: "bg-amber-100 text-amber-700",
   rejected: "bg-red-100 text-red-700",
-  invalidated: "bg-gray-100 text-gray-400",
+  invalidated: "bg-secondary text-gray-400",
 };
 const STATE_LABEL: Record<string, string> = {
   active: "已上架", proposed: "待审核", rejected: "已驳回", invalidated: "已失效",
@@ -158,26 +159,26 @@ export default function Knowledge() {
       <div className="flex justify-between items-center">
         <h2 className="text-lg font-semibold">知识库管理 <span className="text-xs text-gray-400 font-normal">P37</span></h2>
         <div className="flex gap-2 items-center">
-          <button onClick={() => navigate("/kb-review")}
-            className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50 relative">
+          <Button onClick={() => navigate("/kb-review")}
+            className="border rounded px-3 py-1.5 text-sm hover:bg-secondary relative">
             🔍 待审区
             {nPending > 0 && <span className="absolute -top-1.5 -right-1.5 bg-amber-500 text-white text-[10px] rounded-full px-1.5 py-0.5">{nPending}</span>}
-          </button>
-          <button onClick={() => navigate("/kb-provenance")} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">🧭 出处与失效</button>
-          <button onClick={() => setShowText(true)} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">📝 粘贴文本入库</button>
-          <button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
-            className="bg-blue-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">
+          </Button>
+          <Button onClick={() => navigate("/kb-provenance")} className="border rounded px-3 py-1.5 text-sm hover:bg-secondary">🧭 出处与失效</Button>
+          <Button onClick={() => setShowText(true)} className="border rounded px-3 py-1.5 text-sm hover:bg-secondary">📝 粘贴文本入库</Button>
+          <Button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
+            className="bg-primary text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">
             {upload.isPending ? "解析入库中…" : "📤 上传文档（md/txt/pdf/docx）"}
-          </button>
-          <input ref={fileRef} type="file" accept=".md,.markdown,.txt,.pdf,.docx" className="hidden"
+          </Button>
+          <Input ref={fileRef} type="file" accept=".md,.markdown,.txt,.pdf,.docx" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
         </div>
       </div>
 
       <div className="flex rounded border overflow-hidden text-sm w-fit">
         {SPACES.map(([k, v]) => (
-          <button key={k} className={`px-3 py-1.5 ${space === k ? "bg-blue-600 text-white" : "bg-white hover:bg-gray-50"}`}
-            onClick={() => setSpace(k)}>{v}{k === "competitor" && " ·双人审"}</button>
+          <Button key={k} className={`px-3 py-1.5 ${space === k ? "bg-primary text-white" : "bg-background hover:bg-secondary"}`}
+            onClick={() => setSpace(k)}>{v}{k === "competitor" && " ·双人审"}</Button>
         ))}
       </div>
 
@@ -189,66 +190,66 @@ export default function Knowledge() {
       )}
 
       {!disabled && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">标题</th>
-                <th className="text-left px-4 py-2.5">状态</th>
-                <th className="text-left px-4 py-2.5">类型</th>
-                <th className="text-left px-4 py-2.5">版本</th>
-                <th className="text-left px-4 py-2.5">分块数</th>
-                <th className="text-left px-4 py-2.5">入库时间</th>
-                <th className="text-left px-4 py-2.5">操作</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">标题</TableHead>
+                <TableHead className="text-left px-4 py-2.5">状态</TableHead>
+                <TableHead className="text-left px-4 py-2.5">类型</TableHead>
+                <TableHead className="text-left px-4 py-2.5">版本</TableHead>
+                <TableHead className="text-left px-4 py-2.5">分块数</TableHead>
+                <TableHead className="text-left px-4 py-2.5">入库时间</TableHead>
+                <TableHead className="text-left px-4 py-2.5">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(docs.data?.data ?? []).map((d) => (
-                <tr key={d.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 font-medium">
+                <TableRow key={d.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5 font-medium">
                     {d.title}
                     {d.review_note && d.state === "rejected" && (
-                      <div className="text-xs text-red-500 font-normal mt-0.5">驳回：{d.review_note}</div>
+                      <div className="text-xs text-destructive font-normal mt-0.5">驳回：{d.review_note}</div>
                     )}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <span className={`text-xs rounded px-1.5 py-0.5 ${STATE_BADGE[d.state] ?? "bg-gray-100 text-gray-500"}`}>
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5">
+                    <span className={`text-xs rounded px-1.5 py-0.5 ${STATE_BADGE[d.state] ?? "bg-secondary text-muted-foreground"}`}>
                       {STATE_LABEL[d.state] ?? d.state}
                     </span>
-                  </td>
-                  <td className="px-4 py-2.5 text-gray-500 uppercase">{d.doc_type}</td>
-                  <td className="px-4 py-2.5 text-gray-500">v{d.doc_version}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{d.chunk_count}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{fmtTime(d.time)}</td>
-                  <td className="px-4 py-2.5 space-x-2">
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground uppercase">{d.doc_type}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">v{d.doc_version}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{d.chunk_count}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{fmtTime(d.time)}</TableCell>
+                  <TableCell className="px-4 py-2.5 space-x-2">
                     {d.state !== "invalidated" && (
                       <>
-                        <button className="text-gray-600 hover:underline text-xs"
-                          onClick={() => setViewId(viewId === d.id ? null : d.id)}>{viewId === d.id ? "收起" : "查看"}</button>
-                        <button className="text-blue-600 hover:underline text-xs"
-                          onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</button>
-                        <button className="text-indigo-600 hover:underline text-xs" disabled={graphIndex.isPending}
-                          onClick={() => graphIndex.mutate(d.id)}>图谱</button>
-                        <button className="text-red-500 hover:underline text-xs" disabled={invalidateDoc.isPending}
-                          onClick={() => { if (confirm(`失效「${d.title}」？失效后不可见、不可检索。`)) invalidateDoc.mutate(d); }}>失效</button>
+                        <Button className="text-muted-foreground hover:underline text-xs"
+                          onClick={() => setViewId(viewId === d.id ? null : d.id)}>{viewId === d.id ? "收起" : "查看"}</Button>
+                        <Button className="text-primary hover:underline text-xs"
+                          onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</Button>
+                        <Button className="text-indigo-600 hover:underline text-xs" disabled={graphIndex.isPending}
+                          onClick={() => graphIndex.mutate(d.id)}>图谱</Button>
+                        <Button className="text-destructive hover:underline text-xs" disabled={invalidateDoc.isPending}
+                          onClick={() => { if (confirm(`失效「${d.title}」？失效后不可见、不可检索。`)) invalidateDoc.mutate(d); }}>失效</Button>
                       </>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {viewId && (
-            <div className="border-t bg-gray-50 px-4 py-3 text-sm space-y-2 max-h-96 overflow-y-auto">
+            <div className="border-t bg-secondary px-4 py-3 text-sm space-y-2 max-h-96 overflow-y-auto">
               {detail.isLoading && <div className="text-gray-400">加载中…</div>}
-              {detail.error && <div className="text-red-600">内容加载失败（可能无权查看）</div>}
+              {detail.error && <div className="text-destructive">内容加载失败（可能无权查看）</div>}
               {detail.data?.data?.chunks.map((c) => (
-                <div key={c.seq} className="rounded bg-white border px-3 py-2">
+                <div key={c.seq} className="rounded bg-background border px-3 py-2">
                   <div className="text-xs text-gray-400 mb-1">
                     #{c.seq}{c.heading_path.length > 0 && ` · ${c.heading_path.join(" › ")}`}
                     {c.block_kind === 2 && " · 表格"}
                   </div>
-                  <div className="whitespace-pre-wrap text-gray-700">{c.text}</div>
+                  <div className="whitespace-pre-wrap text-foreground">{c.text}</div>
                 </div>
               ))}
               {!detail.isLoading && detail.data?.data && detail.data.data.chunks.length === 0 && (
@@ -264,19 +265,19 @@ export default function Knowledge() {
 
       {showText && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setShowText(false)}>
-          <div className="bg-white rounded-lg p-6 w-[640px] space-y-3" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-background rounded-lg p-6 w-[640px] space-y-3" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-medium text-sm">粘贴文本入库（{SPACES.find(([k]) => k === space)?.[1]}）</h3>
-            <input className="w-full border rounded px-3 py-2 text-sm" placeholder="文档标题 *"
+            <Input className="w-full border rounded px-3 py-2 text-sm" placeholder="文档标题 *"
               value={textForm.title} onChange={(e) => setTextForm({ ...textForm, title: e.target.value })} />
-            <textarea className="w-full border rounded px-3 py-2 text-sm font-mono" rows={10}
+            <Textarea className="w-full border rounded px-3 py-2 text-sm font-mono" rows={10}
               placeholder="粘贴制度/方案/答问口径文本（支持 Markdown 标题与表格，结构感知切分）…"
               value={textForm.content} onChange={(e) => setTextForm({ ...textForm, content: e.target.value })} />
             {createText.isPending && <div className="text-sm text-gray-400">切分+嵌入中（约 1-3 秒/千字）…</div>}
             <div className="flex justify-end gap-2">
-              <button onClick={() => setShowText(false)} className="px-4 py-1.5 text-sm border rounded">取消</button>
-              <button disabled={!textForm.title || textForm.content.trim().length < 30 || createText.isPending}
+              <Button onClick={() => setShowText(false)} className="px-4 py-1.5 text-sm border rounded">取消</Button>
+              <Button disabled={!textForm.title || textForm.content.trim().length < 30 || createText.isPending}
                 onClick={() => createText.mutate()}
-                className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">入库</button>
+                className="px-4 py-1.5 text-sm bg-primary text-white rounded disabled:opacity-50">入库</Button>
             </div>
           </div>
         </div>
@@ -284,17 +285,17 @@ export default function Knowledge() {
 
       {editDoc && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setEditDoc(null)}>
-          <div className="bg-white rounded-lg p-6 w-[640px] space-y-3" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-background rounded-lg p-6 w-[640px] space-y-3" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-medium text-sm">更新《{editDoc.title}》 → v{editDoc.doc_version + 1}（旧版本可回看、不可检索）</h3>
-            <textarea className="w-full border rounded px-3 py-2 text-sm font-mono" rows={10}
+            <Textarea className="w-full border rounded px-3 py-2 text-sm font-mono" rows={10}
               placeholder="粘贴新版全文（提交即整体替换并重新切分嵌入）…"
               value={editContent} onChange={(e) => setEditContent(e.target.value)} />
             {saveDoc.isPending && <div className="text-sm text-gray-400">切分+嵌入中…</div>}
             <div className="flex justify-end gap-2">
-              <button onClick={() => setEditDoc(null)} className="px-4 py-1.5 text-sm border rounded">取消</button>
-              <button disabled={editContent.trim().length < 30 || saveDoc.isPending}
+              <Button onClick={() => setEditDoc(null)} className="px-4 py-1.5 text-sm border rounded">取消</Button>
+              <Button disabled={editContent.trim().length < 30 || saveDoc.isPending}
                 onClick={() => saveDoc.mutate()}
-                className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">保存新版本</button>
+                className="px-4 py-1.5 text-sm bg-primary text-white rounded disabled:opacity-50">保存新版本</Button>
             </div>
           </div>
         </div>

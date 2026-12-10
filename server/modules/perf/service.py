@@ -16,7 +16,7 @@ import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import bindparam, func, or_, select, text, true
+from sqlalchemy import func, or_, select, text, true
 from sqlalchemy import bindparam as _bp
 from sqlalchemy.ext.asyncio import AsyncSession
 

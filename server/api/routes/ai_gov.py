@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai.contracts import EFFECT_ORDER
 from ai.ledger import AgentRun, AiAction, AiAgentOverlay, AiObservedAction, AiPlan
 from ai.plan_service import (
     TOOL_UNDO_TABLE,
@@ -30,7 +29,6 @@ from ai.plan_service import (
     confirm_overlay,
     effective_overlay,
     execute_plan,
-    observe_window_satisfied,
     propose_overlay,
     reject_overlay,
     reject_plan,
@@ -39,7 +37,7 @@ from ai.plan_service import (
 )
 from infra.db import provide_session
 from infra.snowflake import new_id
-from modules.identity.models import SysAuditLog, SysMembership, SysUser
+from modules.identity.models import SysAuditLog, SysMembership
 from modules.identity.service import PrincipalContext, kb_tokens
 
 from ..deps import actor_of, require_principal, require_step_up

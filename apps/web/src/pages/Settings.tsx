@@ -1,4 +1,5 @@
 /** P53 通知与用量（I2 基础版）：功能开关自助管理（租户级）；用量随 P45 AI 团队页查看。 */
+import { Button, Input, Textarea } from "@/components/ui";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { useTranslation } from "react-i18next";
@@ -89,27 +90,27 @@ function McpCard() {
   const data = list.data?.data;
   if (list.isError) return null;  // 非成员/未开：不展示
   return (
-    <div className="bg-white rounded-lg shadow p-4 space-y-3 text-sm">
+    <div className="bg-background rounded-lg shadow p-4 space-y-3 text-sm">
       <div>
         <div className="font-medium">MCP 连接 <span className="text-xs text-gray-400 font-normal">V3-P1-7 · 平台预审 + 租户授权 + 健康</span></div>
         <div className="text-xs text-gray-400 mt-0.5">未授权调用 = 0；工具 allowlist 空 = 全拒（fail-closed）。</div>
       </div>
       {(data?.items ?? []).map((s) => (
-        <div key={s.id} className="rounded border border-gray-100 p-2">
+        <div key={s.id} className="rounded border border-border p-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-medium">{s.name}</span>
             <span className={`text-xs rounded px-1.5 py-0.5 ${s.status === "approved" ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>{s.status}</span>
-            <span className={`text-xs rounded px-1.5 py-0.5 ${s.granted ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-500"}`}>{s.granted ? "已授权" : "未授权"}</span>
+            <span className={`text-xs rounded px-1.5 py-0.5 ${s.granted ? "bg-blue-100 text-blue-700" : "bg-secondary text-muted-foreground"}`}>{s.granted ? "已授权" : "未授权"}</span>
             <span className="text-xs text-gray-400">健康：{s.health_status ?? "unknown"}</span>
             {data?.admin && (
               <div className="ml-auto flex gap-2">
-                <button className="border rounded px-2 py-0.5 text-xs" onClick={() => oauth.mutate(s)}>OAuth</button>
+                <Button className="border rounded px-2 py-0.5 text-xs" onClick={() => oauth.mutate(s)}>OAuth</Button>
                 {s.granted ? (
-                  <button className="border rounded px-2 py-0.5 text-xs text-red-600" onClick={() => revoke.mutate(s)}>撤销</button>
+                  <Button className="border rounded px-2 py-0.5 text-xs text-destructive" onClick={() => revoke.mutate(s)}>撤销</Button>
                 ) : (
-                  <button className="border rounded px-2 py-0.5 text-xs" onClick={() => consent.mutate(s)}>授权</button>
+                  <Button className="border rounded px-2 py-0.5 text-xs" onClick={() => consent.mutate(s)}>授权</Button>
                 )}
-                <button className="border rounded px-2 py-0.5 text-xs" onClick={() => health.mutate(s)}>健康</button>
+                <Button className="border rounded px-2 py-0.5 text-xs" onClick={() => health.mutate(s)}>健康</Button>
               </div>
             )}
           </div>
@@ -117,7 +118,7 @@ function McpCard() {
         </div>
       ))}
       {!(data?.items ?? []).length && <div className="text-xs text-gray-400">暂无已预审的 MCP server</div>}
-      {msg && <div className="text-xs text-gray-500">{msg}</div>}
+      {msg && <div className="text-xs text-muted-foreground">{msg}</div>}
     </div>
   );
 }
@@ -159,41 +160,41 @@ function WorkflowCard() {
     onError: (e) => setMsg(e instanceof ApiError ? e.message : "删除失败"),
   });
   if (list.isError) {
-    return <div className="bg-white rounded-lg shadow p-4 text-sm text-gray-400">AI 工作流仅租户管理员可见</div>;
+    return <div className="bg-background rounded-lg shadow p-4 text-sm text-gray-400">AI 工作流仅租户管理员可见</div>;
   }
   return (
-    <div className="bg-white rounded-lg shadow p-4 space-y-3 text-sm">
+    <div className="bg-background rounded-lg shadow p-4 space-y-3 text-sm">
       <div>
         <div className="font-medium">AI 工作流 <span className="text-xs text-gray-400 font-normal">V3-P1-4 · 条件 → 通知/建任务 Plan/建议卡</span></div>
         <div className="text-xs text-gray-400 mt-0.5">DSL 只允许白名单动作；建任务仍走 Plan（人确认）。</div>
       </div>
       {(list.data?.data?.items ?? []).map((w) => (
-        <div key={w.id} className="rounded border border-gray-100 p-2">
+        <div key={w.id} className="rounded border border-border p-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-medium">{w.name}</span>
-            <span className={`text-xs rounded px-1.5 py-0.5 ${w.enabled ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>
+            <span className={`text-xs rounded px-1.5 py-0.5 ${w.enabled ? "bg-green-100 text-green-700" : "bg-secondary text-muted-foreground"}`}>
               {w.enabled ? "启用" : "停用"}
             </span>
             <span className="text-xs text-gray-400">v{w.dsl_version}</span>
             <div className="ml-auto flex gap-2">
-              <button className="border rounded px-2 py-0.5 text-xs" onClick={() => toggle.mutate(w)}>{w.enabled ? "停用" : "启用"}</button>
-              <button className="border rounded px-2 py-0.5 text-xs" onClick={() => run.mutate(w.id)}>运行</button>
-              <button className="border rounded px-2 py-0.5 text-xs text-red-600" onClick={() => del.mutate(w.id)}>删除</button>
+              <Button className="border rounded px-2 py-0.5 text-xs" onClick={() => toggle.mutate(w)}>{w.enabled ? "停用" : "启用"}</Button>
+              <Button className="border rounded px-2 py-0.5 text-xs" onClick={() => run.mutate(w.id)}>运行</Button>
+              <Button className="border rounded px-2 py-0.5 text-xs text-destructive" onClick={() => del.mutate(w.id)}>删除</Button>
             </div>
           </div>
-          <pre className="text-xs bg-gray-50 rounded p-1 mt-1 overflow-auto max-h-24">{JSON.stringify(w.dsl, null, 2)}</pre>
+          <pre className="text-xs bg-secondary rounded p-1 mt-1 overflow-auto max-h-24">{JSON.stringify(w.dsl, null, 2)}</pre>
         </div>
       ))}
       {!(list.data?.data?.items ?? []).length && <div className="text-xs text-gray-400">还没有工作流</div>}
       <div className="flex flex-wrap gap-2 items-start">
-        <input className="border rounded px-2 py-1 text-sm" placeholder="工作流名称" value={name} maxLength={128}
+        <Input className="border rounded px-2 py-1 text-sm" placeholder="工作流名称" value={name} maxLength={128}
           onChange={(e) => setName(e.target.value)} />
-        <button className="bg-blue-600 text-white rounded px-3 py-1 text-sm disabled:opacity-50"
-          disabled={name.trim().length < 2 || create.isPending} onClick={() => create.mutate()}>新建</button>
+        <Button className="bg-primary text-white rounded px-3 py-1 text-sm disabled:opacity-50"
+          disabled={name.trim().length < 2 || create.isPending} onClick={() => create.mutate()}>新建</Button>
       </div>
-      <textarea className="w-full border rounded p-2 text-xs font-mono" rows={8} value={dsl}
+      <Textarea className="w-full border rounded p-2 text-xs font-mono" rows={8} value={dsl}
         onChange={(e) => setDsl(e.target.value)} />
-      {msg && <div className="text-xs text-gray-500">{msg}</div>}
+      {msg && <div className="text-xs text-muted-foreground">{msg}</div>}
     </div>
   );
 }
@@ -219,8 +220,8 @@ export default function Settings() {
   return (
     <div className="space-y-4 max-w-2xl">
       <h2 className="text-lg font-semibold">{t("settings.title")}</h2>
-      {msg && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{msg}</div>}
-      <div className="bg-white rounded-lg shadow divide-y">
+      {msg && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{msg}</div>}
+      <div className="bg-background rounded-lg shadow divide-y">
         {Object.entries(FLAG_LABELS).map(([key, label]) => {
           const on = isOn(key);
           const toggleable = TOGGLEABLE.includes(key) || key === "ff_kill_switch";
@@ -235,14 +236,14 @@ export default function Settings() {
                 </div>
               </div>
               {toggleable && (
-                <button
+                <Button
                   onClick={() => setFlag.mutate({ flag_key: key, enabled: !on })}
                   disabled={setFlag.isPending}
-                  className={`w-12 h-6 rounded-full relative transition-colors ${on ? "bg-blue-600" : "bg-gray-300"}`}
+                  className={`w-12 h-6 rounded-full relative transition-colors ${on ? "bg-primary" : "bg-input"}`}
                   aria-label={label}
                 >
-                  <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full transition-all ${on ? "left-6" : "left-0.5"}`} />
-                </button>
+                  <span className={`absolute top-0.5 w-5 h-5 bg-background rounded-full transition-all ${on ? "left-6" : "left-0.5"}`} />
+                </Button>
               )}
             </div>
           );

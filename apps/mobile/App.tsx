@@ -37,9 +37,11 @@ import {
 } from "./src/screens/GroupScreens";
 import { OrgScreen, FieldsFlowScreen, AuditScreen } from "./src/screens/AdminScreens";
 import { AllFeaturesScreen, RegisterScreen } from "./src/screens/AllFeaturesScreen";
+import ProvenanceScreen from "./src/screens/ProvenanceScreen";
 import { CollectionSourcesScreen, FetchLogScreen, ReviewQueueScreen } from "./src/screens/CollectionScreens";
 import { CalendarScreen, AccountScreen, AiEndpointsScreen } from "./src/screens/ExtrasScreens";
 import { session } from "./src/api/client";
+import { colors, extraColors } from "./src/theme/tokens";
 
 const Tab = createBottomTabNavigator();
 const RootStack = createNativeStackNavigator();
@@ -53,7 +55,7 @@ function tabIcon(label: string) {
 
 function MainTabs() {
   return (
-    <Tab.Navigator screenOptions={{ tabBarActiveTintColor: "#2563eb", headerTitleStyle: { fontSize: 16 } }}>
+    <Tab.Navigator screenOptions={{ tabBarActiveTintColor: colors.primary, headerTitleStyle: { fontSize: 16 } }}>
       <Tab.Screen name="Workbench" options={{ title: "工作台", tabBarIcon: tabIcon("🏠") }} component={WorkbenchScreen} />
       <Tab.Screen name="Leads" options={{ title: "线索", tabBarIcon: tabIcon("📋") }} component={LeadsScreen} />
       <Tab.Screen name="Customers" options={{ title: "客户", tabBarIcon: tabIcon("🏢") }} component={Customer360Screen} />
@@ -96,6 +98,7 @@ export default function App() {
               <RootStack.Screen name="Ask" component={AskScreen} options={{ title: "问一问" }} />
               <RootStack.Screen name="Knowledge" component={KnowledgeScreen} options={{ title: "知识库" }} />
               <RootStack.Screen name="KbReview" component={ReviewScreen} options={{ title: "待审区" }} />
+              <RootStack.Screen name="Provenance" component={ProvenanceScreen} options={{ title: "出处与失效" }} />
               <RootStack.Screen name="Copilot" component={CopilotScreen} options={{ title: "AI 助手" }} />
               <RootStack.Screen name="Approval" component={ApprovalScreen} options={{ title: "审批中心" }} />
               <RootStack.Screen name="Bid" component={BidScreen} options={{ title: "投标中心" }} />

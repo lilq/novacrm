@@ -1,11 +1,11 @@
 /** P03 线索列表（I2 加场景筛选深度）。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate } from "@/i18n";
-import { Button } from "@/components/ui/button";
 
 interface Lead {
   id: number; lead_unique_code: string; project_name: string; source_type: number;
@@ -43,48 +43,48 @@ export default function Leads() {
       <div className="flex items-center justify-between">
         <div className="flex gap-2">
           {SCENES.map((sc) => (
-            <button key={sc.key} onClick={() => setScene(sc.key)}
-              className={`px-3 py-1.5 text-sm rounded ${scene === sc.key ? "bg-blue-600 text-white" : "bg-white border hover:bg-gray-50"}`}>
+            <Button key={sc.key} onClick={() => setScene(sc.key)}
+              className={`px-3 py-1.5 text-sm rounded ${scene === sc.key ? "bg-primary text-white" : "bg-background border hover:bg-secondary"}`}>
               {t(sc.labelKey)}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="flex gap-2">
-          <input className="border rounded px-3 py-1.5 text-sm w-56" placeholder={t("leads.searchPlaceholder")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <Input className="border rounded px-3 py-1.5 text-sm w-56" placeholder={t("leads.searchPlaceholder")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
           <Button onClick={() => setShowNew(true)}>{t("leads.new")}</Button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2.5">{t("leads.col.code")}</th>
-              <th className="text-left px-4 py-2.5">{t("leads.col.name")}</th>
-              <th className="text-left px-4 py-2.5">{t("leads.col.status")}</th>
-              <th className="text-left px-4 py-2.5">{t("leads.col.contact")}</th>
-              <th className="text-left px-4 py-2.5">{t("leads.col.tenderCode")}</th>
-              <th className="text-left px-4 py-2.5">{t("leads.col.lastFollow")}</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.code")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.name")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.status")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.contact")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.tenderCode")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("leads.col.lastFollow")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {(data?.data ?? []).map((l) => (
-              <tr key={l.id} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2.5 text-gray-500">{l.lead_unique_code}</td>
-                <td className="px-4 py-2.5">
-                  <Link to={`/leads/${l.id}`} className="hover:text-blue-600">
-                    {l.stale && <span className="text-red-500 mr-1" title={t("leads.staleMark")}>●</span>}
+              <TableRow key={l.id} className="border-t hover:bg-secondary">
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{l.lead_unique_code}</TableCell>
+                <TableCell className="px-4 py-2.5">
+                  <Link to={`/leads/${l.id}`} className="hover:text-primary">
+                    {l.stale && <span className="text-destructive mr-1" title={t("leads.staleMark")}>●</span>}
                     {l.project_name}
                   </Link>
-                </td>
-                <td className="px-4 py-2.5">{t(`leads.status.${LEAD_STATUS_KEYS[l.status]}`)}</td>
-                <td className="px-4 py-2.5">{l.contact_name ?? "-"} {l.contact_mobile_mask ?? ""}</td>
-                <td className="px-4 py-2.5 text-gray-500">{l.tender_code ?? "-"}</td>
-                <td className="px-4 py-2.5 text-gray-500">{fmtDate(l.last_time)}</td>
-              </tr>
+                </TableCell>
+                <TableCell className="px-4 py-2.5">{t(`leads.status.${LEAD_STATUS_KEYS[l.status]}`)}</TableCell>
+                <TableCell className="px-4 py-2.5">{l.contact_name ?? "-"} {l.contact_mobile_mask ?? ""}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{l.tender_code ?? "-"}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{fmtDate(l.last_time)}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {isLoading && <div className="p-4 text-sm text-gray-400">{t("common.loading")}</div>}
         {!isLoading && !data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("common.empty")}</div>}
       </div>
@@ -99,13 +99,13 @@ function NewLeadDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (
   const [form, setForm] = useState({ project_name: "", contact_name: "", contact_mobile: "", tender_code: "", intent_amount: "" });
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-[480px] space-y-3" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-[480px] space-y-3" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium">{t("leads.new")}</h3>
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.name")} value={form.project_name} onChange={(e) => setForm({ ...form, project_name: e.target.value })} />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.contactName")} value={form.contact_name} onChange={(e) => setForm({ ...form, contact_name: e.target.value })} />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.contactMobile")} value={form.contact_mobile} onChange={(e) => setForm({ ...form, contact_mobile: e.target.value })} />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.tenderCode")} value={form.tender_code} onChange={(e) => setForm({ ...form, tender_code: e.target.value })} />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.intentAmount")} type="number" value={form.intent_amount} onChange={(e) => setForm({ ...form, intent_amount: e.target.value })} />
+        <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.name")} value={form.project_name} onChange={(e) => setForm({ ...form, project_name: e.target.value })} />
+        <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.contactName")} value={form.contact_name} onChange={(e) => setForm({ ...form, contact_name: e.target.value })} />
+        <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.contactMobile")} value={form.contact_mobile} onChange={(e) => setForm({ ...form, contact_mobile: e.target.value })} />
+        <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.tenderCode")} value={form.tender_code} onChange={(e) => setForm({ ...form, tender_code: e.target.value })} />
+        <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.intentAmount")} type="number" value={form.intent_amount} onChange={(e) => setForm({ ...form, intent_amount: e.target.value })} />
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
           <Button disabled={!form.project_name} onClick={() => onSubmit({ ...form, intent_amount: form.intent_amount ? Number(form.intent_amount) : null })}>

@@ -1,11 +1,13 @@
 /** 工作台（P01，双端 1:1）：AI 录入 + 每日简报 + 快捷入口 + 待办 + 线索概览。 */
 
+import { EmptyState } from "../components/ui";
 import React from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
 import { useState, useCallback } from "react";
 import { TouchableOpacity } from "react-native";
 import { apiGet } from "../api/client";
 import { AiBadge, DegradedNotice } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Todo { id: number; title: string; deadline: string | null; overdue: boolean }
 interface Lead { id: number; project_name: string; status: number; stale: boolean }
@@ -120,7 +122,7 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
                   <View style={{ flex: 1 }}>
                     <Text style={styles.rowTitle}>{b.title}</Text>
                     <Text style={styles.meta}>{b.reason}</Text>
-                    <Text style={[styles.meta, { color: "#9ca3af" }]}>建议：{b.suggestion}</Text>
+                    <Text style={[styles.meta, { color: extraColors.subtle }]}>建议：{b.suggestion}</Text>
                   </View>
                 </View>
               ))}
@@ -136,7 +138,7 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
               <Text style={styles.meta}>{t.deadline?.slice(0, 10) ?? "无期限"}</Text>
             </View>
           ))}
-          {!todos.length && <Text style={styles.empty}>暂无待办</Text>}
+          {!todos.length && <EmptyState text="暂无待办" />}
           <Text style={styles.section}>最近线索</Text>
         </View>
       }
@@ -146,32 +148,31 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
           <Text style={styles.meta}>{STATUS[item.status]}</Text>
         </View>
       )}
-      ListEmptyComponent={<Text style={styles.empty}>暂无线索</Text>}
+      ListEmptyComponent={<EmptyState text="暂无线索" />}
     />
   );
 }
 
 const styles = StyleSheet.create({
   summaryCard: { backgroundColor: "#eef2ff", borderRadius: 8, padding: 10, marginBottom: 8 },
-  summaryHint: { color: "#6b7280", fontSize: 11, marginLeft: 6 },
-  summaryText: { color: "#1f2937", fontSize: 13, lineHeight: 18 },
-  summaryAction: { color: "#2563eb", fontSize: 12, marginTop: 6 },
-  container: { padding: 16, backgroundColor: "#f5f6f8" },
-  aiButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 8 },
-  aiButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
-  copilotButton: { borderWidth: 1, borderColor: "#2563eb", backgroundColor: "#fff", borderRadius: 12, padding: 12, marginBottom: 12 },
-  copilotText: { color: "#2563eb", fontSize: 14, fontWeight: "600", textAlign: "center" },
+  summaryHint: { color: colors.mutedForeground, fontSize: 11, marginLeft: 6 },
+  summaryText: { color: colors.sidebarAccent, fontSize: 13, lineHeight: 18 },
+  summaryAction: { color: colors.primary, fontSize: 12, marginTop: 6 },
+  container: { padding: 16, backgroundColor: extraColors.surfaceAlt },
+  aiButton: { backgroundColor: colors.primary, borderRadius: 12, padding: 14, marginBottom: 8 },
+  aiButtonText: { color: extraColors.white, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  copilotButton: { borderWidth: 1, borderColor: colors.primary, backgroundColor: extraColors.white, borderRadius: 12, padding: 12, marginBottom: 12 },
+  copilotText: { color: colors.primary, fontSize: 14, fontWeight: "600", textAlign: "center" },
   shortcutRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
-  shortcut: { flex: 1, backgroundColor: "#fff", borderRadius: 10, padding: 10, alignItems: "center" },
-  shortcutText: { fontSize: 13, color: "#374151" },
-  briefCard: { backgroundColor: "#fff", borderRadius: 12, padding: 12, marginBottom: 12 },
+  shortcut: { flex: 1, backgroundColor: extraColors.white, borderRadius: 10, padding: 10, alignItems: "center" },
+  shortcutText: { fontSize: 13, color: extraColors.foregroundSoft },
+  briefCard: { backgroundColor: extraColors.white, borderRadius: 12, padding: 12, marginBottom: 12 },
   briefTitle: { fontSize: 15, fontWeight: "600", marginBottom: 8 },
-  briefItem: { flexDirection: "row", alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6", paddingVertical: 8 },
-  briefNote: { fontSize: 11, color: "#d1d5db", marginTop: 6 },
+  briefItem: { flexDirection: "row", alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary, paddingVertical: 8 },
+  briefNote: { fontSize: 11, color: colors.border, marginTop: 6 },
   section: { fontSize: 16, fontWeight: "600", marginTop: 12, marginBottom: 8 },
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between" },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between" },
   rowTitle: { fontSize: 14, flex: 1, marginRight: 8 },
-  meta: { fontSize: 12, color: "#6b7280" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 12 },
-  error: { color: "#dc2626", fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8 },
+  meta: { fontSize: 12, color: colors.mutedForeground },
+  error: { color: colors.destructive, fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8 },
 });

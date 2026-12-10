@@ -4,7 +4,9 @@
 import React, { useCallback, useState } from "react";
 import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Opp {
   id: number; project_name: string; customer_id: number; stage_code: string | null;
@@ -49,8 +51,8 @@ export function OpportunityListScreen({ navigation }: { navigation?: { navigate?
 
   const stageBadge = (code: string | null) => {
     const label = STAGE_LABELS[code ?? ""] ?? code ?? "-";
-    const tone = code === "won" || code === "closed" ? "#dcfce7" : code === "lost" ? "#fee2e2" : "#dbeafe";
-    const color = code === "won" || code === "closed" ? "#166534" : code === "lost" ? "#991b1b" : "#1d4ed8";
+    const tone = code === "won" || code === "closed" ? extraColors.successBg : code === "lost" ? extraColors.dangerBg : "#dbeafe";
+    const color = code === "won" || code === "closed" ? extraColors.success : code === "lost" ? extraColors.dangerStrong : colors.accentForeground;
     return <Text style={[styles.badge, { backgroundColor: tone, color }]}>{label}</Text>;
   };
 
@@ -65,7 +67,7 @@ export function OpportunityListScreen({ navigation }: { navigation?: { navigate?
           onSubmitEditing={() => void load(keyword)}
         />
         <TouchableOpacity style={styles.searchBtn} onPress={() => void load(keyword)}>
-          <Text style={{ color: "#fff", fontSize: 13 }}>搜索</Text>
+          <Text style={{ color: extraColors.white, fontSize: 13 }}>搜索</Text>
         </TouchableOpacity>
       </View>
       <FlatList
@@ -73,7 +75,7 @@ export function OpportunityListScreen({ navigation }: { navigation?: { navigate?
         keyExtractor={(i) => String(i.id)}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load(keyword)} />}
         contentContainerStyle={{ padding: 12 }}
-        ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>{error ?? "暂无商机"}</Text>}
+        ListEmptyComponent={loading ? undefined : <EmptyState text={error ?? "暂无商机"} />}
         renderItem={({ item }) => (
           <TouchableOpacity style={styles.card} onPress={() => navigation?.navigate?.("OppDetail", { oppId: item.id })}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -84,7 +86,7 @@ export function OpportunityListScreen({ navigation }: { navigation?: { navigate?
               <Text style={styles.meta}>金额 {fmtMoney(item.estimate_amount)}</Text>
               <Text style={styles.meta}>赢率 {item.win_rate != null ? `${item.win_rate}%` : "-"}</Text>
               <Text style={styles.meta}>投标 {item.estimate_bid_date ? fmtTime(item.estimate_bid_date).slice(0, 10) : "-"}</Text>
-              {item.window_expired ? <Text style={[styles.meta, { color: "#b45309" }]}>超窗预警</Text> : null}
+              {item.window_expired ? <Text style={[styles.meta, { color: extraColors.warning }]}>超窗预警</Text> : null}
             </View>
           </TouchableOpacity>
         )}
@@ -111,8 +113,8 @@ export function OpportunityDetailScreen(props: { route?: { params?: { oppId?: nu
     return () => { alive = false; };
   }, [oppId]));
 
-  if (error) return <Text style={styles.empty}>{error}</Text>;
-  if (!d || oppId == null) return <Text style={styles.empty}>加载中…</Text>;
+  if (error) return <EmptyState text={error} />;
+  if (!d || oppId == null) return <EmptyState text="加载中…" />;
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
@@ -120,12 +122,12 @@ export function OpportunityDetailScreen(props: { route?: { params?: { oppId?: nu
       <View style={{ flexDirection: "row", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
         {(() => {
           const label = STAGE_LABELS[d.stage_code ?? ""] ?? d.stage_code ?? "-";
-          const tone = d.stage_code === "won" || d.stage_code === "closed" ? "#dcfce7" : d.stage_code === "lost" ? "#fee2e2" : "#dbeafe";
-          const color = d.stage_code === "won" || d.stage_code === "closed" ? "#166534" : d.stage_code === "lost" ? "#991b1b" : "#1d4ed8";
+          const tone = d.stage_code === "won" || d.stage_code === "closed" ? extraColors.successBg : d.stage_code === "lost" ? extraColors.dangerBg : "#dbeafe";
+          const color = d.stage_code === "won" || d.stage_code === "closed" ? extraColors.success : d.stage_code === "lost" ? extraColors.dangerStrong : colors.accentForeground;
           return <Text style={[styles.badge, { backgroundColor: tone, color }]}>{label}</Text>;
         })()}
-        {d.end_type ? <Text style={[styles.badge, { backgroundColor: "#f3f4f6", color: "#6b7280" }]}>{END_LABELS[d.end_type] ?? `终态${d.end_type}`}</Text> : null}
-        {d.window_expired ? <Text style={[styles.badge, { backgroundColor: "#fef3c7", color: "#b45309" }]}>超窗预警</Text> : null}
+        {d.end_type ? <Text style={[styles.badge, { backgroundColor: colors.secondary, color: colors.mutedForeground }]}>{END_LABELS[d.end_type] ?? `终态${d.end_type}`}</Text> : null}
+        {d.window_expired ? <Text style={[styles.badge, { backgroundColor: "#fef3c7", color: extraColors.warning }]}>超窗预警</Text> : null}
       </View>
 
       <View style={styles.infoCard}>
@@ -144,7 +146,7 @@ export function OpportunityDetailScreen(props: { route?: { params?: { oppId?: nu
 
       <Text style={styles.sectionTitle}>时间线（最近 50 条）</Text>
       {d.timeline.length === 0 ? (
-        <Text style={styles.empty}>暂无动态</Text>
+        <EmptyState text="暂无动态" />
       ) : d.timeline.map((t) => (
         <View key={t.id} style={styles.timelineRow}>
           <Text style={styles.timelineTime}>{fmtTime(t.time)}</Text>
@@ -154,7 +156,7 @@ export function OpportunityDetailScreen(props: { route?: { params?: { oppId?: nu
 
       <Text style={styles.sectionTitle}>赢单/失标报告</Text>
       {d.reports.length === 0 ? (
-        <Text style={styles.empty}>暂无报告</Text>
+        <EmptyState text="暂无报告" />
       ) : d.reports.map((r) => (
         <View key={r.id} style={styles.timelineRow}>
           <Text style={styles.timelineTime}>{fmtTime(r.time)}</Text>
@@ -166,21 +168,20 @@ export function OpportunityDetailScreen(props: { route?: { params?: { oppId?: nu
 }
 
 const styles = StyleSheet.create({
-  searchRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  searchInput: { flex: 1, backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13 },
-  searchBtn: { backgroundColor: "#2563eb", borderRadius: 10, paddingHorizontal: 14, justifyContent: "center" },
-  card: { backgroundColor: "#fff", borderRadius: 12, padding: 12, marginBottom: 10 },
-  name: { flex: 1, fontSize: 14, fontWeight: "600", color: "#1f2937" },
+  searchRow: { flexDirection: "row", gap: 8, padding: 12, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  searchInput: { flex: 1, backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13 },
+  searchBtn: { backgroundColor: colors.primary, borderRadius: 10, paddingHorizontal: 14, justifyContent: "center" },
+  card: { backgroundColor: extraColors.white, borderRadius: 12, padding: 12, marginBottom: 10 },
+  name: { flex: 1, fontSize: 14, fontWeight: "600", color: colors.sidebarAccent },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden", alignSelf: "flex-start" },
-  meta: { fontSize: 12, color: "#6b7280" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  detailTitle: { fontSize: 18, fontWeight: "700", color: "#111827" },
-  infoCard: { backgroundColor: "#fff", borderRadius: 12, padding: 12, marginTop: 12 },
-  infoLine: { fontSize: 13, color: "#374151", lineHeight: 22 },
+  meta: { fontSize: 12, color: colors.mutedForeground },
+  detailTitle: { fontSize: 18, fontWeight: "700", color: colors.foreground },
+  infoCard: { backgroundColor: extraColors.white, borderRadius: 12, padding: 12, marginTop: 12 },
+  infoLine: { fontSize: 13, color: extraColors.foregroundSoft, lineHeight: 22 },
   linkBtn: { marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: "#eff6ff", alignItems: "center" },
-  linkText: { color: "#2563eb", fontSize: 13, fontWeight: "600" },
-  sectionTitle: { fontSize: 14, fontWeight: "600", color: "#374151", marginTop: 16, marginBottom: 8 },
-  timelineRow: { backgroundColor: "#fff", borderRadius: 8, padding: 10, marginBottom: 6 },
-  timelineTime: { fontSize: 11, color: "#9ca3af" },
-  timelineContent: { fontSize: 13, color: "#374151", marginTop: 2, lineHeight: 19 },
+  linkText: { color: colors.primary, fontSize: 13, fontWeight: "600" },
+  sectionTitle: { fontSize: 14, fontWeight: "600", color: extraColors.foregroundSoft, marginTop: 16, marginBottom: 8 },
+  timelineRow: { backgroundColor: extraColors.white, borderRadius: 8, padding: 10, marginBottom: 6 },
+  timelineTime: { fontSize: 11, color: extraColors.subtle },
+  timelineContent: { fontSize: 13, color: extraColors.foregroundSoft, marginTop: 2, lineHeight: 19 },
 });

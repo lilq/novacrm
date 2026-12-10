@@ -7,7 +7,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, func, text as sql_text
+from sqlalchemy import select, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
@@ -162,7 +162,6 @@ async def customer_ai_profile(customer_id: int, session: AsyncSession = Depends(
     if not await is_flag_on(principal.tenant_id, "ff_tools"):
         raise HTTPException(status_code=403, detail={"code": "AI.DISABLED",
                                                      "message": "AI 画像未开启（ff_tools）"})
-    from sqlalchemy import select as _select
     from sqlalchemy import text as _t
 
     from ai.ledger import AgentRun
@@ -396,7 +395,7 @@ async def create_customer(body: CustomerCreate, session: AsyncSession = Depends(
 @router.post("/opportunities", status_code=201)
 async def create_opportunity(body: OppCreate, session: AsyncSession = Depends(provide_session), principal: PrincipalContext = Depends(require_principal)):
     """客户下直接建商机（老客户新项目）。"""
-    from datetime import date, datetime
+    from datetime import datetime
 
     payload = body.model_dump()
     try:

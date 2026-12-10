@@ -1,5 +1,6 @@
 # 评审文档归档
 
+- `NovaCRM_三项未完成能力实施计划_20261210.md`——README 三处标注（shadcn/ui 接入中 / Pydantic AI 灰度中 / 双端 1:1）的落地计划 v2：实测基线、阶段 0 度量与门禁基建、token 化与 55 路由六波迁移、runner 治理上下文与 shadow→canary→default、双端〔R6〕口径，含 10 项独立评审勘误
 - `NovaCRM_本地无Docker部署问题清单与解决方案_20261209.md`——WSL2 免 Docker/免 root 原生部署实录(1122→1208 四轮迭代)：3 项代码级问题(bigint_safe 分块/@nova 依赖未声明/模拟器明文放行)与 20 项环境问题清单、一键脚本与运行时注意事项
 - `NovaCRM_1125问题清单与解决方案_20261126.md`——Phase A 阻塞项 / Phase B 未完成项 / Loop Engineering 补全项清单(评审基线 HEAD 0e78651)
 - `NovaCRM_阶段CD问题清单与解决方案_v1.1_20261127.md`——阶段 C/D 22 项问题(4 P0 漂移 + 触发器事件源 + OTel 硬依赖等;含第二评审修订;基线 HEAD 7f3d9e4)

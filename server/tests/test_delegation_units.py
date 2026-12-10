@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from ai.delegation import DelegateCard, MAX_DEPTH, delegation_tree
+from ai.delegation import DelegateCard, MAX_DEPTH
 from api.routes.delegation import DELEGATABLE
 
 

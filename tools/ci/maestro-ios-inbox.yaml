@@ -1,0 +1,18 @@
+# iOS「登录 → Inbox」：验证 WS 实时事件与未读徽标所在屏可用。
+# 定位：发布前人工证据（需模拟器 + 本地/演示后端种子账号），不进合并门禁。
+appId: com.novamobile
+---
+- launchApp:
+    clearState: true
+- assertVisible: "NovaCRM"
+- tapOn:
+    id: "login-btn"
+- extendedWaitUntil:
+    visible: "工作台"
+    timeout: 30000
+- tapOn: "Inbox"
+- extendedWaitUntil:
+    visible:
+      id: "inbox-summary"
+    timeout: 20000
+- takeScreenshot: ios-inbox

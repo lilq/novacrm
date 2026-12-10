@@ -1,4 +1,5 @@
 /** 安全态势（AI_SECURITY §8.2/§5.3）：安全事件、出域台账、运行摘要——租户管理员可见。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -71,7 +72,7 @@ export default function Security() {
 
   return (
     <div className="space-y-4">
-      <div className="text-sm text-gray-500">安全事件按 SEC-P0/P1/P2 分级；SEC-P0/P1 需 30 分钟内响应。出域台账记录谁、什么、多少、去向与标识状态。</div>
+      <div className="text-sm text-muted-foreground">安全事件按 SEC-P0/P1/P2 分级；SEC-P0/P1 需 30 分钟内响应。出域台账记录谁、什么、多少、去向与标识状态。</div>
       {denied && <div className="bg-red-50 text-red-700 rounded px-4 py-3 text-sm">仅租户管理员可查看安全态势。</div>}
       {msg && <div className="bg-green-50 text-green-700 rounded px-4 py-3 text-sm">{msg}</div>}
       {err && <div className="bg-red-50 text-red-700 rounded px-4 py-3 text-sm">{err}</div>}
@@ -84,143 +85,143 @@ export default function Security() {
           ["生效豁免", posture.data?.data.active_waivers],
           ["P0/P1 响应逾期", posture.data?.data.sla_overdue_30m],
         ].map(([label, value]) => (
-          <div key={String(label)} className="bg-white rounded-lg shadow p-4">
-            <div className="text-xs text-gray-500">{label}</div>
+          <div key={String(label)} className="bg-background rounded-lg shadow p-4">
+            <div className="text-xs text-muted-foreground">{label}</div>
             <div className="text-2xl font-semibold mt-1">{value ?? "-"}</div>
           </div>
         ))}
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4">
+      <div className="bg-background rounded-lg shadow p-4">
         <div className="text-sm font-medium mb-2">上报安全事件</div>
         <div className="flex gap-2">
-          <select className="border rounded px-2 py-1.5 text-sm" value={form.severity}
+          <NativeSelect className="border rounded px-2 py-1.5 text-sm" value={form.severity}
                   onChange={(e) => setForm({ ...form, severity: e.target.value })}>
             <option value="SEC-P0">SEC-P0（跨租户/凭证泄露）</option>
             <option value="SEC-P1">SEC-P1（越权证据/密钥疑似）</option>
             <option value="SEC-P2">SEC-P2（拦截尝试/设备丢失）</option>
-          </select>
-          <input className="border rounded px-3 py-1.5 text-sm w-48" placeholder="分类（如 phishing）"
+          </NativeSelect>
+          <Input className="border rounded px-3 py-1.5 text-sm w-48" placeholder="分类（如 phishing）"
                  value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-          <input className="border rounded px-3 py-1.5 text-sm flex-1" placeholder="事件标题"
+          <Input className="border rounded px-3 py-1.5 text-sm flex-1" placeholder="事件标题"
                  value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <button className="bg-blue-600 text-white rounded px-4 text-sm disabled:opacity-50"
+          <Button className="bg-primary text-white rounded px-4 text-sm disabled:opacity-50"
                   disabled={form.title.trim().length < 2 || report.isPending} onClick={() => report.mutate()}>
             上报
-          </button>
+          </Button>
         </div>
       </div>
 
       <div className="flex gap-2">
-        <button onClick={() => setTab("events")} className={`px-3 py-1.5 text-sm rounded ${tab === "events" ? "bg-blue-600 text-white" : "bg-white border"}`}>安全事件</button>
-        <button onClick={() => setTab("egress")} className={`px-3 py-1.5 text-sm rounded ${tab === "egress" ? "bg-blue-600 text-white" : "bg-white border"}`}>数据出域</button>
+        <Button onClick={() => setTab("events")} className={`px-3 py-1.5 text-sm rounded ${tab === "events" ? "bg-primary text-white" : "bg-background border"}`}>安全事件</Button>
+        <Button onClick={() => setTab("egress")} className={`px-3 py-1.5 text-sm rounded ${tab === "egress" ? "bg-primary text-white" : "bg-background border"}`}>数据出域</Button>
       </div>
 
       {tab === "events" ? (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500"><tr>
-              <th className="text-left px-4 py-2.5">等级</th>
-              <th className="text-left px-4 py-2.5">分类</th>
-              <th className="text-left px-4 py-2.5">标题</th>
-              <th className="text-left px-4 py-2.5">来源</th>
-              <th className="text-left px-4 py-2.5">状态</th>
-              <th className="text-left px-4 py-2.5">时间</th>
-            </tr></thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground"><TableRow>
+              <TableHead className="text-left px-4 py-2.5">等级</TableHead>
+              <TableHead className="text-left px-4 py-2.5">分类</TableHead>
+              <TableHead className="text-left px-4 py-2.5">标题</TableHead>
+              <TableHead className="text-left px-4 py-2.5">来源</TableHead>
+              <TableHead className="text-left px-4 py-2.5">状态</TableHead>
+              <TableHead className="text-left px-4 py-2.5">时间</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
               {(events.data?.data.items ?? []).map((ev) => (
-                <tr key={ev.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5"><span className={`text-xs px-2 py-0.5 rounded ${SEV_STYLE[ev.severity] ?? "bg-gray-100"}`}>{ev.severity}</span></td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{ev.category}</td>
-                  <td className="px-4 py-2.5">{ev.title}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{ev.source}</td>
-                  <td className="px-4 py-2.5">{ev.status}</td>
-                  <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(ev.detected_at)}</td>
-                </tr>
+                <TableRow key={ev.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5"><span className={`text-xs px-2 py-0.5 rounded ${SEV_STYLE[ev.severity] ?? "bg-secondary"}`}>{ev.severity}</span></TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{ev.category}</TableCell>
+                  <TableCell className="px-4 py-2.5">{ev.title}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{ev.source}</TableCell>
+                  <TableCell className="px-4 py-2.5">{ev.status}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{fmtTime(ev.detected_at)}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {!events.data?.data.items?.length && <div className="p-8 text-sm text-gray-400 text-center">暂无安全事件</div>}
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500"><tr>
-              <th className="text-left px-4 py-2.5">时间</th>
-              <th className="text-left px-4 py-2.5">操作人</th>
-              <th className="text-left px-4 py-2.5">动作</th>
-              <th className="text-left px-4 py-2.5">对象</th>
-              <th className="text-left px-4 py-2.5">行数</th>
-              <th className="text-left px-4 py-2.5">去向</th>
-              <th className="text-left px-4 py-2.5">标识</th>
-            </tr></thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground"><TableRow>
+              <TableHead className="text-left px-4 py-2.5">时间</TableHead>
+              <TableHead className="text-left px-4 py-2.5">操作人</TableHead>
+              <TableHead className="text-left px-4 py-2.5">动作</TableHead>
+              <TableHead className="text-left px-4 py-2.5">对象</TableHead>
+              <TableHead className="text-left px-4 py-2.5">行数</TableHead>
+              <TableHead className="text-left px-4 py-2.5">去向</TableHead>
+              <TableHead className="text-left px-4 py-2.5">标识</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
               {(egress.data?.data.items ?? []).map((r) => (
-                <tr key={r.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(r.time)}</td>
-                  <td className="px-4 py-2.5">{r.actor_name ?? "-"}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{r.action}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{r.object_type}#{r.object_id ?? "-"}</td>
-                  <td className="px-4 py-2.5">{r.row_count}</td>
-                  <td className="px-4 py-2.5">{r.destination}</td>
-                  <td className="px-4 py-2.5">{r.labeling_applied ? "已标识" : "—"}</td>
-                </tr>
+                <TableRow key={r.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{fmtTime(r.time)}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.actor_name ?? "-"}</TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{r.action}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{r.object_type}#{r.object_id ?? "-"}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.row_count}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.destination}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.labeling_applied ? "已标识" : "—"}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {!egress.data?.data.items?.length && <div className="p-8 text-sm text-gray-400 text-center">暂无出域记录</div>}
         </div>
       )}
 
       {(waivers.data?.data?.length ?? 0) > 0 && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="bg-background rounded-lg shadow overflow-hidden">
           <div className="px-4 py-3 text-sm font-medium border-b">生成内容标识豁免（平台双人登记，租户不可自助关闭）</div>
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500"><tr>
-              <th className="text-left px-4 py-2.5">产物类型</th>
-              <th className="text-left px-4 py-2.5">合同依据</th>
-              <th className="text-left px-4 py-2.5">状态</th>
-              <th className="text-left px-4 py-2.5">有效期</th>
-            </tr></thead>
-            <tbody>
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground"><TableRow>
+              <TableHead className="text-left px-4 py-2.5">产物类型</TableHead>
+              <TableHead className="text-left px-4 py-2.5">合同依据</TableHead>
+              <TableHead className="text-left px-4 py-2.5">状态</TableHead>
+              <TableHead className="text-left px-4 py-2.5">有效期</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
               {(waivers.data?.data ?? []).map((w) => (
-                <tr key={w.id} className="border-t">
-                  <td className="px-4 py-2.5">{w.artifact_type}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{w.contract_ref}</td>
-                  <td className="px-4 py-2.5">{w.status === 1 ? "生效" : w.status === 0 ? "待确认" : "已撤销/过期"}</td>
-                  <td className="px-4 py-2.5 text-gray-500">
+                <TableRow key={w.id} className="border-t">
+                  <TableCell className="px-4 py-2.5">{w.artifact_type}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{w.contract_ref}</TableCell>
+                  <TableCell className="px-4 py-2.5">{w.status === 1 ? "生效" : w.status === 0 ? "待确认" : "已撤销/过期"}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">
                     {w.effective_from ? fmtTime(w.effective_from) : "-"} ~ {w.effective_to ? fmtTime(w.effective_to) : "永久（不允许）"}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
 
       {(keys.data?.data?.length ?? 0) > 0 && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="bg-background rounded-lg shadow overflow-hidden">
           <div className="px-4 py-3 text-sm font-medium border-b">密钥登记（平台运营）</div>
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500"><tr>
-              <th className="text-left px-4 py-2.5">用途</th>
-              <th className="text-left px-4 py-2.5">引用</th>
-              <th className="text-left px-4 py-2.5">Owner</th>
-              <th className="text-left px-4 py-2.5">最近轮换</th>
-              <th className="text-left px-4 py-2.5">下次轮换</th>
-            </tr></thead>
-            <tbody>
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground"><TableRow>
+              <TableHead className="text-left px-4 py-2.5">用途</TableHead>
+              <TableHead className="text-left px-4 py-2.5">引用</TableHead>
+              <TableHead className="text-left px-4 py-2.5">Owner</TableHead>
+              <TableHead className="text-left px-4 py-2.5">最近轮换</TableHead>
+              <TableHead className="text-left px-4 py-2.5">下次轮换</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
               {(keys.data?.data ?? []).map((k) => (
-                <tr key={k.id} className="border-t">
-                  <td className="px-4 py-2.5 font-mono text-xs">{k.purpose}</td>
-                  <td className="px-4 py-2.5 text-gray-500 font-mono text-xs">{k.key_ref}</td>
-                  <td className="px-4 py-2.5">{k.owner_role}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{k.last_rotated ? fmtTime(k.last_rotated) : "从未"}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{k.rotate_before ? fmtTime(k.rotate_before) : "-"}</td>
-                </tr>
+                <TableRow key={k.id} className="border-t">
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{k.purpose}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground font-mono text-xs">{k.key_ref}</TableCell>
+                  <TableCell className="px-4 py-2.5">{k.owner_role}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{k.last_rotated ? fmtTime(k.last_rotated) : "从未"}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{k.rotate_before ? fmtTime(k.rotate_before) : "-"}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
     </div>

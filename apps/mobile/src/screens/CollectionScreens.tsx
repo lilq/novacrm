@@ -6,7 +6,9 @@
 import React, { useCallback, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 const KIND_LABEL: Record<string, string> = { manual: "手动粘贴", mcp: "MCP 连接器", http_import: "HTTP 导入" };
@@ -49,23 +51,23 @@ export function CollectionSourcesScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <TouchableOpacity style={S.primaryBar} onPress={() => setShowNew(true)}>
-        <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>+ 新建采集源(仅租户管理员)</Text>
+        <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>+ 新建采集源(仅租户管理员)</Text>
       </TouchableOpacity>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {rows.map((r) => (
           <View key={r.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{r.name}</Text>
-              <Text style={[S.badge, { backgroundColor: "#dbeafe", color: "#1d4ed8" }]}>{KIND_LABEL[r.kind] ?? r.kind}</Text>
-              <Text style={[S.badge, { backgroundColor: "#f3f4f6", color: "#6b7280" }]}>{SCOPE_LABEL[r.scope_key] ?? r.scope_key}</Text>
-              <Text style={[S.badge, { backgroundColor: r.status === 1 ? "#dcfce7" : "#f3f4f6", color: r.status === 1 ? "#166534" : "#6b7280" }]}>{r.status === 1 ? "启用" : "停用"}</Text>
+              <Text style={[S.badge, { backgroundColor: "#dbeafe", color: colors.accentForeground }]}>{KIND_LABEL[r.kind] ?? r.kind}</Text>
+              <Text style={[S.badge, { backgroundColor: colors.secondary, color: colors.mutedForeground }]}>{SCOPE_LABEL[r.scope_key] ?? r.scope_key}</Text>
+              <Text style={[S.badge, { backgroundColor: r.status === 1 ? extraColors.successBg : colors.secondary, color: r.status === 1 ? extraColors.success : colors.mutedForeground }]}>{r.status === 1 ? "启用" : "停用"}</Text>
             </View>
             <Text style={S.meta}>建表上限 {r.max_sources ?? 5} · 创建 {fmtTime(r.time)}</Text>
           </View>
         ))}
-        {!rows.length && <Text style={S.empty}>暂无采集源</Text>}
+        {!rows.length && <EmptyState text="暂无采集源" />}
       </ScrollView>
       <Modal2 visible={showNew} onClose={() => setShowNew(false)} title="新建采集源">
         <TextInput style={S.input} placeholder="名称(如:幕墙行业招标公告)" value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} />
@@ -73,7 +75,7 @@ export function CollectionSourcesScreen() {
         <View style={S.pickerRow}>
           {(["manual", "mcp", "http_import"] as const).map((k) => (
             <TouchableOpacity key={k} style={[S.chip, form.kind === k && S.chipActive]} onPress={() => setForm({ ...form, kind: k })}>
-              <Text style={{ fontSize: 12, color: form.kind === k ? "#fff" : "#374151" }}>{KIND_LABEL[k]}</Text>
+              <Text style={{ fontSize: 12, color: form.kind === k ? extraColors.white : extraColors.foregroundSoft }}>{KIND_LABEL[k]}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -84,13 +86,13 @@ export function CollectionSourcesScreen() {
         <View style={S.pickerRow}>
           {Object.entries(SCOPE_LABEL).map(([k, label]) => (
             <TouchableOpacity key={k} style={[S.chip, form.scope_key === k && S.chipActive]} onPress={() => setForm({ ...form, scope_key: k })}>
-              <Text style={{ fontSize: 12, color: form.scope_key === k ? "#fff" : "#374151" }}>{label}</Text>
+              <Text style={{ fontSize: 12, color: form.scope_key === k ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
             </TouchableOpacity>
           ))}
         </View>
         <Text style={S.meta}>建表上限:默认 5、行业包 10(collection_source 建表上限约束)。</Text>
         <TouchableOpacity style={[S.btn, S.btnPrimary, form.name.trim().length < 2 && { opacity: 0.5 }, { marginTop: 10 }]} onPress={create}>
-          <Text style={{ color: "#fff" }}>创建</Text>
+          <Text style={{ color: extraColors.white }}>创建</Text>
         </TouchableOpacity>
       </Modal2>
     </View>
@@ -134,18 +136,18 @@ export function FetchLogScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={S.regBar}>
         <ScrollView horizontal style={{ flexGrow: 0, maxWidth: 150 }} showsHorizontalScrollIndicator>
           <View style={{ flexDirection: "row", gap: 6 }}>
             {sources.map((s) => (
               <TouchableOpacity key={s.id} style={[S.chip, sourceId === s.id && S.chipActive]} onPress={() => setSourceId(s.id)}>
-                <Text style={{ fontSize: 10, color: sourceId === s.id ? "#fff" : "#374151" }} numberOfLines={1}>{s.name}</Text>
+                <Text style={{ fontSize: 10, color: sourceId === s.id ? extraColors.white : extraColors.foregroundSoft }} numberOfLines={1}>{s.name}</Text>
               </TouchableOpacity>
             ))}
           </View>
         </ScrollView>
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={fetchNow}><Text style={{ color: "#fff", fontSize: 12 }}>抓取</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={fetchNow}><Text style={{ color: extraColors.white, fontSize: 12 }}>抓取</Text></TouchableOpacity>
       </View>
       <TextInput
         style={[S.input, { height: 90, textAlignVertical: "top" }]}
@@ -156,14 +158,14 @@ export function FetchLogScreen() {
           <View key={r.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{r.source}</Text>
-              <Text style={[S.badge, { backgroundColor: r.status === "ok" ? "#dcfce7" : "#fee2e2", color: r.status === "ok" ? "#166534" : "#991b1b" }]}>{r.status}</Text>
+              <Text style={[S.badge, { backgroundColor: r.status === "ok" ? extraColors.successBg : extraColors.dangerBg, color: r.status === "ok" ? extraColors.success : extraColors.dangerStrong }]}>{r.status}</Text>
               <Text style={S.meta}>{r.trigger}</Text>
             </View>
             <Text style={S.meta}>新增 {r.items_new} · 进复核 {r.items_review} · {fmtTime(r.started_at)}</Text>
-            {r.error ? <Text style={[S.meta, { color: "#991b1b" }]}>{r.error}</Text> : null}
+            {r.error ? <Text style={[S.meta, { color: extraColors.dangerStrong }]}>{r.error}</Text> : null}
           </View>
         ))}
-        {!rows.length && <Text style={S.empty}>暂无抓取日志</Text>}
+        {!rows.length && <EmptyState text="暂无抓取日志" />}
       </ScrollView>
     </View>
   );
@@ -193,26 +195,26 @@ export function ReviewQueueScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {rows.map((r) => (
           <View key={r.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{r.title}</Text>
-              <Text style={[S.badge, { backgroundColor: (r.confidence ?? 0) < 0.5 ? "#fee2e2" : "#fef3c7", color: (r.confidence ?? 0) < 0.5 ? "#991b1b" : "#b45309" }]}>
+              <Text style={[S.badge, { backgroundColor: (r.confidence ?? 0) < 0.5 ? extraColors.dangerBg : "#fef3c7", color: (r.confidence ?? 0) < 0.5 ? extraColors.dangerStrong : extraColors.warning }]}>
                 置信 {r.confidence != null ? r.confidence.toFixed(2) : "-"}
               </Text>
-              {r.taint > 0 && <Text style={[S.badge, { backgroundColor: "#fef3c7", color: "#b45309" }]}>污染标记 {r.taint}</Text>}
+              {r.taint > 0 && <Text style={[S.badge, { backgroundColor: "#fef3c7", color: extraColors.warning }]}>污染标记 {r.taint}</Text>}
             </View>
             <Text style={S.meta}>{r.source_name} · {fmtTime(r.time)}{r.source_url ? ` · ${r.source_url}` : ""}</Text>
             <TextInput style={[S.inlineInput, { marginTop: 6 }]} placeholder="拒绝理由(可选)" value={reason[r.id] ?? ""} onChangeText={(v) => setReason({ ...reason, [r.id]: v })} />
             <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => review(r, false)}><Text style={{ fontSize: 12, color: "#991b1b" }}>拒绝</Text></TouchableOpacity>
-              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => review(r, true)}><Text style={{ fontSize: 12, color: "#fff" }}>采纳入库</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => review(r, false)}><Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>拒绝</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => review(r, true)}><Text style={{ fontSize: 12, color: extraColors.white }}>采纳入库</Text></TouchableOpacity>
             </View>
           </View>
         ))}
-        {!rows.length && <Text style={S.empty}>复核队列为空(confidence 低于 0.8 的条目才会进入)</Text>}
+        {!rows.length && <EmptyState text="复核队列为空(confidence 低于 0.8 的条目才会进入)" />}
       </ScrollView>
     </View>
   );
@@ -226,7 +228,7 @@ function Modal2({ visible, onClose, title, children }: { visible: boolean; onClo
         <View style={S.modalBox}>
           <Text style={S.modalTitle}>{title}</Text>
           {children}
-          <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 10 }]} onPress={onClose}><Text style={{ color: "#6b7280" }}>关闭</Text></TouchableOpacity>
+          <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 10 }]} onPress={onClose}><Text style={{ color: colors.mutedForeground }}>关闭</Text></TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -234,23 +236,22 @@ function Modal2({ visible, onClose, title, children }: { visible: boolean; onClo
 }
 
 const S = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  primaryBar: { backgroundColor: "#2563eb", margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
-  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  primaryBar: { backgroundColor: colors.primary, margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
+  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 20 },
-  modalBox: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: "#111827" },
+  modalBox: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: colors.foreground },
 });

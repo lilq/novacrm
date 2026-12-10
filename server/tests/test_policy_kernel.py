@@ -2,7 +2,7 @@
 
 import pytest
 
-from ai.contracts import ContractError, EFFECTS, load_global_forbidden, load_endpoints, get_endpoint
+from ai.contracts import ContractError, EFFECTS, load_global_forbidden, get_endpoint
 from ai.policy.kernel import Effect, check_global_forbidden, declare_effect, validate_effect_enum
 
 

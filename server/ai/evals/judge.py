@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
+from infra.model_call import call_model
 
 RUBRIC_DIR = Path(__file__).resolve().parent / "graders" / "judge_rubrics"
 CALIBRATION_SCHEMA = "ai_eval_judge_calibration/v1"
@@ -158,12 +159,11 @@ async def judge_case(rubric_id: str, *, input_text: str, output_text: str,
 
     注意：judge 不用于红线/Effect 判定；调用方必须先用 calibration_status 确认可用性。
     """
-    from infra.llm_gateway import chat_completion
 
     rubric, sha, _path = load_rubric(rubric_id, rubrics_dir)
     system, user = build_prompt(rubric, input_text=input_text, output_text=output_text,
                                 reference=reference)
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, kind="judge", route_key=str(rubric["model_route"]),
         agent_id="a_eval_judge", skill_version=str(rubric["prompt_version"]),
         system=system, user_content=user, temperature=0.0, max_tokens=512,

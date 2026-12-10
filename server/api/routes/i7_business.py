@@ -19,10 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.audit_chain import audit_write
 from infra.db import provide_session
-from infra.snowflake import new_id
 from modules.crm import merge
 from modules.group import service as group
-from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext, is_flag_on
 from modules.perf import service as perf
 from modules.security import service as sec

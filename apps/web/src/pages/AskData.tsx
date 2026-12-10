@@ -2,6 +2,7 @@
  *
  * 每次问答：生成 SQL → 安全校验（只读安全视图/函数白名单/强制 LIMIT）→ 只读事务执行 → 原始与改写 SQL 均进审计。
  * 无把握时明确回答「数据不足」，不编数。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -82,11 +83,11 @@ export default function AskData() {
   return (
     <div className="space-y-4">
       <PageHead page="P36" title="AI 问数" desc="只读：只查租户内、你数据范围内的只读安全视图，单次最多 1000 行；未审定的报价不在可查范围。提问示例：本月各阶段的商机有多少？"
-        right={<Link to="/reports" className="text-sm text-blue-600 underline">内置报表</Link>} />
+        right={<Link to="/reports" className="text-sm text-primary underline">内置报表</Link>} />
       <div className={`${CARD} p-3 flex gap-2 text-sm`}>
-        <input className={`${INPUT} flex-1`} placeholder="用一句话描述你想看的数据（≥4 个字）" value={q} maxLength={500}
+        <Input className={`${INPUT} flex-1`} placeholder="用一句话描述你想看的数据（≥4 个字）" value={q} maxLength={500}
           onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && q.trim().length >= 4 && !ask.isPending) ask.mutate(q.trim()); }} />
-        <button className={BTN} disabled={q.trim().length < 4 || ask.isPending} onClick={() => ask.mutate(q.trim())}>{ask.isPending ? "查询中…" : "提问"}</button>
+        <Button className={BTN} disabled={q.trim().length < 4 || ask.isPending} onClick={() => ask.mutate(q.trim())}>{ask.isPending ? "查询中…" : "提问"}</Button>
       </div>
       <Notice msg={m.msg} />
       {ask.isError && <Notice msg={{ kind: "err", text: errMsg(ask.error, "问数失败") }} />}
@@ -96,25 +97,25 @@ export default function AskData() {
             <div className="flex items-center gap-2">
               <Badge tone={STATUS[d.status]?.[1] ?? "gray"}>{STATUS[d.status]?.[0] ?? d.status}</Badge>
               <AiBadge /> {/* C-R10：AI 生成内容显式标识（不可自助关闭） */}
-              <span className="text-gray-500">{d.question}</span>
+              <span className="text-muted-foreground">{d.question}</span>
               <span className="text-xs text-gray-400">{d.latency_ms} ms</span>
             </div>
-            <button className={BTN} onClick={() => setShowSql(!showSql)}>{showSql ? "收起 SQL" : "查看 SQL"}</button>
+            <Button className={BTN} onClick={() => setShowSql(!showSql)}>{showSql ? "收起 SQL" : "查看 SQL"}</Button>
           </div>
           {d.status === "ok" && d.columns && (
             <>
               <div className="overflow-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-gray-50 text-gray-500"><tr>{d.columns.map((c) => <th key={c} className={TH}>{c}</th>)}</tr></thead>
-                  <tbody>
+                <Table className="w-full text-sm">
+                  <TableHeader className="bg-secondary text-muted-foreground"><TableRow>{d.columns.map((c) => <TableHead key={c} className={TH}>{c}</TableHead>)}</TableRow></TableHeader>
+                  <TableBody>
                     {(d.rows ?? []).map((row, i) => (
-                      <tr key={i} className="border-t">{d.columns!.map((c) => <td key={c} className={TD}>{cell(c, row[c])}</td>)}</tr>
+                      <TableRow key={i} className="border-t">{d.columns!.map((c) => <TableCell key={c} className={TD}>{cell(c, row[c])}</TableCell>)}</TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
                 {!d.rows?.length && <div className="p-8 text-sm text-gray-400 text-center">查询结果为空</div>}
               </div>
-              <div className="px-4 py-2 text-xs text-gray-500 border-t bg-gray-50">
+              <div className="px-4 py-2 text-xs text-muted-foreground border-t bg-secondary">
                 共 {d.row_count} 行{d.truncated ? `（已达 ${d.limit} 行上限，结果被截断，请收窄条件）` : ""} · 口径：{d.source.filters} · 数据源：{d.source.views.join("、") || "-"}
                 <SourcePanel rows={sourceRows} /> {/* C-R06 审计三件 + EXPLAIN 预检 */}
               </div>
@@ -122,13 +123,13 @@ export default function AskData() {
           )}
           {(d.semantic_metrics?.length ?? 0) > 0 && (
             <div className="px-4 py-2 text-xs border-t bg-indigo-50/30">
-              <div className="text-gray-500 mb-1">命中口径（点击看血缘）：</div>
+              <div className="text-muted-foreground mb-1">命中口径（点击看血缘）：</div>
               <div className="flex flex-wrap gap-2">
                 {d.semantic_metrics!.map((sm) => (
-                  <button key={sm.id} onClick={() => void loadLineage(sm.id)}
-                    className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-indigo-700 hover:bg-indigo-50">
+                  <Button key={sm.id} onClick={() => void loadLineage(sm.id)}
+                    className="rounded border border-indigo-200 bg-background px-2 py-0.5 text-indigo-700 hover:bg-indigo-50">
                     {sm.name}（{sm.view}.{sm.column}）
-                  </button>
+                  </Button>
                 ))}
               </div>
               {lineage && <div className="mt-2"><MetricLineage data={lineage} /></div>}
@@ -137,11 +138,11 @@ export default function AskData() {
           {d.status !== "ok" && (
             <div className="p-4 text-sm space-y-2">
               <div>{d.note ?? d.reason ?? "未能出数"}</div>
-              {d.suggest_reports && <div className="text-gray-500">{d.hint} <Link to="/reports" className="text-blue-600 underline">前往报表中心</Link></div>}
+              {d.suggest_reports && <div className="text-muted-foreground">{d.hint} <Link to="/reports" className="text-primary underline">前往报表中心</Link></div>}
             </div>
           )}
           {showSql && (
-            <div className="px-4 py-3 text-xs font-mono bg-gray-900 text-gray-100 space-y-2 overflow-auto">
+            <div className="px-4 py-3 text-xs font-mono bg-sidebar text-sidebar-foreground space-y-2 overflow-auto">
               {d.sql_original && d.sql_original !== d.sql && (<div><div className="text-gray-400">模型生成（原始）</div><pre className="whitespace-pre-wrap">{d.sql_original}</pre></div>)}
               <div><div className="text-gray-400">实际执行（安全层改写后：强制 LIMIT {d.limit ?? 1000}）</div><pre className="whitespace-pre-wrap">{d.sql ?? "（未生成）"}</pre></div>
             </div>
@@ -151,19 +152,19 @@ export default function AskData() {
 
       <div className={`${CARD} overflow-hidden`}>
         <div className="px-4 py-3 text-sm font-medium border-b">我的问答历史（最近 50 条）</div>
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500"><tr><th className={TH}>时间</th><th className={TH}>问题</th><th className={TH}>结果</th><th className={TH}>行数</th></tr></thead>
-          <tbody>
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground"><TableRow><TableHead className={TH}>时间</TableHead><TableHead className={TH}>问题</TableHead><TableHead className={TH}>结果</TableHead><TableHead className={TH}>行数</TableHead></TableRow></TableHeader>
+          <TableBody>
             {(history.data?.data ?? []).map((h, i) => (
-              <tr key={i} className="border-t">
-                <td className={`${TD} text-gray-500`}>{fmtTime(h.time)}</td>
-                <td className={`${TD} max-w-md truncate`} title={h.question ?? ""}>{h.question ?? "-"}</td>
-                <td className={TD}><Badge tone={STATUS[h.status]?.[1] ?? "gray"}>{STATUS[h.status]?.[0] ?? h.status}</Badge></td>
-                <td className={`${TD} text-gray-500`}>{h.row_count ?? "-"}</td>
-              </tr>
+              <TableRow key={i} className="border-t">
+                <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(h.time)}</TableCell>
+                <TableCell className={`${TD} max-w-md truncate`} title={h.question ?? ""}>{h.question ?? "-"}</TableCell>
+                <TableCell className={TD}><Badge tone={STATUS[h.status]?.[1] ?? "gray"}>{STATUS[h.status]?.[0] ?? h.status}</Badge></TableCell>
+                <TableCell className={`${TD} text-muted-foreground`}>{h.row_count ?? "-"}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {history.isSuccess && !history.data.data.length && <div className="p-6 text-sm text-gray-400 text-center">还没有提问记录</div>}
       </div>
     </div>

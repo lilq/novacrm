@@ -9,7 +9,6 @@ Create Date: 2026-11-26
 - 只加法迁移（NULLABLE）；OTLP 导出经 NOVA_OTEL_ENDPOINT 开关（未配置不导出——观测是叠加）
 """
 from alembic import op
-import sqlalchemy as sa
 
 revision = "f6a4b8e2c1d7"
 down_revision = "e3b7c1d9f5a2"

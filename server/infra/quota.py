@@ -143,6 +143,10 @@ async def reconcile(session, period_month: str | None = None) -> dict:
    偏差口径（验收 ≤2%）：Valkey 是实时口径、llm_calls 是事实源；丢消息/重启场景由本函数收敛。
     session 须已绑定平台可见上下文（llm_calls 按 tenant RLS——本作业按租户分组聚合，需跨租户，
     走 fn 通道或 scheduler 的 system_job GUC；v1 先按「聚合各租户后逐租户 SET」实现）。
+
+    阶段 3.2 修复：聚合只算 `kind='business'`——实时累加（`accrue`）本来就只对 business 生效，
+    而对账此前把 eval / judge / ingest / shadow 的成本也加进租户额度，两边口径不一致；
+    影子与评测属平台池（`cost_pool='platform'`），不得污染租户配额。
     """
     from sqlalchemy import text
 
@@ -151,6 +155,7 @@ async def reconcile(session, period_month: str | None = None) -> dict:
         "SELECT tenant_id, round(sum(tokens_in + tokens_out) * 1.0) AS raw, "
         "       round(sum(coalesce(cost_num, 0))) AS cost "
         "FROM llm_calls WHERE to_char(gmt_create_time, 'YYYYMM') = :ym "
+        "  AND kind = 'business' "
         "GROUP BY tenant_id"), {"ym": ym})).all()
     corrected = 0
     for tid, _raw, cost in rows:

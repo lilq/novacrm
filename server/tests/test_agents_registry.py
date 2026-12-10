@@ -51,7 +51,6 @@ def test_active_profiles_have_skills_with_version_or_plan():
 
 def test_load_rejects_bad_structure(tmp_path, monkeypatch):
     """结构非法（缺字段 / 非法枚举 / M0 持写）必须抛错——不给运行期静默降级留口。"""
-    import importlib
 
     import ai.agents_registry as reg
 

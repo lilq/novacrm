@@ -1,0 +1,19 @@
+# iOS「审批中心」：验证审批待办/我发起 两个页签可用（判定链由后端，不改数据）。
+appId: com.novamobile
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "login-btn"
+- extendedWaitUntil:
+    visible: "工作台"
+    timeout: 30000
+- tapOn: "全部功能"
+- tapOn: "审批中心"
+- extendedWaitUntil:
+    visible:
+      id: "approval-tab-todo"
+    timeout: 20000
+- tapOn:
+    id: "approval-tab-mine"
+- takeScreenshot: ios-approval

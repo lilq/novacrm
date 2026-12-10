@@ -10,12 +10,12 @@
 """
 from __future__ import annotations
 
-import json
 import re
 
 from infra.log import get_logger
-from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
+from infra.llm_gateway import LlmUnavailable, LocalPoolFull
 from infra.quota import QuotaExceeded
+from infra.model_call import call_model
 
 log = get_logger("kb.answer")
 
@@ -139,7 +139,7 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
     retry_note = None
     for attempt in (1, 2):  # 打回一次（〔AI4〕）
         try:
-            result = await chat_completion(
+            result = await call_model(
                 tenant_id=tenant_id, route_key="chat.assistant",
                 system=system + (f"\n\n上一轮验收不合格：{retry_note}请修正后重新输出。" if retry_note else ""),
                 user_content=user, temperature=0.1, max_tokens=900,

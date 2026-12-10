@@ -14,11 +14,11 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
 from infra.snowflake import new_id
 from modules.bid.models import BidDocSection, Quote, TenderingInfo
 from modules.crm.models import CrmActivity, CrmOpportunity, CrmWinLossReport
+from infra.model_call import call_model
 
 log = logging.getLogger("nova.crm.win_loss_draft")
 
@@ -161,7 +161,7 @@ async def draft_win_loss_report(session: AsyncSession, tenant_id: int, opp_id: i
     material, cites, state_cut = await _gather(session, tenant_id, opp, rtype, caller_tokens)
     dims = "\n".join(f"- {k}: {label}" for k, label in DIMENSIONS[rtype])
     label = "中标" if rtype == 1 else "失标"
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
         system=(skill_body or
                 "你是投标复盘分析师：只输出 JSON，只基于给定事实起草，素材没有的维度写"

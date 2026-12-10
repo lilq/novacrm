@@ -8,14 +8,13 @@ LLM 只做草案生成与解读；产出落 ai_derived（组装层写）+ 返回
 """
 from __future__ import annotations
 
-import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"
 
@@ -24,7 +23,7 @@ async def _llm(tenant_id: int, skill_id: str, body: str | None, user: str, *, ma
                agent_id: str, skill_version: str = "v1",
                call_data_class: int | None = None) -> dict:
     system = body or "你是 NovaCRM 的业务解读助手：只输出 JSON，不编造事实包外的数字与内容。"
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=agent_id,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=agent_id,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=max_tokens, temperature=0.3,
                                    call_data_class=call_data_class)

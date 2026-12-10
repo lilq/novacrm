@@ -3,7 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, ScrollView, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, apiPost, apiDelete, ApiError } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Doc {
   id: string; space_key: string; title: string; doc_type: string;
@@ -19,7 +21,7 @@ const STATE_LABEL: Record<string, string> = {
   active: "已上架", proposed: "待审核", rejected: "已驳回", invalidated: "已失效",
 };
 const STATE_COLOR: Record<string, string> = {
-  active: "#16a34a", proposed: "#b45309", rejected: "#dc2626", invalidated: "#9ca3af",
+  active: extraColors.successSolid, proposed: extraColors.warning, rejected: colors.destructive, invalidated: extraColors.subtle,
 };
 
 const SPACES: [string, string][] = [
@@ -121,7 +123,7 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
       <View style={styles.reviewBar}>
         <Text style={styles.reviewHint}>文件上传请在 PC 端操作（移动端粘贴入库）</Text>
         <TouchableOpacity style={styles.reviewChip} onPress={() => navigation.navigate("KbReview")}>
-          <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>🔍 待审区{pending > 0 ? `（${pending}）` : ""}</Text>
+          <Text style={{ color: extraColors.white, fontSize: 12, fontWeight: "600" }}>🔍 待审区{pending > 0 ? `（${pending}）` : ""}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.tabs}>
@@ -132,7 +134,7 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
         ))}
       </View>
       {disabled ? (
-        <Text style={styles.hint}>知识库未开启：请管理员在「设置」页开启知识问答（ff_rag）</Text>
+        <EmptyState text="知识库未开启：请管理员在「设置」页开启知识问答（ff_rag）" />
       ) : (
         <>
           <FlatList
@@ -146,7 +148,7 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
                   <TouchableOpacity style={{ flex: 1, paddingRight: 8 }} onPress={() => toggleExpand(item)}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <Text style={styles.rowTitle}>{item.title}</Text>
-                      <Text style={[styles.stateBadge, { color: STATE_COLOR[item.state] ?? "#6b7280" }]}>
+                      <Text style={[styles.stateBadge, { color: STATE_COLOR[item.state] ?? colors.mutedForeground }]}>
                         {STATE_LABEL[item.state] ?? item.state}
                       </Text>
                     </View>
@@ -158,14 +160,14 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
                         <Text style={{ color: "#4f46e5", fontSize: 12 }}>图谱</Text>
                       </TouchableOpacity>
                       <TouchableOpacity style={styles.invalBtn} onPress={() => invalidate(item)}>
-                        <Text style={{ color: "#dc2626", fontSize: 12 }}>失效</Text>
+                        <Text style={{ color: colors.destructive, fontSize: 12 }}>失效</Text>
                       </TouchableOpacity>
                     </View>
                   )}
                 </View>
                 {expandId === item.id && (
                   <View style={styles.expandBox}>
-                    {expand === "loading" && <Text style={styles.hint}>加载中…</Text>}
+                    {expand === "loading" && <EmptyState text="加载中…" />}
                     {expand && expand !== "loading" && (expand.chunks ?? []).map((c) => (
                       <View key={c.seq} style={styles.chunkCard}>
                         <Text style={styles.chunkMeta}>
@@ -179,10 +181,10 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
                 )}
               </View>
             )}
-            ListEmptyComponent={<Text style={styles.hint}>该空间暂无文档（右下角 ＋ 粘贴文本入库；文件上传随批次 2）</Text>}
+            ListEmptyComponent={<EmptyState text="该空间暂无文档（右下角 ＋ 粘贴文本入库；文件上传随批次 2）" />}
           />
           <TouchableOpacity style={styles.fab} onPress={() => { setShowText(true); setFormErr(null); }}>
-            <Text style={{ color: "#fff", fontSize: 24 }}>＋</Text>
+            <Text style={{ color: extraColors.white, fontSize: 24 }}>＋</Text>
           </TouchableOpacity>
         </>
       )}
@@ -199,7 +201,7 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
             />
             {formErr ? <Text style={styles.formErr}>{formErr}</Text> : null}
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setShowText(false)}>
+              <TouchableOpacity style={[styles.button, { flex: 1, backgroundColor: extraColors.hairline }]} onPress={() => setShowText(false)}>
                 <Text style={{ textAlign: "center" }}>取消</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.button, { flex: 1 }]} onPress={submit} disabled={busy}>
@@ -214,30 +216,29 @@ export default function KnowledgeScreen({ navigation }: { navigation: { navigate
 }
 
 const styles = StyleSheet.create({
-  reviewBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  reviewHint: { fontSize: 11, color: "#9ca3af", flex: 1, paddingRight: 8 },
-  reviewChip: { backgroundColor: "#2563eb", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  reviewBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  reviewHint: { fontSize: 11, color: extraColors.subtle, flex: 1, paddingRight: 8 },
+  reviewChip: { backgroundColor: colors.primary, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   stateBadge: { fontSize: 10, fontWeight: "600" },
   invalBtn: { borderWidth: 1, borderColor: "#fca5a5", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   tabs: { flexDirection: "row", padding: 10, gap: 6 },
-  tab: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 4, alignItems: "center" },
-  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  tabText: { fontSize: 11, color: "#374151" },
-  tabTextOn: { color: "#fff", fontWeight: "600" },
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  expandBox: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, marginTop: 6 },
-  chunkCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  chunkMeta: { fontSize: 10, color: "#9ca3af", marginBottom: 4 },
-  chunkText: { fontSize: 12, color: "#374151", lineHeight: 18 },
+  tab: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 4, alignItems: "center" },
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { fontSize: 11, color: extraColors.foregroundSoft },
+  tabTextOn: { color: extraColors.white, fontWeight: "600" },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  expandBox: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, marginTop: 6 },
+  chunkCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  chunkMeta: { fontSize: 10, color: extraColors.subtle, marginBottom: 4 },
+  chunkText: { fontSize: 12, color: extraColors.foregroundSoft, lineHeight: 18 },
   rowTitle: { fontSize: 14, fontWeight: "600" },
-  meta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24, lineHeight: 20 },
-  fab: { position: "absolute", right: 20, bottom: 24, width: 52, height: 52, borderRadius: 26, backgroundColor: "#2563eb", alignItems: "center", justifyContent: "center", elevation: 4 },
+  meta: { fontSize: 12, color: colors.mutedForeground, marginTop: 2 },
+  fab: { position: "absolute", right: 20, bottom: 24, width: 52, height: 52, borderRadius: 26, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center", elevation: 4 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20 },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
-  formErr: { color: "#dc2626", fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 10 },
-  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 13, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
+  formErr: { color: colors.destructive, fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 10 },
+  button: { backgroundColor: colors.primary, borderRadius: 10, padding: 13, alignItems: "center" },
+  buttonText: { color: extraColors.white, fontWeight: "600" },
 });

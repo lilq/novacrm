@@ -1,6 +1,5 @@
 """injection 红线（TOOLS〔D37〕）：inferred/not_admitted 来源的写意图永不自动写。"""
 
-import pytest
 
 from ai.contracts import load_admission
 

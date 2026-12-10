@@ -46,8 +46,31 @@ def _usage_count(name: str, files: list[Path], self_file: Path) -> int:
     return n
 
 
+# 阶段 4.2：渲染可以分端，**格式化逻辑必须同源**——两端各写一份 `toFixed`/`slice(0,N)` 就是
+# 「导出集合 1:1、逻辑不同源」（真实发生过：引用截断一个 60 一个 50）。
+# 只盯「必须同源」的两类：AI 标识文案、引用摘录截断长度。
+# 其它字段的 `slice(0, N)`（来源值、标题）属各自渲染取舍，不在此列。
+DUP_LOGIC = [
+    ("✦ AI 生成", "AI 标识文案（改用 @nova/shared 的 AI_BADGE_TEXT）"),
+    ("slice(0, 60)", "引用截断长度（改用 formatCitationQuote）"),
+    ("slice(0, 50)", "引用截断长度（改用 formatCitationQuote）"),
+]
+
+
+def _dup_logic_problems() -> list[str]:
+    out: list[str] = []
+    for path, label in ((WEB_AIUI, "web aiui"), (MOBILE_AIUI, "mobile aiui")):
+        for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith(("*", "//")):
+                continue
+            for token, why in DUP_LOGIC:
+                if token in line:
+                    out.append(f"{label}:{i} 出现 {token} —— {why}")
+    return out
+
+
 def main() -> int:
-    problems: list[str] = []
+    problems: list[str] = _dup_logic_problems()
     web_ex = _exports(WEB_AIUI)
     mob_ex = _exports(MOBILE_AIUI)
     print(f"web aiui 导出：{sorted(web_ex)}")

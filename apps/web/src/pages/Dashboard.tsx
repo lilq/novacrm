@@ -87,12 +87,12 @@ export default function Dashboard() {
       )}
 
       {!briefDisabled && (
-        <div className="bg-white rounded-lg shadow p-4">
+        <div className="bg-background rounded-lg shadow p-4">
           <div className="flex items-center justify-between mb-2">
             <div className="text-sm font-medium">{t("dashboard.briefTitle")}</div>
             <div className="text-xs text-gray-400">{t("dashboard.briefNote")}</div>
           </div>
-          {msg && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2 mb-2">{msg}</div>}
+          {msg && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2 mb-2">{msg}</div>}
           <div className="space-y-2">
             {briefItems.map((b, i) => (
               <div key={`${b.type}-${b.obj_id}-${i}`} className="flex items-start gap-2 text-sm border rounded px-3 py-2">
@@ -100,24 +100,24 @@ export default function Dashboard() {
                 <div className="flex-1 min-w-0">
                   <div className="font-medium truncate">
                     {b.obj_type === "lead" ? (
-                      <Link to={`/leads/${b.obj_id}`} className="hover:text-blue-600">{b.title}</Link>
+                      <Link to={`/leads/${b.obj_id}`} className="hover:text-primary">{b.title}</Link>
                     ) : b.obj_type === "customer" ? (
-                      <Link to={`/customers/${b.obj_id}`} className="hover:text-blue-600">{b.title}</Link>
+                      <Link to={`/customers/${b.obj_id}`} className="hover:text-primary">{b.title}</Link>
                     ) : (
                       b.title
                     )}
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5">{b.reason}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{b.reason}</div>
                   <div className="text-xs text-gray-400 mt-0.5">建议：{b.suggestion}</div>
                 </div>
                 {(b.obj_type === "lead" || b.obj_type === "customer" || b.obj_type === "opportunity") && (
-                  <button
+                  <Button
                     onClick={() => recordFollow.mutate(b)}
                     disabled={recordFollow.isPending}
-                    className="shrink-0 text-xs border rounded px-2.5 py-1 hover:bg-gray-50"
+                    className="shrink-0 text-xs border rounded px-2.5 py-1 hover:bg-secondary"
                   >
                     {t("dashboard.briefRecord")}
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}
@@ -138,15 +138,15 @@ export default function Dashboard() {
           {(todos.data?.data ?? []).slice(0, 8).map((td) => (
             <div key={td.id} className="flex justify-between py-1.5 border-b last:border-0 text-sm">
               <span>{td.title}</span>
-              <span className={td.overdue ? "text-red-600" : "text-gray-400"}>{fmtDate(td.deadline) ?? t("common.noDeadline")}</span>
+              <span className={td.overdue ? "text-destructive" : "text-gray-400"}>{fmtDate(td.deadline) ?? t("common.noDeadline")}</span>
             </div>
           ))}
           {!todos.data?.data?.length && <Empty text={t("dashboard.noTodos")} />}
         </Card>
         <Card title={t("dashboard.recentLeads")}>
           {(leads.data?.data ?? []).map((l) => (
-            <Link key={l.id} to={`/leads/${l.id}`} className="flex justify-between py-1.5 border-b last:border-0 text-sm hover:text-blue-600">
-              <span>{l.stale && <span className="text-red-500 mr-1" title={t("leads.staleMark")}>●</span>}{l.project_name}</span>
+            <Link key={l.id} to={`/leads/${l.id}`} className="flex justify-between py-1.5 border-b last:border-0 text-sm hover:text-primary">
+              <span>{l.stale && <span className="text-destructive mr-1" title={t("leads.staleMark")}>●</span>}{l.project_name}</span>
               <span className="text-gray-400">{t(`leads.status.${LEAD_STATUS_KEYS[l.status]}`)}</span>
             </Link>
           ))}
@@ -159,16 +159,16 @@ export default function Dashboard() {
 
 function StatCard({ label, value, warn }: { label: string; value: number; warn?: boolean }) {
   return (
-    <div className={`bg-white rounded-lg shadow p-4 ${warn ? "border-l-4 border-red-500" : ""}`}>
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className={`text-2xl font-semibold ${warn ? "text-red-600" : ""}`}>{value}</div>
+    <div className={`bg-background rounded-lg shadow p-4 ${warn ? "border-l-4 border-destructive" : ""}`}>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={`text-2xl font-semibold ${warn ? "text-destructive" : ""}`}>{value}</div>
     </div>
   );
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="bg-white rounded-lg shadow p-4">
+    <div className="bg-background rounded-lg shadow p-4">
       <div className="text-sm font-medium mb-2">{title}</div>
       {children}
     </div>

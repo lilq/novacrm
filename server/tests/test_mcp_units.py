@@ -41,7 +41,6 @@ async def test_unauthorized_calls_are_zero(db_ready):
         with pytest.raises(McpError):
             await call_tool(s, tenant_id=970000, server_id=820002, tool_name="x", arguments={})
         # 形态2：已预审但租户未授权
-        from infra.snowflake import new_id as _nid
 
         await _seed(s, 820003, grant=False)
         with pytest.raises(McpError):

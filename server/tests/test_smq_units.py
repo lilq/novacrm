@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from modules.nl2sql.smq import SMQ, SmqError, compile_smq, parse_smq
+from modules.nl2sql.smq import SmqError, compile_smq, parse_smq
 
 
 def test_parse_and_compile_happy_path():

@@ -5,7 +5,9 @@
 import React, { useCallback, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 const SCOPES: Record<number, string> = { 1: "本人", 2: "本部门及以下", 3: "全租户" };
@@ -55,15 +57,15 @@ export function OrgScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {m.msg && <Text style={[styles.notice, { color: m.msg.ok ? "#166534" : "#dc2626" }]}>{m.msg.text}</Text>}
+      {m.msg && <Text style={[styles.notice, { color: m.msg.ok ? extraColors.success : colors.destructive }]}>{m.msg.text}</Text>}
       <View style={styles.tabRow}>
         {([["depts", "部门"], ["roles", "角色"], ["members", "成员"]] as const).map(([k, label]) => (
           <TouchableOpacity key={k} style={[styles.tab, tab === k && styles.tabActive]} onPress={() => setTab(k)}>
-            <Text style={[styles.tabText, tab === k && { color: "#fff" }]}>{label}</Text>
+            <Text style={[styles.tabText, tab === k && { color: extraColors.white }]}>{label}</Text>
           </TouchableOpacity>
         ))}
         <TouchableOpacity style={[styles.tab, styles.tabAdd]} onPress={() => setModal(tab === "depts" ? "dept" : tab === "roles" ? "role" : "member")}>
-          <Text style={[styles.tabText, { color: "#2563eb" }]}>+ 新建{tab === "depts" ? "部门" : tab === "roles" ? "角色" : "成员"}</Text>
+          <Text style={[styles.tabText, { color: colors.primary }]}>+ 新建{tab === "depts" ? "部门" : tab === "roles" ? "角色" : "成员"}</Text>
         </TouchableOpacity>
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
@@ -96,7 +98,7 @@ export function OrgScreen() {
                 <View style={styles.pickerRow}>
                   {roles.filter((r) => r.builtin).map((r) => (
                     <TouchableOpacity key={r.code} style={[styles.chip, roleForm.base_code === r.code && styles.chipActive]} onPress={() => setRoleForm({ ...roleForm, base_code: r.code })}>
-                      <Text style={{ fontSize: 12, color: roleForm.base_code === r.code ? "#fff" : "#374151" }}>{r.name}</Text>
+                      <Text style={{ fontSize: 12, color: roleForm.base_code === r.code ? extraColors.white : extraColors.foregroundSoft }}>{r.name}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -105,7 +107,7 @@ export function OrgScreen() {
                 <View style={styles.pickerRow}>
                   {[1, 2, 3].map((s) => (
                     <TouchableOpacity key={s} style={[styles.chip, roleForm.data_scope === s && styles.chipActive]} onPress={() => setRoleForm({ ...roleForm, data_scope: s })}>
-                      <Text style={{ fontSize: 12, color: roleForm.data_scope === s ? "#fff" : "#374151" }}>{SCOPES[s]}</Text>
+                      <Text style={{ fontSize: 12, color: roleForm.data_scope === s ? extraColors.white : extraColors.foregroundSoft }}>{SCOPES[s]}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -120,11 +122,11 @@ export function OrgScreen() {
               </>
             )}
             <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-              <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => setModal(null)}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => setModal(null)}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
               <TouchableOpacity
                 style={[styles.btn, styles.btnPrimary, (modal === "dept" ? !deptName.trim() : modal === "role" ? (!roleForm.code || !roleForm.name) : (!memberForm.email || memberForm.password.length < 8)) && { opacity: 0.5 }]}
                 onPress={create}>
-                <Text style={{ color: "#fff" }}>提交</Text>
+                <Text style={{ color: extraColors.white }}>提交</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -151,7 +153,7 @@ export function FieldsFlowScreen() {
     })();
     return () => { alive = false; };
   }, []));
-  if (error) return <Text style={styles.empty}>{error}</Text>;
+  if (error) return <EmptyState text={error} />;
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
       <Text style={styles.cardTitle}>商机阶段模板</Text>
@@ -159,10 +161,10 @@ export function FieldsFlowScreen() {
         <Text style={styles.cardTitle}>{template?.name ?? "-"} <Text style={styles.meta}>{template?.code} · 来源 {template?.source === "platform" ? "平台" : "租户"}</Text></Text>
         {stages.map((s) => (
           <View key={s.id} style={styles.timelineRow}>
-            <Text style={{ flex: 1, fontSize: 13, color: "#374151" }}>
+            <Text style={{ flex: 1, fontSize: 13, color: extraColors.foregroundSoft }}>
               {s.order_num}. {s.name} <Text style={styles.meta}>({s.code}){s.is_terminal ? ` · 终态(${s.end_type === 1 ? "赢" : "输"})` : ""}</Text>
             </Text>
-            <Text style={{ fontSize: 12, color: "#2563eb" }}>赢率 {s.rate}%</Text>
+            <Text style={{ fontSize: 12, color: colors.primary }}>赢率 {s.rate}%</Text>
           </View>
         ))}
       </View>
@@ -197,15 +199,15 @@ export function AuditScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {m.msg && <Text style={[styles.notice, { color: m.msg.ok ? "#166534" : "#dc2626" }]}>{m.msg.text}</Text>}
+      {m.msg && <Text style={[styles.notice, { color: m.msg.ok ? extraColors.success : colors.destructive }]}>{m.msg.text}</Text>}
       <View style={styles.tabRow}>
         {([["logs", "审计日志"], ["recycle", "回收站"]] as const).map(([k, label]) => (
           <TouchableOpacity key={k} style={[styles.tab, tab === k && styles.tabActive]} onPress={() => setTab(k)}>
-            <Text style={[styles.tabText, tab === k && { color: "#fff" }]}>{label}</Text>
+            <Text style={[styles.tabText, tab === k && { color: extraColors.white }]}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      {error ? <Text style={styles.empty}>{error}</Text> : (
+      {error ? <EmptyState text={error} /> : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
           {tab === "logs" && logs.map((l) => (
             <View key={l.id} style={styles.card}>
@@ -213,19 +215,19 @@ export function AuditScreen() {
               <Text style={styles.meta}>{l.actor_name ?? "-"} → {l.target_type ?? "-"}#{l.target_id ?? "-"} · {fmtTime(l.time)}</Text>
             </View>
           ))}
-          {tab === "logs" && !logs.length && <Text style={styles.empty}>暂无日志</Text>}
+          {tab === "logs" && !logs.length && <EmptyState text="暂无日志" />}
           {tab === "recycle" && recycle.map((r) => (
             <View key={`${r.obj_type_id}-${r.obj_id}`} style={styles.card}>
               <Text style={styles.cardTitle}>{r.title || r.code} <Text style={styles.meta}>{r.obj_type}</Text></Text>
               <Text style={styles.meta}>删除于 {fmtTime(r.deleted_at)}{r.expired ? " · 已过期(不可恢复)" : ""}</Text>
               {!r.expired && (
                 <TouchableOpacity style={[styles.btn, styles.btnPrimary, { marginTop: 8, alignSelf: "flex-start" }]} onPress={() => restore(r)}>
-                  <Text style={{ color: "#fff", fontSize: 13 }}>恢复</Text>
+                  <Text style={{ color: extraColors.white, fontSize: 13 }}>恢复</Text>
                 </TouchableOpacity>
               )}
             </View>
           ))}
-          {tab === "recycle" && !recycle.length && <Text style={styles.empty}>回收站为空</Text>}
+          {tab === "recycle" && !recycle.length && <EmptyState text="回收站为空" />}
         </ScrollView>
       )}
     </View>
@@ -233,25 +235,24 @@ export function AuditScreen() {
 }
 
 const styles = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  tabRow: { flexDirection: "row", gap: 8, padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  tab: { paddingVertical: 5, paddingHorizontal: 12, borderRadius: 6, backgroundColor: "#f5f6f8" },
-  tabActive: { backgroundColor: "#2563eb" },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  tabRow: { flexDirection: "row", gap: 8, padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  tab: { paddingVertical: 5, paddingHorizontal: 12, borderRadius: 6, backgroundColor: extraColors.surfaceAlt },
+  tabActive: { backgroundColor: colors.primary },
   tabAdd: { marginLeft: "auto", borderWidth: 1, borderColor: "#bfdbfe", backgroundColor: "#eff6ff" },
-  tabText: { fontSize: 12, color: "#6b7280" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
+  tabText: { fontSize: 12, color: colors.mutedForeground },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBox: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: "#111827" },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  modalBox: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: colors.foreground },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16, alignItems: "center", flex: 1 },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
-  timelineRow: { flexDirection: "row", alignItems: "center", paddingVertical: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
+  timelineRow: { flexDirection: "row", alignItems: "center", paddingVertical: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary },
 });

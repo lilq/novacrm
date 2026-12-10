@@ -1,4 +1,5 @@
 /** P06 线索导入向导（I5）：上传 CSV/XLSX → 列映射预览（查重：招标编号精确 + 项目名模糊〔R20〕）→ 确认导入。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -76,12 +77,12 @@ export default function LeadImport() {
       <h2 className="text-lg font-semibold">线索导入向导 <span className="text-xs text-gray-400 font-normal">P06 · 上传 → 查重预览 → 确认导入（CSV / XLSX，≤2000 行）</span></h2>
       {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
 
-      <div className="bg-white rounded-lg shadow p-6 text-center">
-        <button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
-          className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">
+      <div className="bg-background rounded-lg shadow p-6 text-center">
+        <Button onClick={() => fileRef.current?.click()} disabled={upload.isPending}
+          className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">
           {upload.isPending ? "解析中…" : "📤 上传线索文件（表头需含：项目名称 / 联系人 / 手机 / 招标编号 / 金额）"}
-        </button>
-        <input ref={fileRef} type="file" accept=".csv,.xlsx" className="hidden"
+        </Button>
+        <Input ref={fileRef} type="file" accept=".csv,.xlsx" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
         <div className="text-xs text-gray-400 mt-2">
           查重口径：招标编号精确 / 项目名前 12 字相似；公告/导入来源仅项目名称必填〔R20〕
@@ -89,41 +90,41 @@ export default function LeadImport() {
       </div>
 
       {preview && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <div className="px-4 py-2.5 text-sm font-medium text-gray-600 border-b flex items-center">
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <div className="px-4 py-2.5 text-sm font-medium text-muted-foreground border-b flex items-center">
             预览（{preview.rows.length} 行 · 已选 {selected.size}）
-            <button disabled={selected.size === 0 || confirm.isPending} onClick={() => confirm.mutate()}
-              className="ml-auto bg-blue-600 text-white rounded px-3 py-1 text-xs disabled:opacity-50">确认导入所选</button>
+            <Button disabled={selected.size === 0 || confirm.isPending} onClick={() => confirm.mutate()}
+              className="ml-auto bg-primary text-white rounded px-3 py-1 text-xs disabled:opacity-50">确认导入所选</Button>
           </div>
-          <table className="w-full text-xs">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="w-8"></th>
-                <th className="text-left px-2 py-1.5">项目名称</th><th className="text-left px-2 py-1.5">联系人</th>
-                <th className="text-left px-2 py-1.5">手机</th><th className="text-left px-2 py-1.5">招标编号</th>
-                <th className="text-left px-2 py-1.5">意向金额</th><th className="text-left px-2 py-1.5">查重</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table className="w-full text-xs">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="w-8"></TableHead>
+                <TableHead className="text-left px-2 py-1.5">项目名称</TableHead><TableHead className="text-left px-2 py-1.5">联系人</TableHead>
+                <TableHead className="text-left px-2 py-1.5">手机</TableHead><TableHead className="text-left px-2 py-1.5">招标编号</TableHead>
+                <TableHead className="text-left px-2 py-1.5">意向金额</TableHead><TableHead className="text-left px-2 py-1.5">查重</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {preview.rows.map((r) => (
-                <tr key={r.row} className={`border-t ${r.duplicate ? "bg-red-50" : ""}`}>
-                  <td className="text-center">
-                    <input type="checkbox" checked={selected.has(r.row)} onChange={() => toggle(r.row)} />
-                  </td>
-                  <td className="px-2 py-1.5 font-medium">{r.project_name}</td>
-                  <td className="px-2 py-1.5">{r.contact_name || "-"}</td>
-                  <td className="px-2 py-1.5">{r.contact_mobile || "-"}</td>
-                  <td className="px-2 py-1.5">{r.tender_code || "-"}</td>
-                  <td className="px-2 py-1.5">{r.intent_amount != null ? r.intent_amount.toLocaleString() : "-"}</td>
-                  <td className="px-2 py-1.5">
+                <TableRow key={r.row} className={`border-t ${r.duplicate ? "bg-red-50" : ""}`}>
+                  <TableCell className="text-center">
+                    <Input type="checkbox" checked={selected.has(r.row)} onChange={() => toggle(r.row)} />
+                  </TableCell>
+                  <TableCell className="px-2 py-1.5 font-medium">{r.project_name}</TableCell>
+                  <TableCell className="px-2 py-1.5">{r.contact_name || "-"}</TableCell>
+                  <TableCell className="px-2 py-1.5">{r.contact_mobile || "-"}</TableCell>
+                  <TableCell className="px-2 py-1.5">{r.tender_code || "-"}</TableCell>
+                  <TableCell className="px-2 py-1.5">{r.intent_amount != null ? r.intent_amount.toLocaleString() : "-"}</TableCell>
+                  <TableCell className="px-2 py-1.5">
                     {r.duplicate
-                      ? <span className="text-red-600">{r.duplicate.reason}：{r.duplicate.project_name}</span>
+                      ? <span className="text-destructive">{r.duplicate.reason}：{r.duplicate.project_name}</span>
                       : <span className="text-green-700">通过</span>}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
     </div>

@@ -18,6 +18,16 @@ import asyncio
 from taskiq_redis import ListQueueBroker
 
 from infra import llm_gateway
+
+# 阶段 3.4：runner 三态开关的读取器在启动时注入（`ai/` 不能 import `modules/*`，分层红线）。
+# 精简环境缺模块时回落 NOVA_RUNNER_BACKEND，只捕 ImportError，不吞其它异常。
+try:  # pragma: no cover - 装配代码
+    from infra.model_call import configure_flag_reader
+    from modules.identity.service import is_flag_on as _is_flag_on
+
+    configure_flag_reader(_is_flag_on)
+except ImportError:  # pragma: no cover
+    pass
 from infra.config import get_settings
 from modules.identity.service import is_flag_on
 
@@ -313,7 +323,6 @@ async def _propose_action_items(session, tenant_id: int, file_id: int,
 
     去重（两层）：①同源——同 voice_file 已有 task.create 提案（任意态）且内容相同 → 跳过；
     ②registry 执行层幂等（run_id+tool+args_hash 24h）兜底确认后的重复执行。"""
-    import json as _json
 
     from ai.plan_service import create_plan
     from modules.identity.models import SysUser

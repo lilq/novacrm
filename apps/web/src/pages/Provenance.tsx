@@ -1,4 +1,5 @@
 /** P39 出处与失效看板（批次 2）：全空间文档版本/状态/审核留痕 + 问答反馈统计（KB §6.1 被采纳率）。 */
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { fmtTime } from "@/i18n";
@@ -44,66 +45,66 @@ export default function Provenance() {
 
       <div className="grid grid-cols-4 gap-3 text-sm">
         {Object.entries(STATE_LABEL).map(([k, v]) => (
-          <div key={k} className="bg-white rounded-lg shadow px-4 py-3">
+          <div key={k} className="bg-background rounded-lg shadow px-4 py-3">
             <div className="text-gray-400 text-xs">{v}</div>
             <div className="text-xl font-semibold">{counts[k] ?? 0}</div>
           </div>
         ))}
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2.5">文档</th>
-              <th className="text-left px-4 py-2.5">空间</th>
-              <th className="text-left px-4 py-2.5">状态</th>
-              <th className="text-left px-4 py-2.5">现行版本</th>
-              <th className="text-left px-4 py-2.5">创建人</th>
-              <th className="text-left px-4 py-2.5">审核留痕</th>
-              <th className="text-left px-4 py-2.5">最近更新</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow>
+              <TableHead className="text-left px-4 py-2.5">文档</TableHead>
+              <TableHead className="text-left px-4 py-2.5">空间</TableHead>
+              <TableHead className="text-left px-4 py-2.5">状态</TableHead>
+              <TableHead className="text-left px-4 py-2.5">现行版本</TableHead>
+              <TableHead className="text-left px-4 py-2.5">创建人</TableHead>
+              <TableHead className="text-left px-4 py-2.5">审核留痕</TableHead>
+              <TableHead className="text-left px-4 py-2.5">最近更新</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {rows.map((d) => (
-              <tr key={d.id} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2.5 font-medium">{d.title}</td>
-                <td className="px-4 py-2.5 text-gray-500">{SPACE_LABELS[d.space_key] ?? d.space_key}</td>
-                <td className="px-4 py-2.5">
+              <TableRow key={d.id} className="border-t hover:bg-secondary">
+                <TableCell className="px-4 py-2.5 font-medium">{d.title}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{SPACE_LABELS[d.space_key] ?? d.space_key}</TableCell>
+                <TableCell className="px-4 py-2.5">
                   <span className={`text-xs rounded px-1.5 py-0.5 ${
                     d.state === "active" ? "bg-green-100 text-green-700"
                     : d.state === "proposed" ? "bg-amber-100 text-amber-700"
-                    : d.state === "invalidated" ? "bg-gray-100 text-gray-400" : "bg-red-100 text-red-700"}`}>
+                    : d.state === "invalidated" ? "bg-secondary text-gray-400" : "bg-red-100 text-red-700"}`}>
                     {STATE_LABEL[d.state] ?? d.state}
                   </span>
-                </td>
-                <td className="px-4 py-2.5 text-gray-500">v{d.doc_version}</td>
-                <td className="px-4 py-2.5 text-gray-500">{d.creator_name}</td>
-                <td className="px-4 py-2.5 text-xs text-gray-500">
+                </TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">v{d.doc_version}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{d.creator_name}</TableCell>
+                <TableCell className="px-4 py-2.5 text-xs text-muted-foreground">
                   {d.reviewer_id ? `审核人 #${d.reviewer_id}${d.review_note ? `：${d.review_note}` : ""}` : "-"}
-                </td>
-                <td className="px-4 py-2.5 text-gray-500">{d.updated ? fmtTime(d.updated) : fmtTime(d.time)}</td>
-              </tr>
+                </TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{d.updated ? fmtTime(d.updated) : fmtTime(d.time)}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {!docs.isLoading && !rows.length && (
           <div className="p-8 text-sm text-gray-400 text-center">暂无文档</div>
         )}
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-2">
-        <div className="text-sm font-medium text-gray-600">问答反馈（P40 统计）</div>
+      <div className="bg-background rounded-lg shadow p-4 space-y-2">
+        <div className="text-sm font-medium text-muted-foreground">问答反馈（P40 统计）</div>
         {s ? (
           <>
-            <div className="text-sm text-gray-500">
+            <div className="text-sm text-muted-foreground">
               👍 采纳 {s.adopted} · 👎 不准确 {s.rejected}
               {s.adoption_rate != null && <span className="text-green-700"> · 被采纳率 {(s.adoption_rate * 100).toFixed(0)}%</span>}
             </div>
             {s.recent_rejections.length > 0 && (
               <div className="text-xs space-y-1">
                 {s.recent_rejections.map((r, i) => (
-                  <div key={i} className="text-gray-500">《{r.title}》相关回答被标记不准确：{r.comment}（{fmtTime(r.time)}）</div>
+                  <div key={i} className="text-muted-foreground">《{r.title}》相关回答被标记不准确：{r.comment}（{fmtTime(r.time)}）</div>
                 ))}
               </div>
             )}

@@ -4,11 +4,12 @@
  *  Collisions(P60 撞单仲裁 SLA)、Members(P61 成员与管辖)、ApprovalFlows(P62 审批组策略,APP 只读)、
  *  Audit(P63 跨租户审计)、AiGov(P64 集团 AI 治理只汇总)。
  *  权限:is_group(集团账户)、group_roles(group_admin/group_manager/group_approver)与 PC 同源 /auth/me。 */
-
 import React, { useCallback, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const money = (v: number | string | null | undefined) =>
   v == null || v === "" ? "-" : `${Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`;
@@ -99,14 +100,14 @@ export function GroupHubScreen({ navigation }: { navigation?: { navigate?: (s: s
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       {me && !me.is_group && !mine && (
         <View style={S.card}>
           <Text style={S.cardTitle}>加入集团</Text>
           <Text style={S.meta}>向集团管理员获取邀请码,接入后本企业成为其子公司(数据与管辖由集团侧控制)。</Text>
           <TextInput style={S.input} placeholder="邀请码" value={code} onChangeText={setCode} />
           <TouchableOpacity style={[S.btn, S.btnPrimary, code.trim().length < 4 && { opacity: 0.5 }, { marginTop: 8 }]} onPress={join}>
-            <Text style={{ color: "#fff", fontSize: 13 }}>接入</Text>
+            <Text style={{ color: extraColors.white, fontSize: 13 }}>接入</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -118,9 +119,9 @@ export function GroupHubScreen({ navigation }: { navigation?: { navigate?: (s: s
             {isGroupAdmin && (
               <>
                 <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 8, alignSelf: "flex-start" }]} onPress={genInvite}>
-                  <Text style={{ fontSize: 12, color: "#374151" }}>生成子公司邀请码</Text>
+                  <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>生成子公司邀请码</Text>
                 </TouchableOpacity>
-                {invite && <Text style={[S.meta, { color: "#166534" }]}>邀请码 {invite.invite_code}({invite.expires_in_h} 小时内有效,仅显示这一次)</Text>}
+                {invite && <Text style={[S.meta, { color: extraColors.success }]}>邀请码 {invite.invite_code}({invite.expires_in_h} 小时内有效,仅显示这一次)</Text>}
               </>
             )}
           </View>
@@ -139,7 +140,7 @@ export function GroupHubScreen({ navigation }: { navigation?: { navigate?: (s: s
                 disabled={!target}
                 onPress={() => target && navigation?.navigate?.(target as string)}>
                 <Text style={S.meta}>{label as string}</Text>
-                <Text style={{ fontSize: 22, fontWeight: "700", color: "#111827" }}>{val as string}</Text>
+                <Text style={{ fontSize: 22, fontWeight: "700", color: colors.foreground }}>{val as string}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -173,13 +174,13 @@ export function GroupHubScreen({ navigation }: { navigation?: { navigate?: (s: s
               ["ApprovalFlows", "审批组策略"], ["GroupAudit", "跨租户审计"], ["GroupAiGov", "集团 AI 治理"],
             ] as const).map(([target, label]) => (
               <TouchableOpacity key={target} style={[S.btn, S.btnPlain]} onPress={() => navigation?.navigate?.(target)}>
-                <Text style={{ fontSize: 12, color: "#2563eb" }}>{label}</Text>
+                <Text style={{ fontSize: 12, color: colors.primary }}>{label}</Text>
               </TouchableOpacity>
             ))}
           </View>
         </>
       )}
-      {!me && <Text style={S.empty}>加载中…</Text>}
+      {!me && <EmptyState text="加载中…" />}
     </ScrollView>
   );
 }
@@ -210,27 +211,27 @@ export function GroupApprovalsScreen() {
     await load();
   }, "裁决失败");
 
-  if (!isGroupManager) return <Text style={S.empty}>需要集团管理人员/审批人权限</Text>;
+  if (!isGroupManager) return <EmptyState text="需要集团管理人员/审批人权限" />;
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {todo.map((t) => (
           <View key={t.task_id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{t.biz_type_label}</Text>
-              <Text style={[S.badge, { backgroundColor: t.overdue ? "#fee2e2" : "#dbeafe", color: t.overdue ? "#991b1b" : "#1d4ed8" }]}>{t.overdue ? "已超时" : `节点 ${t.seq}`}</Text>
+              <Text style={[S.badge, { backgroundColor: t.overdue ? extraColors.dangerBg : "#dbeafe", color: t.overdue ? extraColors.dangerStrong : colors.accentForeground }]}>{t.overdue ? "已超时" : `节点 ${t.seq}`}</Text>
             </View>
             <Text style={S.meta}>子公司 {t.biz_tenant_name} · 单据 {t.biz_id} · 截止 {fmtTime(t.due_at)}</Text>
             <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 6, alignSelf: "flex-start" }]} onPress={async () => {
               try { setProj(await apiGet<ApprovalProjection>(`/group/approvals/${t.instance_id}`)); }
               catch (e2) { e.setMsg({ ok: false, text: e2 instanceof ApiError ? e2.message : "投影加载失败" }); }
             }}>
-              <Text style={{ fontSize: 12, color: "#2563eb" }}>查看投影(只读)</Text>
+              <Text style={{ fontSize: 12, color: colors.primary }}>查看投影(只读)</Text>
             </TouchableOpacity>
           </View>
         ))}
-        {!todo.length && <Text style={S.empty}>暂无待审批投影</Text>}
+        {!todo.length && <EmptyState text="暂无待审批投影" />}
       </ScrollView>
       <Modal visible={!!proj} transparent animationType="slide" onRequestClose={() => setProj(null)}>
         <View style={S.modalMask}>
@@ -243,11 +244,11 @@ export function GroupApprovalsScreen() {
               {proj && <Text style={S.meta}>提交人 {proj.submitter_name} · {fmtTime(proj.submitted_at)} · 当前节点 {proj.current_seq}</Text>}
               <TextInput style={S.input} placeholder="审批意见(可选)" value={comment} onChangeText={setComment} />
               <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setProj(null)}><Text style={{ color: "#6b7280" }}>关闭</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setProj(null)}><Text style={{ color: colors.mutedForeground }}>关闭</Text></TouchableOpacity>
                 {proj && (
                   <>
-                    <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => decide(proj.instance_id, "reject")}><Text style={{ fontSize: 12, color: "#991b1b" }}>拒绝</Text></TouchableOpacity>
-                    <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => decide(proj.instance_id, "approve")}><Text style={{ fontSize: 12, color: "#fff" }}>通过</Text></TouchableOpacity>
+                    <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => decide(proj.instance_id, "reject")}><Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>拒绝</Text></TouchableOpacity>
+                    <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => decide(proj.instance_id, "approve")}><Text style={{ fontSize: 12, color: extraColors.white }}>通过</Text></TouchableOpacity>
                   </>
                 )}
               </View>
@@ -273,10 +274,10 @@ export function GroupReportsScreen() {
     })();
     return () => { alive = false; };
   }, []));
-  if (!isGroupManager) return <Text style={S.empty}>需要集团管理人员权限</Text>;
+  if (!isGroupManager) return <EmptyState text="需要集团管理人员权限" />;
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {error && <Text style={S.empty}>{error}</Text>}
+      {error && <EmptyState text={error} />}
       {ov?.empty_reason && <Text style={S.meta}>{ov.empty_reason}</Text>}
       {ov && (
         <>
@@ -301,7 +302,7 @@ export function GroupReportsScreen() {
           <Text style={S.meta}>线索 {sum(ov.leads)} · 客户 {sum(ov.customers)}</Text>
         </>
       )}
-      {!ov && !error && <Text style={S.empty}>加载中…</Text>}
+      {!ov && !error && <EmptyState text="加载中…" />}
     </ScrollView>
   );
 }
@@ -332,29 +333,29 @@ export function GroupBrowseScreen() {
     void load();
     (async () => { try { setSubs(await apiGet<Subsidiary[]>("/group/subsidiaries")); } catch { /* */ } })();
   }, [load, allowed]));
-  if (!allowed) return <Text style={S.empty}>需要集团账户权限(子公司成员无集团浏览面)</Text>;
+  if (!allowed) return <EmptyState text="需要集团账户权限(子公司成员无集团浏览面)" />;
   return (
     <View style={{ flex: 1 }}>
       <View style={S.tabRowWrap}>
         {([["opportunity", "商机"], ["customer", "客户"]] as const).map(([k, label]) => (
           <TouchableOpacity key={k} style={[S.chip, kind === k && S.chipActive]} onPress={() => setKind(k)}>
-            <Text style={{ fontSize: 12, color: kind === k ? "#fff" : "#374151" }}>{label}</Text>
+            <Text style={{ fontSize: 12, color: kind === k ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
           </TouchableOpacity>
         ))}
         <TouchableOpacity style={[S.chip, !tenantId && S.chipActive]} onPress={() => setTenantId("")}>
-          <Text style={{ fontSize: 12, color: !tenantId ? "#fff" : "#374151" }}>全部子公司</Text>
+          <Text style={{ fontSize: 12, color: !tenantId ? extraColors.white : extraColors.foregroundSoft }}>全部子公司</Text>
         </TouchableOpacity>
         {subs.map((s) => (
           <TouchableOpacity key={s.tenant_id} style={[S.chip, tenantId === s.tenant_id && S.chipActive]} onPress={() => setTenantId(s.tenant_id)}>
-            <Text style={{ fontSize: 12, color: tenantId === s.tenant_id ? "#fff" : "#374151" }}>{s.name}</Text>
+            <Text style={{ fontSize: 12, color: tenantId === s.tenant_id ? extraColors.white : extraColors.foregroundSoft }}>{s.name}</Text>
           </TouchableOpacity>
         ))}
       </View>
       <View style={S.regBar}>
         <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="关键词搜索" value={keyword} onChangeText={setKeyword} />
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={load}><Text style={{ color: "#fff", fontSize: 12 }}>搜索</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={load}><Text style={{ color: extraColors.white, fontSize: 12 }}>搜索</Text></TouchableOpacity>
       </View>
-      {error ? <Text style={S.empty}>{error}</Text> : (
+      {error ? <EmptyState text={error} /> : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
           {rows.map((r) => (
             <View key={r.id} style={S.card}>
@@ -365,7 +366,7 @@ export function GroupBrowseScreen() {
               </Text>
             </View>
           ))}
-          {!rows.length && <Text style={S.empty}>无数据</Text>}
+          {!rows.length && <EmptyState text="无数据" />}
         </ScrollView>
       )}
     </View>
@@ -414,14 +415,14 @@ export function GroupTargetsScreen() {
     await load();
   }, "分解失败(Σ下级须 ≥ 上级)");
 
-  if (!isGroupManager) return <Text style={S.empty}>需要集团管理人员权限</Text>;
+  if (!isGroupManager) return <EmptyState text="需要集团管理人员权限" />;
   const dispatchSum = Object.values(items).reduce((s, v) => s + (Number(v) || 0), 0);
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={S.regBar}>
         <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="周期(年份)" value={period} onChangeText={setPeriod} />
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => setShowNew(true)}><Text style={{ color: "#fff", fontSize: 12 }}>制定集团目标</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => setShowNew(true)}><Text style={{ color: extraColors.white, fontSize: 12 }}>制定集团目标</Text></TouchableOpacity>
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {nodes.map((n) => (
@@ -429,17 +430,17 @@ export function GroupTargetsScreen() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{n.owner_name}</Text>
               <Text style={S.meta}>{n.owner_type_label}</Text>
-              <Text style={[S.badge, { backgroundColor: n.status === 2 ? "#dcfce7" : "#f3f4f6", color: n.status === 2 ? "#166534" : "#6b7280" }]}>{n.status_label}</Text>
+              <Text style={[S.badge, { backgroundColor: n.status === 2 ? extraColors.successBg : colors.secondary, color: n.status === 2 ? extraColors.success : colors.mutedForeground }]}>{n.status_label}</Text>
             </View>
             <Text style={S.meta}>{n.dimension_label} 目标 {money(n.amount)} · 下级合计 {n.children_sum ?? "-"}</Text>
             {n.status === 2 && (
               <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 6, alignSelf: "flex-start" }]} onPress={() => { setParent(n); setItems({}); }}>
-                <Text style={{ fontSize: 12, color: "#2563eb" }}>分解到子公司</Text>
+                <Text style={{ fontSize: 12, color: colors.primary }}>分解到子公司</Text>
               </TouchableOpacity>
             )}
           </View>
         ))}
-        {!nodes.length && <Text style={S.empty}>{period} 暂无集团目标</Text>}
+        {!nodes.length && <EmptyState>{period} 暂无集团目标</EmptyState>}
       </ScrollView>
       <Modal visible={showNew || !!parent} transparent animationType="slide" onRequestClose={() => { setShowNew(false); setParent(null); }}>
         <View style={S.modalMask}>
@@ -450,7 +451,7 @@ export function GroupTargetsScreen() {
                 <>
                   {subs.map((s) => (
                     <View key={s.tenant_id} style={[S.timelineRow, { justifyContent: "space-between" }]}>
-                      <Text style={{ fontSize: 13, color: "#374151" }}>{s.name}</Text>
+                      <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>{s.name}</Text>
                       <TextInput style={[S.inlineInput, { width: 110 }]} placeholder="金额" keyboardType="decimal-pad" value={items[s.tenant_id] ?? ""} onChangeText={(v) => setItems({ ...items, [s.tenant_id]: v })} />
                     </View>
                   ))}
@@ -461,7 +462,7 @@ export function GroupTargetsScreen() {
                   <View style={S.pickerRow}>
                     {[1, 2, 3].map((d) => (
                       <TouchableOpacity key={d} style={[S.chip, form.dimension === d && S.chipActive]} onPress={() => setForm({ ...form, dimension: d })}>
-                        <Text style={{ fontSize: 12, color: form.dimension === d ? "#fff" : "#374151" }}>{DIM[d]}</Text>
+                        <Text style={{ fontSize: 12, color: form.dimension === d ? extraColors.white : extraColors.foregroundSoft }}>{DIM[d]}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -470,11 +471,11 @@ export function GroupTargetsScreen() {
                 </>
               )}
               <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => { setShowNew(false); setParent(null); }}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => { setShowNew(false); setParent(null); }}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
                 <TouchableOpacity
                   style={[S.btn, S.btnPrimary, (parent ? dispatchSum <= 0 : (!form.amount || Number(form.amount) <= 0)) && { opacity: 0.5 }]}
                   onPress={parent ? dispatch : create}>
-                  <Text style={{ color: "#fff" }}>{parent ? "提交分解" : "创建"}</Text>
+                  <Text style={{ color: extraColors.white }}>{parent ? "提交分解" : "创建"}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -521,14 +522,14 @@ export function GroupCollisionsScreen() {
     await load();
   }, "裁决失败");
 
-  if (!isGroupManager) return <Text style={S.empty}>需要集团管理人员权限</Text>;
+  if (!isGroupManager) return <EmptyState text="需要集团管理人员权限" />;
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={S.tabRowWrap}>
         {([["", "全部"], [0, "待仲裁"], [1, "归申请方"], [2, "归原跟进方"], [3, "允许并存"]] as const).map(([v, label]) => (
           <TouchableOpacity key={String(v)} style={[S.chip, status === v && S.chipActive]} onPress={() => setStatus(v as number | "")}>
-            <Text style={{ fontSize: 11, color: status === v ? "#fff" : "#374151" }}>{label}</Text>
+            <Text style={{ fontSize: 11, color: status === v ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -537,19 +538,19 @@ export function GroupCollisionsScreen() {
           <View key={c.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{c.project_name}</Text>
-              <Text style={[S.badge, { backgroundColor: c.status === 0 ? "#fef3c7" : "#dcfce7", color: c.status === 0 ? "#b45309" : "#166534" }]}>{c.status_label}</Text>
-              {c.urgent && <Text style={[S.badge, { backgroundColor: "#fee2e2", color: "#991b1b" }]}>加急</Text>}
+              <Text style={[S.badge, { backgroundColor: c.status === 0 ? "#fef3c7" : extraColors.successBg, color: c.status === 0 ? extraColors.warning : extraColors.success }]}>{c.status_label}</Text>
+              {c.urgent && <Text style={[S.badge, { backgroundColor: extraColors.dangerBg, color: extraColors.dangerStrong }]}>加急</Text>}
             </View>
             <Text style={S.meta}>{c.requester_tenant_name} ↔ {c.target_tenant_name} · SLA {fmtTime(c.sla_due_at)}{c.sla_hours_left != null && c.status === 0 ? `(剩 ${c.sla_hours_left}h)` : ""}</Text>
             <Text style={S.meta}>{c.decision_note ?? c.reason ?? "-"}{c.arbiter_name ? `(${c.arbiter_name})` : ""}</Text>
             {c.status === 0 && (
               <TouchableOpacity style={[S.btn, S.btnPrimary, { marginTop: 6, alignSelf: "flex-start" }]} onPress={() => { setCur(c); setDecision(2); setNote(""); }}>
-                <Text style={{ fontSize: 12, color: "#fff" }}>裁决</Text>
+                <Text style={{ fontSize: 12, color: extraColors.white }}>裁决</Text>
               </TouchableOpacity>
             )}
           </View>
         ))}
-        {!rows.length && <Text style={S.empty}>暂无撞单申请</Text>}
+        {!rows.length && <EmptyState text="暂无撞单申请" />}
       </ScrollView>
       <Modal visible={!!cur} transparent animationType="slide" onRequestClose={() => setCur(null)}>
         <View style={S.modalMask}>
@@ -557,15 +558,15 @@ export function GroupCollisionsScreen() {
             <View style={S.modalBoxWide}>
               <Text style={S.modalTitle}>仲裁:{cur?.requester_tenant_name} ↔ {cur?.target_tenant_name} · {cur?.project_name}</Text>
               {DECISIONS.map((d) => (
-                <TouchableOpacity key={d.v} style={[S.card, { borderWidth: 1, borderColor: decision === d.v ? "#2563eb" : "#e5e7eb", marginBottom: 6 }]} onPress={() => setDecision(d.v)}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: "#1f2937" }}>{d.label}</Text>
+                <TouchableOpacity key={d.v} style={[S.card, { borderWidth: 1, borderColor: decision === d.v ? colors.primary : extraColors.hairline, marginBottom: 6 }]} onPress={() => setDecision(d.v)}>
+                  <Text style={{ fontSize: 13, fontWeight: "600", color: colors.sidebarAccent }}>{d.label}</Text>
                   <Text style={S.meta}>{d.desc}</Text>
                 </TouchableOpacity>
               ))}
               <TextInput style={S.input} placeholder="裁决说明(可选)" multiline value={note} onChangeText={setNote} />
               <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setCur(null)}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
-                <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={decide}><Text style={{ color: "#fff" }}>提交裁决</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setCur(null)}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
+                <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={decide}><Text style={{ color: extraColors.white }}>提交裁决</Text></TouchableOpacity>
               </View>
             </View>
           </ScrollView>
@@ -604,10 +605,10 @@ export function GroupMembersScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       {isGroupAdmin && (
         <TouchableOpacity style={S.primaryBar} onPress={() => setShowNew(true)}>
-          <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>+ 新增集团成员</Text>
+          <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>+ 新增集团成员</Text>
         </TouchableOpacity>
       )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
@@ -635,9 +636,9 @@ export function GroupMembersScreen() {
             <TextInput style={S.input} placeholder="初始密码(可选)" secureTextEntry value={form.password} onChangeText={(v) => setForm({ ...form, password: v })} />
             <TextInput style={S.input} placeholder="角色编码(group_admin/group_manager/group_approver,逗号分隔)" value={form.roles} onChangeText={(v) => setForm({ ...form, roles: v })} />
             <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setShowNew(false)}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setShowNew(false)}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
               <TouchableOpacity style={[S.btn, S.btnPrimary, (!form.email || form.password.length >= 1 && form.password.length < 8) && { opacity: 0.5 }]} onPress={create}>
-                <Text style={{ color: "#fff" }}>创建</Text>
+                <Text style={{ color: extraColors.white }}>创建</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -665,19 +666,19 @@ export function ApprovalFlowsScreen() {
   }, []));
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {error && <Text style={S.empty}>{error}</Text>}
+      {error && <EmptyState text={error} />}
       {flows.map((f) => (
         <View key={f.flow_id} style={S.card}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <Text style={S.cardTitle}>{f.biz_label}</Text>
-            <Text style={[S.badge, { backgroundColor: f.status === 1 ? "#dcfce7" : "#f3f4f6", color: f.status === 1 ? "#166534" : "#6b7280" }]}>{f.status === 1 ? "启用" : "停用"} · v{f.version}</Text>
+            <Text style={[S.badge, { backgroundColor: f.status === 1 ? extraColors.successBg : colors.secondary, color: f.status === 1 ? extraColors.success : colors.mutedForeground }]}>{f.status === 1 ? "启用" : "停用"} · v{f.version}</Text>
           </View>
           {f.nodes.map((n) => (
             <Text key={n.seq} style={S.meta}>节点 {n.seq}:{n.node_type} · SLA {n.sla_hours ?? "-"}h · {JSON.stringify(n.resolver).slice(0, 100)}</Text>
           ))}
         </View>
       ))}
-      {!flows.length && !error && <Text style={S.empty}>暂无审批流配置</Text>}
+      {!flows.length && !error && <EmptyState text="暂无审批流配置" />}
       <Text style={S.meta}>节点编辑与排序的完整配置器在 PC 端「审批组策略」;在途单据已解析节点不受变更影响。</Text>
     </ScrollView>
   );
@@ -702,17 +703,17 @@ export function GroupAuditScreen() {
     })();
     return () => { alive = false; };
   }, [category, allowed]));
-  if (!allowed) return <Text style={S.empty}>需要集团管理员/管理人员权限(双侧审计留痕)</Text>;
+  if (!allowed) return <EmptyState text="需要集团管理员/管理人员权限(双侧审计留痕)" />;
   return (
     <View style={{ flex: 1 }}>
       <View style={S.tabRowWrap}>
         {AUDIT_CATEGORIES.map((c) => (
           <TouchableOpacity key={c} style={[S.chip, category === c && S.chipActive]} onPress={() => setCategory(c)}>
-            <Text style={{ fontSize: 11, color: category === c ? "#fff" : "#374151" }}>{c === "GROUP" ? "集团(跨租户)" : c}</Text>
+            <Text style={{ fontSize: 11, color: category === c ? extraColors.white : extraColors.foregroundSoft }}>{c === "GROUP" ? "集团(跨租户)" : c}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      {error ? <Text style={S.empty}>{error}</Text> : (
+      {error ? <EmptyState text={error} /> : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
           {rows.map((r) => (
             <View key={r.id} style={S.card}>
@@ -721,7 +722,7 @@ export function GroupAuditScreen() {
               {r.detail && <Text style={S.meta}>{JSON.stringify(r.detail).slice(0, 140)}</Text>}
             </View>
           ))}
-          {!rows.length && <Text style={S.empty}>暂无审计记录</Text>}
+          {!rows.length && <EmptyState text="暂无审计记录" />}
         </ScrollView>
       )}
     </View>
@@ -755,11 +756,11 @@ export function GroupAiGovScreen() {
     })();
     return () => { alive = false; };
   }, [isGroupManager]));
-  if (!isGroupManager) return <Text style={S.empty}>需要集团管理人员权限</Text>;
+  if (!isGroupManager) return <EmptyState text="需要集团管理人员权限" />;
   const tenantName = (id: string) => d?.tenants.find((t) => t.tenant_id === id)?.name ?? id;
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {error && <Text style={S.empty}>{error}</Text>}
+      {error && <EmptyState text={error} />}
       {d?.empty_reason && <Text style={S.meta}>{d.empty_reason}</Text>}
       {d?.totals && (
         <View style={S.card}>
@@ -776,35 +777,34 @@ export function GroupAiGovScreen() {
           <Text style={S.meta}>开关:{d.flags.filter((f) => f.tenant_id === u.tenant_id && f.enabled).map((f) => GFLAG_LABELS[f.flag_key] ?? f.flag_key).join(" / ") || "无"}</Text>
         </View>
       ))}
-      {!d?.usage.length && d && <Text style={S.empty}>暂无用量数据</Text>}
+      {!d?.usage.length && d && <EmptyState text="暂无用量数据" />}
     </ScrollView>
   );
 }
 
 const S = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  primaryBar: { backgroundColor: "#2563eb", margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
-  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  tabRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  statCard: { backgroundColor: "#fff", borderRadius: 12, padding: 14, flexGrow: 1, minWidth: "30%", marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  sectionTitle: { fontSize: 13, fontWeight: "600", color: "#374151", marginTop: 12, marginBottom: 6 },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  primaryBar: { backgroundColor: colors.primary, margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
+  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  tabRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  statCard: { backgroundColor: extraColors.white, borderRadius: 12, padding: 14, flexGrow: 1, minWidth: "30%", marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft, marginTop: 12, marginBottom: 6 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 20 },
-  modalBox: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
+  modalBox: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
   modalBoxScroll: { maxHeight: "85%", flexGrow: 0 },
-  modalBoxWide: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: "#111827" },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
+  modalBoxWide: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: colors.foreground },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 240 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
   timelineRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
 });

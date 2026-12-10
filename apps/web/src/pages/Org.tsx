@@ -1,4 +1,5 @@
 /** P48 组织与角色：部门树 + 成员 + 5 内置角色与复制裁剪。 */
+import { Button, Input, NativeSelect } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -40,7 +41,7 @@ export default function Org() {
 
   return (
     <div className="grid grid-cols-3 gap-4">
-      <div className="bg-white rounded-lg shadow p-4">
+      <div className="bg-background rounded-lg shadow p-4">
         <div className="text-sm font-medium mb-2">{t("org.deptTree")}</div>
         {(depts.data?.data ?? []).map((d) => (
           <div key={d.id} className="text-sm py-1" style={{ paddingLeft: (d.path.split("/").length - 2) * 16 }}>
@@ -48,15 +49,15 @@ export default function Org() {
           </div>
         ))}
         <div className="flex gap-2 mt-3">
-          <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder={t("org.newDeptPlaceholder")} value={deptName} onChange={(e) => setDeptName(e.target.value)} />
-          <button disabled={!deptName || createDept.isPending} onClick={() => createDept.mutate()} className="bg-blue-600 text-white rounded px-3 text-sm disabled:opacity-50">{t("org.addDept")}</button>
+          <Input className="flex-1 border rounded px-2 py-1 text-sm" placeholder={t("org.newDeptPlaceholder")} value={deptName} onChange={(e) => setDeptName(e.target.value)} />
+          <Button disabled={!deptName || createDept.isPending} onClick={() => createDept.mutate()} className="bg-primary text-white rounded px-3 text-sm disabled:opacity-50">{t("org.addDept")}</Button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4">
+      <div className="bg-background rounded-lg shadow p-4">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">{t("org.roles")}</div>
-          <button onClick={() => setShowNewRole(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">{t("org.copyRole")}</button>
+          <Button onClick={() => setShowNewRole(true)} className="text-xs border rounded px-2 py-1 hover:bg-secondary">{t("org.copyRole")}</Button>
         </div>
         {(roles.data?.data ?? []).map((r) => (
           <div key={r.id} className="py-1.5 border-b last:border-0 text-sm flex justify-between items-center">
@@ -69,10 +70,10 @@ export default function Org() {
         ))}
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4">
+      <div className="bg-background rounded-lg shadow p-4">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">{t("org.members")}</div>
-          <button onClick={() => setShowNewMember(true)} className="text-xs border rounded px-2 py-1 hover:bg-gray-50">{t("org.addMember")}</button>
+          <Button onClick={() => setShowNewMember(true)} className="text-xs border rounded px-2 py-1 hover:bg-secondary">{t("org.addMember")}</Button>
         </div>
         {(members.data?.data ?? []).map((m) => (
           <div key={m.membership_id} className="py-1.5 border-b last:border-0 text-sm">
@@ -80,35 +81,35 @@ export default function Org() {
               <span>{m.realname} <span className="text-gray-400 text-xs">{m.email}</span></span>
               <span className="text-xs text-gray-400">{m.status === 1 ? t("org.memberStatus.active") : t("org.memberStatus.pending")}</span>
             </div>
-            <div className="text-xs text-gray-500">{m.roles.map((r) => r.name).join(" / ")}</div>
+            <div className="text-xs text-muted-foreground">{m.roles.map((r) => r.name).join(" / ")}</div>
           </div>
         ))}
       </div>
 
       {showNewRole && (
         <Modal onClose={() => setShowNewRole(false)} title={t("org.roleModal.title")}>
-          <select className="w-full border rounded px-3 py-2 text-sm" value={newRole.base_code} onChange={(e) => setNewRole({ ...newRole, base_code: e.target.value })}>
+          <NativeSelect className="w-full border rounded px-3 py-2 text-sm" value={newRole.base_code} onChange={(e) => setNewRole({ ...newRole, base_code: e.target.value })}>
             {(roles.data?.data ?? []).filter((r) => r.builtin).map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
-          </select>
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.roleModal.newCode")} value={newRole.code} onChange={(e) => setNewRole({ ...newRole, code: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.roleModal.newName")} value={newRole.name} onChange={(e) => setNewRole({ ...newRole, name: e.target.value })} />
-          <select className="w-full border rounded px-3 py-2 text-sm" value={newRole.data_scope} onChange={(e) => setNewRole({ ...newRole, data_scope: Number(e.target.value) })}>
+          </NativeSelect>
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.roleModal.newCode")} value={newRole.code} onChange={(e) => setNewRole({ ...newRole, code: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.roleModal.newName")} value={newRole.name} onChange={(e) => setNewRole({ ...newRole, name: e.target.value })} />
+          <NativeSelect className="w-full border rounded px-3 py-2 text-sm" value={newRole.data_scope} onChange={(e) => setNewRole({ ...newRole, data_scope: Number(e.target.value) })}>
             {SCOPE_KEYS.map((k, i) => <option key={k} value={i + 1}>{t("org.dataScope")}：{t(k)}</option>)}
-          </select>
-          <button disabled={!newRole.code || !newRole.name} onClick={() => createRole.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
+          </NativeSelect>
+          <Button disabled={!newRole.code || !newRole.name} onClick={() => createRole.mutate()} className="w-full bg-primary text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</Button>
         </Modal>
       )}
       {showNewMember && (
         <Modal onClose={() => setShowNewMember(false)} title={t("org.memberModal.title")}>
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.email")} value={newMember.email} onChange={(e) => setNewMember({ ...newMember, email: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.realname")} value={newMember.realname} onChange={(e) => setNewMember({ ...newMember, realname: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.password")} value={newMember.password} onChange={(e) => setNewMember({ ...newMember, password: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.roles")} value={newMember.role_codes} onChange={(e) => setNewMember({ ...newMember, role_codes: e.target.value })} />
-          {memberError && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{memberError}</div>}
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.email")} value={newMember.email} onChange={(e) => setNewMember({ ...newMember, email: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.realname")} value={newMember.realname} onChange={(e) => setNewMember({ ...newMember, realname: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.password")} value={newMember.password} onChange={(e) => setNewMember({ ...newMember, password: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("org.memberModal.roles")} value={newMember.role_codes} onChange={(e) => setNewMember({ ...newMember, role_codes: e.target.value })} />
+          {memberError && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{memberError}</div>}
           {newMember.password.length > 0 && newMember.password.length < 8 && (
             <div className="text-xs text-amber-600">密码需 ≥8 位且同时包含字母和数字（安全规则）</div>
           )}
-          <button disabled={!newMember.email || !newMember.password || newMember.password.length < 8 || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</button>
+          <Button disabled={!newMember.email || !newMember.password || newMember.password.length < 8 || createMember.isPending} onClick={() => createMember.mutate()} className="w-full bg-primary text-white rounded py-2 text-sm disabled:opacity-50">{t("org.memberModal.submit")}</Button>
         </Modal>
       )}
     </div>
@@ -118,7 +119,7 @@ export default function Org() {
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-96 space-y-3" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-96 space-y-3" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium">{title}</h3>
         {children}
       </div>

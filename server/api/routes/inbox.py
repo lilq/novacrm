@@ -21,6 +21,7 @@ from modules.crm.models import CrmTask
 from modules.notification.models import Notification
 from ..deps import actor_of, require_principal
 from modules.identity.service import PrincipalContext
+from infra.model_call import call_model
 
 router = APIRouter(prefix="/inbox", tags=["inbox"])
 
@@ -110,7 +111,7 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
     from ..deps import ensure_ai_live
 
     await ensure_ai_live(principal)  # 摘要会调模型：全局止血时拒绝
-    from sqlalchemy import func, text as _t
+    from sqlalchemy import text as _t
 
     uid = principal.user_id
     agg = {}
@@ -129,7 +130,7 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
     # 聚合是只读的：先结束事务释放连接，再调 LLM（最长 120s）——否则并发摘要会把连接池占满
     await session.commit()
 
-    from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
     from infra.quota import QuotaExceeded
 
     from ai.skill_registry import try_resolve_skill
@@ -148,7 +149,7 @@ async def inbox_summary(principal: PrincipalContext = Depends(require_principal)
                   "\"reason\": \"排序理由（引用数字）\"}。只输出 JSON。")
     user = f"工作聚合：{json.dumps(items, ensure_ascii=False)}"
     try:
-        result = await chat_completion(tenant_id=principal.tenant_id, route_key="*.evaluate",
+        result = await call_model(tenant_id=principal.tenant_id, route_key="*.evaluate",
                                        system=system, user_content=user, temperature=0.2,
                                        max_tokens=400, agent_id="a3_project", skill_version=_skill_version,
                                        call_data_class=_skill_dc,

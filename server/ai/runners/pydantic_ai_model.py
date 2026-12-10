@@ -25,6 +25,8 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import Model, ModelRequestParameters
 
+from .call_context import GatewayCallContext
+
 
 def _as_text(content: Any) -> str:
     if isinstance(content, str):
@@ -33,15 +35,32 @@ def _as_text(content: Any) -> str:
 
 
 class GatewayModel(Model):
-    """把 pydantic-ai 的模型调用转接到自研 `infra/llm_gateway`。"""
+    """把 pydantic-ai 的模型调用转接到自研 `infra/llm_gateway`。
 
-    def __init__(self, *, tenant_id: int, route_key: str, agent_id: str,
-                 trace_id: str | None = None, model_name: str = "novacrm-gateway") -> None:
-        self._tenant_id = tenant_id
-        self._route_key = route_key
-        self._agent_id = agent_id
-        self._trace_id = trace_id
+    阶段 3.1：构造入参从 5 个散参数改为 `GatewayCallContext`，`request()` 整体透传——
+    此前 `response_json` 写死 False、`temperature/max_tokens/call_data_class/state_truncated/
+    require_serving/skill_version` 全丢，属于治理回归（密级闸按 L2 误解析、截断监控失效）。
+
+    **每个 run 构造一个新实例**，不要缓存复用：`_last_result` 是单次调用的观测快照，
+    复用会串号（run_id / trace_id / 耗时全是上一次的）。
+    """
+
+    def __init__(self, ctx: GatewayCallContext | None = None, *,
+                 tenant_id: int | None = None, route_key: str | None = None,
+                 agent_id: str | None = None, trace_id: str | None = None,
+                 model_name: str = "novacrm-gateway") -> None:
+        # 两种构造方式并存：新代码用 ctx；旧单测/调用点的散参数继续可用，但会被包成 ctx
+        if ctx is None:
+            if tenant_id is None or route_key is None:
+                raise TypeError("GatewayModel 需要 ctx，或至少 tenant_id + route_key")
+            ctx = GatewayCallContext(
+                tenant_id=tenant_id, route_key=route_key,
+                agent_id=agent_id or "a3_project", trace_id=trace_id,
+            )
+        self._ctx = ctx
         self._model_name = model_name
+        # 最近一次网关调用的原始结果（runner 用它回填 model/endpoint/tokens/降级/耗时）
+        self.last_result: Any | None = None
 
     @property
     def system(self) -> str:  # pydantic-ai 抽象属性：提供方系统标识
@@ -103,11 +122,19 @@ class GatewayModel(Model):
 
         openai_msgs = self._to_openai(messages)
         tools = self._to_openai_tools(model_request_parameters)
-        res = await gw.chat_completion(
-            tenant_id=self._tenant_id, route_key=self._route_key, messages=openai_msgs,
-            tools=tools or None, tool_choice=("auto" if tools else None),
-            response_json=False, agent_id=self._agent_id, run_id=None, trace_id=self._trace_id,
+        # model_settings 是 pydantic-ai 传进来的采样参数（temperature / max_tokens）——
+        # 此前直接忽略，等于回调到 0.2/2048 默认值；现在合入上下文再统一透传。
+        ctx = self._ctx.with_template(
+            temperature=getattr(model_settings, "temperature", None),
+            max_tokens=getattr(model_settings, "max_tokens", None),
         )
+        res = await gw.chat_completion(
+            messages=openai_msgs,
+            tools=tools or None,
+            tool_choice=("auto" if tools else None),
+            **ctx.chat_kwargs(),
+        )
+        self.last_result = res
         parts: list = []
         content = getattr(res, "content", "") or ""
         if content:

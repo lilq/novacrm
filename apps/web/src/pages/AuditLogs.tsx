@@ -1,4 +1,5 @@
 /** P54 日志与回收站：审计日志（append-only）；回收站 I5 落逻辑删两态展示。 */
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -27,45 +28,45 @@ export default function AuditLogs() {
   return (
     <div className="space-y-4">
       <div className="flex gap-2">
-        <button onClick={() => setTab("logs")} className={`px-3 py-1.5 text-sm rounded ${tab === "logs" ? "bg-blue-600 text-white" : "bg-white border"}`}>{t("audit.logs")}</button>
-        <button onClick={() => setTab("recycle")} className={`px-3 py-1.5 text-sm rounded ${tab === "recycle" ? "bg-blue-600 text-white" : "bg-white border"}`}>{t("audit.recycle")}</button>
+        <Button onClick={() => setTab("logs")} className={`px-3 py-1.5 text-sm rounded ${tab === "logs" ? "bg-primary text-white" : "bg-background border"}`}>{t("audit.logs")}</Button>
+        <Button onClick={() => setTab("recycle")} className={`px-3 py-1.5 text-sm rounded ${tab === "recycle" ? "bg-primary text-white" : "bg-background border"}`}>{t("audit.recycle")}</Button>
       </div>
       {tab === "logs" ? (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">{t("audit.col.time")}</th>
-                <th className="text-left px-4 py-2.5">{t("audit.col.category")}</th>
-                <th className="text-left px-4 py-2.5">{t("audit.col.actor")}</th>
-                <th className="text-left px-4 py-2.5">{t("audit.col.action")}</th>
-                <th className="text-left px-4 py-2.5">{t("audit.col.target")}</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">{t("audit.col.time")}</TableHead>
+                <TableHead className="text-left px-4 py-2.5">{t("audit.col.category")}</TableHead>
+                <TableHead className="text-left px-4 py-2.5">{t("audit.col.actor")}</TableHead>
+                <TableHead className="text-left px-4 py-2.5">{t("audit.col.action")}</TableHead>
+                <TableHead className="text-left px-4 py-2.5">{t("audit.col.target")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(logs.data?.data ?? []).map((l) => (
-                <tr key={l.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(l.time)}</td>
-                  <td className="px-4 py-2.5">{l.category}</td>
-                  <td className="px-4 py-2.5">{l.actor_name} <span className="text-xs text-gray-400">({actorTypes[l.actor_type - 1] ?? l.actor_type})</span></td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{l.action}</td>
-                  <td className="px-4 py-2.5 text-gray-500 font-mono text-xs">{l.target_type}#{(l.target_id ?? "").slice(-8)}</td>
-                </tr>
+                <TableRow key={l.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{fmtTime(l.time)}</TableCell>
+                  <TableCell className="px-4 py-2.5">{l.category}</TableCell>
+                  <TableCell className="px-4 py-2.5">{l.actor_name} <span className="text-xs text-gray-400">({actorTypes[l.actor_type - 1] ?? l.actor_type})</span></TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{l.action}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground font-mono text-xs">{l.target_type}#{(l.target_id ?? "").slice(-8)}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {!logs.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("audit.noLogs")}</div>}
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow">
+        <div className="bg-background rounded-lg shadow">
           {(recycle.data?.data ?? []).map((it) => (
             <div key={`${it.obj_type}-${it.obj_id}`} className="flex items-center justify-between px-4 py-3 border-b last:border-0 text-sm">
               <div className="flex items-center gap-2">
                 <span className="text-xs text-gray-400 uppercase">{it.obj_type}</span>
                 <span>{it.title}</span>
-                <span className="text-xs text-gray-400">{it.deleted_at?.slice(0, 10)}{it.expired && <span className="text-red-500 ml-1">已超 30 天</span>}</span>
+                <span className="text-xs text-gray-400">{it.deleted_at?.slice(0, 10)}{it.expired && <span className="text-destructive ml-1">已超 30 天</span>}</span>
               </div>
-              <button onClick={() => restore.mutate(it)} className="text-sm border rounded px-3 py-1 hover:bg-gray-50">恢复</button>
+              <Button onClick={() => restore.mutate(it)} className="text-sm border rounded px-3 py-1 hover:bg-secondary">恢复</Button>
             </div>
           ))}
           {!recycle.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">回收站为空（删除的数据在此保留 30 天可恢复）</div>}

@@ -18,7 +18,7 @@ from ai.ledger import AgentRun
 from infra.db import provide_session
 from infra.llm_gateway import LlmUnavailable
 from infra.snowflake import new_id
-from modules.crm.draft_ai import (AGENT_ID, SKILL_ID, SCENES, draft_message, fallback_template,
+from modules.crm.draft_ai import (AGENT_ID, SKILL_ID, draft_message, fallback_template,
                                   memory_preferences, receivable_factpack)
 from modules.identity.service import PrincipalContext, is_flag_on
 from sqlalchemy import text as _t

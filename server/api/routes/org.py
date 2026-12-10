@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysDept, SysMembership, SysMembershipRole, SysRole, SysUser
-from modules.identity import service as identity
 from ..deps import invalidate_principal_cache, require_principal
 from modules.identity.service import PrincipalContext
 
@@ -157,7 +156,6 @@ async def assign_dept(membership_id: int, body: dict, session: AsyncSession = De
     ms.modifier_id, ms.modifier_name = principal.user_id, "admin"
     await session.commit()
     # 语义验证点：调岗后该成员 caller_tokens 中的 p:d:* 集合变化（deps.principal 缓存随会话失效，I1 落 acl_epoch）
-    from infra.cache import get_valkey
 
     await invalidate_principal_cache(ms.user_id, principal.tenant_id)  # 调岗即时生效（key 带版本号）
     return {"code": "OK", "data": {"membership_id": ms.id, "dept_id": ms.dept_id}}

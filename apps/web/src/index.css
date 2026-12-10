@@ -1,11 +1,72 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* NovaCRM 基础主题（I0：简洁中文后台风格） */
+/* NovaCRM 设计 token（阶段 1.1 / 修订于阶段 2）
+ *
+ * 取值原则：**一律取迁移前的实测色值**，不用 `shadcn init` 的默认值——
+ * components.json 的 baseColor 是 neutral，其 --border ≈ #e5e5e5，而现网用 border-gray-300
+ * （#d1d5db）；gray 与 neutral 是两组色阶，直接套默认值会全站偏色（ADR-053 记映射表）。
+ *
+ * 写法说明（踩过的坑）：最初按 shadcn 的「`:root` 存变量 + `@theme inline` 做映射」写，
+ * 本仓的构建链会把 `:root` 里的自定义属性整块丢掉——产物里 `.bg-primary{background-color:var(--primary)}`
+ * 有定义、`--primary` 却没有声明，浏览器按透明处理（= 全部 token 失效）。
+ * 现改为 **`@theme` 直接声明字面值**：Tailwind 自己把变量写进 `@layer theme` 的 `:root,:host`，
+ * 不依赖额外一层间接，dev 与 build 产物一致。
+ */
+@theme {
+  /* 表面与文字：--background 是**表面色**（卡片/输入框/对话框的底），
+     页面底色仍由 body 的 bg-gray-50 负责——两者混用一个 token 会让输入框变灰。 */
+  --color-background: #ffffff;
+  --color-foreground: #111827;            /* gray-900 */
+  --color-card: #ffffff;
+  --color-card-foreground: #111827;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #111827;
+
+  /* 品牌与交互 */
+  --color-primary: #2563eb;               /* blue-600（= 旧 --nova-primary） */
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #f3f4f6;             /* gray-100 */
+  --color-secondary-foreground: #111827;
+  --color-muted: #f3f4f6;
+  --color-muted-foreground: #6b7280;      /* gray-500 */
+  --color-accent: #eff6ff;                /* blue-50 */
+  --color-accent-foreground: #1d4ed8;     /* blue-700 */
+  --color-destructive: #dc2626;           /* red-600 */
+  --color-destructive-foreground: #ffffff;
+
+  /* 边框与聚焦 */
+  --color-border: #d1d5db;                /* gray-300：现网边框 */
+  --color-input: #d1d5db;
+  --color-ring: #3b82f6;                  /* blue-500 */
+
+  /* 侧边栏：深色导航区自成一套色阶（gray-900 / gray-800 / gray-700 / blue-600 / gray-400） */
+  --color-sidebar: #111827;
+  --color-sidebar-foreground: #f3f4f6;
+  --color-sidebar-accent: #1f2937;
+  --color-sidebar-primary: #2563eb;
+  --color-sidebar-border: #374151;
+  --color-sidebar-muted: #9ca3af;
+
+  /* 圆角：rounded-lg = 8px（原 rounded-lg） */
+  --radius-lg: 0.5rem;
+  --radius-md: 0.375rem;
+  --radius-sm: 0.25rem;
+}
+
+/* 兼容既有引用（I0 起沿用 `var(--nova-primary)`） */
 :root {
   --nova-primary: #2563eb;
 }
+
+/* 暗色主题未立项（ADR-053 边界）：仅留钩子，不维护样式。 */
+.dark {
+  color-scheme: dark;
+}
+
 body {
   @apply bg-gray-50 text-gray-900 antialiased;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 阶段 0.3：视觉基线要求字体可复现——`-apple-system`/PingFang/微软雅黑在 Linux 全缺，
+     回退字体由镜像决定。首位显式声明 Noto Sans CJK SC（镜像内安装），后两项仅为本地开发观感。 */
+  font-family: "Noto Sans CJK SC", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
 }

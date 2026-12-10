@@ -1,4 +1,5 @@
 /** P35 报表中心（I7，PRD §5.6）：内置报表（按数据权限过滤）+ Excel 导出（≤200 行；导出动作进审计）。 */
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -55,15 +56,15 @@ export default function Reports() {
   return (
     <div className="space-y-4">
       <PageHead page="P35" title="报表中心" desc="内置报表只统计你数据范围内的数据；目标达成见 P24 达成看板。需要自由提问请用 AI 问数。"
-        right={<><PeriodPicker value={period} onChange={setPeriod} /><Link to="/ask-data" className="text-sm text-blue-600 underline">AI 问数</Link></>} />
+        right={<><PeriodPicker value={period} onChange={setPeriod} /><Link to="/ask-data" className="text-sm text-primary underline">AI 问数</Link></>} />
       <Notice msg={m.msg} />
       <div className="flex gap-4 items-start">
         <div className={`${CARD} p-2 w-48 shrink-0 space-y-1`}>
           {(index.data?.data ?? []).map((r) => (
-            <button key={r.key} onClick={() => setKey(r.key)}
-              className={`w-full text-left px-3 py-2 rounded text-sm ${r.key === key ? "bg-blue-600 text-white" : "hover:bg-gray-50"}`}>
+            <Button key={r.key} onClick={() => setKey(r.key)}
+              className={`w-full text-left px-3 py-2 rounded text-sm ${r.key === key ? "bg-primary text-white" : "hover:bg-secondary"}`}>
               {r.name}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="flex-1 space-y-3 min-w-0">
@@ -76,25 +77,25 @@ export default function Reports() {
                   <span className="text-xs text-gray-400 ml-2">{period} · {d.rows.length} 行 · 生成于 {new Date(d.time).toLocaleString("zh-CN")}</span>
                   {d.truncated && <span className="text-xs text-amber-600 ml-2">已达导出上限（200 行），请收窄周期</span>}
                 </div>
-                {canExport && <button className={BTN_PLAIN} onClick={exportXlsx}>导出 Excel</button>}
+                {canExport && <Button className={BTN_PLAIN} onClick={exportXlsx}>导出 Excel</Button>}
               </div>
               <div className="overflow-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-gray-50 text-gray-500">
-                    <tr>{d.columns.map(([c, label]) => <th key={c} className={TH}>{label}</th>)}</tr>
-                  </thead>
-                  <tbody>
+                <Table className="w-full text-sm">
+                  <TableHeader className="bg-secondary text-muted-foreground">
+                    <TableRow>{d.columns.map(([c, label]) => <TableHead key={c} className={TH}>{label}</TableHead>)}</TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {d.rows.map((row, i) => (
-                      <tr key={i} className="border-t">
-                        {d.columns.map(([c]) => <td key={c} className={TD}>{cell(c, row[c])}</td>)}
-                      </tr>
+                      <TableRow key={i} className="border-t">
+                        {d.columns.map(([c]) => <TableCell key={c} className={TD}>{cell(c, row[c])}</TableCell>)}
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
                 {!d.rows.length && <div className="p-8 text-sm text-gray-400 text-center">{period} 没有数据</div>}
               </div>
               {d.summary && Object.keys(d.summary).length > 0 && (
-                <div className="px-4 py-2 text-xs text-gray-500 border-t bg-gray-50">
+                <div className="px-4 py-2 text-xs text-muted-foreground border-t bg-secondary">
                   汇总：{Object.entries(d.summary).filter(([, v]) => v !== null).map(([k, v]) => `${SUMMARY_LABELS[k] ?? k} ${v}`).join(" · ")}
                 </div>
               )}

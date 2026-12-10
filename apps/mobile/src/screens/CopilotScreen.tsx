@@ -7,6 +7,7 @@ import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert 
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
 import { AiBadge, DegradedNotice, UndoCard } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -110,7 +111,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: "#f5f6f8" }} contentContainerStyle={{ padding: 16 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }} contentContainerStyle={{ padding: 16 }}>
       <Text style={styles.intro}>
         告诉助手你要做什么（建任务 / 写跟进 / 补全商机要素）。所有写动作先出提案卡，你确认后才执行——AI 不直接改数据。
       </Text>
@@ -120,7 +121,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
         value={text} onChangeText={setText}
       />
       <TouchableOpacity style={[styles.primary, (busy || text.trim().length < 10) && { opacity: 0.5 }]} onPress={ask} disabled={busy}>
-        <Text style={{ color: "#fff", fontWeight: "600", fontSize: 14 }}>{busy ? "解析中…" : "让助手规划"}</Text>
+        <Text style={{ color: extraColors.white, fontWeight: "600", fontSize: 14 }}>{busy ? "解析中…" : "让助手规划"}</Text>
       </TouchableOpacity>
 
       {resp && (
@@ -135,7 +136,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
             </View>
           )}
           {resp.clarify && (
-            <View style={styles.clarifyBox}><Text style={{ color: "#b45309", fontSize: 13 }}>❓ {resp.clarify}</Text></View>
+            <View style={styles.clarifyBox}><Text style={{ color: extraColors.warning, fontSize: 13 }}>❓ {resp.clarify}</Text></View>
           )}
           {resp.actions.map((a) => (
             <View key={a.action_id} style={styles.card}>
@@ -144,7 +145,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
                 <AiBadge />
                 <Text style={styles.cardTag}>{a.effect}</Text>
                 {decided[a.action_id] ? (
-                  <Text style={{ marginLeft: "auto", fontSize: 12, color: decided[a.action_id] === "executed" ? "#16a34a" : "#6b7280" }}>
+                  <Text style={{ marginLeft: "auto", fontSize: 12, color: decided[a.action_id] === "executed" ? extraColors.successSolid : colors.mutedForeground }}>
                     {decided[a.action_id] === "executed" ? "已执行 ✓" : decided[a.action_id]}
                   </Text>
                 ) : null}
@@ -154,11 +155,11 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
               {a.evidence ? <Text style={styles.cardEvidence}>原文依据：「{a.evidence}」</Text> : null}
               {!decided[a.action_id] && (
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.action_id, false, a.ledger)} disabled={busy}>
-                    <Text style={{ color: "#374151", fontSize: 13 }}>拒绝</Text>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.hairline }]} onPress={() => decide(a.action_id, false, a.ledger)} disabled={busy}>
+                    <Text style={{ color: extraColors.foregroundSoft, fontSize: 13 }}>拒绝</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.action_id, true, a.ledger)} disabled={busy}>
-                    <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>确认执行</Text>
+                  <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.successSolid }]} onPress={() => decide(a.action_id, true, a.ledger)} disabled={busy}>
+                    <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>确认执行</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -167,7 +168,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
           {resp.restricted.length > 0 && (
             <View style={styles.restrictedBox}>
               {resp.restricted.map((x, i) => (
-                <Text key={i} style={{ color: "#6b7280", fontSize: 12, lineHeight: 18 }}>⛔ {x.tool_id}：{x.reason}</Text>
+                <Text key={i} style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18 }}>⛔ {x.tool_id}：{x.reason}</Text>
               ))}
             </View>
           )}
@@ -189,7 +190,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
             ) : (
               <View key={a.id} style={styles.card}>
                 <Text style={styles.cardTitle}>{a.tool_id ?? "tool"}</Text>
-                <Text style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>已撤销 · {a.time.slice(0, 16).replace("T", " ")}</Text>
+                <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 2 }}>已撤销 · {a.time.slice(0, 16).replace("T", " ")}</Text>
               </View>
             )
           ))}
@@ -207,7 +208,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <Text style={styles.cardTitle}>{tc ? (TOOL_LABEL[tc.tool_id ?? ""] ?? tc.tool_id ?? a.kind) : a.kind === "capture" ? "AI 录入（建线索）" : a.kind}</Text>
                   {done && (
-                    <Text style={{ marginLeft: "auto", fontSize: 12, color: done === "executed" || done === "confirmed" ? "#16a34a" : "#6b7280" }}>
+                    <Text style={{ marginLeft: "auto", fontSize: 12, color: done === "executed" || done === "confirmed" ? extraColors.successSolid : colors.mutedForeground }}>
                       {done === "executed" || done === "confirmed" ? "已执行 ✓" : done}
                     </Text>
                   )}
@@ -218,11 +219,11 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
                 )}
                 {!done && (
                   <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb" }]} onPress={() => decide(a.id, false, a.ledger)} disabled={busy}>
-                      <Text style={{ color: "#374151", fontSize: 13 }}>拒绝</Text>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.hairline }]} onPress={() => decide(a.id, false, a.ledger)} disabled={busy}>
+                      <Text style={{ color: extraColors.foregroundSoft, fontSize: 13 }}>拒绝</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.btn, { backgroundColor: "#16a34a" }]} onPress={() => decide(a.id, true, a.ledger)} disabled={busy}>
-                      <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>确认执行</Text>
+                    <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.successSolid }]} onPress={() => decide(a.id, true, a.ledger)} disabled={busy}>
+                      <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>确认执行</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -236,20 +237,20 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
 }
 
 const styles = StyleSheet.create({
-  intro: { fontSize: 13, color: "#6b7280", lineHeight: 20, marginBottom: 8 },
-  ctx: { fontSize: 11, color: "#9ca3af", marginBottom: 10 },
-  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, fontSize: 14, minHeight: 90, textAlignVertical: "top" },
-  primary: { backgroundColor: "#2563eb", borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10 },
-  meta: { fontSize: 11, color: "#9ca3af", marginBottom: 8 },
+  intro: { fontSize: 13, color: colors.mutedForeground, lineHeight: 20, marginBottom: 8 },
+  ctx: { fontSize: 11, color: extraColors.subtle, marginBottom: 10 },
+  input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, fontSize: 14, minHeight: 90, textAlignVertical: "top" },
+  primary: { backgroundColor: colors.primary, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginBottom: 8 },
   clarifyBox: { backgroundColor: "#fffbeb", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 10, padding: 10, marginBottom: 8 },
   failBox: { backgroundColor: "#fef2f2", borderRadius: 10, padding: 10, marginBottom: 8 },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10 },
   cardTitle: { fontSize: 14, fontWeight: "600" },
-  cardTag: { fontSize: 10, color: "#9ca3af", marginLeft: 8 },
-  cardDesc: { fontSize: 12, color: "#6b7280", marginTop: 2 },
-  cardArgs: { fontSize: 11, color: "#374151", backgroundColor: "#f5f6f8", padding: 8, borderRadius: 6, marginTop: 6 },
-  cardEvidence: { fontSize: 11, color: "#16a34a", marginTop: 4 },
+  cardTag: { fontSize: 10, color: extraColors.subtle, marginLeft: 8 },
+  cardDesc: { fontSize: 12, color: colors.mutedForeground, marginTop: 2 },
+  cardArgs: { fontSize: 11, color: extraColors.foregroundSoft, backgroundColor: extraColors.surfaceAlt, padding: 8, borderRadius: 6, marginTop: 6 },
+  cardEvidence: { fontSize: 11, color: extraColors.successSolid, marginTop: 4 },
   btn: { flex: 1, borderRadius: 8, padding: 10, alignItems: "center" },
-  restrictedBox: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10 },
-  histTitle: { fontSize: 13, fontWeight: "600", color: "#374151", marginBottom: 8 },
+  restrictedBox: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10 },
+  histTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft, marginBottom: 8 },
 });

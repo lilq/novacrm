@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"
 AGENT_ID = "a3_project"
@@ -83,7 +83,7 @@ async def draft_message(session: AsyncSession, tenant_id: int, *, scene: str, fa
     user = (f"场景：{scene}（{aging_stage(factpack.get('overdue_days', 0)) if scene == 'payment_remind' else '常规沟通'}）\n"
             f"语气：{tone}\n事实包（数字以此为准）：\n{_json.dumps(factpack, ensure_ascii=False, default=str)}\n"
             f"客户偏好记忆：\n{_json.dumps(memories, ensure_ascii=False)}\n\n起草消息。")
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=700, temperature=0.4,
                                    call_data_class=skill_data_class)

@@ -1,5 +1,6 @@
 /** P62 审批组策略（I7，PRD §5.4）：租户管理员按单据类型配置审批流（节点顺序、审批人解析方式、时限）。
  * 1–5 个节点顺序执行；未配置的单据类型用默认的单节点模板。集团审批节点由集团的集团角色与管辖范围解析审批人。 */
+import { Button, Input, NativeSelect } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -67,10 +68,10 @@ export default function ApprovalFlows() {
           {BIZ.map(([k, label]) => {
             const f = flows.data?.data.find((x) => x.biz_type === k);
             return (
-              <button key={k} onClick={() => { setBiz(k); setDraft(null); }} className={`w-full text-left px-3 py-2 rounded text-sm ${k === biz ? "bg-blue-600 text-white" : "hover:bg-gray-50"}`}>
+              <Button key={k} onClick={() => { setBiz(k); setDraft(null); }} className={`w-full text-left px-3 py-2 rounded text-sm ${k === biz ? "bg-primary text-white" : "hover:bg-secondary"}`}>
                 <div>{label}</div>
                 <div className={`text-xs ${k === biz ? "text-blue-100" : "text-gray-400"}`}>{f ? `已配置 · 版本 ${f.version} · ${f.nodes.length} 节点` : "默认模板（未配置）"}</div>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -80,62 +81,62 @@ export default function ApprovalFlows() {
               <div className="flex items-center justify-between">
                 <div className="font-medium">第 {i + 1} 节点 {i < nodes.length - 1 && <span className="text-gray-400 font-normal">→ 通过后进入下一节点</span>}</div>
                 <div className="flex gap-1">
-                  <button className={BTN_PLAIN} disabled={i === 0} onClick={() => move(i, -1)} title="上移">↑</button>
-                  <button className={BTN_PLAIN} disabled={i === nodes.length - 1} onClick={() => move(i, 1)} title="下移">↓</button>
-                  <button className={BTN_PLAIN} disabled={nodes.length <= 1} onClick={() => setDraft(nodes.filter((_, j) => j !== i))}>删除节点</button>
+                  <Button className={BTN_PLAIN} disabled={i === 0} onClick={() => move(i, -1)} title="上移">↑</Button>
+                  <Button className={BTN_PLAIN} disabled={i === nodes.length - 1} onClick={() => move(i, 1)} title="下移">↓</Button>
+                  <Button className={BTN_PLAIN} disabled={nodes.length <= 1} onClick={() => setDraft(nodes.filter((_, j) => j !== i))}>删除节点</Button>
                 </div>
               </div>
               <div className="flex flex-wrap gap-3 items-end">
-                <label className="text-xs text-gray-500">审批人来源
-                  <select className={`${INPUT} block mt-1 w-48`} value={n.node_type} onChange={(e) => {
+                <label className="text-xs text-muted-foreground">审批人来源
+                  <NativeSelect className={`${INPUT} block mt-1 w-48`} value={n.node_type} onChange={(e) => {
                     const t = e.target.value;
                     setNode(i, { node_type: t, resolver: t === "group_approval" ? { group_role: "group_approver", match_scope: "managed" } : t === "users_or" ? { users: [] } : { org_up_level: 1 } });
                   }}>
                     {Object.entries(NODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                  </select>
+                  </NativeSelect>
                 </label>
                 {n.node_type === "dept_manager" && (
-                  <label className="text-xs text-gray-500">向上层级
-                    <input type="number" min={1} max={10} className={`${INPUT} block mt-1 w-20`} value={String(n.resolver.org_up_level ?? 1)} onChange={(e) => setResolver(i, "org_up_level", Number(e.target.value))} />
+                  <label className="text-xs text-muted-foreground">向上层级
+                    <Input type="number" min={1} max={10} className={`${INPUT} block mt-1 w-20`} value={String(n.resolver.org_up_level ?? 1)} onChange={(e) => setResolver(i, "org_up_level", Number(e.target.value))} />
                   </label>
                 )}
                 {n.node_type === "users_or" && (
-                  <label className="text-xs text-gray-500 flex-1 min-w-48">指定人员（用户 ID，逗号分隔；须是本租户在职成员，任一人可审）
-                    <input className={`${INPUT} block mt-1 w-full`} value={(n.resolver.users as number[] | undefined)?.join(", ") ?? ""}
+                  <label className="text-xs text-muted-foreground flex-1 min-w-48">指定人员（用户 ID，逗号分隔；须是本租户在职成员，任一人可审）
+                    <Input className={`${INPUT} block mt-1 w-full`} value={(n.resolver.users as number[] | undefined)?.join(", ") ?? ""}
                       onChange={(e) => setResolver(i, "users", e.target.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean).map(Number).filter((x) => !Number.isNaN(x)))} />
                   </label>
                 )}
                 {n.node_type === "group_approval" && (
                   <>
-                    <label className="text-xs text-gray-500">集团角色
-                      <select className={`${INPUT} block mt-1 w-40`} value={String(n.resolver.group_role ?? "group_approver")} onChange={(e) => setResolver(i, "group_role", e.target.value)}>
+                    <label className="text-xs text-muted-foreground">集团角色
+                      <NativeSelect className={`${INPUT} block mt-1 w-40`} value={String(n.resolver.group_role ?? "group_approver")} onChange={(e) => setResolver(i, "group_role", e.target.value)}>
                         {GROUP_ROLES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </select>
+                      </NativeSelect>
                     </label>
-                    <label className="text-xs text-gray-500">解析策略
-                      <select className={`${INPUT} block mt-1 w-48`} value={String(n.resolver.match_scope ?? "managed")} onChange={(e) => setResolver(i, "match_scope", e.target.value)}>
+                    <label className="text-xs text-muted-foreground">解析策略
+                      <NativeSelect className={`${INPUT} block mt-1 w-48`} value={String(n.resolver.match_scope ?? "managed")} onChange={(e) => setResolver(i, "match_scope", e.target.value)}>
                         {Object.entries(SCOPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </select>
+                      </NativeSelect>
                     </label>
                     {n.resolver.match_scope === "fixed" && (
-                      <label className="text-xs text-gray-500 flex-1 min-w-48">指定集团成员（用户 ID，逗号分隔）
-                        <input className={`${INPUT} block mt-1 w-full`} value={String(n.resolver.fixed_users ?? "")} onChange={(e) => setResolver(i, "fixed_users", e.target.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean).map(Number))} />
+                      <label className="text-xs text-muted-foreground flex-1 min-w-48">指定集团成员（用户 ID，逗号分隔）
+                        <Input className={`${INPUT} block mt-1 w-full`} value={String(n.resolver.fixed_users ?? "")} onChange={(e) => setResolver(i, "fixed_users", e.target.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean).map(Number))} />
                       </label>
                     )}
                   </>
                 )}
-                <label className="text-xs text-gray-500">时限（小时，留空 = 默认 48）
-                  <input type="number" min={1} max={720} className={`${INPUT} block mt-1 w-28`} value={n.sla_hours} onChange={(e) => setNode(i, { sla_hours: e.target.value })} />
+                <label className="text-xs text-muted-foreground">时限（小时，留空 = 默认 48）
+                  <Input type="number" min={1} max={720} className={`${INPUT} block mt-1 w-28`} value={n.sla_hours} onChange={(e) => setNode(i, { sla_hours: e.target.value })} />
                 </label>
               </div>
               {n.node_type === "group_approval" && <div className="text-xs text-gray-400">独立企业（未接入集团）没有集团审批组：该节点解析不到审批人时按「解析失败 → 升级节点」兜底。</div>}
             </div>
           ))}
           <div className="flex gap-2 items-center">
-            <button className={BTN_PLAIN} disabled={nodes.length >= 5} onClick={() => setDraft([...nodes, blank()])}>添加节点</button>
-            <button className={BTN} disabled={save.isPending || nodes.some((n) => n.node_type === "users_or" && !(n.resolver.users as number[] | undefined)?.length)
+            <Button className={BTN_PLAIN} disabled={nodes.length >= 5} onClick={() => setDraft([...nodes, blank()])}>添加节点</Button>
+            <Button className={BTN} disabled={save.isPending || nodes.some((n) => n.node_type === "users_or" && !(n.resolver.users as number[] | undefined)?.length)
               || nodes.some((n) => n.node_type === "group_approval" && n.resolver.match_scope === "fixed" && !(n.resolver.fixed_users as number[] | undefined)?.length)}
-              onClick={() => save.mutate()}>保存审批流</button>
+              onClick={() => save.mutate()}>保存审批流</Button>
             {draft && <Badge tone="amber">有未保存的修改</Badge>}
           </div>
         </div>

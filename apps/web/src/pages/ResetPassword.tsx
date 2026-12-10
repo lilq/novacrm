@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
+import { Button, Input } from "@/components/ui";
 
 export default function ResetPassword() {
   const [params] = useSearchParams();
@@ -34,22 +35,21 @@ export default function ResetPassword() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
-      <form onSubmit={submit} className="w-96 bg-white rounded-lg shadow p-8 space-y-4">
+    <div className="min-h-screen flex items-center justify-center bg-secondary">
+      <form onSubmit={submit} className="w-96 bg-background rounded-lg shadow p-8 space-y-4">
         <h1 className="text-xl font-semibold text-center">重置密码</h1>
-        {!token && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">链接缺少重置令牌，请重新申请</div>}
+        {!token && <div role="alert" className="text-sm text-destructive bg-red-50 rounded px-3 py-2">链接缺少重置令牌，请重新申请</div>}
         {msg && <div className="text-sm text-green-700 bg-green-50 rounded px-3 py-2">{msg}</div>}
-        {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder="新密码（≥8 位含字母数字）" type="password"
+        {error && <div role="alert" className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{error}</div>}
+        <Input placeholder="新密码（≥8 位含字母数字）" aria-label="新密码" type="password" autoComplete="new-password"
                value={password} onChange={(e) => setPassword(e.target.value)} required />
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder="确认新密码" type="password"
+        <Input placeholder="确认新密码" aria-label="确认新密码" type="password" autoComplete="new-password"
                value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-        <button disabled={loading || !token || password.length < 8}
-                className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">
+        <Button type="submit" disabled={loading || !token || password.length < 8} className="w-full">
           {loading ? "提交中…" : "重置密码"}
-        </button>
-        <div className="text-xs text-gray-500 text-center">
-          <Link to="/login" className="text-blue-600 underline">返回登录</Link>
+        </Button>
+        <div className="text-xs text-muted-foreground text-center">
+          <Link to="/login" className="text-primary underline">返回登录</Link>
         </div>
       </form>
     </div>

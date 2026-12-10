@@ -1,19 +1,21 @@
 /** 我的记忆(P 面,/memory,双端 1:1):「AI 对我的了解」user.reply_style 陈述式添加 +
  *  记忆列表(状态/类型筛选 + 确认/置顶/失效/删除)。信任级/状态机与 PC 同源,服务端强制权限。 */
 
+import { EmptyState } from "../components/ui";
 import React, { useCallback, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { ApiError, apiDelete, apiGet, apiPost } from "../api/client";
 import { RelationEdge, RelationTimeline } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 const MEM_KEY_LABELS: Record<string, string> = {
   "customer.preference": "业主偏好", "customer.decision_note": "决策链叙述",
   "project.commitment": "双方承诺事项", "contact.comm_pref": "联系人沟通偏好", "user.reply_style": "我的回复风格偏好",
 };
 const STATUS: Record<number, [string, string, string]> = {
-  0: ["待确认", "#fef3c7", "#b45309"], 1: ["生效", "#dcfce7", "#166534"], 2: ["已被取代", "#f3f4f6", "#6b7280"],
-  3: ["已失效", "#f3f4f6", "#6b7280"], 4: ["已清除", "#f3f4f6", "#6b7280"], 5: ["已过期", "#f3f4f6", "#6b7280"],
+  0: ["待确认", "#fef3c7", extraColors.warning], 1: ["生效", extraColors.successBg, extraColors.success], 2: ["已被取代", colors.secondary, colors.mutedForeground],
+  3: ["已失效", colors.secondary, colors.mutedForeground], 4: ["已清除", colors.secondary, colors.mutedForeground], 5: ["已过期", colors.secondary, colors.mutedForeground],
 };
 const TRUST: Record<number, string> = { 0: "不可信内容", 1: "AI 推断", 2: "成员陈述", 3: "业务记录·已审派生", 4: "人工确认" };
 
@@ -92,7 +94,7 @@ export function MemoryScreen() {
   return (
     <View style={{ flex: 1 }}>
       {msg && <Text style={St.notice}>{msg}</Text>}
-      {error && <Text style={[St.notice, { color: "#dc2626", backgroundColor: "#fef2f2" }]}>{error}</Text>}
+      {error && <Text style={[St.notice, { color: colors.destructive, backgroundColor: "#fef2f2" }]}>{error}</Text>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         <View style={St.card}>
           <Text style={St.cardTitle}>AI 对我的了解(回复风格偏好)</Text>
@@ -102,7 +104,7 @@ export function MemoryScreen() {
           {!mine.length && <Text style={St.meta}>还没有——写一条你的沟通偏好,AI 会按它回复你。</Text>}
           <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
             <TextInput style={[St.inlineInput, { flex: 1 }]} placeholder="例:回复我用要点列表,别客套" value={text} onChangeText={setText} />
-            <TouchableOpacity style={[St.btn, St.btnPrimary]} onPress={addMine}><Text style={{ color: "#fff", fontSize: 12 }}>添加</Text></TouchableOpacity>
+            <TouchableOpacity style={[St.btn, St.btnPrimary]} onPress={addMine}><Text style={{ color: extraColors.white, fontSize: 12 }}>添加</Text></TouchableOpacity>
           </View>
         </View>
         <View style={St.card}>
@@ -110,7 +112,7 @@ export function MemoryScreen() {
           <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
             {(["customer", "project", "contact"] as const).map((t) => (
               <TouchableOpacity key={t} style={[St.chip, gType === t && St.chipActive]} onPress={() => setGType(t)}>
-                <Text style={{ fontSize: 11, color: gType === t ? "#fff" : "#374151" }}>
+                <Text style={{ fontSize: 11, color: gType === t ? extraColors.white : extraColors.foregroundSoft }}>
                   {t === "customer" ? "客户" : t === "project" ? "项目" : "联系人"}
                 </Text>
               </TouchableOpacity>
@@ -119,10 +121,10 @@ export function MemoryScreen() {
           <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
             <TextInput style={[St.inlineInput, { flex: 1 }]} placeholder="对象 ID" value={gId} onChangeText={setGId} />
             <TouchableOpacity style={[St.btn, St.btnPrimary]} disabled={gBusy} onPress={loadGraph}>
-              <Text style={{ color: "#fff", fontSize: 12 }}>查看</Text>
+              <Text style={{ color: extraColors.white, fontSize: 12 }}>查看</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[St.btn, St.btnPlain]} disabled={gBusy} onPress={extractGraph}>
-              <Text style={{ color: "#374151", fontSize: 12 }}>抽取</Text>
+              <Text style={{ color: extraColors.foregroundSoft, fontSize: 12 }}>抽取</Text>
             </TouchableOpacity>
           </View>
           <RelationTimeline edges={gEdges} />
@@ -130,59 +132,58 @@ export function MemoryScreen() {
         <View style={St.pickerRow}>
           {Object.entries(MEM_KEY_LABELS).map(([k, label]) => (
             <TouchableOpacity key={k} style={[St.chip, keyFilter === k && St.chipActive]} onPress={() => setKeyFilter(keyFilter === k ? "" : k)}>
-              <Text style={{ fontSize: 11, color: keyFilter === k ? "#fff" : "#374151" }}>{label}</Text>
+              <Text style={{ fontSize: 11, color: keyFilter === k ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
             </TouchableOpacity>
           ))}
           <TouchableOpacity style={[St.chip, statusFilter === "0" && St.chipActive]} onPress={() => setStatusFilter(statusFilter === "0" ? "" : "0")}>
-            <Text style={{ fontSize: 11, color: statusFilter === "0" ? "#fff" : "#374151" }}>只看待确认</Text>
+            <Text style={{ fontSize: 11, color: statusFilter === "0" ? extraColors.white : extraColors.foregroundSoft }}>只看待确认</Text>
           </TouchableOpacity>
         </View>
         {rows.map((r) => {
-          const st = STATUS[r.status] ?? ["未知", "#f3f4f6", "#6b7280"];
+          const st = STATUS[r.status] ?? ["未知", colors.secondary, colors.mutedForeground];
           return (
             <View key={r.id} style={St.card}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <Text style={St.cardTitle}>{MEM_KEY_LABELS[r.mem_key] ?? r.mem_key}</Text>
-                {r.pinned && <Text style={[St.badge, { backgroundColor: "#dbeafe", color: "#1d4ed8" }]}>置顶</Text>}
+                {r.pinned && <Text style={[St.badge, { backgroundColor: "#dbeafe", color: colors.accentForeground }]}>置顶</Text>}
                 <Text style={[St.badge, { backgroundColor: st[1], color: st[2] }]}>{st[0]}</Text>
-                <Text style={[St.badge, { backgroundColor: "#f3f4f6", color: "#6b7280" }]}>{TRUST[r.trust_level] ?? r.trust_level}</Text>
+                <Text style={[St.badge, { backgroundColor: colors.secondary, color: colors.mutedForeground }]}>{TRUST[r.trust_level] ?? r.trust_level}</Text>
               </View>
-              <Text style={{ fontSize: 13, color: "#374151", marginTop: 4, lineHeight: 19 }}>{r.value_text}</Text>
+              <Text style={{ fontSize: 13, color: extraColors.foregroundSoft, marginTop: 4, lineHeight: 19 }}>{r.value_text}</Text>
               <Text style={St.meta}>{r.author_agent_id === "member" || r.trust_level === 2 ? "成员添加" : "AI 抽取"} · {r.recorded_at.slice(0, 16).replace("T", " ")} · 被使用 {r.use_count} 次</Text>
               {(r.status === 0 || r.status === 1) && (
                 <View style={{ flexDirection: "row", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
                   {r.status === 0 && (
-                    <TouchableOpacity style={[St.btn, St.btnPrimary]} onPress={() => act(r, "confirm")}><Text style={{ fontSize: 12, color: "#fff" }}>确认生效</Text></TouchableOpacity>
+                    <TouchableOpacity style={[St.btn, St.btnPrimary]} onPress={() => act(r, "confirm")}><Text style={{ fontSize: 12, color: extraColors.white }}>确认生效</Text></TouchableOpacity>
                   )}
-                  <TouchableOpacity style={[St.btn, St.btnPlain]} onPress={() => act(r, "pin")}><Text style={{ fontSize: 12, color: "#374151" }}>{r.pinned ? "取消置顶" : "置顶"}</Text></TouchableOpacity>
+                  <TouchableOpacity style={[St.btn, St.btnPlain]} onPress={() => act(r, "pin")}><Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>{r.pinned ? "取消置顶" : "置顶"}</Text></TouchableOpacity>
                   {r.status === 1 && (
                     <TouchableOpacity style={[St.btn, St.btnPlain]} onPress={() => act(r, "invalidate")}><Text style={{ fontSize: 12, color: "#c2410c" }}>标记失效</Text></TouchableOpacity>
                   )}
-                  <TouchableOpacity style={[St.btn, St.btnPlain]} onPress={() => act(r, "forget")}><Text style={{ fontSize: 12, color: "#991b1b" }}>删除</Text></TouchableOpacity>
+                  <TouchableOpacity style={[St.btn, St.btnPlain]} onPress={() => act(r, "forget")}><Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>删除</Text></TouchableOpacity>
                 </View>
               )}
             </View>
           );
         })}
-        {!rows.length && !error && <Text style={St.empty}>暂无记忆</Text>}
+        {!rows.length && !error && <EmptyState text="暂无记忆" />}
       </ScrollView>
     </View>
   );
 }
 
 const St = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb", color: "#374151" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas, color: extraColors.foregroundSoft },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
 });

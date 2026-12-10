@@ -1,5 +1,6 @@
 /** P64 集团 AI 治理（I7）：管辖范围内各子公司的 AI 使用与开关状态——**只出汇总**。
  * 不下钻对话/提示词明细，也不读取任何记忆（集团视图不读记忆）；每次访问逐次审计。 */
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { isGroupManager, useMe } from "../../hooks/useMe";
@@ -39,43 +40,43 @@ export default function GroupAiGov() {
           <>
             {d.totals && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className={`${CARD} p-4`}><div className="text-xs text-gray-500">近 {d.window_days} 天 AI 运行</div><div className="text-2xl font-semibold">{d.totals.runs}</div></div>
-                <div className={`${CARD} p-4`}><div className="text-xs text-gray-500">失败</div><div className="text-2xl font-semibold">{d.totals.failed}</div>
-                  <div className="text-xs text-gray-500">{d.totals.runs ? `失败率 ${((d.totals.failed / d.totals.runs) * 100).toFixed(1)}%` : "-"}</div></div>
-                <div className={`${CARD} p-4`}><div className="text-xs text-gray-500">降级运行</div><div className="text-2xl font-semibold">{d.totals.degraded}</div></div>
-                <div className={`${CARD} p-4`}><div className="text-xs text-gray-500">Token（入 / 出）</div><div className="text-lg font-semibold">{d.totals.tokens_in} / {d.totals.tokens_out}</div>
-                  <div className="text-xs text-gray-500">成本 {Number(d.totals.cost).toFixed(2)}</div></div>
+                <div className={`${CARD} p-4`}><div className="text-xs text-muted-foreground">近 {d.window_days} 天 AI 运行</div><div className="text-2xl font-semibold">{d.totals.runs}</div></div>
+                <div className={`${CARD} p-4`}><div className="text-xs text-muted-foreground">失败</div><div className="text-2xl font-semibold">{d.totals.failed}</div>
+                  <div className="text-xs text-muted-foreground">{d.totals.runs ? `失败率 ${((d.totals.failed / d.totals.runs) * 100).toFixed(1)}%` : "-"}</div></div>
+                <div className={`${CARD} p-4`}><div className="text-xs text-muted-foreground">降级运行</div><div className="text-2xl font-semibold">{d.totals.degraded}</div></div>
+                <div className={`${CARD} p-4`}><div className="text-xs text-muted-foreground">Token（入 / 出）</div><div className="text-lg font-semibold">{d.totals.tokens_in} / {d.totals.tokens_out}</div>
+                  <div className="text-xs text-muted-foreground">成本 {Number(d.totals.cost).toFixed(2)}</div></div>
               </div>
             )}
             <div className={`${CARD} overflow-hidden`}>
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-gray-500">
-                  <tr><th className={TH}>子公司</th><th className={TH}>运行</th><th className={TH}>失败率</th><th className={TH}>降级</th><th className={TH}>Token</th><th className={TH}>成本</th><th className={TH}>最近运行</th><th className={TH}>AI 开关（已开启）</th></tr>
-                </thead>
-                <tbody>
+              <Table className="w-full text-sm">
+                <TableHeader className="bg-secondary text-muted-foreground">
+                  <TableRow><TableHead className={TH}>子公司</TableHead><TableHead className={TH}>运行</TableHead><TableHead className={TH}>失败率</TableHead><TableHead className={TH}>降级</TableHead><TableHead className={TH}>Token</TableHead><TableHead className={TH}>成本</TableHead><TableHead className={TH}>最近运行</TableHead><TableHead className={TH}>AI 开关（已开启）</TableHead></TableRow>
+                </TableHeader>
+                <TableBody>
                   {d.tenants.map((t) => {
                     const u = d.usage.find((x) => x.tenant_id === t.tenant_id);
                     const on = d.flags.filter((f) => f.tenant_id === t.tenant_id && f.enabled);
                     return (
-                      <tr key={t.tenant_id} className="border-t hover:bg-gray-50">
-                        <td className={`${TD} font-medium`}>{t.name}</td>
-                        <td className={TD}>{u?.runs ?? 0}</td>
-                        <td className={TD}>{u && u.runs ? `${((u.failed / u.runs) * 100).toFixed(1)}%` : "-"}</td>
-                        <td className={TD}>{u?.degraded ?? 0}</td>
-                        <td className={`${TD} text-gray-500`}>{u ? `${u.tokens_in} / ${u.tokens_out}` : "-"}</td>
-                        <td className={TD}>{u ? Number(u.cost).toFixed(2) : "-"}</td>
-                        <td className={`${TD} text-gray-500`}>{u?.last_run_at ? fmtTime(u.last_run_at) : "-"}</td>
-                        <td className={TD}>
+                      <TableRow key={t.tenant_id} className="border-t hover:bg-secondary">
+                        <TableCell className={`${TD} font-medium`}>{t.name}</TableCell>
+                        <TableCell className={TD}>{u?.runs ?? 0}</TableCell>
+                        <TableCell className={TD}>{u && u.runs ? `${((u.failed / u.runs) * 100).toFixed(1)}%` : "-"}</TableCell>
+                        <TableCell className={TD}>{u?.degraded ?? 0}</TableCell>
+                        <TableCell className={`${TD} text-muted-foreground`}>{u ? `${u.tokens_in} / ${u.tokens_out}` : "-"}</TableCell>
+                        <TableCell className={TD}>{u ? Number(u.cost).toFixed(2) : "-"}</TableCell>
+                        <TableCell className={`${TD} text-muted-foreground`}>{u?.last_run_at ? fmtTime(u.last_run_at) : "-"}</TableCell>
+                        <TableCell className={TD}>
                           <div className="flex flex-wrap gap-1">
                             {on.length ? on.map((f) => <Badge key={f.flag_key} tone={WARN_ON.has(f.flag_key) ? "red" : "green"}>{FLAG_LABELS[f.flag_key] ?? f.flag_key}</Badge>)
                               : <span className="text-xs text-gray-400">均未开启</span>}
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
             <div className="text-xs text-gray-400">开关含：{d.flag_keys.map((k) => FLAG_LABELS[k] ?? k).join("、")}。开关本身由各子公司管理员在「设置」里管理，集团侧只读。</div>
           </>

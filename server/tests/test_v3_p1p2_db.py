@@ -9,7 +9,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 async def test_memory_graph_roundtrip(db_ready):
     from infra.db import tenant_session
-    from infra.snowflake import new_id
     from modules.memory import graph
 
     tid = 934100

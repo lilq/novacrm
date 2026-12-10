@@ -22,7 +22,7 @@ import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai.ledger import AgentRun, AiAction
+from ai.ledger import AgentRun
 from ai.copilot_prompt import _keyword_classify, _parse_json, _tool_skill_caps, system_prompt
 from ai.policy.rbac import has as rbac_has
 from ai.tools.registry import ToolCallContext, ToolError, ToolNotFound, get_registry
@@ -564,7 +564,6 @@ async def stream_chat_reply(
     治理先于首字（§6.10）：kill switch 与预算检查全部发生在首个 delta 之前；
     生成过程中断（客户端断线/取消）由调用方以 GeneratorExit 处理，run 记账标 interrupted。
     """
-    from datetime import UTC, datetime
 
     from ai.gateway import check_kill_switch
     from infra.llm_gateway import stream_chat_completion

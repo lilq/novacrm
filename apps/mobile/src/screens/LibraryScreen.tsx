@@ -3,7 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, ApiError } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface QualifyRow { id: string; qtype: number; name: string; cert_type?: string | null; expired_at: string; valid: boolean; warn_level: number | null }
 interface PerfRow { id: string; project_name: string; customer_name?: string | null; contract_amount?: number | null; role?: string | null }
@@ -37,7 +39,7 @@ export default function LibraryScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#f5f6f8" }}>
+    <View style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }}>
       <View style={styles.tabs}>
         {TABS.map(([k, label]) => (
           <TouchableOpacity key={k} style={[styles.tab, tab === k ? styles.tabOn : null]} onPress={() => setTab(k)}>
@@ -59,14 +61,14 @@ export default function LibraryScreen() {
             <View style={styles.card}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <Text style={styles.title} numberOfLines={1}>{r.name}</Text>
-                {!r.valid ? <Text style={[styles.badge, { backgroundColor: "#fee2e2", color: "#dc2626" }]}>已过期</Text>
-                  : r.warn_level ? <Text style={[styles.badge, { backgroundColor: r.warn_level === 30 ? "#fee2e2" : "#fef3c7", color: r.warn_level === 30 ? "#dc2626" : "#b45309" }]}>{r.warn_level} 天内到期</Text>
-                  : <Text style={[styles.badge, { backgroundColor: "#dcfce7", color: "#16a34a" }]}>有效</Text>}
+                {!r.valid ? <Text style={[styles.badge, { backgroundColor: extraColors.dangerBg, color: colors.destructive }]}>已过期</Text>
+                  : r.warn_level ? <Text style={[styles.badge, { backgroundColor: r.warn_level === 30 ? extraColors.dangerBg : "#fef3c7", color: r.warn_level === 30 ? colors.destructive : extraColors.warning }]}>{r.warn_level} 天内到期</Text>
+                  : <Text style={[styles.badge, { backgroundColor: extraColors.successBg, color: extraColors.successSolid }]}>有效</Text>}
               </View>
               <Text style={styles.meta}>{r.cert_type ?? "资质"} · 有效期至 {String(r.expired_at).slice(0, 10)}{r.qtype === 2 ? " · 人员" : ""}</Text>
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.hint}>{err ?? "暂无资质记录（维护入口在 PC 三库页）"}</Text>}
+          ListEmptyComponent={<EmptyState text={err ?? "暂无资质记录（维护入口在 PC 三库页）"} />}
         />
       )}
       {tab === 1 && (
@@ -81,7 +83,7 @@ export default function LibraryScreen() {
               <Text style={styles.meta}>{r.customer_name ?? "-"}{r.contract_amount != null ? ` · ${r.contract_amount.toLocaleString()} 元` : ""}{r.role ? ` · ${r.role}` : ""}</Text>
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.hint}>{err ?? "暂无业绩记录（维护入口在 PC 三库页）"}</Text>}
+          ListEmptyComponent={<EmptyState text={err ?? "暂无业绩记录（维护入口在 PC 三库页）"} />}
         />
       )}
       {tab === 2 && (
@@ -97,7 +99,7 @@ export default function LibraryScreen() {
               {!!r.summary && <Text style={styles.sectionText} numberOfLines={2}>{r.summary}</Text>}
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.hint}>{err ?? "暂无技术文档（维护入口在 PC 三库页）"}</Text>}
+          ListEmptyComponent={<EmptyState text={err ?? "暂无技术文档（维护入口在 PC 三库页）"} />}
         />
       )}
     </View>
@@ -106,15 +108,14 @@ export default function LibraryScreen() {
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: "row", padding: 12, gap: 8 },
-  tab: { backgroundColor: "#fff", borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16, borderWidth: 1, borderColor: "#e5e7eb" },
-  tabOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  tabText: { fontSize: 13, color: "#6b7280" },
-  tabTextOn: { color: "#fff", fontWeight: "600" },
-  search: { backgroundColor: "#fff", borderRadius: 10, padding: 10, fontSize: 13 },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10 },
+  tab: { backgroundColor: extraColors.white, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16, borderWidth: 1, borderColor: extraColors.hairline },
+  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { fontSize: 13, color: colors.mutedForeground },
+  tabTextOn: { color: extraColors.white, fontWeight: "600" },
+  search: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, fontSize: 13 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10 },
   title: { fontSize: 14, fontWeight: "600", flex: 1, marginRight: 8 },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 3 },
   sectionText: { fontSize: 12, color: "#4b5563", marginTop: 4, lineHeight: 17 },
   badge: { fontSize: 10, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
 });

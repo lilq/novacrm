@@ -4,9 +4,11 @@ import React, { useCallback, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import Geolocation from "@react-native-community/geolocation";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const VISIT_TYPES = ["初访", "例行拜访", "技术交流", "商务谈判"];
 const STATUS = ["计划中", "已完成", "已取消"];
@@ -119,10 +121,10 @@ export default function VisitSignScreen() {
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", padding: 12, gap: 8 }}>
         <TouchableOpacity style={[styles.tabChip, tab === 0 && styles.tabChipActive]} onPress={() => setTab(0)}>
-          <Text style={{ fontSize: 13, color: tab === 0 ? "#fff" : "#374151" }}>我的计划</Text>
+          <Text style={{ fontSize: 13, color: tab === 0 ? extraColors.white : extraColors.foregroundSoft }}>我的计划</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.tabChip, tab === 1 && styles.tabChipActive]} onPress={() => setTab(1)}>
-          <Text style={{ fontSize: 13, color: tab === 1 ? "#fff" : "#374151" }}>已完成拜访</Text>
+          <Text style={{ fontSize: 13, color: tab === 1 ? extraColors.white : extraColors.foregroundSoft }}>已完成拜访</Text>
         </TouchableOpacity>
       </View>
 
@@ -154,7 +156,7 @@ export default function VisitSignScreen() {
           </View>
         ))}
         {!visits.length && (
-          <Text style={styles.empty}>{tab === 0 ? "暂无拜访计划——点上方按钮创建（业务流：先计划 → 到场打卡 → 记录合一）" : "暂无已完成拜访"}</Text>
+          <EmptyState text={tab === 0 ? "暂无拜访计划——点上方按钮创建（业务流：先计划 → 到场打卡 → 记录合一）" : "暂无已完成拜访"} />
         )}
       </ScrollView>
 
@@ -191,7 +193,7 @@ export default function VisitSignScreen() {
             </View>
             <Text style={styles.label}>计划拜访时间 *</Text>
             <TouchableOpacity style={styles.input} onPress={openPlanDatePicker}>
-              <Text style={{ fontSize: 14, color: form.plan_time ? "#111827" : "#9ca3af" }}>
+              <Text style={{ fontSize: 14, color: form.plan_time ? colors.foreground : extraColors.subtle }}>
                 {form.plan_time ? form.plan_time.replace("T", " ").slice(0, 16) : "选择计划拜访时间"}
               </Text>
             </TouchableOpacity>
@@ -211,7 +213,7 @@ export default function VisitSignScreen() {
               <Text style={styles.signText}>创建计划</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setShowPlan(false)} style={{ padding: 10 }}>
-              <Text style={{ textAlign: "center", color: "#6b7280" }}>取消</Text>
+              <Text style={{ textAlign: "center", color: colors.mutedForeground }}>取消</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -222,8 +224,8 @@ export default function VisitSignScreen() {
           <ScrollView contentContainerStyle={styles.modalBody}>
             <Text style={styles.modalTitle}>📍 到场打卡（② 签到 + 跟进合一）</Text>
             <View style={styles.metaCard}>
-              <Text style={{ fontSize: 12, color: "#374151" }}>计划：{VISIT_TYPES[signing.visit_type - 1]} · {signing.plan_time?.slice(0, 16).replace("T", " ")}</Text>
-              <Text style={{ fontSize: 12, color: "#374151" }}>目的：{signing.purpose ?? "-"}</Text>
+              <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>计划：{VISIT_TYPES[signing.visit_type - 1]} · {signing.plan_time?.slice(0, 16).replace("T", " ")}</Text>
+              <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>目的：{signing.purpose ?? "-"}</Text>
             </View>
             <TouchableOpacity style={styles.geoButton} onPress={locate}>
               <Text style={styles.geoText}>
@@ -234,11 +236,11 @@ export default function VisitSignScreen() {
             <TextInput style={[styles.input, { height: 80 }]} placeholder="与打卡的 GPS/时间一起存储" value={signForm.record_content} onChangeText={(v) => setSignForm({ ...signForm, record_content: v })} multiline />
             <Text style={styles.label}>地点描述（可选）</Text>
             <TextInput style={styles.input} placeholder="默认记录 GPS 坐标" value={signForm.location_text} onChangeText={(v) => setSignForm({ ...signForm, location_text: v })} />
-            <TouchableOpacity style={[styles.signButton, { backgroundColor: "#16a34a" }]} onPress={signin}>
+            <TouchableOpacity style={[styles.signButton, { backgroundColor: extraColors.successSolid }]} onPress={signin}>
               <Text style={styles.signText}>确认打卡（签到 = 跟进记录）</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setSigning(null)} style={{ padding: 10 }}>
-              <Text style={{ textAlign: "center", color: "#6b7280" }}>取消</Text>
+              <Text style={{ textAlign: "center", color: colors.mutedForeground }}>取消</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -248,25 +250,24 @@ export default function VisitSignScreen() {
 }
 
 const styles = StyleSheet.create({
-  tabChip: { flex: 1, borderWidth: 1, borderColor: "#d1d5db", borderRadius: 10, paddingVertical: 8, alignItems: "center", backgroundColor: "#fff" },
-  tabChipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  planButton: { backgroundColor: "#2563eb", borderRadius: 12, padding: 14, marginBottom: 12 },
-  planButtonText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
-  rowCard: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10 },
+  tabChip: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingVertical: 8, alignItems: "center", backgroundColor: extraColors.white },
+  tabChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  planButton: { backgroundColor: colors.primary, borderRadius: 12, padding: 14, marginBottom: 12 },
+  planButtonText: { color: extraColors.white, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  rowCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10 },
   rowTitle: { fontSize: 14, fontWeight: "600" },
-  rowContent: { fontSize: 13, color: "#374151", marginTop: 4 },
-  meta: { fontSize: 12, color: "#6b7280", marginTop: 2 },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24, lineHeight: 20 },
+  rowContent: { fontSize: 13, color: extraColors.foregroundSoft, marginTop: 4 },
+  meta: { fontSize: 12, color: colors.mutedForeground, marginTop: 2 },
   modalMask: { position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", zIndex: 10 },
   modalScroll: { flex: 1 },
-  modalBody: { padding: 20, backgroundColor: "#f5f6f8", flexGrow: 1 },
+  modalBody: { padding: 20, backgroundColor: extraColors.surfaceAlt, flexGrow: 1 },
   modalTitle: { fontSize: 16, fontWeight: "600", marginBottom: 12 },
-  label: { fontSize: 12, color: "#6b7280", marginBottom: 4 },
+  label: { fontSize: 12, color: colors.mutedForeground, marginBottom: 4 },
   metaCard: { backgroundColor: "#eff6ff", borderRadius: 10, padding: 10, marginBottom: 10 },
-  pickerWrap: { backgroundColor: "#fff", borderRadius: 10, marginBottom: 10, borderWidth: 1, borderColor: "#e5e7eb" },
-  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
+  pickerWrap: { backgroundColor: extraColors.white, borderRadius: 10, marginBottom: 10, borderWidth: 1, borderColor: extraColors.hairline },
+  input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14 },
   geoButton: { backgroundColor: "#eff6ff", borderRadius: 10, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: "#bfdbfe" },
-  geoText: { fontSize: 13, color: "#1d4ed8" },
-  signButton: { backgroundColor: "#2563eb", borderRadius: 10, padding: 14, alignItems: "center", marginTop: 6 },
-  signText: { color: "#fff", fontWeight: "600" },
+  geoText: { fontSize: 13, color: colors.accentForeground },
+  signButton: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 6 },
+  signText: { color: extraColors.white, fontWeight: "600" },
 });

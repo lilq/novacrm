@@ -16,13 +16,14 @@ import hashlib
 import json
 import time
 
-from infra.llm_gateway import ContractError, LlmUnavailable, LocalPoolFull, chat_completion
+from infra.llm_gateway import ContractError, LlmUnavailable, LocalPoolFull
 from infra.log import get_logger
 from infra.llm_json import parse_json_object
 from infra.otel import new_trace_id
 from infra.quota import QuotaExceeded
 from modules.kb import answer as kb_answer
 from modules.kb import service as kb
+from infra.model_call import call_model
 
 log = get_logger("kb.agentic")
 
@@ -58,7 +59,7 @@ async def _plan(session, *, tenant_id: int, query: str, space_key: str | None) -
     """返回 (subqueries, spaces, degraded, tokens_in, tokens_out, trace_id)。失败则单查询。"""
     system, user = _plan_prompt(query, space_key)
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key="router.classify", system=system, user_content=user,
             temperature=0.1, max_tokens=300, response_json=True, agent_id="a4_intel",
             skill_version="kb.agentic_plan@v1", call_data_class=2, state_truncated=False,
@@ -91,7 +92,7 @@ async def _refine(session, *, tenant_id: int, query: str, subqueries: list[str],
     user = (f"原问题：{query}\n已检索：{json.dumps(subqueries, ensure_ascii=False)}\n"
             f"缺口：{missing_reason}{hint_text}")
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key="router.classify", system=system, user_content=user,
             temperature=0.2, max_tokens=120, response_json=True, agent_id="a4_intel",
             skill_version="kb.agentic_refine@v1", call_data_class=2, state_truncated=False,

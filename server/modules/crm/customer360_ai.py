@@ -12,8 +12,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"  # 快档
 AGENT_ID = "a4_intel"
@@ -95,7 +95,7 @@ async def profile_summary(session: AsyncSession, tenant_id: int, customer_id: in
     user = (f"客户事实包（系统确定性聚合，数字以此为准）：\n{_json.dumps(factpack, ensure_ascii=False, default=str)}\n\n"
             f"客户历史记忆（软知识，仅供脉络参考；不得据此编造数字）：\n{mem_block}\n\n"
             "输出画像：summary（关系脉络与合作强度）、risks（1-3 条，每条带 evidence_key）、next_step。")
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=600, temperature=0.3,
                                    call_data_class=skill_data_class)

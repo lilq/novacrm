@@ -14,8 +14,8 @@
 
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, Boolean, Date, DateTime, Float, Index, JSON, SmallInteger,
-                        String, Text)
+from sqlalchemy import (BigInteger, Boolean, Date, DateTime, Float, Index, Integer, JSON,
+                        SmallInteger, String, Text)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -356,3 +356,35 @@ class AiEvalAnnotation(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
                                                       default=utcnow)
+
+
+class AiRunnerShadowPair(Base):
+    """runner 影子对比（阶段 3.2 / 实施计划 13.1）：legacy 与 pydantic-ai 双跑的一对结果差异。
+
+    **不存 tokens**：两边的 tokens/成本/延时都在 `llm_calls`（`kind='shadow'` 归 platform 池），
+    本表只存指针（`legacy_call_id`/`shadow_call_id`）与差异，避免出现第二套成本事实源。
+    写入方：`ai/runners/shadow_sink.py`；读取方：G2 成对对比报告与 AI 质量看板。
+    """
+
+    __tablename__ = "ai_runner_shadow_pair"
+    __table_args__ = (
+        Index("ix_shadow_pair_agent", "tenant_id", "agent_id", "gmt_create_time"),
+        Index("ix_shadow_pair_verdict", "verdict", "gmt_create_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    skill: Mapped[str] = mapped_column(String(64), nullable=False)
+    skill_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    legacy_call_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    shadow_call_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    parse_ok_legacy: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    parse_ok_shadow: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    field_diff: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    latency_ms_legacy: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms_shadow: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)  # equal/better/worse/both_failed
+    gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                     default=utcnow)

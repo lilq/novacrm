@@ -39,10 +39,8 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Build (tsc -b && vite build)
-        run: pnpm --filter @nova/web build
-      - name: Test (vitest)
-        run: pnpm --filter @nova/web test
+      - name: make web-check (tsc + vitest + vite build)
+        run: make web-check
 
   workspace-test:
     name: workspace unit tests (web + mobile)
@@ -63,6 +61,9 @@ jobs:
   web-e2e:
     name: web e2e (playwright visual)
     runs-on: ubuntu-latest
+    # 阶段 0.3：全站基线（screens.spec.ts）默认跳过，因为基线必须在同一镜像内生成；
+    # 重录走 .github/workflows/visual-baseline.yml（container: playwright:v1.65.2-noble + fonts-noto-cjk），
+    # 基线入库后再把本 job 切到同一 container 并打开 NOVA_VISUAL_ALL=1。
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4

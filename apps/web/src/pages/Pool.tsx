@@ -1,4 +1,5 @@
 /** P05 线索公海 / P09 客户公海（I2 基础版）：在池列表 + 领取 + 退回（负责人）+ 冷却提示。 */
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -59,18 +60,18 @@ export default function Pool() {
       <div className="flex justify-between items-center">
         <h2 className="text-lg font-semibold">{objType === 1 ? t("pool.leadsTitle") : t("pool.customersTitle")}</h2>
         <div className="flex rounded border overflow-hidden text-sm">
-          <button
-            className={`px-3 py-1.5 ${objType === 1 ? "bg-blue-600 text-white" : "bg-white hover:bg-gray-50"}`}
+          <Button
+            className={`px-3 py-1.5 ${objType === 1 ? "bg-primary text-white" : "bg-background hover:bg-secondary"}`}
             onClick={() => setObjType(1)}
           >
             {t("pool.tabLeads")}
-          </button>
-          <button
-            className={`px-3 py-1.5 ${objType === 2 ? "bg-blue-600 text-white" : "bg-white hover:bg-gray-50"}`}
+          </Button>
+          <Button
+            className={`px-3 py-1.5 ${objType === 2 ? "bg-primary text-white" : "bg-background hover:bg-secondary"}`}
             onClick={() => setObjType(2)}
           >
             {t("pool.tabCustomers")}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -79,50 +80,50 @@ export default function Pool() {
           {t("pool.disabledHint")}
         </div>
       )}
-      {msg && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{msg}</div>}
+      {msg && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{msg}</div>}
 
       {!disabled && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">{objType === 1 ? t("pool.col.project") : t("pool.col.customer")}</th>
-                {objType === 1 && <th className="text-left px-4 py-2.5">{t("pool.col.contact")}</th>}
-                {objType === 1 && <th className="text-left px-4 py-2.5">{t("pool.col.amount")}</th>}
-                <th className="text-left px-4 py-2.5">{t("pool.col.poolTime")}</th>
-                <th className="text-left px-4 py-2.5">{t("pool.col.preOwner")}</th>
-                <th className="text-right px-4 py-2.5">{t("pool.col.action")}</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">{objType === 1 ? t("pool.col.project") : t("pool.col.customer")}</TableHead>
+                {objType === 1 && <TableHead className="text-left px-4 py-2.5">{t("pool.col.contact")}</TableHead>}
+                {objType === 1 && <TableHead className="text-left px-4 py-2.5">{t("pool.col.amount")}</TableHead>}
+                <TableHead className="text-left px-4 py-2.5">{t("pool.col.poolTime")}</TableHead>
+                <TableHead className="text-left px-4 py-2.5">{t("pool.col.preOwner")}</TableHead>
+                <TableHead className="text-right px-4 py-2.5">{t("pool.col.action")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(data?.data ?? []).map((r) => (
-                <tr key={r.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 font-medium">{r.project_name ?? r.customer_name}</td>
+                <TableRow key={r.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5 font-medium">{r.project_name ?? r.customer_name}</TableCell>
                   {objType === 1 && (
-                    <td className="px-4 py-2.5 text-gray-500">
+                    <TableCell className="px-4 py-2.5 text-muted-foreground">
                       {r.contact_name ?? "-"}{r.contact_mobile_mask ? ` · ${r.contact_mobile_mask}` : ""}
-                    </td>
+                    </TableCell>
                   )}
-                  {objType === 1 && <td className="px-4 py-2.5 text-gray-500">{r.intent_amount ?? "-"}</td>}
-                  <td className="px-4 py-2.5 text-gray-500">{fmtTime(r.pool_time) ?? "-"}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{r.pre_owner_user_id ?? "-"}</td>
-                  <td className="px-4 py-2.5 text-right">
+                  {objType === 1 && <TableCell className="px-4 py-2.5 text-muted-foreground">{r.intent_amount ?? "-"}</TableCell>}
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{fmtTime(r.pool_time) ?? "-"}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{r.pre_owner_user_id ?? "-"}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-right">
                     {r.can_claim ? (
-                      <button
-                        className="px-3 py-1 text-xs bg-blue-600 text-white rounded"
+                      <Button
+                        className="px-3 py-1 text-xs bg-primary text-white rounded"
                         disabled={act.isPending}
                         onClick={() => act.mutate({ id: r.id, action: "claim" })}
                       >
                         {t("pool.claim")}
-                      </button>
+                      </Button>
                     ) : (
                       <span className="text-xs text-gray-400" title={r.cooldown_reason ?? ""}>{t("pool.cooldown")}</span>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {isLoading && <div className="p-4 text-sm text-gray-400">{t("common.loading")}</div>}
           {!isLoading && !data?.data?.length && (
             <div className="p-8 text-sm text-gray-400 text-center">{t("pool.emptyHint")}</div>

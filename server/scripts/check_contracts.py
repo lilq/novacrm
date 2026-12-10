@@ -278,7 +278,7 @@ def main() -> int:
         import os
 
         from ai.contracts import load_endpoints
-        from ai.routes_registry import CAPABILITIES, load_routes
+        from ai.routes_registry import load_routes
 
         routes = load_routes()
         registered = {e["endpoint_id"]: e for e in load_endpoints()}  # dev 环境含开发档

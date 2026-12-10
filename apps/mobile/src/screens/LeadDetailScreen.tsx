@@ -3,7 +3,9 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Lead {
   id: number; lead_unique_code: string; project_name: string; status: number;
@@ -65,8 +67,8 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
   };
 
   if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
-  if (error && !lead) return <Text style={styles.empty}>{error}</Text>;
-  if (!lead) return <Text style={styles.empty}>线索不存在</Text>;
+  if (error && !lead) return <EmptyState text={error} />;
+  if (!lead) return <EmptyState text="线索不存在" />;
 
   return (
     <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
@@ -99,7 +101,7 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
           <Text style={styles.meta}>{a.time?.slice(0, 16).replace("T", " ")}</Text>
         </View>
       ))}
-      {!acts.length && <Text style={styles.empty}>暂无跟进</Text>}
+      {!acts.length && <EmptyState text="暂无跟进" />}
     </ScrollView>
   );
 }
@@ -114,16 +116,15 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16, backgroundColor: "#f5f6f8" },
+  container: { flex: 1, padding: 16, backgroundColor: extraColors.surfaceAlt },
   title: { fontSize: 18, fontWeight: "700" },
-  code: { fontSize: 12, color: "#6b7280", marginBottom: 12 },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 12 },
+  code: { fontSize: 12, color: colors.mutedForeground, marginBottom: 12 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 12 },
   section: { fontSize: 15, fontWeight: "600", marginVertical: 8 },
-  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14, textAlignVertical: "top" },
-  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 13, alignItems: "center", marginBottom: 10 },
-  buttonText: { color: "#fff", fontWeight: "600" },
-  rowCard: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8 },
+  input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14, textAlignVertical: "top" },
+  button: { backgroundColor: colors.primary, borderRadius: 10, padding: 13, alignItems: "center", marginBottom: 10 },
+  buttonText: { color: extraColors.white, fontWeight: "600" },
+  rowCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8 },
   rowTitle: { fontSize: 14 },
-  meta: { fontSize: 12, color: "#6b7280" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+  meta: { fontSize: 12, color: colors.mutedForeground },
 });

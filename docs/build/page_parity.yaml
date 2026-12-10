@@ -1,0 +1,441 @@
+# 双端能力矩阵（阶段 0.1）
+#
+# 用途：把「双端 1:1」从口号变成可机检的登记表。唯一事实源，check_page_parity.py 读本表。
+# 口径：TECH §9〔R6〕「1:1 指功能可达，不等于交互对等」——形态差异不是缺口，
+#       read_only / desktop_only 必须引用下面 exemptions 的键，missing 必须显式 open_gap。
+#
+# parity:  full（功能对齐）| read_only（本端只读，交互简化）| desktop_only（仅桌面）| missing（待补）| embedded（由其他屏承载）
+# discovery: tab | workbench | all_features | nested（屏内跳转，须给 entry）| dialog | pre_auth | embedded
+schema_version: 1
+updated: 2026-12-10
+
+# TECH §9〔R6〕列举的 7 类 APP 端只读/简化豁免
+exemptions:
+  bulk_import: 批量导入
+  bid_volume: 标书分册/版本对比
+  approval_designer: 审批流设计器
+  field_stage_config: 字段/阶段配置
+  report_dashboard: 报表大屏
+  target_tree: 目标分解树
+  library_maintain: 三库维护
+
+pages:
+  # ── 认证 ──────────────────────────────────────────────
+  - web_route: /login
+    web_component: Login
+    mobile_screens: [Login]
+    domain: 认证
+    parity: full
+    discovery: pre_auth
+    note: 登录态外的根栈屏（App.tsx:149），与 MainTabs 互斥挂载
+  - web_route: /register
+    web_component: Register
+    mobile_screens: [RegisterEntry, Register]
+    domain: 认证
+    parity: full
+    discovery: pre_auth
+    note: 同一 RegisterScreen 双注册——登录态外 RegisterEntry（App.tsx:145）、登录态内 Register（:108）
+  - web_route: /reset-password
+    web_component: ResetPassword
+    mobile_screens: [Login]
+    domain: 认证
+    parity: embedded
+    discovery: embedded
+    note: 内嵌 LoginScreen.tsx:46-75（forgot + reset + MFA 恢复码，入口比 web 多）
+
+  # ── 工作台 ────────────────────────────────────────────
+  - web_route: /
+    web_component: Dashboard
+    mobile_screens: [Workbench]
+    domain: 工作台
+    parity: full
+    discovery: tab
+    alias_of: Workbench
+  - web_route: /inbox
+    web_component: Inbox
+    mobile_screens: [Inbox]
+    domain: 工作台
+    parity: full
+    discovery: tab
+  - web_route: /tasks
+    web_component: Tasks
+    mobile_screens: [Tasks]
+    domain: 工作台
+    parity: full
+    discovery: tab
+  - web_route: /visits
+    web_component: Visits
+    mobile_screens: [Visits]
+    domain: 工作台
+    parity: full
+    discovery: tab
+    alias_of: VisitSign
+  - web_route: /calendar
+    web_component: CalendarPage
+    mobile_screens: [Calendar]
+    domain: 工作台
+    parity: full
+    discovery: all_features
+
+  # ── 线索与客户 ────────────────────────────────────────
+  - web_route: /leads
+    web_component: Leads
+    mobile_screens: [Leads]
+    domain: 线索客户
+    parity: full
+    discovery: tab
+  - web_route: /leads/:id
+    web_component: LeadDetail
+    mobile_screens: [LeadDetail]
+    domain: 线索客户
+    parity: full
+    discovery: nested
+    entry: Leads
+    actions_gap: [/leads/:id/status, /leads/:id/delete]
+  - web_route: /pool
+    web_component: Pool
+    mobile_screens: [Pool]
+    domain: 线索客户
+    parity: full
+    discovery: tab
+  - web_route: /customers
+    web_component: Customers
+    mobile_screens: [Customers]
+    domain: 线索客户
+    parity: full
+    discovery: tab
+    note: mobile Tab 直落客户 360，列表形态简化
+  - web_route: /customers/:id
+    web_component: Customer360
+    mobile_screens: [Customers]
+    domain: 线索客户
+    parity: full
+    discovery: nested
+    entry: Customers
+  - web_route: /customers/merge
+    web_component: MergeCustomers
+    mobile_screens: [MergeCustomers]
+    domain: 线索客户
+    parity: full
+    discovery: all_features
+  - web_route: /collisions
+    web_component: Collisions
+    mobile_screens: [Collisions]
+    domain: 线索客户
+    parity: full
+    discovery: all_features
+  - web_route: /lead-import
+    web_component: LeadImport
+    mobile_screens: [LeadImport]
+    domain: 线索客户
+    parity: read_only
+    discovery: all_features
+    exempt_ref: bulk_import
+    note: APP 为粘贴 CSV 导入，无列映射向导
+
+  # ── 商机与合同 ────────────────────────────────────────
+  - web_route: /opportunities
+    web_component: Opportunities
+    mobile_screens: [OppList]
+    domain: 商机合同
+    parity: full
+    discovery: nested
+    entry: Workbench
+  - web_route: /opportunities/:id
+    web_component: OpportunityDetail
+    mobile_screens: [OppDetail]
+    domain: 商机合同
+    parity: full
+    discovery: nested
+    entry: OppList
+  - web_route: /board
+    web_component: OpportunityBoard
+    mobile_screens: [Board]
+    domain: 商机合同
+    parity: full
+    discovery: workbench
+  - web_route: /contracts
+    web_component: Contracts
+    mobile_screens: [Contracts]
+    domain: 商机合同
+    parity: full
+    discovery: all_features
+  - web_route: /receivables
+    web_component: Receivables
+    mobile_screens: [Receivables]
+    domain: 商机合同
+    parity: full
+    discovery: all_features
+  - web_route: /invoices
+    web_component: Invoices
+    mobile_screens: [Invoices]
+    domain: 商机合同
+    parity: full
+    discovery: all_features
+  - web_route: /approvals
+    web_component: Approval
+    mobile_screens: [Approval]
+    domain: 商机合同
+    parity: full
+    discovery: workbench
+    actions_gap: [/approvals/done]
+  - web_route: /approval-flows
+    web_component: ApprovalFlows
+    mobile_screens: [ApprovalFlows]
+    domain: 商机合同
+    parity: read_only
+    discovery: all_features
+    exempt_ref: approval_designer
+
+  # ── 投标 ──────────────────────────────────────────────
+  - web_route: /bid
+    web_component: Bid
+    mobile_screens: [Bid]
+    domain: 投标
+    parity: full
+    discovery: workbench
+  - web_route: /bid-library
+    web_component: BidLibrary
+    mobile_screens: [Library]
+    domain: 投标
+    parity: read_only
+    discovery: workbench
+    exempt_ref: library_maintain
+    actions_gap: [/bid/templates, /bid/tendering]
+    note: 豁免的是「维护」交互；P33/P34 查看仍需补齐（阶段 4.1）
+
+  # ── AI ────────────────────────────────────────────────
+  - web_route: /ask
+    web_component: Ask
+    mobile_screens: [Ask]
+    domain: AI
+    parity: full
+    discovery: workbench
+  - web_route: /ask-data
+    web_component: AskData
+    mobile_screens: [AskData]
+    domain: AI
+    parity: full
+    discovery: nested
+    entry: Ask
+  - web_route: /knowledge
+    web_component: Knowledge
+    mobile_screens: [Knowledge]
+    domain: AI
+    parity: full
+    discovery: workbench
+  - web_route: /kb-review
+    web_component: PendingReview
+    mobile_screens: [KbReview]
+    domain: AI
+    parity: full
+    discovery: nested
+    entry: Knowledge
+  - web_route: /kb-provenance
+    web_component: Provenance
+    mobile_screens: [Provenance]
+    domain: AI
+    parity: full
+    discovery: all_features
+    note: P39 出处与失效看板；阶段 4.1 补齐 mobile 只读屏（App.tsx 栈屏 + AllFeatures 入口）
+  - web_route: /collection
+    web_component: CollectionPage
+    mobile_screens: [CollectionSources, FetchLogs, ReviewQueue]
+    domain: AI
+    parity: full
+    discovery: all_features
+    note: web 三 Tab 合一页，mobile 三屏；接口一致
+  - web_route: /memory
+    web_component: Memory
+    mobile_screens: [Memory]
+    domain: AI
+    parity: full
+    discovery: all_features
+    actions_gap: [/ai/memory/keys/*/state]
+  - web_route: /ai-team
+    web_component: AiTeam
+    mobile_screens: [AiTeam]
+    domain: AI
+    parity: full
+    discovery: all_features
+  - web_route: /ai-config
+    web_component: AiConfig
+    mobile_screens: [AiConfig]
+    domain: AI
+    parity: full
+    discovery: all_features
+  - web_route: /ai-governance
+    web_component: AiGovernance
+    mobile_screens: [AiGovernance]
+    domain: AI
+    parity: full
+    discovery: all_features
+    actions_gap: [/ai/skills/registry*]
+  - web_route: /ai-quality
+    web_component: AiQuality
+    mobile_screens: [AiQuality]
+    domain: AI
+    parity: full
+    discovery: all_features
+  - web_route: /ai-endpoints
+    web_component: AiEndpointsPage
+    mobile_screens: [AiEndpoints]
+    domain: AI
+    parity: full
+    discovery: all_features
+
+  # ── 组织与治理 ────────────────────────────────────────
+  - web_route: /org
+    web_component: Org
+    mobile_screens: [Org]
+    domain: 组织治理
+    parity: full
+    discovery: all_features
+  - web_route: /fields-flow
+    web_component: FieldsFlow
+    mobile_screens: [FieldsFlow]
+    domain: 组织治理
+    parity: read_only
+    discovery: all_features
+    exempt_ref: field_stage_config
+  - web_route: /settings
+    web_component: Settings
+    mobile_screens: [Settings]
+    domain: 组织治理
+    parity: full
+    discovery: workbench
+  - web_route: /security
+    web_component: Security
+    mobile_screens: [Security]
+    domain: 组织治理
+    parity: full
+    discovery: nested
+    entry: Settings
+    actions_gap: [/security/keys]
+  - web_route: /account
+    web_component: AccountPage
+    mobile_screens: [Account]
+    domain: 组织治理
+    parity: full
+    discovery: all_features
+  - web_route: /audit
+    web_component: AuditLogs
+    mobile_screens: [Audit]
+    domain: 组织治理
+    parity: full
+    discovery: all_features
+  - web_route: /track
+    web_component: Track
+    mobile_screens: [Track]
+    domain: 组织治理
+    parity: full
+    discovery: nested
+    entry: Visits
+  - web_route: /targets
+    web_component: TargetTree
+    mobile_screens: [TargetTree]
+    domain: 组织治理
+    parity: read_only
+    discovery: all_features
+    exempt_ref: target_tree
+  - web_route: /target-board
+    web_component: TargetBoard
+    mobile_screens: [TargetBoard]
+    domain: 组织治理
+    parity: full
+    discovery: all_features
+  - web_route: /assessments
+    web_component: Assessments
+    mobile_screens: [Assessments]
+    domain: 组织治理
+    parity: full
+    discovery: all_features
+  - web_route: /reports
+    web_component: Reports
+    mobile_screens: [Reports]
+    domain: 组织治理
+    parity: read_only
+    discovery: all_features
+    exempt_ref: report_dashboard
+
+  # ── 集团（跨租户） ────────────────────────────────────
+  - web_route: /group
+    web_component: GroupHome
+    mobile_screens: [GroupHub]
+    domain: 集团
+    parity: full
+    discovery: all_features
+    alias_of: GroupHub
+  - web_route: /group/approvals
+    web_component: GroupApprovals
+    mobile_screens: [GroupApprovals]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/reports
+    web_component: GroupReports
+    mobile_screens: [GroupReports]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/browse
+    web_component: GroupBrowse
+    mobile_screens: [GroupBrowse]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/targets
+    web_component: GroupTargets
+    mobile_screens: [GroupTargets]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/collisions
+    web_component: GroupCollisions
+    mobile_screens: [GroupCollisions]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/members
+    web_component: GroupMembers
+    mobile_screens: [GroupMembers]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/audit
+    web_component: GroupAudit
+    mobile_screens: [GroupAudit]
+    domain: 集团
+    parity: full
+    discovery: all_features
+  - web_route: /group/ai-governance
+    web_component: GroupAiGov
+    mobile_screens: [GroupAiGov]
+    domain: 集团
+    parity: full
+    discovery: all_features
+
+  # ── 非路由嵌入组件（web 不是 Route，不能漏登记） ─────────
+  - web_route: null
+    web_component: AiCapture
+    mobile_screens: [AiCapture]
+    domain: 线索客户
+    parity: full
+    discovery: dialog
+    entry: Workbench
+    note: web 为 Dashboard.tsx:8-9 引入的 Dialog，非路由
+  - web_route: null
+    web_component: Copilot
+    mobile_screens: [Copilot]
+    domain: AI
+    parity: full
+    discovery: dialog
+    entry: Workbench
+    note: web 为 Dashboard 引入的 Dialog，非路由
+  - web_route: null
+    web_component: CmdK
+    mobile_screens: []
+    domain: 工作台
+    parity: embedded
+    discovery: embedded
+    note: ⌘K 全局命令面板，键盘形态在 APP 不适用

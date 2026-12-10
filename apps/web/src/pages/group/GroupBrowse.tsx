@@ -1,5 +1,6 @@
 /** P58 子公司只读浏览（I7）：集团管理/审批人员在管辖范围内浏览子公司的项目与客户。
  * 只出视图白名单列；请求参数不能扩大可见集合（越权租户按「不可见」处理）；**每次浏览逐次审计**。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -38,67 +39,67 @@ export default function GroupBrowse() {
       <div className="space-y-4">
         <PageHead page="P58" title="子公司只读浏览" desc="只读：项目与客户的白名单字段；未审定报价、标书草稿、外勤轨迹、联系方式均不在视图内。每次浏览都会记入跨租户审计日志。" />
         <div className="flex flex-wrap gap-2 items-center text-sm">
-          <select className={INPUT} value={kind} onChange={(e) => { setKind(e.target.value as "opportunity" | "customer"); setPage(1); }}>
+          <NativeSelect className={INPUT} value={kind} onChange={(e) => { setKind(e.target.value as "opportunity" | "customer"); setPage(1); }}>
             <option value="opportunity">项目</option>
             <option value="customer">客户</option>
-          </select>
-          <select className={INPUT} value={tenantId} onChange={(e) => { setTenantId(e.target.value); setPage(1); }}>
+          </NativeSelect>
+          <NativeSelect className={INPUT} value={tenantId} onChange={(e) => { setTenantId(e.target.value); setPage(1); }}>
             <option value="">全部管辖子公司</option>
             {tenants.map((t) => <option key={t.tenant_id} value={t.tenant_id}>{t.name}</option>)}
-          </select>
-          <input className={`${INPUT} w-56`} placeholder="按名称筛选" value={keyword} onChange={(e) => { setKeyword(e.target.value); setPage(1); }} />
-          {data.data && <span className="text-gray-500">第 {data.data.data.page} 页 · 本页 {data.data.data.rows.length} 条</span>}
+          </NativeSelect>
+          <Input className={`${INPUT} w-56`} placeholder="按名称筛选" value={keyword} onChange={(e) => { setKeyword(e.target.value); setPage(1); }} />
+          {data.data && <span className="text-muted-foreground">第 {data.data.data.page} 页 · 本页 {data.data.data.rows.length} 条</span>}
         </div>
         {data.isError && <Notice msg={{ kind: "err", text: errMsg(data.error, "浏览失败") }} />}
         <div className={`${CARD} overflow-hidden`}>
           {kind === "opportunity" ? (
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-500">
-                <tr><th className={TH}>子公司</th><th className={TH}>项目</th><th className={TH}>阶段</th><th className={TH}>估算金额</th><th className={TH}>负责人</th><th className={TH}>撞单</th><th className={TH}>创建时间</th></tr>
-              </thead>
-              <tbody>
+            <Table className="w-full text-sm">
+              <TableHeader className="bg-secondary text-muted-foreground">
+                <TableRow><TableHead className={TH}>子公司</TableHead><TableHead className={TH}>项目</TableHead><TableHead className={TH}>阶段</TableHead><TableHead className={TH}>估算金额</TableHead><TableHead className={TH}>负责人</TableHead><TableHead className={TH}>撞单</TableHead><TableHead className={TH}>创建时间</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
                 {(data.data?.data?.rows ?? []).map((r) => {
                   const o = r as Opp;
                   return (
-                    <tr key={o.id} className="border-t hover:bg-gray-50">
-                      <td className={TD}>{o.tenant_name}</td>
-                      <td className={`${TD} font-medium`}>{o.name}</td>
-                      <td className={TD}>{STAGE[o.stage_code] ?? o.stage_code}</td>
-                      <td className={TD}>{o.estimate_amount ? `${money(o.estimate_amount)} 元` : "-"}</td>
-                      <td className={TD}>{o.owner_name}</td>
-                      <td className={TD}>{o.collision_status ? "待仲裁" : "-"}</td>
-                      <td className={`${TD} text-gray-500`}>{fmtTime(o.created_at)}</td>
-                    </tr>
+                    <TableRow key={o.id} className="border-t hover:bg-secondary">
+                      <TableCell className={TD}>{o.tenant_name}</TableCell>
+                      <TableCell className={`${TD} font-medium`}>{o.name}</TableCell>
+                      <TableCell className={TD}>{STAGE[o.stage_code] ?? o.stage_code}</TableCell>
+                      <TableCell className={TD}>{o.estimate_amount ? `${money(o.estimate_amount)} 元` : "-"}</TableCell>
+                      <TableCell className={TD}>{o.owner_name}</TableCell>
+                      <TableCell className={TD}>{o.collision_status ? "待仲裁" : "-"}</TableCell>
+                      <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(o.created_at)}</TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-500">
-                <tr><th className={TH}>子公司</th><th className={TH}>客户</th><th className={TH}>负责人</th><th className={TH}>成交状态</th><th className={TH}>创建时间</th></tr>
-              </thead>
-              <tbody>
+            <Table className="w-full text-sm">
+              <TableHeader className="bg-secondary text-muted-foreground">
+                <TableRow><TableHead className={TH}>子公司</TableHead><TableHead className={TH}>客户</TableHead><TableHead className={TH}>负责人</TableHead><TableHead className={TH}>成交状态</TableHead><TableHead className={TH}>创建时间</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
                 {(data.data?.data?.rows ?? []).map((r) => {
                   const c = r as Cust;
                   return (
-                    <tr key={c.id} className="border-t hover:bg-gray-50">
-                      <td className={TD}>{c.tenant_name}</td>
-                      <td className={`${TD} font-medium`}>{c.name}</td>
-                      <td className={TD}>{c.owner_name}</td>
-                      <td className={TD}>{c.deal_status === 1 ? "已成交" : c.deal_status === 0 ? "未成交" : "-"}</td>
-                      <td className={`${TD} text-gray-500`}>{fmtTime(c.created_at)}</td>
-                    </tr>
+                    <TableRow key={c.id} className="border-t hover:bg-secondary">
+                      <TableCell className={TD}>{c.tenant_name}</TableCell>
+                      <TableCell className={`${TD} font-medium`}>{c.name}</TableCell>
+                      <TableCell className={TD}>{c.owner_name}</TableCell>
+                      <TableCell className={TD}>{c.deal_status === 1 ? "已成交" : c.deal_status === 0 ? "未成交" : "-"}</TableCell>
+                      <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(c.created_at)}</TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
           {data.isSuccess && !data.data.data.rows.length && <div className="p-8 text-sm text-gray-400 text-center">没有可见记录（不在管辖范围内或无匹配）</div>}
         </div>
         <div className="flex gap-2">
-          <button className={BTN_PLAIN} disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</button>
-          <button className={BTN_PLAIN} disabled={(data.data?.data?.rows.length ?? 0) < 50} onClick={() => setPage(page + 1)}>下一页</button>
+          <Button className={BTN_PLAIN} disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
+          <Button className={BTN_PLAIN} disabled={(data.data?.data?.rows.length ?? 0) < 50} onClick={() => setPage(page + 1)}>下一页</Button>
         </div>
       </div>
     </GroupGate>

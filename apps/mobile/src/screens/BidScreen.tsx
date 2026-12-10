@@ -4,7 +4,9 @@
 import React, { useCallback, useState } from "react";
 import { Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { apiGet, apiPost, ApiError } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Assignee { user_id: string; name?: string | null; lead?: boolean }
 interface SectionVer { id: string; version: number; status: number; content: string; citations: { field: string; evidence: string }[] | null; creator_name?: string | null; time: string }
@@ -21,7 +23,7 @@ interface Req {
   can_deliver?: boolean;
 }
 const ST: Record<number, string> = { 0: "待受理", 1: "制作中", 2: "审定中", 3: "已同步", 4: "已递交", 20: "已拒绝", 21: "已撤回" };
-const ST_COLOR: Record<number, string> = { 0: "#6b7280", 1: "#2563eb", 2: "#d97706", 3: "#16a34a", 4: "#059669", 20: "#dc2626", 21: "#9ca3af" };
+const ST_COLOR: Record<number, string> = { 0: colors.mutedForeground, 1: colors.primary, 2: "#d97706", 3: extraColors.successSolid, 4: "#059669", 20: colors.destructive, 21: extraColors.subtle };
 const PARSE_ST: Record<number, string> = { 0: "待解析", 1: "解析中", 2: "已解析", 3: "低置信·待人工", 4: "解析失败" };
 const SECTION_NAMES: Record<number, string> = { 1: "商务标", 2: "资信标", 3: "技术标" };
 
@@ -125,7 +127,7 @@ export default function BidScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={[styles.actBtn, styles.danger]} disabled={busy}
             onPress={() => act(`requests/${d.id}/close`, { target: 20 }, "拒绝受理理由")}>
-            <Text style={[styles.actText, { color: "#dc2626" }]}>拒绝受理</Text>
+            <Text style={[styles.actText, { color: colors.destructive }]}>拒绝受理</Text>
           </TouchableOpacity>
         </>
       )}
@@ -146,7 +148,7 @@ export default function BidScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={[styles.actBtn, styles.danger]} disabled={busy}
             onPress={() => act(`requests/${d.id}/decide`, { decision: "reject" }, "打回理由")}>
-            <Text style={[styles.actText, { color: "#dc2626" }]}>打回</Text>
+            <Text style={[styles.actText, { color: colors.destructive }]}>打回</Text>
           </TouchableOpacity>
         </>
       )}
@@ -159,7 +161,7 @@ export default function BidScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#f5f6f8" }}>
+    <View style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }}>
       <FlatList
         data={rows}
         keyExtractor={(i) => i.id}
@@ -169,14 +171,14 @@ export default function BidScreen() {
           <TouchableOpacity style={styles.card} onPress={() => openDetail(item.id)}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <Text style={styles.title} numberOfLines={1}>{item.tender_name}</Text>
-              <Text style={{ marginLeft: "auto", fontSize: 12, fontWeight: "600", color: ST_COLOR[item.status] ?? "#6b7280" }}>
+              <Text style={{ marginLeft: "auto", fontSize: 12, fontWeight: "600", color: ST_COLOR[item.status] ?? colors.mutedForeground }}>
                 {ST[item.status] ?? item.status}
               </Text>
             </View>
             <Text style={styles.meta}>发起 {item.requester_name ?? "-"} · 负责 {item.head_name ?? "-"}{item.tender_code ? ` · ${item.tender_code}` : ""}</Text>
           </TouchableOpacity>
         )}
-        ListEmptyComponent={<Text style={styles.hint}>{err ?? "暂无投标申请（PC 发起后这里实时跟踪）"}</Text>}
+        ListEmptyComponent={<EmptyState text={err ?? "暂无投标申请（PC 发起后这里实时跟踪）"} />}
       />
       {detail && (
         <View style={styles.modalMask}>
@@ -186,11 +188,11 @@ export default function BidScreen() {
             {!!detail.assignees?.length && (
               <Text style={styles.meta}>投标人员：{detail.assignees.map((a) => a.name ?? a.user_id).join("、")}</Text>
             )}
-            {detail.reject_reason ? <Text style={[styles.meta, { color: "#dc2626" }]}>拒绝/打回：{detail.reject_reason}</Text> : null}
+            {detail.reject_reason ? <Text style={[styles.meta, { color: colors.destructive }]}>拒绝/打回：{detail.reject_reason}</Text> : null}
             {renderActions(detail)}
 
             {/* V3-P1-1：AI 起草管道（多 Agent + 断点续跑；产物仍落草稿区，人审定） */}
-            <View style={{ marginTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb", paddingTop: 8 }}>
+            <View style={{ marginTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: extraColors.hairline, paddingTop: 8 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text style={styles.meta}>AI 起草管道</Text>
                 <TouchableOpacity style={styles.smallBtn} disabled={pipeBusy} onPress={() => runPipeline(detail.id, false)}>
@@ -217,7 +219,7 @@ export default function BidScreen() {
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   {[1, 2, 3].map((st) => (
                     <TouchableOpacity key={st} onPress={() => setSecTab(st)}>
-                      <Text style={{ fontSize: 12, color: secTab === st ? "#2563eb" : "#9ca3af", fontWeight: "600" }}>{SECTION_NAMES[st]}</Text>
+                      <Text style={{ fontSize: 12, color: secTab === st ? colors.primary : extraColors.subtle, fontWeight: "600" }}>{SECTION_NAMES[st]}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -250,7 +252,7 @@ export default function BidScreen() {
             {detail.parse_low_confidence && <Text style={[styles.meta, { color: "#d97706" }]}>解析低置信——请到 PC 端人工补录确认</Text>}
             <TenderLayoutMeta extract={detail.tender_extract} />
             <TouchableOpacity style={styles.closeBtn} onPress={() => setDetail(null)}>
-              <Text style={{ textAlign: "center", color: "#374151" }}>关闭</Text>
+              <Text style={{ textAlign: "center", color: extraColors.foregroundSoft }}>关闭</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -260,24 +262,23 @@ export default function BidScreen() {
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 10 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10 },
   title: { fontSize: 14, fontWeight: "600", flex: 1, marginRight: 8 },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 3 },
   modalMask: { position: "absolute", inset: 0, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 20 } as never,
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20, maxHeight: "88%" },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20, maxHeight: "88%" },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 8 },
-  quote: { fontSize: 12, color: "#374151", marginTop: 6 },
-  closeBtn: { backgroundColor: "#e5e7eb", borderRadius: 8, padding: 10, marginTop: 14 },
+  quote: { fontSize: 12, color: extraColors.foregroundSoft, marginTop: 6 },
+  closeBtn: { backgroundColor: extraColors.hairline, borderRadius: 8, padding: 10, marginTop: 14 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
-  actBtn: { backgroundColor: "#f3f4f6", borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, marginRight: 8, marginTop: 6 },
-  primary: { backgroundColor: "#2563eb" },
-  success: { backgroundColor: "#16a34a" },
-  danger: { backgroundColor: "#fee2e2" },
-  actText: { fontSize: 12, color: "#fff", fontWeight: "600" },
-  sectionCard: { backgroundColor: "#f9fafb", borderRadius: 8, padding: 8, marginTop: 6 },
+  actBtn: { backgroundColor: colors.secondary, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, marginRight: 8, marginTop: 6 },
+  primary: { backgroundColor: colors.primary },
+  success: { backgroundColor: extraColors.successSolid },
+  danger: { backgroundColor: extraColors.dangerBg },
+  actText: { fontSize: 12, color: extraColors.white, fontWeight: "600" },
+  sectionCard: { backgroundColor: extraColors.canvas, borderRadius: 8, padding: 8, marginTop: 6 },
   sectionText: { fontSize: 12, color: "#4b5563", lineHeight: 17 },
-  evidence: { fontSize: 10, color: "#16a34a", marginTop: 4 },
-  smallBtn: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
-  smallBtnText: { fontSize: 11, color: "#374151" },
+  evidence: { fontSize: 10, color: extraColors.successSolid, marginTop: 4 },
+  smallBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  smallBtnText: { fontSize: 11, color: extraColors.foregroundSoft },
 });

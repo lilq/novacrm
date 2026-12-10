@@ -18,12 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
 from infra.log import get_logger
-from infra.snowflake import new_id
 from modules.approval.models import ApprovalInstance, ApprovalTask
 from modules.approval.service import (ApprovalError, apply_biz_result, configure_flow, decide_approval,
                                      list_flows, submit_approval, withdraw_approval)
 from modules.crm import service as crm
-from modules.identity.models import SysAuditLog, SysUser
+from modules.identity.models import SysUser
 from modules.identity.service import PrincipalContext
 
 from ..deps import actor_of, require_principal

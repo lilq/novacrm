@@ -1,6 +1,11 @@
 /** 共享 AI 组件（C-R10）：AI 标识 / 降级提示 / 可撤销卡 / 引用与来源面板——双端 1:1 的 web 侧实现。
  * 口径（设计 v2.2 §6.9）：AI 生成内容 100% 带显式标识（不可自助关闭）；降级显式说明原因；
  * 可撤销卡 = 72h（24h–7d 租户配置）撤销窗口内的 L1 动作。 */
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
+import {
+  AI_BADGE_TEXT, formatCitationQuote, formatCitationSource, formatPercent, formatScore,
+  normalizeDegradeReason, formatUndoDeadline,
+} from "@nova/shared";
 import { useState } from "react";
 
 /** 「AI 生成」显式标识（§6.9 /〔R83〕：显式默认开且租户不可自助关闭——组件不提供关闭口）。 */
@@ -11,21 +16,23 @@ export function AiBadge({ className = "" }: { className?: string }) {
       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 ${className}`}
       title="本内容由 AI 生成（人工智能生成合成内容标识办法）"
     >
-      ✦ AI 生成
+      {AI_BADGE_TEXT}
     </span>
   );
 }
 
 /** 降级提示（ADR-033：不静默——说明原因并展示规则/模板结果仍在）。 */
 export function DegradedNotice({ reason, fallbackNote }: { reason?: string | null; fallbackNote?: string }) {
-  if (!reason && !fallbackNote) return null;
+  const why = normalizeDegradeReason(reason);
+  const note = normalizeDegradeReason(fallbackNote);
+  if (!why && !note) return null;
   return (
     <div data-degraded="true" className="flex items-start gap-2 px-3 py-2 rounded bg-amber-50 border border-amber-200 text-amber-800 text-xs">
       <span>⚠</span>
       <div>
         <div className="font-medium">AI 能力降级——以下为规则/模板结果，非模型产出</div>
-        {reason && <div className="mt-0.5 opacity-80">原因：{reason}</div>}
-        {fallbackNote && <div className="mt-0.5 opacity-80">{fallbackNote}</div>}
+        {why && <div className="mt-0.5 opacity-80">原因：{why}</div>}
+        {note && <div className="mt-0.5 opacity-80">{note}</div>}
       </div>
     </div>
   );
@@ -51,16 +58,16 @@ export function UndoCard({
     }
   };
   return (
-    <div data-undo-card={actionId} className="px-3 py-2 rounded border border-gray-200 bg-white text-xs">
+    <div data-undo-card={actionId} className="px-3 py-2 rounded border border-border bg-background text-xs">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-medium text-gray-700">{title}</div>
-        <button onClick={undo} disabled={busy} className="px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50 disabled:opacity-50">
+        <div className="font-medium text-foreground">{title}</div>
+        <Button onClick={undo} disabled={busy} className="px-2 py-1 rounded border border-destructive/40 text-destructive hover:bg-red-50 disabled:opacity-50">
           {busy ? "撤销中…" : "撤销"}
-        </button>
+        </Button>
       </div>
-      {detail && <div className="mt-1 text-gray-500">{detail}</div>}
-      {deadline && <div className="mt-0.5 text-gray-400">撤销窗口截止：{deadline}</div>}
-      {err && <div className="mt-1 text-red-500">{err}</div>}
+      {detail && <div className="mt-1 text-muted-foreground">{detail}</div>}
+      {formatUndoDeadline(deadline) && <div className="mt-0.5 text-gray-400">撤销窗口截止：{formatUndoDeadline(deadline)}</div>}
+      {err && <div className="mt-1 text-destructive">{err}</div>}
     </div>
   );
 }
@@ -71,15 +78,15 @@ export function CitationChips({ citations }: { citations: { quote?: string; sour
   if (!citations?.length) return null;
   return (
     <div data-citations className="mt-2 text-xs">
-      <button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
+      <Button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
         引用来源（{citations.length}）{open ? "▲" : "▼"}
-      </button>
+      </Button>
       {open && (
         <ul className="mt-1 space-y-1 border-l-2 border-indigo-200 pl-2">
           {citations.map((c, i) => (
-            <li key={i} className="text-gray-600">
-              「{(c.quote || "").slice(0, 60)}{(c.quote || "").length > 60 ? "…" : ""}」
-              {(c.source || c.title) && <span className="text-gray-400"> —— {c.source || c.title}</span>}
+            <li key={i} className="text-muted-foreground">
+              {formatCitationQuote(c.quote)}
+              {formatCitationSource(c) && <span className="text-gray-400"> —— {formatCitationSource(c)}</span>}
             </li>
           ))}
         </ul>
@@ -106,7 +113,7 @@ export function AiUiRenderer({ components }: { components?: UiComponentSpec[] | 
           return (
             <div key={idx} className="rounded border border-indigo-100 bg-indigo-50/40 p-2 text-sm">
               <div className="font-medium">{str(p.title)}</div>
-              {p.conclusion != null && <div className="text-gray-700 mt-1">{str(p.conclusion)}</div>}
+              {p.conclusion != null && <div className="text-foreground mt-1">{str(p.conclusion)}</div>}
               {p.next_step != null && <div className="text-indigo-600 text-xs mt-1">下一步：{str(p.next_step)}</div>}
             </div>
           );
@@ -124,21 +131,21 @@ export function AiUiRenderer({ components }: { components?: UiComponentSpec[] | 
           const rows = Array.isArray(p.rows) ? (p.rows as unknown[][]) : [];
           return (
             <div key={idx} className="overflow-auto rounded border">
-              <table className="w-full text-xs">
-                <thead><tr>{headers.map((h, i) => <th key={i} className="p-1 border-b text-left">{str(h)}</th>)}</tr></thead>
-                <tbody>{rows.map((row, ri) => (
-                  <tr key={ri}>{(Array.isArray(row) ? row : []).map((v, ci) => <td key={ci} className="p-1 border-b">{str(v)}</td>)}</tr>
-                ))}</tbody>
-              </table>
+              <Table className="w-full text-xs">
+                <TableHeader><TableRow>{headers.map((h, i) => <TableHead key={i} className="p-1 border-b text-left">{str(h)}</TableHead>)}</TableRow></TableHeader>
+                <TableBody>{rows.map((row, ri) => (
+                  <TableRow key={ri}>{(Array.isArray(row) ? row : []).map((v, ci) => <TableCell key={ci} className="p-1 border-b">{str(v)}</TableCell>)}</TableRow>
+                ))}</TableBody>
+              </Table>
             </div>
           );
         }
         if (c.component === "form") {
           const fields = Array.isArray(p.fields) ? (p.fields as Record<string, unknown>[]) : [];
           return (
-            <div key={idx} className="rounded border border-gray-200 p-2 text-sm">
+            <div key={idx} className="rounded border border-border p-2 text-sm">
               {fields.map((f, i) => (
-                <div key={i} className="text-xs text-gray-600">{str(f.label || f.name)}{f.required ? " *" : ""}</div>
+                <div key={i} className="text-xs text-muted-foreground">{str(f.label || f.name)}{f.required ? " *" : ""}</div>
               ))}
             </div>
           );
@@ -146,7 +153,7 @@ export function AiUiRenderer({ components }: { components?: UiComponentSpec[] | 
         if (c.component === "citations") {
           const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
           return (
-            <div key={idx} className="text-xs text-gray-500">
+            <div key={idx} className="text-xs text-muted-foreground">
               {items.map((it, i) => <div key={i}>「{str(it.quote).slice(0, 80)}」{it.title ? ` —— ${str(it.title)}` : ""}</div>)}
             </div>
           );
@@ -178,10 +185,10 @@ export function RelationTimeline({ edges }: { edges?: RelationEdge[] | null }) {
   return (
     <div data-testid="relation-timeline" className="space-y-1 text-xs">
       {edges.map((e, i) => (
-        <div key={e.id || i} className="rounded border border-gray-100 bg-gray-50 p-2">
-          <span className="text-gray-700">{e.from_type}:{e.from_id}</span>
+        <div key={e.id || i} className="rounded border border-border bg-secondary p-2">
+          <span className="text-foreground">{e.from_type}:{e.from_id}</span>
           <span className="mx-1 text-indigo-600">--{e.relation}--&gt;</span>
-          <span className="text-gray-700">{e.to_type}:{e.to_id}</span>
+          <span className="text-foreground">{e.to_type}:{e.to_id}</span>
           {(e.valid_from || e.valid_to) && (
             <span className="text-gray-400 ml-2">有效：{e.valid_from?.slice(0, 10) ?? "—"} ~ {e.valid_to?.slice(0, 10) ?? "至今"}</span>
           )}
@@ -202,10 +209,10 @@ export function MetricLineage({ data }: { data?: LineageData | null }) {
   if (!data) return null;
   return (
     <div data-testid="metric-lineage" className="text-xs space-y-1">
-      <div className="font-medium text-gray-700">{data.metric.name}（{data.metric.view}.{data.metric.column}）</div>
-      {data.metric.formula_sql && <div className="font-mono text-gray-500">{data.metric.formula_sql}</div>}
-      <div className="text-gray-500">维度：{data.dimensions.map((d) => d.name).filter(Boolean).join("、") || "—"}</div>
-      <div className="text-gray-500">术语：{data.terms.map((t) => `${t.name}(${(t.synonyms || []).join("/")})`).join("、") || "—"}</div>
+      <div className="font-medium text-foreground">{data.metric.name}（{data.metric.view}.{data.metric.column}）</div>
+      {data.metric.formula_sql && <div className="font-mono text-muted-foreground">{data.metric.formula_sql}</div>}
+      <div className="text-muted-foreground">维度：{data.dimensions.map((d) => d.name).filter(Boolean).join("、") || "—"}</div>
+      <div className="text-muted-foreground">术语：{data.terms.map((t) => `${t.name}(${(t.synonyms || []).join("/")})`).join("、") || "—"}</div>
       <div className="text-gray-400">依赖视图：{data.views.join("、") || "—"}</div>
     </div>
   );
@@ -224,12 +231,12 @@ export function CostPanel({ data }: { data?: CostData | null }) {
   return (
     <div data-testid="cost-panel" className="text-sm space-y-2">
       <div className="text-xs text-gray-400">近 {data.window_days} 天 · 调用 {data.total.calls} 次 · 成本 {data.total.cost} 单位 · tokens {data.total.tokens_in}/{data.total.tokens_out}</div>
-      <table className="w-full text-xs">
-        <thead><tr className="text-gray-400"><th className="text-left">模型</th><th>调用</th><th>成本</th><th>tokens</th></tr></thead>
-        <tbody>{data.by_model.slice(0, 6).map((m) => (
-          <tr key={m.model}><td>{m.model}</td><td className="text-center">{m.calls}</td><td className="text-center">{m.cost}</td><td className="text-center">{m.tokens_in + m.tokens_out}</td></tr>
-        ))}</tbody>
-      </table>
+      <Table className="w-full text-xs">
+        <TableHeader><TableRow className="text-gray-400"><TableHead className="text-left">模型</TableHead><TableHead>调用</TableHead><TableHead>成本</TableHead><TableHead>tokens</TableHead></TableRow></TableHeader>
+        <TableBody>{data.by_model.slice(0, 6).map((m) => (
+          <TableRow key={m.model}><TableCell>{m.model}</TableCell><TableCell className="text-center">{m.calls}</TableCell><TableCell className="text-center">{m.cost}</TableCell><TableCell className="text-center">{m.tokens_in + m.tokens_out}</TableCell></TableRow>
+        ))}</TableBody>
+      </Table>
       {data.note && <div className="text-xs text-gray-400">{data.note}</div>}
     </div>
   );
@@ -253,25 +260,25 @@ export function AiEvidencePanel({ investigation }: { investigation?: Investigati
   const tools = investigation.tools ?? [];
   const sources = investigation.sources ?? [];
   if (!tools.length && !sources.length) return null;
-  const conf = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(2));
+  const conf = formatScore;
   return (
-    <div data-testid="ai-evidence-panel" className="mt-2 text-xs text-gray-500">
-      <button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
+    <div data-testid="ai-evidence-panel" className="mt-2 text-xs text-muted-foreground">
+      <Button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
          AI 调查依据（{sources.length} 条）{open ? "▲" : "▼"}
-      </button>
+      </Button>
       {open && (
-        <div className="mt-1 space-y-1 rounded border border-gray-100 bg-gray-50 p-2">
+        <div className="mt-1 space-y-1 rounded border border-border bg-secondary p-2">
           <div className="text-gray-400">
             第 {investigation.rounds ?? 1} 轮 · 置信度 {conf(investigation.confidence_before)} → {conf(investigation.confidence_after)}
             {investigation.used === "second" ? "（采信复评）" : "（保留首轮）"}
           </div>
           {tools.map((t, i) => (
-            <div key={i} className={t.ok === false ? "text-red-500" : "text-gray-600"}>
+            <div key={i} className={t.ok === false ? "text-destructive" : "text-muted-foreground"}>
               {t.ok === false ? "✕" : "✓"} {t.tool} · {t.n ?? 0} 条
             </div>
           ))}
           {sources.map((s, i) => (
-            <div key={i} className="text-gray-500">
+            <div key={i} className="text-muted-foreground">
               · {s.kind}{s.doc_id != null ? ` #${s.doc_id}` : ""}{s.seq != null ? ` chunk ${s.seq}` : ""}{s.id ? ` ${s.id}` : ""}
             </div>
           ))}
@@ -301,16 +308,16 @@ export function AgenticTrace({ trace }: { trace?: AgenticTraceData | null }) {
   if (!trace?.enabled) return null;
   const queries = trace.queries ?? trace.subqueries ?? [];
   return (
-    <div data-testid="agentic-trace" className="text-xs text-gray-500">
-      <button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
+    <div data-testid="agentic-trace" className="text-xs text-muted-foreground">
+      <Button onClick={() => setOpen(!open)} className="text-indigo-600 hover:underline">
         检索过程（{trace.rounds} 轮 · {queries.length} 次查询）{open ? "▲" : "▼"}
-      </button>
+      </Button>
       {open && (
-        <div className="mt-1 rounded border border-gray-100 bg-gray-50 p-2 space-y-1">
+        <div className="mt-1 rounded border border-border bg-secondary p-2 space-y-1">
           {trace.spaces && trace.spaces.length > 0 && (
             <div className="text-gray-400">空间：{trace.spaces.join(" / ")}</div>
           )}
-          <ul className="list-disc pl-4 text-gray-600">
+          <ul className="list-disc pl-4 text-muted-foreground">
             {queries.map((q, i) => <li key={i}>{q}</li>)}
           </ul>
           {trace.sufficiency && (
@@ -319,11 +326,11 @@ export function AgenticTrace({ trace }: { trace?: AgenticTraceData | null }) {
             </div>
           )}
           {(trace.graph?.neighbors?.length ?? 0) > 0 && (
-            <div className="text-gray-500">
+            <div className="text-muted-foreground">
               关系图邻居：{trace.graph!.neighbors!.map((n) => `${n.entity}(${n.relation})`).join("、")}
             </div>
           )}
-          {trace.trace_id && <div className="text-gray-300">trace：{trace.trace_id}</div>}
+          {trace.trace_id && <div className="text-muted-foreground">trace：{trace.trace_id}</div>}
         </div>
       )}
     </div>
@@ -346,7 +353,7 @@ export interface TrajectoryData {
   note?: string;
 }
 
-const pctOrDash = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+const pctOrDash = formatPercent;
 
 export function TrajectoryPanel({ data }: { data?: TrajectoryData | null }) {
   if (!data) return null;
@@ -362,20 +369,20 @@ export function TrajectoryPanel({ data }: { data?: TrajectoryData | null }) {
   return (
     <div data-testid="trajectory-panel" className="text-sm">
       <div className="text-xs text-gray-400 mb-2">近 {data.window_days} 天 · 轨迹来自 agent_runs.tool_calls</div>
-      <table className="w-full text-sm">
-        <tbody>
+      <Table className="w-full text-sm">
+        <TableBody>
           {rows.map(([k, v]) => (
-            <tr key={k}>
-              <td className="py-1 text-gray-500 w-40">{k}</td>
-              <td className="py-1 font-medium">{v}</td>
-            </tr>
+            <TableRow key={k}>
+              <TableCell className="py-1 text-muted-foreground w-40">{k}</TableCell>
+              <TableCell className="py-1 font-medium">{v}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {data.top_failures.length > 0 && (
         <div className="mt-2">
           <div className="text-xs text-gray-400 mb-1">Top 失败</div>
-          <ul className="text-xs text-red-600 space-y-0.5">
+          <ul className="text-xs text-destructive space-y-0.5">
             {data.top_failures.map((f, i) => (
               <li key={i}>{f.skill || "—"}：{f.error}（{f.n} 次）</li>
             ))}
@@ -393,18 +400,18 @@ export function SourcePanel({ rows }: { rows: { label: string; value: string; ok
   if (!rows?.length) return null;
   return (
     <div data-source-panel className="mt-2 text-xs">
-      <button onClick={() => setOpen(!open)} className="text-gray-500 hover:underline">
+      <Button onClick={() => setOpen(!open)} className="text-muted-foreground hover:underline">
         来源与判定（{rows.length}）{open ? "▲" : "▼"}
-      </button>
+      </Button>
       {open && (
-        <div className="mt-1 space-y-1 rounded bg-gray-50 border border-gray-100 p-2">
+        <div className="mt-1 space-y-1 rounded bg-secondary border border-border p-2">
           {rows.map((r, i) => (
             <div key={i} className="flex items-start gap-2">
-              <span className={r.ok === false ? "text-red-500" : r.ok ? "text-green-600" : "text-gray-400"}>
+              <span className={r.ok === false ? "text-destructive" : r.ok ? "text-green-600" : "text-gray-400"}>
                 {r.ok === false ? "✕" : r.ok ? "✓" : "·"}
               </span>
-              <span className="text-gray-500 shrink-0">{r.label}</span>
-              <span className="text-gray-700 break-all font-mono">{r.value.slice(0, 160)}</span>
+              <span className="text-muted-foreground shrink-0">{r.label}</span>
+              <span className="text-foreground break-all font-mono">{r.value.slice(0, 160)}</span>
             </div>
           ))}
         </div>

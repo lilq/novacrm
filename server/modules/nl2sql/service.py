@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.cache import get_valkey
 from infra.db import get_engine
-from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.llm_gateway import LlmUnavailable
 from infra.llm_json import parse_json_object
 from infra.log import get_logger
 from infra.snowflake import new_id
@@ -28,6 +28,7 @@ from modules.identity.service import PrincipalContext
 
 from .catalog import ALLOWED_VIEWS, AGENT_ID, DISPLAY_ROWS, EXPLAIN_MAX_COST, EXPLAIN_MAX_EST_ROWS, ROUTE_KEY, ROW_LIMIT, SKILL_TAG, SKILL_VERSION, STATEMENT_TIMEOUT, schema_text
 from .guard import NlSqlRejected, validate_and_rewrite
+from infra.model_call import call_model
 
 log = get_logger("nl2sql")
 MAX_QUESTION = 500
@@ -58,7 +59,7 @@ async def generate_sql(tenant_id: int, question: str, run_id: int, *, retry_note
     user = f"今天是 {today}。业务问题：{question}"
     if retry_note:
         user += f"\n\n上一版 SQL 未通过安全校验：{retry_note}\n请只改用允许的视图与函数后重新输出（仍只输出 JSON）。"
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, system=system_prompt(),
                                    user_content=user, temperature=0.0, max_tokens=900, response_json=True,
                                    agent_id=AGENT_ID, skill_version=skill_version, run_id=run_id,
                                    call_data_class=skill_data_class,
@@ -184,7 +185,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str, *,
 
     # ── C-R06 SMQ 优先路径：模型只出语义查询 → 确定性编译（无 SQL 通道；失败回退直出 SQL 老路径）──
     # 审计三件齐（SMQ + 编译 SQL + guard 判定同存）：smq_raw 记模型语义输出、guard_verdict 记安全层结论
-    from .smq import SmqError, compile_smq, parse_smq
+    from .smq import compile_smq, parse_smq
 
     llm, data, sql_raw, note, rewritten, tables, turns = None, {}, None, "", None, [], 1
     smq_raw: str | None = None
@@ -199,7 +200,7 @@ async def ask(session: AsyncSession, p: PrincipalContext, question: str, *,
             '"order_by": {"column": "列", "dir": "desc"}, "limit": 100}。'
             "列名必须用资料里给的列；聚合在 metrics 里表达（sum:金额列 / avg:率列 / count）。"
             "只输出 JSON。")
-        smq_llm = await chat_completion(
+        smq_llm = await call_model(
             tenant_id=p.tenant_id, route_key=ROUTE_KEY, system=smq_system,
             user_content=f"用户问题：{question}\n\n可用视图与列口径：\n{schema_text()}",
             temperature=0.0, max_tokens=500, response_json=True,

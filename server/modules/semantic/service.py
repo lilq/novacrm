@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.log import get_logger
 from infra.snowflake import new_id
-from .models import SemanticDim, SemanticMetric, SemanticTerm
+from .models import SemanticMetric
 
 log = get_logger("semantic")
 

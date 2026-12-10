@@ -2,6 +2,7 @@
  * I6：拍照 OCR（名片/招标文件，EXIF 剥离 + RapidOCR）与语音纪要（自托管 ASR）双入口，
  * 识别文本回填输入框进入同一 AI 录入链路（拍照建档，PRD §5.10/§6 APP 主场）。 */
 
+import { EmptyState } from "../components/ui";
 import React, { useRef, useState } from "react";
 import { Alert, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { launchCamera, launchImageLibrary } from "react-native-image-picker";
@@ -10,6 +11,7 @@ import AudioRecorderPlayer, { AVEncodingOption } from "react-native-audio-record
 import { apiPost } from "../api/client";
 import { ocrPhoto, transcribeAudio, voiceAgent } from "../api/media";
 import { AiBadge, AiUiRenderer, UiComponentSpec } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 interface CaptureResult {
   action_id: string;
@@ -210,10 +212,8 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
     <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
       {!result && (
         <>
-          <Text style={styles.hint}>
-            把刚才的拜访/电话沟通用几句话描述出来，AI 自动生成线索（时间、金额、联系人自动结构化）。
-            输出是提案卡，确认后才写入系统。也可拍照建档（名片/招标文件 → OCR）或录语音转纪要。
-          </Text>
+          <EmptyState>把刚才的拜访/电话沟通用几句话描述出来，AI 自动生成线索（时间、金额、联系人自动结构化）。
+            输出是提案卡，确认后才写入系统。也可拍照建档（名片/招标文件 → OCR）或录语音转纪要。</EmptyState>
           <View style={styles.mediaRow}>
             <TouchableOpacity style={styles.mediaBtn} onPress={() => pickPhoto(true)} disabled={busy}>
               <Text style={styles.mediaBtnText}>📷 拍照 OCR</Text>
@@ -247,6 +247,7 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
             </View>
           )}
           <TextInput
+            testID="ai-capture-input"
             style={[styles.input, { height: 120 }]}
             placeholder="例：今天下午拜访了杭州湾建设集团的王总，对接总部大楼幕墙项目，意向金额800万，客户关注工期，下一步发方案，电话13911112222（拍照/录音识别的文本自动填到这里）"
             value={raw}
@@ -310,7 +311,7 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
             <Text style={styles.buttonText}>{busy ? "写入中…" : establish ? "✅ 确认并立项（四对象）" : "✅ 确认采纳（创建线索）"}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.rejectButton} onPress={() => decide(false)} disabled={busy}>
-            <Text style={{ color: "#6b7280", textAlign: "center" }}>拒绝采纳</Text>
+            <Text style={{ color: colors.mutedForeground, textAlign: "center" }}>拒绝采纳</Text>
           </TouchableOpacity>
         </>
       )}
@@ -319,32 +320,31 @@ export default function AiCaptureScreen({ navigation }: { navigation: { goBack: 
 }
 
 const styles = StyleSheet.create({
-  fieldInput: { flex: 1, borderWidth: 1, borderColor: "#e5e7eb", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 13, color: "#374151" },
-  notice: { fontSize: 12, color: "#b45309", backgroundColor: "#fffbeb", borderRadius: 8, padding: 8, marginTop: 4 },
+  fieldInput: { flex: 1, borderWidth: 1, borderColor: extraColors.hairline, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 13, color: extraColors.foregroundSoft },
+  notice: { fontSize: 12, color: extraColors.warning, backgroundColor: "#fffbeb", borderRadius: 8, padding: 8, marginTop: 4 },
   establishRow: { flexDirection: "row", backgroundColor: "#eef2ff", borderRadius: 6, padding: 10, marginBottom: 8 },
   establishCheck: { color: "#4338ca", fontSize: 14, marginRight: 6 },
   establishText: { color: "#334155", fontSize: 12, flex: 1, lineHeight: 17 },
-  container: { flex: 1, padding: 16, backgroundColor: "#f5f6f8" },
-  hint: { fontSize: 13, color: "#6b7280", marginBottom: 12, lineHeight: 20 },
-  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14, textAlignVertical: "top" },
-  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 14, alignItems: "center", marginBottom: 10 },
-  confirm: { backgroundColor: "#16a34a" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  container: { flex: 1, padding: 16, backgroundColor: extraColors.surfaceAlt },
+  input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14, textAlignVertical: "top" },
+  button: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: "center", marginBottom: 10 },
+  confirm: { backgroundColor: extraColors.successSolid },
+  buttonText: { color: extraColors.white, fontWeight: "600" },
   rejectButton: { padding: 12, alignItems: "center" },
-  error: { color: "#dc2626", backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 10, fontSize: 13 },
+  error: { color: colors.destructive, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 10, fontSize: 13 },
   metaCard: { backgroundColor: "#eff6ff", borderRadius: 10, padding: 10, marginBottom: 10 },
-  metaText: { fontSize: 12, color: "#1d4ed8" },
-  fieldRow: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 6, flexDirection: "row" },
-  fieldLabel: { fontSize: 13, color: "#6b7280", width: 90 },
+  metaText: { fontSize: 12, color: colors.accentForeground },
+  fieldRow: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 6, flexDirection: "row" },
+  fieldLabel: { fontSize: 13, color: colors.mutedForeground, width: 90 },
   fieldValue: { fontSize: 13 },
-  evidence: { fontSize: 11, color: "#16a34a", marginTop: 2 },
+  evidence: { fontSize: 11, color: extraColors.successSolid, marginTop: 2 },
   mediaRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
-  mediaBtn: { backgroundColor: "#fff", borderRadius: 10, borderWidth: 1, borderColor: "#e5e7eb", paddingVertical: 10, paddingHorizontal: 12, flex: 1, alignItems: "center" },
-  mediaBtnText: { fontSize: 12, color: "#374151" },
-  recordingBtn: { backgroundColor: "#fee2e2", borderColor: "#fca5a5" },
-  stage: { fontSize: 12, color: "#1d4ed8", backgroundColor: "#eff6ff", borderRadius: 8, padding: 8, marginBottom: 10 },
-  meta: { fontSize: 11, color: "#6b7280" },
-  voiceBox: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 10, gap: 6 },
-  voiceAnswer: { fontSize: 13, color: "#1f2937", lineHeight: 19 },
+  mediaBtn: { backgroundColor: extraColors.white, borderRadius: 10, borderWidth: 1, borderColor: extraColors.hairline, paddingVertical: 10, paddingHorizontal: 12, flex: 1, alignItems: "center" },
+  mediaBtnText: { fontSize: 12, color: extraColors.foregroundSoft },
+  recordingBtn: { backgroundColor: extraColors.dangerBg, borderColor: "#fca5a5" },
+  stage: { fontSize: 12, color: colors.accentForeground, backgroundColor: "#eff6ff", borderRadius: 8, padding: 8, marginBottom: 10 },
+  meta: { fontSize: 11, color: colors.mutedForeground },
+  voiceBox: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 10, gap: 6 },
+  voiceAnswer: { fontSize: 13, color: colors.sidebarAccent, lineHeight: 19 },
   voicePlan: { fontSize: 12, color: "#4f46e5" },
 });

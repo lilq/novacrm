@@ -7,8 +7,10 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
 import { session } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const fmtDay = (s: string | null) => (s ? s.slice(0, 10) : "");
 
@@ -59,13 +61,13 @@ export function CalendarScreen() {
     <View style={{ flex: 1 }}>
       <View style={S.regBar}>
         <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => shiftMonth(-1)}><Text style={{ fontSize: 13 }}>‹</Text></TouchableOpacity>
-        <Text style={{ fontSize: 15, fontWeight: "600", color: "#111827" }}>{month}</Text>
+        <Text style={{ fontSize: 15, fontWeight: "600", color: colors.foreground }}>{month}</Text>
         <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => shiftMonth(1)}><Text style={{ fontSize: 13 }}>›</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn, S.btnPlain, { marginLeft: "auto" }]} onPress={() => setMonth(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`)}>
-          <Text style={{ fontSize: 12, color: "#374151" }}>回到本月</Text>
+          <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>回到本月</Text>
         </TouchableOpacity>
       </View>
-      {error ? <Text style={S.empty}>{error}</Text> : (
+      {error ? <EmptyState text={error} /> : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
           {days.map((day) => (
             <View key={day} style={S.card}>
@@ -74,11 +76,11 @@ export function CalendarScreen() {
                 <Text key={`v${v.id}`} style={S.meta}>📍 拜访({v.visit_type ?? "-"}):{v.purpose ?? "-"} · {v.status === 1 ? "已完成" : "计划"} · {v.creator_name ?? "-"}</Text>
               ))}
               {byDay[day].tasks.map((t) => (
-                <Text key={`t${t.id}`} style={[S.meta, { color: t.status === 2 ? "#9ca3af" : "#b45309" }]}>✅ 任务:{t.title} · {t.status === 2 ? "已完成" : "截止"}</Text>
+                <Text key={`t${t.id}`} style={[S.meta, { color: t.status === 2 ? extraColors.subtle : extraColors.warning }]}>✅ 任务:{t.title} · {t.status === 2 ? "已完成" : "截止"}</Text>
               ))}
             </View>
           ))}
-          {!days.length && <Text style={S.empty}>{month} 本月无拜访计划与任务截止</Text>}
+          {!days.length && <EmptyState>{month} 本月无拜访计划与任务截止</EmptyState>}
           <Text style={S.meta}>口径:拜访按计划时间、任务按截止时间聚合(数据权限随服务端 scope);新计划/任务的创建分别在「签到」与「任务」Tab。</Text>
         </ScrollView>
       )}
@@ -160,8 +162,8 @@ export function AccountScreen() {
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
-      {msg && <Text style={[S.notice, { color: msg.includes("已") || msg.includes("密码已") ? "#166534" : "#dc2626" }]}>{msg}</Text>}
-      {error && <Text style={[S.notice, { color: "#dc2626", backgroundColor: "#fef2f2" }]}>{error}</Text>}
+      {msg && <Text style={[S.notice, { color: msg.includes("已") || msg.includes("密码已") ? extraColors.success : colors.destructive }]}>{msg}</Text>}
+      {error && <Text style={[S.notice, { color: colors.destructive, backgroundColor: "#fef2f2" }]}>{error}</Text>}
       {me && (
         <View style={S.card}>
           <Text style={S.cardTitle}>个人资料</Text>
@@ -178,25 +180,25 @@ export function AccountScreen() {
         <TouchableOpacity
           style={[S.btn, S.btnPrimary, (pw.new_password.length < 8 || !pw.old_password) && { opacity: 0.5 }, { marginTop: 8, alignSelf: "flex-start" }]}
           onPress={changePw}>
-          <Text style={{ fontSize: 12, color: "#fff" }}>修改密码</Text>
+          <Text style={{ fontSize: 12, color: extraColors.white }}>修改密码</Text>
         </TouchableOpacity>
       </View>
       <View style={S.card}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text style={S.cardTitle}>登录会话</Text>
           <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => revoke({ all: true })}>
-            <Text style={{ fontSize: 11, color: "#991b1b" }}>下线其他全部</Text>
+            <Text style={{ fontSize: 11, color: extraColors.dangerStrong }}>下线其他全部</Text>
           </TouchableOpacity>
         </View>
         {sessions.map((s2) => (
           <View key={s2.sid} style={S.timelineRow}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12, color: "#374151" }} numberOfLines={1}>{s2.ua || "-"}</Text>
+              <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }} numberOfLines={1}>{s2.ua || "-"}</Text>
               <Text style={S.meta}>{s2.ip || "-"} · 剩余 {s2.expires_in_days} 天{s2.current ? " · 当前设备" : ""}</Text>
             </View>
             {!s2.current && (
               <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => revoke({ sid: s2.sid })}>
-                <Text style={{ fontSize: 11, color: "#991b1b" }}>下线</Text>
+                <Text style={{ fontSize: 11, color: extraColors.dangerStrong }}>下线</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -207,40 +209,40 @@ export function AccountScreen() {
         <Text style={S.cardTitle}>两步验证(MFA / TOTP)</Text>
         {me?.mfa_enabled ? (
           <>
-            <Text style={{ color: "#166534", fontSize: 12, marginTop: 4 }}>已启用——登录时需输入认证器验证码。</Text>
+            <Text style={{ color: extraColors.success, fontSize: 12, marginTop: 4 }}>已启用——登录时需输入认证器验证码。</Text>
             <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
               <TextInput style={S.inlineInput} placeholder="验证码" keyboardType="number-pad" value={mfa.code ?? ""} onChangeText={(v) => setMfa({ ...mfa, code: v })} />
-              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => mfaAction("disable")}><Text style={{ fontSize: 11, color: "#991b1b" }}>关闭 MFA</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => mfaAction("disable")}><Text style={{ fontSize: 11, color: extraColors.dangerStrong }}>关闭 MFA</Text></TouchableOpacity>
             </View>
           </>
         ) : mfa.secret ? (
           <>
             <Text style={S.meta}>认证器扫码/手动输入密钥后,输入 6 位验证码确认:</Text>
-            <Text style={{ fontFamily: "monospace", fontSize: 12, color: "#111827", marginTop: 6 }}>{mfa.secret}</Text>
+            <Text style={{ fontFamily: "monospace", fontSize: 12, color: colors.foreground, marginTop: 6 }}>{mfa.secret}</Text>
             <View style={{ flexDirection: "row", gap: 6, marginTop: 8, alignItems: "center" }}>
               <TextInput style={S.inlineInput} placeholder="6 位验证码" keyboardType="number-pad" value={mfa.code ?? ""} onChangeText={(v) => setMfa({ ...mfa, code: v })} />
-              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => mfaAction("enable")}><Text style={{ fontSize: 11, color: "#fff" }}>确认启用</Text></TouchableOpacity>
-              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setMfa({})}><Text style={{ fontSize: 11, color: "#6b7280" }}>取消</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => mfaAction("enable")}><Text style={{ fontSize: 11, color: extraColors.white }}>确认启用</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => setMfa({})}><Text style={{ fontSize: 11, color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
             </View>
           </>
         ) : (
           <TouchableOpacity style={[S.btn, S.btnPlain, { alignSelf: "flex-start", marginTop: 4 }]} onPress={mfaSetup}>
-            <Text style={{ fontSize: 12, color: "#2563eb" }}>绑定两步验证</Text>
+            <Text style={{ fontSize: 12, color: colors.primary }}>绑定两步验证</Text>
           </TouchableOpacity>
         )}
       </View>
       {recovery.length > 0 && (
         <View style={[S.card, { borderWidth: 1, borderColor: "#f59e0b" }]}>
-          <Text style={[S.cardTitle, { color: "#b45309" }]}>恢复码(只显示这一次,请离线保存)</Text>
+          <Text style={[S.cardTitle, { color: extraColors.warning }]}>恢复码(只显示这一次,请离线保存)</Text>
           <Text style={S.meta}>认证器丢失时每个恢复码可登录一次;关闭 MFA 会作废全部恢复码。</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
             {recovery.map((c) => (
-              <Text key={c} style={{ fontFamily: "monospace", fontSize: 12, color: "#f9fafb",
-                                     backgroundColor: "#111827", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4 }}>{c}</Text>
+              <Text key={c} style={{ fontFamily: "monospace", fontSize: 12, color: extraColors.canvas,
+                                     backgroundColor: colors.foreground, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4 }}>{c}</Text>
             ))}
           </View>
           <TouchableOpacity style={[S.btn, S.btnPrimary, { alignSelf: "flex-start", marginTop: 8 }]} onPress={() => setRecovery([])}>
-            <Text style={{ fontSize: 11, color: "#fff" }}>我已保存</Text>
+            <Text style={{ fontSize: 11, color: extraColors.white }}>我已保存</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -248,14 +250,14 @@ export function AccountScreen() {
         <Text style={S.cardTitle}>隐私与同意(撤回即停采集并删除数据,留痕可导出)</Text>
         {consents.map((c) => (
           <View key={c.consent_type} style={S.timelineRow}>
-            <Text style={{ flex: 1, fontSize: 12, color: "#374151" }}>
+            <Text style={{ flex: 1, fontSize: 12, color: extraColors.foregroundSoft }}>
               {{ track: "行踪轨迹(外勤定位)", ocr: "拍照 OCR", asr: "语音转写", contacts: "通讯录", privacy_policy: "隐私政策" }[c.consent_type] ?? c.consent_type}
             </Text>
-            <Text style={{ fontSize: 11, color: c.granted ? "#166534" : "#9ca3af" }}>{c.granted ? "已同意" : "未同意"}</Text>
+            <Text style={{ fontSize: 11, color: c.granted ? extraColors.success : extraColors.subtle }}>{c.granted ? "已同意" : "未同意"}</Text>
             <TouchableOpacity
               style={[S.btn, S.btnPlain, { paddingVertical: 4, paddingHorizontal: 8 }]}
               onPress={() => consentAction(c.consent_type, c.granted ? "revoke" : "grant")}>
-              <Text style={{ fontSize: 11, color: c.granted ? "#991b1b" : "#2563eb" }}>{c.granted ? "撤回" : "同意"}</Text>
+              <Text style={{ fontSize: 11, color: c.granted ? extraColors.dangerStrong : colors.primary }}>{c.granted ? "撤回" : "同意"}</Text>
             </TouchableOpacity>
           </View>
         ))}
@@ -266,7 +268,7 @@ export function AccountScreen() {
         <TouchableOpacity
           style={[S.btn, S.btnPlain, { marginTop: 8, alignSelf: "flex-start" }]}
           onPress={() => session.logout()}>
-          <Text style={{ fontSize: 12, color: "#991b1b" }}>退出登录</Text>
+          <Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>退出登录</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -298,20 +300,20 @@ export function AiEndpointsScreen() {
   }, []));
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
-      {error && <Text style={[S.notice, { color: "#dc2626", backgroundColor: "#fef2f2" }]}>{error}</Text>}
+      {error && <Text style={[S.notice, { color: colors.destructive, backgroundColor: "#fef2f2" }]}>{error}</Text>}
       {(rows ?? []).map((e) => (
         <View key={e.endpoint_id} style={S.card}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <Text style={S.cardTitle}>{e.endpoint_id}</Text>
-            <Text style={[S.badge, { backgroundColor: e.kind === "prod" ? "#dcfce7" : "#fef3c7", color: e.kind === "prod" ? "#166534" : "#b45309" }]}>{e.kind === "prod" ? "生产" : "开发档(smoke)"}</Text>
-            <Text style={[S.badge, { backgroundColor: e.status === "active" ? "#dcfce7" : "#f3f4f6", color: e.status === "active" ? "#166534" : "#6b7280" }]}>{e.status}</Text>
+            <Text style={[S.badge, { backgroundColor: e.kind === "prod" ? extraColors.successBg : "#fef3c7", color: e.kind === "prod" ? extraColors.success : extraColors.warning }]}>{e.kind === "prod" ? "生产" : "开发档(smoke)"}</Text>
+            <Text style={[S.badge, { backgroundColor: e.status === "active" ? extraColors.successBg : colors.secondary, color: e.status === "active" ? extraColors.success : colors.mutedForeground }]}>{e.status}</Text>
           </View>
           <Text style={S.meta}>{e.provider} · {e.ctx_window.toLocaleString()} ctx · 能力 {e.capabilities.join("/")}</Text>
           <Text style={S.meta}>承载 {e.serving} · 数据密级适配 {FIT_LABEL[e.data_policy_fit] ?? e.data_policy_fit} · 证据级 {e.evidence_tier ?? "-"}</Text>
         </View>
       ))}
-      {rows && !rows.length && <Text style={S.empty}>登记表为空</Text>}
-      {!rows && !error && <Text style={S.empty}>加载中…</Text>}
+      {rows && !rows.length && <EmptyState text="登记表为空" />}
+      {!rows && !error && <EmptyState text="加载中…" />}
       <Text style={S.meta}>登记载体 = ai/config/model_endpoints*.yaml(机检权威);新增端点走配置评审(模型侧变更 = 发布事件)。数据密级四档与调用白名单在 ToolSpec(AI_SECURITY §5.3):L4 无条件脱敏、禁入 prompt。</Text>
     </ScrollView>
   );
@@ -319,19 +321,18 @@ export function AiEndpointsScreen() {
 
 const S = StyleSheet.create({
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  meta: { fontSize: 12, color: "#9ca3af", marginTop: 3, lineHeight: 17 },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  meta: { fontSize: 12, color: extraColors.subtle, marginTop: 3, lineHeight: 17 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10, fontSize: 12 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: "#f5f6f8" },
-  btnPlain: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: "#f5f6f8" },
-  btnPrimary: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: "#2563eb" },
-  timelineRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: extraColors.surfaceAlt },
+  btnPlain: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center", backgroundColor: colors.primary },
+  timelineRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary },
 });

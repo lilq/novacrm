@@ -2,6 +2,7 @@
  *
  * 记忆只是历史参考：与业务数据冲突时以业务数据为准，不参与任何授权判断。能写哪些内容由键注册表决定
  * （服务端校验：键白名单、联系方式/敏感信息不入记忆、注入特征强制待审）；销售代表只能管理与自己相关的记忆。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -41,36 +42,36 @@ export function MemoryTable({ rows, onChanged, empty = "还没有相关的记忆
   return (
     <>
       <Notice msg={m.msg} />
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-500"><tr><th className={TH}>内容</th><th className={TH}>信任</th><th className={TH}>状态</th><th className={TH}>来源</th><th className={TH}>记录时间</th><th className={TH}>操作</th></tr></thead>
-              <tbody>
+            <Table className="w-full text-sm">
+              <TableHeader className="bg-secondary text-muted-foreground"><TableRow><TableHead className={TH}>内容</TableHead><TableHead className={TH}>信任</TableHead><TableHead className={TH}>状态</TableHead><TableHead className={TH}>来源</TableHead><TableHead className={TH}>记录时间</TableHead><TableHead className={TH}>操作</TableHead></TableRow></TableHeader>
+              <TableBody>
                 {rows.map((r) => (
-                  <tr key={r.id} className="border-t align-top">
-                    <td className={`${TD} max-w-md`}>
+                  <TableRow key={r.id} className="border-t align-top">
+                    <TableCell className={`${TD} max-w-md`}>
                       <span className="font-medium">{r.value_text || "（正文已清除）"}</span>
                       <div className="text-xs text-gray-400 mt-0.5">{MEM_KEY_LABELS[r.mem_key] ?? r.mem_key}{r.pinned ? " · 已置顶" : ""}</div>
-                      {r.evidence?.[0]?.quotes?.[0] && <div className="text-xs text-gray-500 mt-1">依据：「{r.evidence[0].quotes[0]}」</div>}
-                    </td>
-                    <td className={TD}><Badge tone={TRUST_TONE[r.trust_level] ?? "gray"}>{r.trust_label}</Badge></td>
-                    <td className={TD}><Badge tone={STATUS_TONE[r.status] ?? "gray"}>{r.status_label}</Badge></td>
-                    <td className={`${TD} text-gray-500`}>{r.author_agent_id === "member" ? "成员添加" : "AI 抽取"}</td>
-                    <td className={`${TD} text-gray-500`}>{fmtTime(r.recorded_at)}</td>
-                    <td className={TD}>
+                      {r.evidence?.[0]?.quotes?.[0] && <div className="text-xs text-muted-foreground mt-1">依据：「{r.evidence[0].quotes[0]}」</div>}
+                    </TableCell>
+                    <TableCell className={TD}><Badge tone={TRUST_TONE[r.trust_level] ?? "gray"}>{r.trust_label}</Badge></TableCell>
+                    <TableCell className={TD}><Badge tone={STATUS_TONE[r.status] ?? "gray"}>{r.status_label}</Badge></TableCell>
+                    <TableCell className={`${TD} text-muted-foreground`}>{r.author_agent_id === "member" ? "成员添加" : "AI 抽取"}</TableCell>
+                    <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(r.recorded_at)}</TableCell>
+                    <TableCell className={TD}>
                       {(r.status === 0 || r.status === 1) && (
                         <div className="flex flex-wrap gap-1">
-                          {r.status === 0 && <button className={BTN_PLAIN} disabled={act.isPending} onClick={() => act.mutate({ id: r.id, op: "confirm" })}>确认</button>}
-                          <button className={BTN_PLAIN} disabled={act.isPending} onClick={() => act.mutate({ id: r.id, op: "pin", body: { pinned: !r.pinned } })}>{r.pinned ? "取消置顶" : "置顶"}</button>
-                          {r.status === 1 && <button className={BTN_PLAIN} disabled={act.isPending}
-                            onClick={() => act.mutate({ id: r.id, op: "invalidate", body: { reason: window.prompt("这条记忆为什么已不成立？（可选）") || null } })}>标记失效</button>}
-                          <button className="border border-red-300 text-red-600 rounded px-3 py-1.5 text-xs hover:bg-red-50 disabled:opacity-50"
-                            onClick={() => { if (window.confirm("删除这条记忆？正文与向量将被清除，仅保留墓碑元数据供审计。")) act.mutate({ id: r.id, op: "forget" }); }}>删除</button>
+                          {r.status === 0 && <Button className={BTN_PLAIN} disabled={act.isPending} onClick={() => act.mutate({ id: r.id, op: "confirm" })}>确认</Button>}
+                          <Button className={BTN_PLAIN} disabled={act.isPending} onClick={() => act.mutate({ id: r.id, op: "pin", body: { pinned: !r.pinned } })}>{r.pinned ? "取消置顶" : "置顶"}</Button>
+                          {r.status === 1 && <Button className={BTN_PLAIN} disabled={act.isPending}
+                            onClick={() => act.mutate({ id: r.id, op: "invalidate", body: { reason: window.prompt("这条记忆为什么已不成立？（可选）") || null } })}>标记失效</Button>}
+                          <Button className="border border-destructive/40 text-destructive rounded px-3 py-1.5 text-xs hover:bg-red-50 disabled:opacity-50"
+                            onClick={() => { if (window.confirm("删除这条记忆？正文与向量将被清除，仅保留墓碑元数据供审计。")) act.mutate({ id: r.id, op: "forget" }); }}>删除</Button>
                         </div>
                       )}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
       {!rows.length && <div className="p-6 text-sm text-gray-400 text-center">{empty}</div>}
     </>
   );
@@ -114,25 +115,25 @@ export function MemoryPanel({ anchorType, anchorId }: { anchorType: "customer" |
   return (
     <Panel title={`AI 记住的（锚定到此${anchorType === "customer" ? "客户" : anchorType === "project" ? "项目" : "联系人"}）`}>
       {disabled ? (
-          <div className="p-4 text-sm text-gray-500">{errMsg(keys.error, "记忆功能不可用")}</div>
+          <div className="p-4 text-sm text-muted-foreground">{errMsg(keys.error, "记忆功能不可用")}</div>
         ) : (
           <div className="p-4 space-y-3 text-sm">
             <Notice msg={m.msg} />
-            <div className="text-xs text-gray-500">记忆是历史记录的参考信息，与业务数据冲突时以业务数据为准；不参与任何授权判断。手机号、证件号等联系方式与敏感个人信息不会入记忆。</div>
+            <div className="text-xs text-muted-foreground">记忆是历史记录的参考信息，与业务数据冲突时以业务数据为准；不参与任何授权判断。手机号、证件号等联系方式与敏感个人信息不会入记忆。</div>
             <div className="flex flex-wrap gap-2 items-end">
-              <select className={INPUT} value={key} onChange={(e) => setKey(e.target.value)}>
+              <NativeSelect className={INPUT} value={key} onChange={(e) => setKey(e.target.value)}>
                 <option value="">记一条…</option>
                 {usable.map((k) => <option key={k.mem_key} value={k.mem_key}>{MEM_KEY_LABELS[k.mem_key] ?? k.mem_key}</option>)}
-              </select>
-              <input className={`${INPUT} flex-1 min-w-56`} placeholder="一句话（≤500 字），如：偏好装配式钢结构方案" maxLength={500} value={value} onChange={(e) => setValue(e.target.value)} />
-              <button className={BTN} disabled={!key || value.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>添加</button>
+              </NativeSelect>
+              <Input className={`${INPUT} flex-1 min-w-56`} placeholder="一句话（≤500 字），如：偏好装配式钢结构方案" maxLength={500} value={value} onChange={(e) => setValue(e.target.value)} />
+              <Button className={BTN} disabled={!key || value.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>添加</Button>
             </div>
-            <details className="text-xs text-gray-500">
+            <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer">从一段沟通记录里自动找出值得记住的内容</summary>
               <div className="mt-2 flex flex-col gap-2">
-                <textarea className={`${INPUT} w-full`} rows={3} minLength={10} maxLength={4000} placeholder="粘贴拜访/沟通记录（10–4000 字）——由 AI 找出偏好、承诺事项等；只有通过逐字证据校验的内容才会记下"
+                <Textarea className={`${INPUT} w-full`} rows={3} minLength={10} maxLength={4000} placeholder="粘贴拜访/沟通记录（10–4000 字）——由 AI 找出偏好、承诺事项等；只有通过逐字证据校验的内容才会记下"
                   value={text} onChange={(e) => setText(e.target.value)} />
-                <div><button className={BTN_PLAIN} disabled={text.trim().length < 10 || extract.isPending} onClick={() => extract.mutate()}>{extract.isPending ? "提交中…" : extracting ? "抽取中…" : "开始抽取"}</button></div>
+                <div><Button className={BTN_PLAIN} disabled={text.trim().length < 10 || extract.isPending} onClick={() => extract.mutate()}>{extract.isPending ? "提交中…" : extracting ? "抽取中…" : "开始抽取"}</Button></div>
               </div>
             </details>
             {list.isError && <Notice msg={{ kind: "err", text: errMsg(list.error, "记忆加载失败") }} />}

@@ -2,7 +2,7 @@
 from datetime import datetime  # noqa: F401
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, Numeric, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Numeric, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin

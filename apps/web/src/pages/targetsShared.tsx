@@ -1,4 +1,5 @@
 /** 目标/绩效共用：目标树节点的类型、标签与展平（P23 目标树 / P24 达成看板 / P59 集团目标共用）。 */
+import { TableCell as UiTableCell } from "@/components/ui/table";
 import type { ReactNode } from "react";
 import { Badge } from "./i7ui";
 
@@ -51,7 +52,7 @@ export function RateBar({ rate }: { rate: number | null }) {
   const w = Math.min(100, Math.max(0, rate));
   return (
     <div className="flex items-center gap-2 min-w-40">
-      <div className="flex-1 h-2 bg-gray-100 rounded overflow-hidden">
+      <div className="flex-1 h-2 bg-secondary rounded overflow-hidden">
         <div className={`h-full ${rate >= 100 ? "bg-green-500" : rate >= 60 ? "bg-blue-500" : "bg-amber-500"}`} style={{ width: `${w}%` }} />
       </div>
       <span className="text-sm w-16 text-right">{rate.toFixed(1)}%</span>
@@ -65,5 +66,5 @@ export function StatusBadge({ status, label }: { status: number; label?: string 
 }
 
 export function TableCell({ children, muted }: { children: ReactNode; muted?: boolean }) {
-  return <td className={`px-4 py-2.5 ${muted ? "text-gray-500" : ""}`}>{children}</td>;
+  return <UiTableCell className={muted ? "text-muted-foreground" : ""}>{children}</UiTableCell>;
 }

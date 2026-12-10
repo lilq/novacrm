@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
 from modules.crm.models import CrmActivity, CrmCustomer, CrmLead, CrmTask
-from modules.identity.models import SysMembership
 from ..deps import require_principal
 from .flags import is_flag_on
 from modules.identity.service import PrincipalContext

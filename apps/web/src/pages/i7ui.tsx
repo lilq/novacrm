@@ -1,17 +1,21 @@
 /** I7 页面共用小件：统一的表头/单元格类名、提示条、徽标、宽弹窗与错误回执。
  *
  * 项目没有组件库（Tailwind + 手写类名），这里只收敛重复的类名与回执逻辑，不引入新依赖。 */
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Badge as UiBadge } from "@/components/ui/badge";
 
 export const TH = "text-left px-4 py-2.5 font-normal";
 export const TD = "px-4 py-2.5";
-export const BTN = "bg-blue-600 text-white rounded px-3 py-1.5 text-sm hover:bg-blue-700 disabled:opacity-50";
-export const BTN_PLAIN = "border rounded px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50";
-export const BTN_DANGER = "border border-red-300 text-red-600 rounded px-3 py-1.5 text-sm hover:bg-red-50 disabled:opacity-50";
-export const INPUT = "border rounded px-2 py-1.5 text-sm";
-export const CARD = "bg-white rounded-lg shadow";
+// 阶段 1.4：常量值改走语义 token（值 = 迁移前实测色值），27 个消费页零改动即纳入设计系统。
+export const BTN = "bg-primary text-primary-foreground rounded px-3 py-1.5 text-sm hover:bg-primary/90 disabled:opacity-50";
+export const BTN_PLAIN = "border border-border rounded px-3 py-1.5 text-sm hover:bg-secondary disabled:opacity-50";
+export const BTN_DANGER = "border border-destructive/40 text-destructive rounded px-3 py-1.5 text-sm hover:bg-red-50 disabled:opacity-50";
+export const INPUT = "border border-input bg-background rounded px-2 py-1.5 text-sm";
+export const CARD = "bg-card text-card-foreground rounded-lg shadow";
 
 export const errMsg = (e: unknown, fallback: string): string => (e instanceof ApiError ? e.message : fallback);
 
@@ -37,16 +41,13 @@ export function Notice({ msg }: { msg: Msg }) {
 }
 
 export type Tone = "gray" | "green" | "amber" | "red" | "blue";
-const TONES: Record<Tone, string> = {
-  gray: "bg-gray-100 text-gray-500",
-  green: "bg-green-100 text-green-700",
-  amber: "bg-amber-100 text-amber-700",
-  red: "bg-red-100 text-red-700",
-  blue: "bg-blue-50 text-blue-700",
-};
+/** tone → 原子 tone 的映射（阶段 1.4）：色阶不变，只是实现改由 `components/ui/badge` 统一维护。 */
+const TONE_ALIAS = {
+  gray: "neutral", green: "success", amber: "warning", red: "danger", blue: "info",
+} as const;
 
 export function Badge({ tone = "gray", children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={`text-xs rounded px-1.5 py-0.5 ${TONES[tone]}`}>{children}</span>;
+  return <UiBadge tone={TONE_ALIAS[tone]}>{children}</UiBadge>;
 }
 
 export function PageHead({ page, title, desc, right }: { page: string; title: string; desc?: string; right?: ReactNode }) {
@@ -56,7 +57,7 @@ export function PageHead({ page, title, desc, right }: { page: string; title: st
         <h2 className="text-lg font-semibold">
           {title} <span className="text-xs text-gray-400 font-normal">{page}</span>
         </h2>
-        {desc && <div className="text-xs text-gray-500 mt-1 max-w-3xl">{desc}</div>}
+        {desc && <div className="text-xs text-muted-foreground mt-1 max-w-3xl">{desc}</div>}
       </div>
       {right && <div className="flex gap-2 items-center shrink-0">{right}</div>}
     </div>
@@ -105,7 +106,7 @@ export function PeriodPicker({ value, onChange }: { value: string; onChange: (v:
   const year = y || String(now.getFullYear());
   return (
     <div className="flex gap-1 text-sm">
-      <select className={INPUT} value={kind} onChange={(e) => {
+      <NativeSelect className={INPUT} value={kind} onChange={(e) => {
         if (e.target.value === "y") onChange(year);
         else if (e.target.value === "q") onChange(`${year}-Q${Math.floor(now.getMonth() / 3) + 1}`);
         else onChange(`${year}-${String(now.getMonth() + 1).padStart(2, "0")}`);
@@ -113,22 +114,22 @@ export function PeriodPicker({ value, onChange }: { value: string; onChange: (v:
         <option value="y">年度</option>
         <option value="q">季度</option>
         <option value="m">月度</option>
-      </select>
-      <input className={`${INPUT} w-20`} value={year} onChange={(e) => {
+      </NativeSelect>
+      <Input className={`${INPUT} w-20`} value={year} onChange={(e) => {
         const yy = e.target.value.replace(/\D/g, "").slice(0, 4);
         if (kind === "y") onChange(yy);
         else if (kind === "q") onChange(`${yy}${value.slice(4)}`);
         else onChange(`${yy}${value.slice(4)}`);
       }} placeholder="YYYY" />
       {kind === "q" && (
-        <select className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
+        <NativeSelect className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
           {["Q1", "Q2", "Q3", "Q4"].map((q) => <option key={q} value={q}>{q}</option>)}
-        </select>
+        </NativeSelect>
       )}
       {kind === "m" && (
-        <select className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
+        <NativeSelect className={INPUT} value={value.slice(5)} onChange={(e) => onChange(`${year}-${e.target.value}`)}>
           {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => <option key={m} value={m}>{m}月</option>)}
-        </select>
+        </NativeSelect>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 /** P08 客户 360：客户 + 联系人 + 商机 + 时间线。 */
+import { Button, Input } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
@@ -20,9 +21,9 @@ function AiProfileCard({ customerId }: { customerId: string }) {
   });
   if (!open) {
     return (
-      <button onClick={() => { setOpen(true); gen.mutate(); }} className="text-xs text-indigo-600 hover:underline">
+      <Button onClick={() => { setOpen(true); gen.mutate(); }} className="text-xs text-indigo-600 hover:underline">
         ✦ 生成 AI 画像（C-R07）
-      </button>
+      </Button>
     );
   }
   const d = gen.data?.data;
@@ -34,28 +35,28 @@ function AiProfileCard({ customerId }: { customerId: string }) {
       <div className="flex items-center gap-2">
         <AiBadge />
         <span className="text-xs text-gray-400">判断由模型、事实数字为系统聚合 · 可重算</span>
-        <button onClick={() => gen.mutate()} disabled={gen.isPending} className="ml-auto text-xs text-indigo-600 hover:underline">
+        <Button onClick={() => gen.mutate()} disabled={gen.isPending} className="ml-auto text-xs text-indigo-600 hover:underline">
           {gen.isPending ? "生成中…" : "重新生成"}
-        </button>
-        <button onClick={() => setOpen(false)} className="text-xs text-gray-400">收起</button>
+        </Button>
+        <Button onClick={() => setOpen(false)} className="text-xs text-gray-400">收起</Button>
       </div>
       {gen.isPending && <div className="text-xs text-gray-400">AI 画像生成中…</div>}
       {gen.error instanceof Error && <DegradedNotice reason={gen.error.message} fallbackNote="稍后重试；画像不影响任何人工录入数据" />}
       {d && (
         <>
-          <div className="text-gray-800">{d.summary}</div>
+          <div className="text-foreground">{d.summary}</div>
           {d.risks?.length > 0 && (
             <ul className="space-y-1 text-xs">
               {d.risks.map((r, i) => (
                 <li key={i} className="flex items-start gap-1.5">
                   <span className="text-amber-600">⚠</span>
-                  <span className="text-gray-700">{r.point}</span>
+                  <span className="text-foreground">{r.point}</span>
                   {r.evidence_key && <span className="text-gray-400">（依据：{r.evidence_key}）</span>}
                 </li>
               ))}
             </ul>
           )}
-          {d.next_step && <div className="text-xs text-gray-600">下一步建议：{d.next_step}</div>}
+          {d.next_step && <div className="text-xs text-muted-foreground">下一步建议：{d.next_step}</div>}
           <SourcePanel rows={rows.slice(0, 8)} />
         </>
       )}
@@ -103,9 +104,9 @@ export default function Customer360() {
     <div className="space-y-4 max-w-4xl">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">{d.customer.customer_name} <span className="text-sm text-gray-400 ml-2">{d.customer.customer_code}</span></h2>
-        <Link to="/customers" className="text-sm text-gray-500 hover:text-blue-600">{t("common.back")}</Link>
+        <Link to="/customers" className="text-sm text-muted-foreground hover:text-primary">{t("common.back")}</Link>
       </div>
-      <div className="bg-white rounded-lg shadow p-5 grid grid-cols-3 gap-y-3 text-sm">
+      <div className="bg-background rounded-lg shadow p-5 grid grid-cols-3 gap-y-3 text-sm">
         <Field label={t("customers.col.owner")} value={d.customer.owner_user_id ?? "-"} />
         <Field label={t("customers.col.mobile")} value={d.customer.mobile_mask ?? "-"} />
         <Field label={t("customers.detail.scc")} value={d.customer.social_credit_code ?? "-"} />
@@ -116,24 +117,24 @@ export default function Customer360() {
         <Card title={
           <span className="flex items-center justify-between">
             <span>{`${t("customers.detail.contacts")}（${d.contacts.length}）`}</span>
-            <button onClick={() => setShowNewContact(true)} className="text-xs bg-blue-600 text-white rounded px-2 py-1">{t("customers.detail.newContact")}</button>
+            <Button onClick={() => setShowNewContact(true)} className="text-xs bg-primary text-white rounded px-2 py-1">{t("customers.detail.newContact")}</Button>
           </span>
         }>
           {d.contacts.map((c) => (
             <div key={c.id} className="flex justify-between py-1.5 border-b last:border-0 text-sm">
-              <span>{c.is_primary && <span className="text-blue-600 mr-1">{t("customers.detail.primary")}</span>}{c.name}</span>
-              <span className="text-gray-500">{c.mobile_mask ?? ""}</span>
+              <span>{c.is_primary && <span className="text-primary mr-1">{t("customers.detail.primary")}</span>}{c.name}</span>
+              <span className="text-muted-foreground">{c.mobile_mask ?? ""}</span>
             </div>
           ))}
         </Card>
         <Card title={
           <span className="flex items-center justify-between">
             <span>{`${t("customers.detail.opportunities")}（${d.opportunities.length}）`}</span>
-            <button onClick={() => setShowNewOpp(true)} className="text-xs bg-blue-600 text-white rounded px-2 py-1">{t("customers.detail.newOpp")}</button>
+            <Button onClick={() => setShowNewOpp(true)} className="text-xs bg-primary text-white rounded px-2 py-1">{t("customers.detail.newOpp")}</Button>
           </span>
         }>
           {d.opportunities.map((o) => (
-            <Link key={o.id} to={`/opportunities/${o.id}`} className="flex justify-between py-1.5 border-b last:border-0 text-sm hover:text-blue-600">
+            <Link key={o.id} to={`/opportunities/${o.id}`} className="flex justify-between py-1.5 border-b last:border-0 text-sm hover:text-primary">
               <span>{o.project_name}</span>
               <span className="text-gray-400">{o.stage_code ?? "-"}{o.end_type != null ? `（${t(`opportunities.endType.${END_TYPE_KEYS[o.end_type]}`)}）` : ""}</span>
             </Link>
@@ -142,13 +143,13 @@ export default function Customer360() {
       </div>
       <Card title="跟进记录">
         <div className="flex gap-2 mb-3">
-          <input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
+          <Input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && follow && addFollow.mutate()} />
-          <button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</button>
+          <Button disabled={!follow || addFollow.isPending} onClick={() => addFollow.mutate()} className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">{t("leads.detail.submit")}</Button>
         <div className="flex items-center gap-2 text-xs">
-          <button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-gray-50">
+          <Button type="button" onClick={locate} className="border rounded px-2 py-1 hover:bg-secondary">
             {geo.loading ? "定位中…" : geo.lat ? `📍 ${geo.lat.toFixed(5)}, ${geo.lng?.toFixed(5)}` : "📍 采集定位"}
-          </button>
+          </Button>
           {geo.error && <span className="text-amber-600">{geo.error}（可手动继续，但拜访真实性需定位）</span>}
         </div>
         </div>
@@ -156,7 +157,7 @@ export default function Customer360() {
       <Card title={t("customers.detail.timeline")}>
         {d.timeline.map((tm) => (
           <div key={tm.id} className="py-2 border-b last:border-0 text-sm">
-            <div className="text-gray-700">{tm.content}</div>
+            <div className="text-foreground">{tm.content}</div>
             <div className="text-xs text-gray-400">{fmtTime(tm.time)} · {tm.category}</div>
           </div>
         ))}
@@ -165,29 +166,29 @@ export default function Customer360() {
 
       {showNewOpp && (
         <Modal title={t("customers.detail.newOpp")} onClose={() => setShowNewOpp(false)}>
-          {createOpp.error instanceof Error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{createOpp.error.message}</div>}
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.oppName")} value={oppForm.project_name} onChange={(e) => setOppForm({ ...oppForm, project_name: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.intentAmount")} type="number" value={oppForm.estimate_amount} onChange={(e) => setOppForm({ ...oppForm, estimate_amount: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.col.tenderCode")} value={oppForm.tender_code} onChange={(e) => setOppForm({ ...oppForm, tender_code: e.target.value })} />
+          {createOpp.error instanceof Error && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{createOpp.error.message}</div>}
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.oppName")} value={oppForm.project_name} onChange={(e) => setOppForm({ ...oppForm, project_name: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.form.intentAmount")} type="number" value={oppForm.estimate_amount} onChange={(e) => setOppForm({ ...oppForm, estimate_amount: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("leads.col.tenderCode")} value={oppForm.tender_code} onChange={(e) => setOppForm({ ...oppForm, tender_code: e.target.value })} />
           <div className="flex justify-end gap-2 pt-2">
-            <button onClick={() => setShowNewOpp(false)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</button>
-            <button disabled={!oppForm.project_name || createOpp.isPending}
+            <Button onClick={() => setShowNewOpp(false)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</Button>
+            <Button disabled={!oppForm.project_name || createOpp.isPending}
               onClick={() => createOpp.mutate({ ...oppForm, estimate_amount: oppForm.estimate_amount ? Number(oppForm.estimate_amount) : null })}
-              className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">{t("common.create")}</button>
+              className="px-4 py-1.5 text-sm bg-primary text-white rounded disabled:opacity-50">{t("common.create")}</Button>
           </div>
         </Modal>
       )}
       {showNewContact && (
         <Modal title={t("customers.detail.newContact")} onClose={() => setShowNewContact(false)}>
-          {createContact.error instanceof Error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{createContact.error.message}</div>}
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.contactName")} value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.mobile")} value={contactForm.mobile} onChange={(e) => setContactForm({ ...contactForm, mobile: e.target.value })} />
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.post")} value={contactForm.post} onChange={(e) => setContactForm({ ...contactForm, post: e.target.value })} />
+          {createContact.error instanceof Error && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{createContact.error.message}</div>}
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.contactName")} value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.mobile")} value={contactForm.mobile} onChange={(e) => setContactForm({ ...contactForm, mobile: e.target.value })} />
+          <Input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("customers.form.post")} value={contactForm.post} onChange={(e) => setContactForm({ ...contactForm, post: e.target.value })} />
           <div className="flex justify-end gap-2 pt-2">
-            <button onClick={() => setShowNewContact(false)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</button>
-            <button disabled={!contactForm.name || createContact.isPending}
+            <Button onClick={() => setShowNewContact(false)} className="px-4 py-1.5 text-sm border rounded">{t("common.cancel")}</Button>
+            <Button disabled={!contactForm.name || createContact.isPending}
               onClick={() => createContact.mutate({ ...contactForm, mobile: contactForm.mobile || null })}
-              className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded disabled:opacity-50">{t("common.create")}</button>
+              className="px-4 py-1.5 text-sm bg-primary text-white rounded disabled:opacity-50">{t("common.create")}</Button>
           </div>
         </Modal>
       )}
@@ -210,7 +211,7 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
 
 function Card({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="bg-white rounded-lg shadow p-4">
+    <div className="bg-background rounded-lg shadow p-4">
       <div className="text-sm font-medium mb-2">{title}</div>
       {children}
     </div>

@@ -12,7 +12,8 @@ export default defineConfig({
   reporter: [["list"]],
   // 基线已入库；CI 仅对比（缺失即失败）。复生成基线：UPDATE_SNAPSHOTS=1 npx playwright test
   updateSnapshots: process.env.UPDATE_SNAPSHOTS === "1" ? "all" : "none",
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.02 } },
+  // 阶段 0.3：动画与光标是两大抖动源；固定时钟由用例用 page.clock 负责
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.02, animations: "disabled", caret: "hide" } },
   use: {
     baseURL: "http://127.0.0.1:4173",
     trace: "off",

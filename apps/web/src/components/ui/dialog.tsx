@@ -6,7 +6,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * 对话框原子（W1.1）：shadcn 风格 Dialog，保 Radix 底座。
- * 与 button/card 一致，先用显式 Tailwind 调色板（不依赖尚未落地的 CSS 变量主题）。
+ * 阶段 1.2：切语义 token（`bg-background`/`text-foreground`/`text-muted-foreground`），
+ * 取值 = 迁移前实测色值（白底 / gray-900 / gray-500）。
  * 进出场动画由 `tw-animate-css`（Tailwind v4）提供 animate-in/out 工具类。
  */
 const Dialog = DialogPrimitive.Root;
@@ -38,7 +39,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg bg-white p-6 shadow-lg mx-4 max-h-[90vh] overflow-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+        "fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg bg-background text-foreground p-6 shadow-lg mx-4 max-h-[90vh] overflow-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
         className,
       )}
       {...props}
@@ -73,7 +74,7 @@ const DialogDescription = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Description>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>
 >(({ className, ...props }, ref) => (
-  <DialogPrimitive.Description ref={ref} className={cn("text-sm text-gray-500", className)} {...props} />
+  <DialogPrimitive.Description ref={ref} className={cn("text-sm text-muted-foreground", className)} {...props} />
 ));
 DialogDescription.displayName = DialogPrimitive.Description.displayName;
 

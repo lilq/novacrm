@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from "react-native";
 import { ApiError, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface LoginResult {
   access_token: string;
@@ -77,22 +78,22 @@ export default function LoginScreen({ onLogin, onRegister }: { onLogin: (token: 
       <Text style={styles.title}>NovaCRM</Text>
       <Text style={styles.subtitle}>登录工作区（与 PC 同源接口）</Text>
       {error && <Text style={styles.error}>{error}</Text>}
-      {notice && <Text style={[styles.error, { color: "#166534", backgroundColor: "#f0fdf4" }]}>{notice}</Text>}
-      <TextInput style={styles.input} placeholder="邮箱" value={email} onChangeText={setEmail} autoCapitalize="none" />
-      <TextInput style={styles.input} placeholder="密码" value={password} onChangeText={setPassword} secureTextEntry />
+      {notice && <Text style={[styles.error, { color: extraColors.success, backgroundColor: "#f0fdf4" }]}>{notice}</Text>}
+      <TextInput testID="login-email" style={styles.input} placeholder="邮箱" value={email} onChangeText={setEmail} autoCapitalize="none" />
+      <TextInput testID="login-password" style={styles.input} placeholder="密码" value={password} onChangeText={setPassword} secureTextEntry />
       {mfaNeeded && (
         <TextInput style={styles.input} placeholder="MFA 验证码 / 恢复码" value={mfaCode} onChangeText={setMfaCode} autoCapitalize="characters" />
       )}
       <TouchableOpacity testID="login-btn" style={styles.button} onPress={login} disabled={loading}>
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>登录</Text>}
+        {loading ? <ActivityIndicator color={extraColors.white} /> : <Text style={styles.buttonText}>登录</Text>}
       </TouchableOpacity>
       {onRegister && (
         <TouchableOpacity onPress={onRegister}>
-          <Text style={{ color: "#2563eb", fontSize: 13, textAlign: "center", marginTop: 14 }}>没有工作区?创建新工作区(P47 注册引导)</Text>
+          <Text style={{ color: colors.primary, fontSize: 13, textAlign: "center", marginTop: 14 }}>没有工作区?创建新工作区(P47 注册引导)</Text>
         </TouchableOpacity>
       )}
       <TouchableOpacity onPress={() => setShowReset(!showReset)}>
-        <Text style={{ color: "#2563eb", fontSize: 13, textAlign: "center", marginTop: 10 }}>忘记密码</Text>
+        <Text style={{ color: colors.primary, fontSize: 13, textAlign: "center", marginTop: 10 }}>忘记密码</Text>
       </TouchableOpacity>
       {showReset && (
         <View style={{ marginTop: 12 }}>
@@ -111,11 +112,11 @@ export default function LoginScreen({ onLogin, onRegister }: { onLogin: (token: 
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, justifyContent: "center", padding: 24, backgroundColor: "#f5f6f8" },
+  container: { flexGrow: 1, justifyContent: "center", padding: 24, backgroundColor: extraColors.surfaceAlt },
   title: { fontSize: 28, fontWeight: "700", textAlign: "center", marginBottom: 4 },
-  subtitle: { fontSize: 13, color: "#6b7280", textAlign: "center", marginBottom: 24 },
-  error: { color: "#dc2626", backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 12, fontSize: 13 },
-  input: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 15 },
-  button: { backgroundColor: "#2563eb", borderRadius: 10, padding: 14, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  subtitle: { fontSize: 13, color: colors.mutedForeground, textAlign: "center", marginBottom: 24 },
+  error: { color: colors.destructive, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 12, fontSize: 13 },
+  input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 15 },
+  button: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: "center" },
+  buttonText: { color: extraColors.white, fontWeight: "600" },
 });

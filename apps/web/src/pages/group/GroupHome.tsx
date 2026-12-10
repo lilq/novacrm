@@ -3,6 +3,7 @@
  * - 子公司上下文：接入集团（凭集团发来的一次性邀请码）/ 租户管理员开通集团账户；
  * - 集团账户上下文：子公司清单、审批与仲裁待办入口、集团汇总（仅管理/审批人员在管辖范围内可见），
  *   账户管理员可生成邀请码。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -69,32 +70,32 @@ export default function GroupHome() {
         {mine.data?.data ? (
           <div className={`${CARD} p-4 text-sm space-y-2`}>
             <div className="font-medium">本企业已接入集团：<b>{mine.data.data.group_name}</b></div>
-            <div className="text-gray-500">
+            <div className="text-muted-foreground">
               {hasGroupTenant
                 ? "你同时持有该集团账户的身份：右上角切换到集团租户即可进入集团工作台。"
                 : "如需以集团管理人员身份登录，请联系集团账户管理员为你开通集团成员身份。"}
             </div>
-            <Link to="/collisions" className="text-blue-600 underline">前往撞单申请（集团内查重）</Link>
+            <Link to="/collisions" className="text-primary underline">前往撞单申请（集团内查重）</Link>
           </div>
         ) : (
           <div className={`${CARD} p-4 text-sm space-y-2`}>
             <div className="font-medium">接入集团</div>
-            <div className="text-gray-500">输入集团账户管理员发来的一次性邀请码（72 小时有效）。一个企业只属于一个集团。</div>
+            <div className="text-muted-foreground">输入集团账户管理员发来的一次性邀请码（72 小时有效）。一个企业只属于一个集团。</div>
             <div className="flex gap-2">
-              <input className={`${INPUT} w-64`} placeholder="邀请码" value={code} onChange={(e) => setCode(e.target.value)} />
-              <button className={BTN} disabled={code.trim().length < 4 || join.isPending} onClick={() => join.mutate()}>接入</button>
+              <Input className={`${INPUT} w-64`} placeholder="邀请码" value={code} onChange={(e) => setCode(e.target.value)} />
+              <Button className={BTN} disabled={code.trim().length < 4 || join.isPending} onClick={() => join.mutate()}>接入</Button>
             </div>
           </div>
         )}
         {me.data && isTenantAdmin(me.data) && !mine.data?.data && (
           <div className={`${CARD} p-4 text-sm space-y-2`}>
             <div className="font-medium">开通集团账户</div>
-            <div className="text-gray-500">由租户管理员发起；发起人成为集团账户管理员。开通后重新登录即可在租户切换中看到集团账户。</div>
+            <div className="text-muted-foreground">由租户管理员发起；发起人成为集团账户管理员。开通后重新登录即可在租户切换中看到集团账户。</div>
             <div className="flex gap-2">
-              <input className={`${INPUT} w-64`} placeholder="集团名称（2–64 字）" value={openName} onChange={(e) => setOpenName(e.target.value)} />
-              <button className={BTN} disabled={openName.trim().length < 2 || open.isPending} onClick={() => open.mutate()}>开通</button>
+              <Input className={`${INPUT} w-64`} placeholder="集团名称（2–64 字）" value={openName} onChange={(e) => setOpenName(e.target.value)} />
+              <Button className={BTN} disabled={openName.trim().length < 2 || open.isPending} onClick={() => open.mutate()}>开通</Button>
             </div>
-            {open.isSuccess && <button className={BTN_PLAIN} onClick={() => { logout(); window.location.href = "/login"; }}>重新登录</button>}
+            {open.isSuccess && <Button className={BTN_PLAIN} onClick={() => { logout(); window.location.href = "/login"; }}>重新登录</Button>}
           </div>
         )}
       </div>
@@ -106,32 +107,32 @@ export default function GroupHome() {
   return (
     <div className="space-y-4">
       <PageHead page="P55" title="集团工作台" desc={cur?.name}
-        right={isGroupAdmin(me.data!) && <button className={BTN} disabled={makeInvite.isPending} onClick={() => makeInvite.mutate()}>生成子公司邀请码</button>} />
+        right={isGroupAdmin(me.data!) && <Button className={BTN} disabled={makeInvite.isPending} onClick={() => makeInvite.mutate()}>生成子公司邀请码</Button>} />
       <Notice msg={m.msg} />
       <div className="flex gap-2 text-sm">
         {me.data!.group_roles.map((r) => <Badge key={r} tone="blue">{GROUP_ROLE_LABELS[r] ?? r}</Badge>)}
-        {me.data!.managed_tenant_ids.length > 0 && <span className="text-gray-500">管辖 {me.data!.managed_tenant_ids.length} 家子公司</span>}
+        {me.data!.managed_tenant_ids.length > 0 && <span className="text-muted-foreground">管辖 {me.data!.managed_tenant_ids.length} 家子公司</span>}
       </div>
       {invite && (
         <Notice msg={{ kind: "ok", text: `邀请码 ${invite.invite_code}（${invite.expires_in_h} 小时内有效，仅显示这一次）——请发给子公司管理员，由其在「集团工作台」接入。` }} />
       )}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Link to="/group/members" className={`${CARD} p-4 hover:shadow-md`}>
-          <div className="text-xs text-gray-500">已接入子公司</div>
+          <div className="text-xs text-muted-foreground">已接入子公司</div>
           <div className="text-2xl font-semibold">{subs.data?.data.length ?? "-"}</div>
         </Link>
         {isGroupManager(me.data!) && (
           <>
             <Link to="/group/approvals" className={`${CARD} p-4 hover:shadow-md`}>
-              <div className="text-xs text-gray-500">待我审批</div>
+              <div className="text-xs text-muted-foreground">待我审批</div>
               <div className="text-2xl font-semibold">{todo.data?.data.length ?? "-"}</div>
             </Link>
             <Link to="/group/collisions" className={`${CARD} p-4 hover:shadow-md`}>
-              <div className="text-xs text-gray-500">待仲裁撞单</div>
+              <div className="text-xs text-muted-foreground">待仲裁撞单</div>
               <div className="text-2xl font-semibold">{collisions.data?.data.length ?? "-"}</div>
             </Link>
             <Link to="/group/reports" className={`${CARD} p-4 hover:shadow-md`}>
-              <div className="text-xs text-gray-500">管辖内项目</div>
+              <div className="text-xs text-muted-foreground">管辖内项目</div>
               <div className="text-2xl font-semibold">{ov ? sum(ov.funnel) : "-"}</div>
             </Link>
           </>
@@ -140,7 +141,7 @@ export default function GroupHome() {
       {isGroupManager(me.data!) && ov && (
         <div className={`${CARD} p-4 text-sm`}>
           <div className="font-medium mb-2">管辖范围概况（只出汇总，不下钻客户/项目明细）</div>
-          {ov.empty_reason ? <div className="text-gray-500">{ov.empty_reason}</div> : (
+          {ov.empty_reason ? <div className="text-muted-foreground">{ov.empty_reason}</div> : (
             <div className="flex flex-wrap gap-6">
               <span>项目 <b>{sum(ov.funnel)}</b></span>
               <span>中标 <b>{sum(won)}</b> / 中标金额 <b>{money(won.reduce((s, e) => s + (e.amount || 0), 0))}</b> 元</span>
@@ -148,23 +149,23 @@ export default function GroupHome() {
               <span>客户 <b>{sum(ov.customers)}</b></span>
             </div>
           )}
-          <Link to="/group/reports" className="text-blue-600 underline ml-2">集团视图报表</Link>
+          <Link to="/group/reports" className="text-primary underline ml-2">集团视图报表</Link>
         </div>
       )}
       <div className={`${CARD} overflow-hidden`}>
         <div className="px-4 py-3 text-sm font-medium border-b">子公司</div>
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500"><tr><th className={TH}>子公司</th><th className={TH}>状态</th><th className={TH}>接入时间</th></tr></thead>
-          <tbody>
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground"><TableRow><TableHead className={TH}>子公司</TableHead><TableHead className={TH}>状态</TableHead><TableHead className={TH}>接入时间</TableHead></TableRow></TableHeader>
+          <TableBody>
             {(subs.data?.data ?? []).map((s) => (
-              <tr key={s.tenant_id} className="border-t">
-                <td className={`${TD} font-medium`}>{s.name}</td>
-                <td className={TD}><Badge tone={s.status === 0 ? "green" : "amber"}>{s.status === 0 ? "正常" : `状态 ${s.status}`}</Badge></td>
-                <td className={`${TD} text-gray-500`}>{fmtTime(s.joined_at)}</td>
-              </tr>
+              <TableRow key={s.tenant_id} className="border-t">
+                <TableCell className={`${TD} font-medium`}>{s.name}</TableCell>
+                <TableCell className={TD}><Badge tone={s.status === 0 ? "green" : "amber"}>{s.status === 0 ? "正常" : `状态 ${s.status}`}</Badge></TableCell>
+                <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(s.joined_at)}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {subs.isSuccess && !subs.data.data.length && <div className="p-8 text-sm text-gray-400 text-center">还没有子公司接入——生成邀请码发给子公司管理员</div>}
       </div>
       <div className="flex flex-wrap gap-2 text-sm">
@@ -179,7 +180,7 @@ export default function GroupHome() {
           ["/group/audit", "P63 跨租户审计", true],
           ["/group/ai-governance", "P64 集团 AI 治理", isGroupManager(me.data!)],
         ] as const).filter(([, , ok]) => !!ok).map(([to, label]) => (
-          <Link key={to} to={to} className="border rounded px-3 py-1.5 text-sm hover:bg-gray-50">{label}</Link>
+          <Link key={to} to={to} className="border rounded px-3 py-1.5 text-sm hover:bg-secondary">{label}</Link>
         ))}
       </div>
     </div>

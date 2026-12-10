@@ -1,5 +1,6 @@
 /** P41 数字员工名册 / P41+ 工具透明面 / P42 Agent 运行记录（tool_calls 可回放）/ P43 提案记录 / P45 AI 用量。
  * I4 补齐：P43 提案列表（跨会话找回未处理提案，可直接确认/拒绝）；P42 行展开显示 effect_declared/decided 双记。 */
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -31,12 +32,12 @@ interface AutoAction { id: string; tool_id: string | null; status: string; args:
 interface PlansResp { plans: PlanRow[]; auto_actions: AutoAction[] }
 const PLAN_STATUS: Record<string, [string, string]> = {
   pending: ["待确认", "bg-amber-100 text-amber-700"], executed: ["已执行", "bg-green-100 text-green-700"],
-  execution_failed: ["执行失败", "bg-red-100 text-red-700"], rejected: ["已拒绝", "bg-gray-100 text-gray-500"],
-  expired: ["已过期", "bg-gray-100 text-gray-400"], stale: ["已失效", "bg-orange-100 text-orange-700"],
+  execution_failed: ["执行失败", "bg-red-100 text-red-700"], rejected: ["已拒绝", "bg-secondary text-muted-foreground"],
+  expired: ["已过期", "bg-secondary text-gray-400"], stale: ["已失效", "bg-orange-100 text-orange-700"],
   accepted: ["已接受", "bg-blue-100 text-blue-700"],
 }
 const ACTION_STATUS: Record<string, [string, string]> = {
-  auto_applied: ["自动执行", "bg-blue-100 text-blue-700"], undone: ["已撤销", "bg-gray-100 text-gray-500"],
+  auto_applied: ["自动执行", "bg-blue-100 text-blue-700"], undone: ["已撤销", "bg-secondary text-muted-foreground"],
 }
 interface Usage { day: string; calls: number; tokens_in: number; tokens_out: number }
 
@@ -82,7 +83,7 @@ export default function AiTeam() {
       <h2 className="text-lg font-semibold">AI 团队（数字员工）</h2>
       <div className="flex gap-2 flex-wrap">
         {[["agents", "数字员工名册（P41）"], ["tools", "工具透明面"], ["runs", "运行记录（P42）"], ["proposals", "提案记录（P43）"], ["usage", "AI 用量（P45）"]].map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k as typeof tab)} className={`px-3 py-1.5 text-sm rounded ${tab === k ? "bg-blue-600 text-white" : "bg-white border"}`}>{label}</button>
+          <Button key={k} onClick={() => setTab(k as typeof tab)} className={`px-3 py-1.5 text-sm rounded ${tab === k ? "bg-primary text-white" : "bg-background border"}`}>{label}</Button>
         ))}
       </div>
       {msg && <div className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">{msg}</div>}
@@ -90,14 +91,14 @@ export default function AiTeam() {
       {tab === "agents" && (
         <div className="grid grid-cols-3 gap-3">
           {(agents.data?.data ?? []).map((a) => (
-            <div key={a.id} className={`bg-white rounded-lg shadow p-4 ${a.status === "active" ? "border-l-4 border-blue-500" : "opacity-60"}`}>
+            <div key={a.id} className={`bg-background rounded-lg shadow p-4 ${a.status === "active" ? "border-l-4 border-blue-500" : "opacity-60"}`}>
               <div className="flex justify-between items-center">
                 <span className="font-medium">{a.name}</span>
-                <span className={`text-xs px-2 py-0.5 rounded ${a.status === "active" ? "bg-blue-50 text-blue-600" : "bg-gray-100 text-gray-400"}`}>{a.status === "active" ? "在线" : "规划中"}</span>
+                <span className={`text-xs px-2 py-0.5 rounded ${a.status === "active" ? "bg-blue-50 text-primary" : "bg-secondary text-gray-400"}`}>{a.status === "active" ? "在线" : "规划中"}</span>
               </div>
               <div className="text-xs text-gray-400 mt-1 font-mono">{a.id}</div>
               {a.skills && <div className="text-xs mt-2">技能：{a.skills.join("、")}</div>}
-              {a.tools && <div className="text-xs text-gray-500">工具：{a.tools.join("、")}</div>}
+              {a.tools && <div className="text-xs text-muted-foreground">工具：{a.tools.join("、")}</div>}
               {a.endpoint && <div className="text-xs text-gray-400 mt-1">端点：{a.endpoint}</div>}
             </div>
           ))}
@@ -105,96 +106,96 @@ export default function AiTeam() {
       )}
 
       {tab === "tools" && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">工具 ID</th>
-                <th className="text-left px-4 py-2.5">说明</th>
-                <th className="text-left px-4 py-2.5">效果档</th>
-                <th className="text-left px-4 py-2.5">超时</th>
-                <th className="text-left px-4 py-2.5">所需权限</th>
-                <th className="text-left px-4 py-2.5">对我可用</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">工具 ID</TableHead>
+                <TableHead className="text-left px-4 py-2.5">说明</TableHead>
+                <TableHead className="text-left px-4 py-2.5">效果档</TableHead>
+                <TableHead className="text-left px-4 py-2.5">超时</TableHead>
+                <TableHead className="text-left px-4 py-2.5">所需权限</TableHead>
+                <TableHead className="text-left px-4 py-2.5">对我可用</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(tools.data?.data ?? []).map((t) => (
-                <tr key={t.id} className="border-t hover:bg-gray-50">
-                  <td className="px-4 py-2.5 font-mono text-xs">{t.id}</td>
-                  <td className="px-4 py-2.5 text-gray-600">{t.description}</td>
-                  <td className="px-4 py-2.5"><span className="text-xs rounded px-1.5 py-0.5 bg-purple-50 text-purple-700">{t.effect}</span></td>
-                  <td className="px-4 py-2.5 text-gray-500">{t.timeout_ms / 1000}s</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{t.required_permission || "-"}</td>
-                  <td className="px-4 py-2.5">{t.available_to_me
+                <TableRow key={t.id} className="border-t hover:bg-secondary">
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{t.id}</TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{t.description}</TableCell>
+                  <TableCell className="px-4 py-2.5"><span className="text-xs rounded px-1.5 py-0.5 bg-purple-50 text-purple-700">{t.effect}</span></TableCell>
+                  <TableCell className="px-4 py-2.5 text-muted-foreground">{t.timeout_ms / 1000}s</TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{t.required_permission || "-"}</TableCell>
+                  <TableCell className="px-4 py-2.5">{t.available_to_me
                     ? <span className="text-green-700 text-xs">✓ 可用</span>
-                    : <span className="text-gray-400 text-xs">无权限</span>}</td>
-                </tr>
+                    : <span className="text-gray-400 text-xs">无权限</span>}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
 
       {tab === "runs" && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">时间</th>
-                <th className="text-left px-4 py-2.5">Agent</th>
-                <th className="text-left px-4 py-2.5">Skill</th>
-                <th className="text-left px-4 py-2.5">状态</th>
-                <th className="text-left px-4 py-2.5">工具调用</th>
-                <th className="text-left px-4 py-2.5">tokens (in/out)</th>
-                <th className="text-left px-4 py-2.5">耗时</th>
-                <th className="text-left px-4 py-2.5"></th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">时间</TableHead>
+                <TableHead className="text-left px-4 py-2.5">Agent</TableHead>
+                <TableHead className="text-left px-4 py-2.5">Skill</TableHead>
+                <TableHead className="text-left px-4 py-2.5">状态</TableHead>
+                <TableHead className="text-left px-4 py-2.5">工具调用</TableHead>
+                <TableHead className="text-left px-4 py-2.5">tokens (in/out)</TableHead>
+                <TableHead className="text-left px-4 py-2.5">耗时</TableHead>
+                <TableHead className="text-left px-4 py-2.5"></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(runs.data?.data ?? []).map((r) => (
-                <tr key={r.id} className="border-t hover:bg-gray-50 align-top">
-                  <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtTime(r.time)}</td>
-                  <td className="px-4 py-2.5">{r.agent_id}<div className="text-[10px] text-gray-400">{r.trigger}</div></td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{r.skill}@{r.skill_version}</td>
-                  <td className="px-4 py-2.5">
+                <TableRow key={r.id} className="border-t hover:bg-secondary align-top">
+                  <TableCell className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{fmtTime(r.time)}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.agent_id}<div className="text-[10px] text-gray-400">{r.trigger}</div></TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{r.skill}@{r.skill_version}</TableCell>
+                  <TableCell className="px-4 py-2.5">
                     <span className={`text-xs rounded px-1.5 py-0.5 ${r.status === 1 ? "bg-green-100 text-green-700" : r.status === 2 ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>
                       {STATUS_RUN[r.status] ?? r.status}
                     </span>
                     {r.degraded && <div className="text-[10px] text-amber-600 mt-0.5">已降级{r.degrade_reason ? `：${r.degrade_reason}` : ""}</div>}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs">
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5 text-xs">
                     {(r.tool_calls ?? []).length > 0
                       ? <span className="font-mono">{(r.tool_calls ?? []).map((tc) => `${tc.tool_id}(${tc.verdict})`).join("、")}</span>
-                      : <span className="text-gray-300">-</span>}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{r.tokens_in} / {r.tokens_out}</td>
-                  <td className="px-4 py-2.5">{r.latency_ms}ms{r.first_token_ms ? `（首字 ${r.first_token_ms}ms）` : ""}</td>
-                  <td className="px-4 py-2.5">
+                      : <span className="text-muted-foreground">-</span>}
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{r.tokens_in} / {r.tokens_out}</TableCell>
+                  <TableCell className="px-4 py-2.5">{r.latency_ms}ms{r.first_token_ms ? `（首字 ${r.first_token_ms}ms）` : ""}</TableCell>
+                  <TableCell className="px-4 py-2.5">
                     {(r.tool_calls ?? []).length > 0 || r.error ? (
-                      <button className="text-blue-600 hover:underline text-xs" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
+                      <Button className="text-primary hover:underline text-xs" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
                         {openRun === r.id ? "收起" : "回放"}
-                      </button>
+                      </Button>
                     ) : null}
-                    {r.error && <div className="text-[10px] text-red-500 mt-1 max-w-[220px] truncate" title={r.error}>{r.error}</div>}
-                  </td>
-                </tr>
+                    {r.error && <div className="text-[10px] text-destructive mt-1 max-w-[220px] truncate" title={r.error}>{r.error}</div>}
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {openRun && (() => {
             const r = (runs.data?.data ?? []).find((x) => x.id === openRun);
             if (!r) return null;
             return (
-              <div className="border-t bg-gray-50 px-4 py-3 text-xs space-y-1">
-                <div className="text-gray-500 font-medium">运行回放：{r.id}（queue={r.queue_class} · turns={r.turns} · endpoint={r.endpoint_id ?? "-"}）</div>
-                {r.error && <div className="text-red-600">失败原因：{r.error}</div>}
+              <div className="border-t bg-secondary px-4 py-3 text-xs space-y-1">
+                <div className="text-muted-foreground font-medium">运行回放：{r.id}（queue={r.queue_class} · turns={r.turns} · endpoint={r.endpoint_id ?? "-"}）</div>
+                {r.error && <div className="text-destructive">失败原因：{r.error}</div>}
                 {(r.tool_calls ?? []).map((tc, i) => (
-                  <div key={i} className="bg-white rounded border px-2 py-1.5 font-mono">
+                  <div key={i} className="bg-background rounded border px-2 py-1.5 font-mono">
                     {tc.tool_id} · 判定={tc.verdict}
                     {tc.effect_declared && ` · effect_declared=${tc.effect_declared}`}
                     {tc.effect_decided && ` · effect_decided=${tc.effect_decided}`}
                     {tc.args_hash && ` · args_hash=${tc.args_hash}`}
-                    {tc.reason && <span className="text-red-500"> · {tc.reason}</span>}
+                    {tc.reason && <span className="text-destructive"> · {tc.reason}</span>}
                   </div>
                 ))}
               </div>
@@ -207,95 +208,95 @@ export default function AiTeam() {
       {tab === "proposals" && (
         <div className="space-y-2">
           {(proposals.data?.data?.plans ?? []).map((p) => {
-            const st = PLAN_STATUS[p.status] ?? [p.status, "bg-gray-100 text-gray-500"];
+            const st = PLAN_STATUS[p.status] ?? [p.status, "bg-secondary text-muted-foreground"];
             const tc = p.diff?.tool_call;
             return (
-              <div key={p.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
+              <div key={p.id} className="bg-background rounded-lg shadow p-3 text-sm space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-gray-700">{tc ? (tc.tool_id ?? p.op) : p.op}</span>
+                  <span className="font-medium text-foreground">{tc ? (tc.tool_id ?? p.op) : p.op}</span>
                   <span className="font-mono text-[10px] text-gray-400">{p.op} · {p.agent_id}</span>
                   <span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
-                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(p.time)} · 发起 {p.proposed_name ?? "-"}{p.confirmed_by ? ` · 确认人 #${p.confirmed_by}` : ""}</span>
+                  <span className="text-[10px] text-muted-foreground ml-auto">{fmtTime(p.time)} · 发起 {p.proposed_name ?? "-"}{p.confirmed_by ? ` · 确认人 #${p.confirmed_by}` : ""}</span>
                 </div>
-                {tc && <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(tc.args, null, 2)}</pre>}
+                {tc && <pre className="bg-secondary rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(tc.args, null, 2)}</pre>}
                 {p.reason && <div className="text-xs text-green-700">依据：「{p.reason}」</div>}
-                {p.error && <div className="text-xs text-red-600">{p.error}</div>}
+                {p.error && <div className="text-xs text-destructive">{p.error}</div>}
                 {p.status === "pending" && (
                   <div className="flex gap-2 justify-end">
-                    <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decidePlan.isPending}
-                      onClick={() => decidePlan.mutate({ id: p.id, action: "reject" })}>拒绝</button>
-                    <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decidePlan.isPending}
-                      onClick={() => decidePlan.mutate({ id: p.id, action: "accept" })}>✅ 确认执行</button>
+                    <Button className="px-3 py-1.5 text-xs border rounded hover:bg-secondary" disabled={decidePlan.isPending}
+                      onClick={() => decidePlan.mutate({ id: p.id, action: "reject" })}>拒绝</Button>
+                    <Button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decidePlan.isPending}
+                      onClick={() => decidePlan.mutate({ id: p.id, action: "accept" })}>✅ 确认执行</Button>
                   </div>
                 )}
               </div>
             );
           })}
           {(proposals.data?.data?.auto_actions ?? []).map((a) => {
-            const st = ACTION_STATUS[a.status] ?? [a.status, "bg-gray-100 text-gray-500"];
+            const st = ACTION_STATUS[a.status] ?? [a.status, "bg-secondary text-muted-foreground"];
             return (
-              <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5">
+              <div key={a.id} className="bg-background rounded-lg shadow p-3 text-sm space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-gray-700">{a.tool_id}</span>
+                  <span className="font-medium text-foreground">{a.tool_id}</span>
                   <span className={`text-xs rounded px-1.5 py-0.5 ${st[1]}`}>{st[0]}</span>
-                  <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)}</span>
+                  <span className="text-[10px] text-muted-foreground ml-auto">{fmtTime(a.time)}</span>
                   {a.status === "auto_applied" && (
-                    <button className="px-3 py-1.5 text-xs border rounded text-red-600" disabled={undoAuto.isPending}
-                      onClick={() => undoAuto.mutate(a.id)}>撤销（72h 窗口）</button>
+                    <Button className="px-3 py-1.5 text-xs border rounded text-destructive" disabled={undoAuto.isPending}
+                      onClick={() => undoAuto.mutate(a.id)}>撤销（72h 窗口）</Button>
                   )}
                 </div>
-                {a.args && <pre className="bg-gray-50 rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>}
+                {a.args && <pre className="bg-secondary rounded p-2 text-xs whitespace-pre-wrap">{JSON.stringify(a.args, null, 2)}</pre>}
               </div>
             );
           })}
           {(legacyCards.data?.data ?? []).filter((a) => a.kind === "capture").map((a) => (
-            <div key={a.id} className="bg-white rounded-lg shadow p-3 text-sm space-y-1.5 opacity-80">
+            <div key={a.id} className="bg-background rounded-lg shadow p-3 text-sm space-y-1.5 opacity-80">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-gray-700">AI 录入（建线索）</span>
-                <span className={`text-xs rounded px-1.5 py-0.5 ${a.status === "proposed" ? "bg-amber-100 text-amber-700" : "bg-gray-100 text-gray-500"}`}>{a.status}</span>
-                <span className="text-[10px] text-gray-300 ml-auto">{fmtTime(a.time)}</span>
+                <span className="font-medium text-foreground">AI 录入（建线索）</span>
+                <span className={`text-xs rounded px-1.5 py-0.5 ${a.status === "proposed" ? "bg-amber-100 text-amber-700" : "bg-secondary text-muted-foreground"}`}>{a.status}</span>
+                <span className="text-[10px] text-muted-foreground ml-auto">{fmtTime(a.time)}</span>
               </div>
               {a.diff?.create_lead && (
-                <div className="text-xs text-gray-500">线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}</div>
+                <div className="text-xs text-muted-foreground">线索：{String((a.diff.create_lead as { project_name?: string }).project_name ?? "-")}</div>
               )}
               {a.status === "proposed" && (
                 <div className="flex gap-2 justify-end">
-                  <button className="px-3 py-1.5 text-xs border rounded hover:bg-gray-50" disabled={decide.isPending}
-                    onClick={() => decide.mutate({ id: a.id, confirm: false })}>拒绝</button>
-                  <button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decide.isPending}
-                    onClick={() => decide.mutate({ id: a.id, confirm: true })}>✅ 确认执行</button>
+                  <Button className="px-3 py-1.5 text-xs border rounded hover:bg-secondary" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: a.id, confirm: false })}>拒绝</Button>
+                  <Button className="px-3 py-1.5 text-xs bg-green-600 text-white rounded disabled:opacity-50" disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: a.id, confirm: true })}>✅ 确认执行</Button>
                 </div>
               )}
             </div>
           ))}
           {!proposals.isLoading && !(proposals.data?.data?.plans ?? []).length && !(proposals.data?.data?.auto_actions ?? []).length && !(legacyCards.data?.data ?? []).filter((a) => a.kind === "capture").length && (
-            <div className="p-8 text-sm text-gray-400 text-center bg-white rounded-lg">暂无提案（用工作台「AI 助手」或商机详情发起）</div>
+            <div className="p-8 text-sm text-gray-400 text-center bg-background rounded-lg">暂无提案（用工作台「AI 助手」或商机详情发起）</div>
           )}
         </div>
       )}
 
       {tab === "usage" && (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                <th className="text-left px-4 py-2.5">日期</th>
-                <th className="text-left px-4 py-2.5">调用次数</th>
-                <th className="text-left px-4 py-2.5">tokens in</th>
-                <th className="text-left px-4 py-2.5">tokens out</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="bg-background rounded-lg shadow overflow-hidden">
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow>
+                <TableHead className="text-left px-4 py-2.5">日期</TableHead>
+                <TableHead className="text-left px-4 py-2.5">调用次数</TableHead>
+                <TableHead className="text-left px-4 py-2.5">tokens in</TableHead>
+                <TableHead className="text-left px-4 py-2.5">tokens out</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {(usage.data?.data ?? []).map((u) => (
-                <tr key={u.day} className="border-t">
-                  <td className="px-4 py-2.5">{u.day}</td>
-                  <td className="px-4 py-2.5">{u.calls}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{u.tokens_in}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{u.tokens_out}</td>
-                </tr>
+                <TableRow key={u.day} className="border-t">
+                  <TableCell className="px-4 py-2.5">{u.day}</TableCell>
+                  <TableCell className="px-4 py-2.5">{u.calls}</TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{u.tokens_in}</TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs">{u.tokens_out}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {!usage.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">近 7 天无 AI 调用</div>}
         </div>
       )}

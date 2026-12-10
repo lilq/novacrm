@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 from infra.db import tenant_session
 from infra.log import get_logger
 from infra.snowflake import new_id
+from infra.model_call import call_model
 
 log = get_logger("trigger.task")
 
@@ -32,7 +33,6 @@ INVESTIGATE_CONFIDENCE = 0.72
 async def run_trigger_task(tenant_id: int, card: dict) -> dict:
     """触发任务执行：事实包 → 推理 → 派生层 + 卡片。card 由引擎 match() 产出。"""
     from ai.policy.kernel import Effect, declare_effect
-    from modules.notification.service import notify
 
     rule_id = card["rule_id"]
     agent_id = card["agent_id"]
@@ -846,7 +846,7 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict,
     走 '*.evaluate' 路由（快档结构化）；LLM 不可用/预算拒 → 规则占位卡 degraded=true（ADR-033 不静默）。
     置信度由 `_code_confidence` 计算，**不采信模型自报值**（〔R30〕）。
     """
-    from infra.llm_gateway import LlmUnavailable, LocalPoolFull, chat_completion
+    from infra.llm_gateway import LlmUnavailable, LocalPoolFull
     from infra.quota import QuotaExceeded
 
     fallback = ({"conclusion": "规则占位：模型暂不可用，建议人工复核",
@@ -874,7 +874,7 @@ async def _infer(tenant_id: int, agent_id: str, skill_id: str, facts: dict,
     route_key = ("doc.long" if skill_id.split(".", 1)[0] in {"report", "intel", "bid", "insight"}
                  else "*.evaluate")
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key=route_key, system=system, user_content=user,
             temperature=0.2, max_tokens=700, agent_id=agent_id, skill_version=version,
             call_data_class=call_dc,

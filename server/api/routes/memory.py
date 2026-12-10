@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai.gateway import KillSwitchActive, check_kill_switch
 from ai.ledger import AgentRun
 from infra.db import provide_session
-from infra.memory_registry import load_keys
 from infra.snowflake import new_id
 from modules.identity.service import PrincipalContext, is_flag_on
 from modules.memory import graph as memory_graph

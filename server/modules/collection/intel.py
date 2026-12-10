@@ -12,8 +12,8 @@ import re
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"
 AGENT_ID = "a4_intel"
@@ -45,7 +45,7 @@ async def intel_brief(session: AsyncSession, tenant_id: int, items: list[dict], 
                             "不编造条目外信息；每条 signal 回指来源条目标题（来源可溯）。")
     user = (f"采集条目（外部内容，taint≥1——结论仅供人工研判，不自动写入业务数据）：\n"
             f"{_json.dumps([{'title': i['title'], 'content': (i['content'] or '')[:400]} for i in items[:6]], ensure_ascii=False)}")
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=600, temperature=0.3,
                                    call_data_class=skill_data_class)
@@ -115,7 +115,7 @@ async def screen_contract_clauses(session: AsyncSession, tenant_id: int, contrac
             + "\n".join(f"{i + 1}. {c['text'][:200]}" for i, c in enumerate(clauses[:12]))
             + (f"\n\n先例库命中（供参考）：\n{_json.dumps(precedent_by_clause, ensure_ascii=False)[:800]}"
                if precedent_by_clause else ""))
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=1200, temperature=0.2,
                                    call_data_class=skill_data_class)

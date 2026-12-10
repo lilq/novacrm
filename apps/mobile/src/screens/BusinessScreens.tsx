@@ -7,22 +7,24 @@
 import React, { useCallback, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 const money = (v: number | string | null | undefined) =>
   v == null || v === "" ? "-" : `¥${Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 
 const LIFECYCLE: Record<number, [string, string, string]> = {
-  0: ["草稿", "#f3f4f6", "#6b7280"], 1: ["生效", "#dbeafe", "#1d4ed8"], 2: ["执行中", "#dbeafe", "#1d4ed8"],
-  3: ["已完成", "#dcfce7", "#166534"], 4: ["终止", "#fee2e2", "#991b1b"], 5: ["作废", "#f3f4f6", "#6b7280"],
+  0: ["草稿", colors.secondary, colors.mutedForeground], 1: ["生效", "#dbeafe", colors.accentForeground], 2: ["执行中", "#dbeafe", colors.accentForeground],
+  3: ["已完成", extraColors.successBg, extraColors.success], 4: ["终止", extraColors.dangerBg, extraColors.dangerStrong], 5: ["作废", colors.secondary, colors.mutedForeground],
 };
 const CHECK: Record<number, [string, string, string]> = {
-  0: ["未提交", "#f3f4f6", "#6b7280"], 1: ["审批中", "#fef3c7", "#b45309"], 2: ["已通过", "#dcfce7", "#166534"],
-  3: ["已拒绝", "#fee2e2", "#991b1b"], 4: ["已撤回", "#f3f4f6", "#6b7280"],
+  0: ["未提交", colors.secondary, colors.mutedForeground], 1: ["审批中", "#fef3c7", extraColors.warning], 2: ["已通过", extraColors.successBg, extraColors.success],
+  3: ["已拒绝", extraColors.dangerBg, extraColors.dangerStrong], 4: ["已撤回", colors.secondary, colors.mutedForeground],
 };
 const INVOICE_ST: Record<number, [string, string, string]> = {
-  0: ["待开", "#fef3c7", "#b45309"], 1: ["已开", "#dcfce7", "#166534"], 2: ["作废", "#f3f4f6", "#6b7280"],
+  0: ["待开", "#fef3c7", extraColors.warning], 1: ["已开", extraColors.successBg, extraColors.success], 2: ["作废", colors.secondary, colors.mutedForeground],
 };
 const CK_LABEL: Record<number, string> = { 0: "未提交", 1: "审批中", 2: "已核销", 3: "已拒绝", 4: "已撤回" };
 
@@ -32,7 +34,7 @@ interface Invoice { id: string; contract_id: string; invoice_apply_number: strin
 interface OppLite { id: string; project_name: string; customer_id: string; end_type: number | null; stage_code: string | null }
 
 function badge(map: Record<number, [string, string, string]>, v: number) {
-  const st = map[v] ?? ["未知", "#f3f4f6", "#6b7280"];
+  const st = map[v] ?? ["未知", colors.secondary, colors.mutedForeground];
   return <Text style={[styles.badge, { backgroundColor: st[1], color: st[2] }]}>{st[0]}</Text>;
 }
 function useErr() {
@@ -93,9 +95,9 @@ export function ContractsScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <TouchableOpacity style={styles.primaryBar} onPress={() => { setShowNew(true); void loadOpps(""); }}>
-        <Text style={{ color: "#fff", fontSize: 13, fontWeight: "600" }}>+ 新建合同(仅赢单商机)</Text>
+        <Text style={{ color: extraColors.white, fontSize: 13, fontWeight: "600" }}>+ 新建合同(仅赢单商机)</Text>
       </TouchableOpacity>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {contracts.map((c) => (
@@ -104,19 +106,19 @@ export function ContractsScreen() {
               <Text style={styles.cardTitle}>{c.name}</Text>
               <Text style={styles.meta}>编号 {c.contract_num ?? "-"} · 签约 {fmtTime(c.sign_date)}</Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
-                <Text style={{ fontSize: 12, color: "#374151" }}>{money(c.money)}</Text>
-                <Text style={{ fontSize: 12, color: "#166534" }}>已回款 {money(c.received_money)}</Text>
+                <Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>{money(c.money)}</Text>
+                <Text style={{ fontSize: 12, color: extraColors.success }}>已回款 {money(c.received_money)}</Text>
                 {badge(LIFECYCLE, c.lifecycle_status)}
                 {badge(CHECK, c.check_status)}
               </View>
             </TouchableOpacity>
             <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
               {c.check_status === 0 && c.lifecycle_status === 0 && (
-                <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={() => submit(c)}><Text style={{ color: "#fff", fontSize: 12 }}>提交审批</Text></TouchableOpacity>
+                <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={() => submit(c)}><Text style={{ color: extraColors.white, fontSize: 12 }}>提交审批</Text></TouchableOpacity>
               )}
               <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
                 <TextInput style={styles.inlineInput} placeholder="回款金额" keyboardType="decimal-pad" value={recvAmt[c.id] ?? ""} onChangeText={(v) => setRecvAmt({ ...recvAmt, [c.id]: v })} />
-                <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => addReceivable(c)}><Text style={{ color: "#374151", fontSize: 12 }}>登记回款</Text></TouchableOpacity>
+                <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => addReceivable(c)}><Text style={{ color: extraColors.foregroundSoft, fontSize: 12 }}>登记回款</Text></TouchableOpacity>
               </View>
             </View>
             {openId === c.id && (
@@ -135,7 +137,7 @@ export function ContractsScreen() {
             )}
           </View>
         ))}
-        {!contracts.length && <Text style={styles.empty}>暂无合同</Text>}
+        {!contracts.length && <EmptyState text="暂无合同" />}
       </ScrollView>
       <Modal visible={showNew} transparent animationType="slide" onRequestClose={() => setShowNew(false)}>
         <View style={styles.modalMask}>
@@ -145,7 +147,7 @@ export function ContractsScreen() {
             <View style={styles.pickerRow}>
               {opps.filter((o) => o.end_type === 1 || o.end_type === 3).map((o) => (
                 <TouchableOpacity key={o.id} style={[styles.chip, form.opp_id === o.id && styles.chipActive]} onPress={() => pickOpp(o.id)}>
-                  <Text style={{ fontSize: 11, color: form.opp_id === o.id ? "#fff" : "#374151" }} numberOfLines={1}>{o.project_name}</Text>
+                  <Text style={{ fontSize: 11, color: form.opp_id === o.id ? extraColors.white : extraColors.foregroundSoft }} numberOfLines={1}>{o.project_name}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -154,11 +156,11 @@ export function ContractsScreen() {
             <TextInput style={styles.input} placeholder="金额(元,可选)" keyboardType="decimal-pad" value={form.money} onChangeText={(v) => setForm({ ...form, money: v })} />
             <TextInput style={styles.input} placeholder="签约日期(YYYY-MM-DD,可选)" value={form.sign_date} onChangeText={(v) => setForm({ ...form, sign_date: v })} />
             <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-              <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => setShowNew(false)}><Text style={{ color: "#6b7280" }}>取消</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.btn, styles.btnPlain]} onPress={() => setShowNew(false)}><Text style={{ color: colors.mutedForeground }}>取消</Text></TouchableOpacity>
               <TouchableOpacity
                 style={[styles.btn, styles.btnPrimary, (!form.opp_id || !form.customer_id || form.name.trim().length < 2) && { opacity: 0.5 }]}
                 onPress={create}>
-                <Text style={{ color: "#fff" }}>创建</Text>
+                <Text style={{ color: extraColors.white }}>创建</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -200,21 +202,21 @@ export function ReceivablesScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={styles.regBar}>
         <TouchableOpacity onPress={() => {}}>
           <ScrollView horizontal style={{ flexGrow: 0, maxWidth: 160 }}>
             <View style={{ flexDirection: "row", gap: 6 }}>
               {contracts.map((c) => (
                 <TouchableOpacity key={c.id} style={[styles.chip, contractId === c.id && styles.chipActive]} onPress={() => setContractId(c.id)}>
-                  <Text style={{ fontSize: 10, color: contractId === c.id ? "#fff" : "#374151" }} numberOfLines={1}>{c.name}</Text>
+                  <Text style={{ fontSize: 10, color: contractId === c.id ? extraColors.white : extraColors.foregroundSoft }} numberOfLines={1}>{c.name}</Text>
                 </TouchableOpacity>
               ))}
             </View>
           </ScrollView>
         </TouchableOpacity>
         <TextInput style={styles.inlineInput} placeholder="金额" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
-        <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={add}><Text style={{ color: "#fff", fontSize: 12 }}>登记</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={add}><Text style={{ color: extraColors.white, fontSize: 12 }}>登记</Text></TouchableOpacity>
       </View>
       <Text style={styles.statLine}>共 {rows.length} 笔 · 已核销 {money(verified)} 元</Text>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
@@ -222,18 +224,18 @@ export function ReceivablesScreen() {
           <View key={r.id} style={styles.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={1}>{cName(r.contract_id)}</Text>
-              <Text style={{ fontSize: 13, color: "#374151" }}>{money(r.money)}</Text>
+              <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>{money(r.money)}</Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
               <Text style={styles.meta}>回款时间:{r.return_time ? fmtTime(r.return_time) : "-"}</Text>
-              <Text style={[styles.badge, { backgroundColor: r.check_status === 2 ? "#dcfce7" : "#f3f4f6", color: r.check_status === 2 ? "#166534" : "#6b7280" }]}>{CK_LABEL[r.check_status] ?? r.check_status}</Text>
+              <Text style={[styles.badge, { backgroundColor: r.check_status === 2 ? extraColors.successBg : colors.secondary, color: r.check_status === 2 ? extraColors.success : colors.mutedForeground }]}>{CK_LABEL[r.check_status] ?? r.check_status}</Text>
               {r.check_status === 0 && (
-                <TouchableOpacity style={[styles.btn, styles.btnPlain, { paddingVertical: 4 }]} onPress={() => submit(r)}><Text style={{ fontSize: 12, color: "#374151" }}>提交审批</Text></TouchableOpacity>
+                <TouchableOpacity style={[styles.btn, styles.btnPlain, { paddingVertical: 4 }]} onPress={() => submit(r)}><Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>提交审批</Text></TouchableOpacity>
               )}
             </View>
           </View>
         ))}
-        {!rows.length && <Text style={styles.empty}>暂无回款记录</Text>}
+        {!rows.length && <EmptyState text="暂无回款记录" />}
       </ScrollView>
     </View>
   );
@@ -265,19 +267,19 @@ export function InvoicesScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[styles.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={styles.regBar}>
         <ScrollView horizontal style={{ flexGrow: 0, maxWidth: 140 }}>
           <View style={{ flexDirection: "row", gap: 6 }}>
             {contracts.map((c) => (
               <TouchableOpacity key={c.id} style={[styles.chip, form.contract_id === c.id && styles.chipActive]} onPress={() => setForm({ ...form, contract_id: c.id })}>
-                <Text style={{ fontSize: 10, color: form.contract_id === c.id ? "#fff" : "#374151" }} numberOfLines={1}>{c.name}</Text>
+                <Text style={{ fontSize: 10, color: form.contract_id === c.id ? extraColors.white : extraColors.foregroundSoft }} numberOfLines={1}>{c.name}</Text>
               </TouchableOpacity>
             ))}
           </View>
         </ScrollView>
         <TextInput style={styles.inlineInput} placeholder="金额" keyboardType="decimal-pad" value={form.money} onChangeText={(v) => setForm({ ...form, money: v })} />
-        <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={add}><Text style={{ color: "#fff", fontSize: 12 }}>登记</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.btn, styles.btnPrimary]} onPress={add}><Text style={{ color: extraColors.white, fontSize: 12 }}>登记</Text></TouchableOpacity>
       </View>
       <View style={{ flexDirection: "row", gap: 6, padding: 8 }}>
         <TextInput style={[styles.inlineInput, { flex: 1 }]} placeholder="抬头(可选)" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })} />
@@ -288,39 +290,38 @@ export function InvoicesScreen() {
           <View key={r.id} style={styles.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={1}>{cName(r.contract_id)}</Text>
-              <Text style={{ fontSize: 13, color: "#374151" }}>{money(r.money)}</Text>
+              <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>{money(r.money)}</Text>
               {badge(INVOICE_ST, r.status)}
             </View>
             <Text style={styles.meta}>申请编号 {r.invoice_apply_number ?? "-"} · {r.title ?? "-"}{r.tax_number ? ` · ${r.tax_number}` : ""} · {fmtTime(r.time)}</Text>
           </View>
         ))}
-        {!rows.length && <Text style={styles.empty}>暂无发票</Text>}
+        {!rows.length && <EmptyState text="暂无发票" />}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  primaryBar: { backgroundColor: "#2563eb", margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
-  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  statLine: { fontSize: 11, color: "#6b7280", paddingHorizontal: 12, paddingVertical: 6 },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  primaryBar: { backgroundColor: colors.primary, margin: 12, padding: 10, borderRadius: 10, alignItems: "center" },
+  regBar: { flexDirection: "row", gap: 8, alignItems: "center", padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  statLine: { fontSize: 11, color: colors.mutedForeground, paddingHorizontal: 12, paddingVertical: 6 },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBox: { backgroundColor: "#fff", borderRadius: 12, padding: 16 },
-  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: "#111827" },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
-  inlineInput: { backgroundColor: "#f5f6f8", borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
+  modalBox: { backgroundColor: extraColors.white, borderRadius: 12, padding: 16 },
+  modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 10, color: colors.foreground },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 13, marginTop: 8 },
+  inlineInput: { backgroundColor: extraColors.surfaceAlt, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, fontSize: 12, minWidth: 90 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 200 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 200 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
-  detailBox: { marginTop: 8, backgroundColor: "#f9fafb", borderRadius: 8, padding: 10 },
-  subTitle: { fontSize: 12, fontWeight: "600", color: "#374151", marginTop: 6 },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
+  detailBox: { marginTop: 8, backgroundColor: extraColors.canvas, borderRadius: 8, padding: 10 },
+  subTitle: { fontSize: 12, fontWeight: "600", color: extraColors.foregroundSoft, marginTop: 6 },
 });

@@ -5,6 +5,8 @@ import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, ScrollView, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
+import { EmptyState, Notice } from "../components/ui";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Doc {
   id: string; space_key: string; title: string; doc_type: string;
@@ -127,7 +129,7 @@ export default function ReviewScreen() {
             </View>
             <View style={{ gap: 8 }}>
               <TouchableOpacity style={[styles.btn, styles.view]} onPress={() => togglePreview(item)}>
-                <Text style={[styles.btnText, { color: "#2563eb" }]}>{previewId === item.id ? "收起" : "看内容"}</Text>
+                <Text style={[styles.btnText, { color: colors.primary }]}>{previewId === item.id ? "收起" : "看内容"}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.btn, styles.advice]} onPress={() => loadAdvice(item)}>
                 <Text style={[styles.btnText, { color: "#7e22ce" }]}>AI 建议</Text>
@@ -141,11 +143,11 @@ export default function ReviewScreen() {
             </View>
           </View>
         )}
-        ListEmptyComponent={<Text style={styles.hint}>没有待审文档（competitor 空间入库会到这里）</Text>}
+        ListEmptyComponent={<EmptyState text="没有待审文档（competitor 空间入库会到这里）" />}
       />
       {previewId && (
         <ScrollView style={styles.preview} contentContainerStyle={{ padding: 12 }}>
-          {preview === "loading" && <Text style={styles.hint}>加载中…</Text>}
+          {preview === "loading" && <EmptyState text="加载中…" />}
           {preview && preview !== "loading" && (preview.chunks ?? []).map((c) => (
             <View key={c.seq} style={styles.chunkCard}>
               <Text style={styles.chunkMeta}>
@@ -163,12 +165,12 @@ export default function ReviewScreen() {
           <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 4 }}>
             <Text style={styles.modalTitle}>AI 审核建议《{advice?.doc.title}》</Text>
             <Text style={styles.aiHint}>仅辅助，不改变状态（maker-checker 不变）</Text>
-            {advice?.loading && <Text style={styles.hint}>生成中（本地模型）…</Text>}
-            {advice?.error ? <Text style={{ color: "#dc2626", fontSize: 12 }}>{advice.error}</Text> : null}
+            {advice?.loading && <EmptyState text="生成中（本地模型）…" />}
+            {advice?.error ? <Text style={{ color: colors.destructive, fontSize: 12 }}>{advice.error}</Text> : null}
             {advice?.data && (
               <>
                 {advice.data.degraded && (
-                  <Text style={styles.degraded}>{advice.data.degraded_reason ?? "模型不可用，仅确定性建议"}</Text>
+                  <Notice tone="warning">{advice.data.degraded_reason ?? "模型不可用，仅确定性建议"}</Notice>
                 )}
                 {advice.data.ai && (
                   <>
@@ -177,7 +179,7 @@ export default function ReviewScreen() {
                       <Text style={styles.aiMeta}>要点：{advice.data.ai.key_points.join("；")}</Text>
                     )}
                     {advice.data.ai.risk_flags.length > 0 && (
-                      <Text style={[styles.aiMeta, { color: "#dc2626" }]}>风险：{advice.data.ai.risk_flags.join("；")}</Text>
+                      <Text style={[styles.aiMeta, { color: colors.destructive }]}>风险：{advice.data.ai.risk_flags.join("；")}</Text>
                     )}
                     {advice.data.ai.ai_generated && <Text style={styles.aiHint}>摘要由 AI 生成，请以正文为准</Text>}
                   </>
@@ -190,20 +192,20 @@ export default function ReviewScreen() {
                 <Text style={styles.aiMeta}>
                   正文 {advice.data.deterministic.chars} 字 · {advice.data.deterministic.chunk_count} 块
                 </Text>
-                <Text style={[styles.aiMeta, { color: advice.data.deterministic.sensitive.length ? "#dc2626" : "#16a34a" }]}>
+                <Text style={[styles.aiMeta, { color: advice.data.deterministic.sensitive.length ? colors.destructive : extraColors.successSolid }]}>
                   {advice.data.deterministic.sensitive.length > 0
                     ? `疑似敏感：${advice.data.deterministic.sensitive.map((s) => `${s.category}×${s.count}`).join("、")}`
                     : "未命中敏感信息词表"}
                 </Text>
                 {advice.data.deterministic.duplicates.length > 0 && (
-                  <Text style={[styles.aiMeta, { color: "#b45309" }]}>
+                  <Text style={[styles.aiMeta, { color: extraColors.warning }]}>
                     疑似重复：{advice.data.deterministic.duplicates.map((x) => `${x.title}（${x.reason}）`).join("；")}
                   </Text>
                 )}
               </>
             )}
-            <TouchableOpacity style={[styles.btn, { backgroundColor: "#e5e7eb", marginTop: 10 }]} onPress={() => setAdvice(null)}>
-              <Text style={{ textAlign: "center", color: "#374151" }}>关闭</Text>
+            <TouchableOpacity style={[styles.btn, { backgroundColor: extraColors.hairline, marginTop: 10 }]} onPress={() => setAdvice(null)}>
+              <Text style={{ textAlign: "center", color: extraColors.foregroundSoft }}>关闭</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -219,10 +221,10 @@ export default function ReviewScreen() {
               value={note} onChangeText={setNote}
             />
             <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#e5e7eb" }]} onPress={() => setRejecting(null)}>
-                <Text style={{ textAlign: "center", color: "#374151" }}>取消</Text>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: extraColors.hairline }]} onPress={() => setRejecting(null)}>
+                <Text style={{ textAlign: "center", color: extraColors.foregroundSoft }}>取消</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: "#dc2626" }]} onPress={doReject} disabled={busy}>
+              <TouchableOpacity style={[styles.btn, { flex: 1, backgroundColor: colors.destructive }]} onPress={doReject} disabled={busy}>
                 <Text style={styles.btnText}>确认驳回</Text>
               </TouchableOpacity>
             </View>
@@ -234,29 +236,28 @@ export default function ReviewScreen() {
 }
 
 const styles = StyleSheet.create({
-  header: { backgroundColor: "#fff", padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
+  header: { backgroundColor: extraColors.white, padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
   headerTitle: { fontSize: 15, fontWeight: "600" },
-  headerHint: { fontSize: 11, color: "#9ca3af", marginTop: 3 },
-  row: { backgroundColor: "#fff", borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  headerHint: { fontSize: 11, color: extraColors.subtle, marginTop: 3 },
+  row: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   rowTitle: { fontSize: 14, fontWeight: "600" },
-  meta: { fontSize: 11, color: "#6b7280", marginTop: 3, lineHeight: 16 },
-  hint: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 24 },
+  meta: { fontSize: 11, color: colors.mutedForeground, marginTop: 3, lineHeight: 16 },
   btn: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
-  view: { borderWidth: 1, borderColor: "#93c5fd", backgroundColor: "#fff" },
-  advice: { borderWidth: 1, borderColor: "#d8b4fe", backgroundColor: "#fff" },
-  approve: { backgroundColor: "#16a34a" },
-  reject: { backgroundColor: "#dc2626" },
-  btnText: { color: "#fff", fontSize: 12, fontWeight: "600" },
-  preview: { maxHeight: 260, backgroundColor: "#f5f6f8", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#e5e7eb" },
-  chunkCard: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  chunkMeta: { fontSize: 10, color: "#9ca3af", marginBottom: 4 },
-  chunkText: { fontSize: 12, color: "#374151", lineHeight: 18 },
+  view: { borderWidth: 1, borderColor: "#93c5fd", backgroundColor: extraColors.white },
+  advice: { borderWidth: 1, borderColor: "#d8b4fe", backgroundColor: extraColors.white },
+  approve: { backgroundColor: extraColors.successSolid },
+  reject: { backgroundColor: colors.destructive },
+  btnText: { color: extraColors.white, fontSize: 12, fontWeight: "600" },
+  preview: { maxHeight: 260, backgroundColor: extraColors.surfaceAlt, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: extraColors.hairline },
+  chunkCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  chunkMeta: { fontSize: 10, color: extraColors.subtle, marginBottom: 4 },
+  chunkText: { fontSize: 12, color: extraColors.foregroundSoft, lineHeight: 18 },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20, maxHeight: "80%" },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20, maxHeight: "80%" },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 6 },
-  aiHint: { fontSize: 10, color: "#9ca3af", marginBottom: 6 },
-  degraded: { fontSize: 12, color: "#b45309", backgroundColor: "#fffbeb", padding: 8, borderRadius: 8, marginBottom: 8 },
-  aiSummary: { fontSize: 13, color: "#111827", lineHeight: 19, marginBottom: 6 },
+  aiHint: { fontSize: 10, color: extraColors.subtle, marginBottom: 6 },
+  degraded: { fontSize: 12, color: extraColors.warning, backgroundColor: "#fffbeb", padding: 8, borderRadius: 8, marginBottom: 8 },
+  aiSummary: { fontSize: 13, color: colors.foreground, lineHeight: 19, marginBottom: 6 },
   aiMeta: { fontSize: 11, color: "#4b5563", lineHeight: 17, marginBottom: 4 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 14 },
 });

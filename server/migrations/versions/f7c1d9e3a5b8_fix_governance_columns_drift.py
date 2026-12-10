@@ -16,7 +16,6 @@ sys_tenant_relation.actor_type 表默认值 = 1（与 ORM AuditMixin 一致：1�
 系统/迁移创建的存量行不靠默认值隐式表达为 AI——本表存量行由集团绑定函数创建，显式回填 actor_type=4。
 """
 from alembic import op
-import sqlalchemy as sa
 
 revision = "f7c1d9e3a5b8"
 down_revision = "e4f8b2c6a9d3"

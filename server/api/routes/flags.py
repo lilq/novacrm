@@ -50,7 +50,7 @@ I0_FLAG_KEYS = [
 
 async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:
     """ff_auto_write 开启前的 GATE-2 机检（G2-1）：m0_copilot observe 窗口未跑满即拒并留痕。"""
-    from ai.plan_service import Gate2Error, observe_window_satisfied
+    from ai.plan_service import observe_window_satisfied
     from modules.identity.models import SysAuditLog
 
     info = await observe_window_satisfied(session, tenant_id, "m0_copilot", None)

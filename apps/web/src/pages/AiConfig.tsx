@@ -34,24 +34,24 @@ export default function AiConfig() {
     <div className="space-y-5 max-w-3xl">
       <h2 className="text-lg font-semibold">公海规则与 AI 配置 <span className="text-xs text-gray-400 font-normal">P50 · 配置变更由 A9 走 config.write Plan（人确认生效）</span></h2>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-1.5">
-        <div className="text-sm font-medium text-gray-600 mb-1">公海规则（规则引擎确定性执行；变更走 Plan）</div>
+      <div className="bg-background rounded-lg shadow p-4 space-y-1.5">
+        <div className="text-sm font-medium text-muted-foreground mb-1">公海规则（规则引擎确定性执行；变更走 Plan）</div>
         {poolRules.map((r) => (
           <div key={r.name} className="text-sm flex justify-between border-b last:border-0 py-1">
-            <span className="text-gray-600">{r.name}</span>
-            <span className="text-gray-800">{r.value}</span>
+            <span className="text-muted-foreground">{r.name}</span>
+            <span className="text-foreground">{r.value}</span>
           </div>
         ))}
         <div className="text-[10px] text-gray-400 mt-1">规则的修改入口走 config.write Plan（A9 配置管家起草 → 确认人生效），直接编辑随批次开放。</div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-2">
-        <div className="text-sm font-medium text-gray-600">AI 能力开关（租户级；Settings 页同源）</div>
+      <div className="bg-background rounded-lg shadow p-4 space-y-2">
+        <div className="text-sm font-medium text-muted-foreground">AI 能力开关（租户级；Settings 页同源）</div>
         <div className="grid grid-cols-2 gap-2 text-sm">
           {Object.entries(flags.data ?? {}).map(([k, on]) => (
             <div key={k} className="flex justify-between border rounded px-3 py-1.5">
               <span className="font-mono text-xs">{k}</span>
-              <span className={`text-xs rounded px-1.5 py-0.5 ${on ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-400"}`}>
+              <span className={`text-xs rounded px-1.5 py-0.5 ${on ? "bg-green-100 text-green-700" : "bg-secondary text-gray-400"}`}>
                 {on ? "开启" : "关闭"}
               </span>
             </div>
@@ -60,14 +60,14 @@ export default function AiConfig() {
         <div className="text-[10px] text-gray-400">ff_auto_write 的开启有 GATE-2 机检把关（observe 窗口未跑满返回 GATE2.NOT_SATISFIED 并留痕审计）。</div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-1.5">
-        <div className="text-sm font-medium text-gray-600">撤销窗口（G2-3）</div>
-        <div className="text-sm text-gray-800">默认 72 小时（租户可配 24h–7d）；窗口内对 auto_applied 卡片提供「撤销」；
+      <div className="bg-background rounded-lg shadow p-4 space-y-1.5">
+        <div className="text-sm font-medium text-muted-foreground">撤销窗口（G2-3）</div>
+        <div className="text-sm text-foreground">默认 72 小时（租户可配 24h–7d）；窗口内对 auto_applied 卡片提供「撤销」；
           过期 UNDO.EXPIRED、对象已发生后续变更 UNDO.CONFLICT（不可撤销：任务已完成/字段被再改）。</div>
       </div>
 
-      <div className="bg-white rounded-lg shadow p-4 space-y-1.5">
-        <div className="text-sm font-medium text-gray-600">强值保护字段（〔R41〕命中 → AI 写降级建议卡）</div>
+      <div className="bg-background rounded-lg shadow p-4 space-y-1.5">
+        <div className="text-sm font-medium text-muted-foreground">强值保护字段（〔R41〕命中 → AI 写降级建议卡）</div>
         <div className="flex flex-wrap gap-2">
           {protectedFields.map((f) => (
             <span key={f} className="text-xs bg-purple-50 text-purple-700 rounded px-2 py-0.5">{f}</span>

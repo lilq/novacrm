@@ -1,0 +1,46 @@
+# 可视回归基线重录（阶段 0.3）
+#
+# 为什么单独一个 workflow：基线必须在与 CI **同一镜像**内生成——字体光栅化不同即全红。
+# 本地无 docker 时无法复现该镜像，因此在 Actions 里跑（runner 原生支持 container）。
+# 产物是 `apps/web/e2e/**/*-snapshots`，下载后用一次 `docs:` 提交入库；CI 只对比、不更新
+# （playwright.config.ts 的 updateSnapshots 仅由 UPDATE_SNAPSHOTS=1 打开）。
+name: Visual baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "生成全站基线（含 55 条需登录路由）"
+        type: boolean
+        default: true
+
+jobs:
+  regen:
+    name: regenerate screenshots (canonical image)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install CJK font
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+          fc-list | grep -i "noto sans cjk" | head -3
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@10 --activate
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+      - name: Regenerate baselines
+        env:
+          NOVA_VISUAL_ALL: "1"
+          UPDATE_SNAPSHOTS: "1"
+        run: pnpm --filter @nova/web exec playwright test
+      - name: Upload snapshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: apps/web/e2e/**/*-snapshots
+          if-no-files-found: error

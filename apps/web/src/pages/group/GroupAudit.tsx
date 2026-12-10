@@ -1,5 +1,6 @@
 /** P63 跨租户审计日志（I7）：集团账户视角的跨租户动作——谁、何时、查了哪个租户的什么、做了什么裁决。
  * 集团视图访问、撞单申请与裁决、集团审批查看与裁决、成员/管辖变更均逐次留痕（双侧）。 */
+import { NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -31,32 +32,32 @@ export default function GroupAudit() {
       <div className="space-y-4">
         <PageHead page="P63" title="跨租户审计日志" desc="集团账户内发生的跨租户动作逐条留痕：视图访问、撞单、审批、成员与管辖变更。只读、不可删改。"
           right={<>
-            <select className={INPUT} value={category} onChange={(e) => { setCategory(e.target.value); setAction(""); }}>
+            <NativeSelect className={INPUT} value={category} onChange={(e) => { setCategory(e.target.value); setAction(""); }}>
               {CATEGORIES.map((c) => <option key={c} value={c}>{c === "GROUP" ? "集团（跨租户）" : c}</option>)}
-            </select>
-            <select className={INPUT} value={action} onChange={(e) => setAction(e.target.value)}>
+            </NativeSelect>
+            <NativeSelect className={INPUT} value={action} onChange={(e) => setAction(e.target.value)}>
               <option value="">全部动作</option>
               {actions.map((a) => <option key={a} value={a}>{ACTION_LABELS[a] ?? a}</option>)}
-            </select>
+            </NativeSelect>
           </>} />
         {rows.isError && <Notice msg={{ kind: "err", text: errMsg(rows.error, "审计日志不可用") }} />}
         <div className={`${CARD} overflow-hidden`}>
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr><th className={TH}>时间</th><th className={TH}>操作人</th><th className={TH}>动作</th><th className={TH}>对象</th><th className={TH}>详情</th></tr>
-            </thead>
-            <tbody>
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow><TableHead className={TH}>时间</TableHead><TableHead className={TH}>操作人</TableHead><TableHead className={TH}>动作</TableHead><TableHead className={TH}>对象</TableHead><TableHead className={TH}>详情</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
               {list.map((r) => (
-                <tr key={r.id} className="border-t align-top hover:bg-gray-50">
-                  <td className={`${TD} text-gray-500 whitespace-nowrap`}>{fmtTime(r.time)}</td>
-                  <td className={TD}>{r.actor_name}{r.actor_type === 4 && <Badge tone="gray">系统</Badge>}</td>
-                  <td className={TD}>{ACTION_LABELS[r.action] ?? r.action}{!ACTION_LABELS[r.action] && <span className="text-xs text-gray-400 ml-1">{r.action}</span>}</td>
-                  <td className={`${TD} text-gray-500`}>{r.target_type}{r.target_id ? ` · ${r.target_id}` : ""}</td>
-                  <td className={`${TD} text-xs text-gray-500 font-mono max-w-md break-all`}>{r.detail ? JSON.stringify(r.detail) : "-"}</td>
-                </tr>
+                <TableRow key={r.id} className="border-t align-top hover:bg-secondary">
+                  <TableCell className={`${TD} text-muted-foreground whitespace-nowrap`}>{fmtTime(r.time)}</TableCell>
+                  <TableCell className={TD}>{r.actor_name}{r.actor_type === 4 && <Badge tone="gray">系统</Badge>}</TableCell>
+                  <TableCell className={TD}>{ACTION_LABELS[r.action] ?? r.action}{!ACTION_LABELS[r.action] && <span className="text-xs text-gray-400 ml-1">{r.action}</span>}</TableCell>
+                  <TableCell className={`${TD} text-muted-foreground`}>{r.target_type}{r.target_id ? ` · ${r.target_id}` : ""}</TableCell>
+                  <TableCell className={`${TD} text-xs text-muted-foreground font-mono max-w-md break-all`}>{r.detail ? JSON.stringify(r.detail) : "-"}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {rows.isSuccess && !list.length && <div className="p-8 text-sm text-gray-400 text-center">没有符合条件的记录</div>}
         </div>
       </div>

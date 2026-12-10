@@ -1181,7 +1181,7 @@ async def list_pool(session: AsyncSession, tenant_id: int, obj_type: int, viewer
 
 async def create_contract(session: AsyncSession, tenant_id: int, actor: tuple[int, str], payload: dict) -> "CrmContract":
     """新建合同（草稿）。前置：opp 已赢单（核心模板，路由层校验〔T9〕）。"""
-    from .models import CrmContract, CrmOpportunity
+    from .models import CrmContract
 
     opp = await get_opportunity(session, tenant_id, payload["opp_id"])
     _ = opp  # 已由 get_opportunity 校验存在性与租户

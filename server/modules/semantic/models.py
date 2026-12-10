@@ -1,9 +1,8 @@
 """语义层模型（B-R07，〔K12〕）：指标 / 维度 / 术语三表——AI 只读，口径由人定义并评审。"""
 from __future__ import annotations
 
-from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, Index, Integer, JSON, SmallInteger, String, Text, text
+from sqlalchemy import ARRAY, BigInteger, Index, JSON, SmallInteger, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import Base, AuditMixin, TenantMixin

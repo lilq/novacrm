@@ -860,3 +860,91 @@ README（技术栈表）与 `TECH_DESIGN.md §1.2` 对这些项标注“目标�
 ### C. 依赖升级（合并 dependabot）
 - GitHub Actions → v7、trivy-action → v0.36.0；pip：`sqlglot 30.38`、`mpmath 1.4.1`、`nvidia-cufft 12.5`、`nvidia-cufile 1.20`、`otel-exporter-otlp-proto-http 1.46.1`（锁文件取 dependabot 生成的正确 version+hash 块）。sqlglot 30 已过 NL2SQL guard 运行时回归与全量单测。
 
+
+## ADR-053 · 设计 token 的实现形态与视觉基线策略（阶段 0–2）
+
+**日期**：2026-12-10 ｜ **状态**：已实施
+
+### A. 决策
+
+1. **token 用 `@theme` 直接声明字面值**，不用 shadcn 的「`:root` 存变量 + `@theme inline` 映射」。
+   原因：本仓（Vite 7 + `@tailwindcss/vite`）构建时会把 `:root` 里的自定义属性整块丢掉——产物里
+   `.bg-primary{background-color:var(--primary)}` 有规则、`--primary` 无声明，浏览器按透明处理；
+   dev 正常、prod 全错，属最难发现的一类回归（实证见 §C）。
+2. **token 取值 = 迁移前实测色值**（`--primary #2563eb` / `--border #d1d5db` / `--muted-foreground #6b7280`
+   / sidebar `#111827` 等），不用 `shadcn init` 的 neutral 默认值（其 `--border ≈ #e5e5e5` 会全站偏色）。
+3. **`--background` 是表面色（白），页面底色仍由 `body bg-gray-50` 负责**：两者混用一个 token 会让输入框变灰。
+4. **Radix 底座保留**：shadcn 自 2026-07 默认 Base UI，但官方声明 Radix 不废弃、新组件双底座同步；
+   本仓 `components.json` 固定 `"base": "radix"`，`components/ui/index.ts` 作唯一入口。
+5. **`<select>` 用 NativeSelect**：57 处都是简单枚举，原生控制在移动端与性能上更优；Radix Select 接
+   RHF 需 `Controller`，成本与风险都更高。需要搜索/多选时才引入 Radix Select（当前 0 处）。
+6. **表格只引 `table` 原语**，不引 `@tanstack/react-table`：65 张表都是服务端分页、结构各异。
+7. **视觉基线必须在与 CI 同一镜像内生成**：CI 的 web-e2e 无后端、字体栈在 Linux 全缺、6 个页面以
+   当前日期为默认周期——因此 0.3 改为「确定性 mock（`e2e/_mocks.ts`）+ `page.clock` 冻结时间 +
+   容器内生成（`.github/workflows/visual-baseline.yml`，`playwright:v1.65.2-noble` + `fonts-noto-cjk`）」。
+8. **机检替代人看**：`scripts/check_ui_atoms.py` 禁裸原子标签与中性/品牌色阶（状态色 green/amber/red/
+   indigo 放行，它们承载含义），接入 `make static-checks`。
+
+### B. 边界
+
+- 暗色主题未立项，仅留 `.dark` 钩子。
+- 全站 55 条路由的基线需在容器内重录（本机无 docker），`screens.spec.ts` 默认 `NOVA_VISUAL_ALL=1` 才跑。
+
+### C. 验证
+
+- 产物断言：`--color-primary:#2563eb` / `--color-sidebar:#111827` 出现在 `dist/assets/*.css`。
+- 运行时断言：Playwright 读 `getComputedStyle`，选中导航项 `rgb(37,99,235)` + 白字、侧栏 `rgb(17,24,39)`。
+- `check_ui_atoms: PASS（67 个前端文件）`；`make web-check` 绿（tsc + 13 单测 + build）。
+
+## ADR-054 · Runner 三态开关、影子对比与记账口径（阶段 3）
+
+**日期**：2026-12-10 ｜ **状态**：已实施（默认仍为 `off`，转默认待 G2/G4 证据）
+
+### A. 决策
+
+1. **三态而非布尔**：`ff_runner_pydantic` 解析为 `off / shadow / on`。原因：`is_flag_on` 是
+   「平台级或租户级任一开即 on」，平台默认开后租户无法回退；runner 用 `sys_feature_flag.value`
+   表达三态，并写专用解析函数（`ai/runners/dispatch.resolve_backend`），不改全局语义。
+2. **优先级**：租户行 > 平台行 > `NOVA_RUNNER_BACKEND` 环境变量；平台级默认开只能走 Alembic
+   数据迁移（`flags.py` 对 `scope=platform` 直接 403）。
+3. **治理上下文对象**：一次调用的 12 个治理参数收进 `GatewayCallContext`，由 `run_skill` 透传；
+   `GatewayModel` 每 run 构造（禁止跨 run 复用，否则 `run_id/trace_id` 串号）。
+   契约单测断言「两条路径落到网关的 kwargs 完全相同」。
+4. **记账分层**：
+   - `llm_calls` 是唯一成本事实源；shadow 调用落 `kind='shadow'` → `cost_pool` 由 kind 派生为
+     `platform`，且 `accrue` 只对 `kind='business'` 生效（不污染租户实时配额）。
+   - 新建 `ai_runner_shadow_pair` 只存**指针与差异**（`legacy_call_id/shadow_call_id/field_diff/verdict`），
+     **不存 tokens**——否则会出现第二套账本。
+   - `reconcile()` 聚合补 `AND kind = 'business'`：这是**既有缺陷**（eval/judge/ingest 的成本每 5 分钟
+     被算进租户额度，与实时累加口径不一致），阶段 3.2 一并修。
+5. **verdict 用确定性规则**（解析成功 → 字段数 → 延时 20% 阈值），不引入 judge：对比报告要可重放。
+
+### B. 迁移顺序
+
+`off → shadow（双跑，legacy 生效）→ G2 成对报告 → canary（租户白名单）→ default（迁移数据）`。
+批 1 建议卡类 8 文件 → 批 2 问答类 3 文件 → 批 3 抽取类 8 文件 → 批 4 平台类（含流式单列决策）。
+永久白名单：`scripts/` 评测脚本、`GatewayRunner` 自身、`pydantic_ai_model.py`。
+
+### C. 验证
+
+- `tests/test_runner_dispatch_units.py`（13 例）：三态解析、flag 优先于 env、kwargs 全字段透传、
+  降级打折置信度（0.7）、shadow 双跑且对外返回 legacy、对比表无 token 列、reconcile 含 kind 过滤。
+
+## ADR-055 · 「双端 1:1」的定义与机检（阶段 0.1 / 4.1）
+
+**日期**：2026-12-10 ｜ **状态**：已实施
+
+### A. 决策
+
+1. **定义取 TECH §9〔R6〕**：「1:1 指功能可达，不等于交互对等」；7 类豁免（批量导入、标书分册/版本对比、
+   审批流设计器、字段/阶段配置、报表大屏、目标分解树、三库维护）在矩阵里必须显式引用。
+2. **唯一登记表**：`docs/build/page_parity.yaml`（61 行），`check_page_parity.py` 五段断言：
+   路由闭合 / 屏存在 / 可达性闭包（tab·workbench·all_features·nested·dialog）/ 豁免有据 / 无孤儿屏。
+3. **缺口显式化**：`parity: missing` 必须 `open_gap: true`，不允许静默留空；本次补齐 P39 后缺口为 0。
+4. **动作级缺口单列**：8 组接口（`/leads/:id/status`、`/bid/templates`、`/security/keys` 等）登记在
+   `actions_gap`，由机检打印——「屏都在、但某个动作没接」这类问题不再靠人看。
+
+### B. 验证
+
+- `check_page_parity: PASS`，输出「已登记缺口：0 屏 · 动作缺口 8 组」。
+- mobile `tsc --noEmit` 干净；`jest` 4 例通过；`AllFeatures` 入口覆盖新增屏。

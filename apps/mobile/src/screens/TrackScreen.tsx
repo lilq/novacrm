@@ -7,8 +7,10 @@
 import React, { useCallback, useRef, useState } from "react";
 import { ScrollView, View, Text, StyleSheet, TouchableOpacity, Alert, PermissionsAndroid, Platform } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import Geolocation from "@react-native-community/geolocation";
 import { apiGet, apiPost } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface TrackStatus { consented: boolean; consent_version: string; consent_at: string | null; retention_days: number; accuracy_m: number }
 interface Point { lat: number; lng: number; accuracy_m: number; at: string }
@@ -140,7 +142,7 @@ export default function TrackScreen() {
           <Text style={styles.meta}>精度 ≤{p.accuracy_m}m</Text>
         </View>
       ))}
-      {!points.length && <Text style={styles.empty}>当日无轨迹点位</Text>}
+      {!points.length && <EmptyState text="当日无轨迹点位" />}
     </View>
   );
 
@@ -201,7 +203,7 @@ export default function TrackScreen() {
               <Text style={styles.meta}>{m.points} 个点 ›</Text>
             </TouchableOpacity>
           ))}
-          {!members.length && <Text style={styles.empty}>今天没有成员上报轨迹</Text>}
+          {!members.length && <EmptyState text="今天没有成员上报轨迹" />}
           {picked && (
             <View style={styles.picked}>
               <Text style={styles.rowTitle}>{picked.name} · {picked.daily.count} 个点</Text>
@@ -215,22 +217,21 @@ export default function TrackScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#f5f6f8", padding: 16 },
-  card: { backgroundColor: "#fff", borderRadius: 12, padding: 14, marginBottom: 12 },
+  container: { flex: 1, backgroundColor: extraColors.surfaceAlt, padding: 16 },
+  card: { backgroundColor: extraColors.white, borderRadius: 12, padding: 14, marginBottom: 12 },
   title: { fontSize: 15, fontWeight: "600", marginBottom: 6 },
   badge: { alignSelf: "flex-start", fontSize: 12, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 6 },
-  badgeOn: { backgroundColor: "#dcfce7", color: "#15803d" },
-  badgeOff: { backgroundColor: "#f3f4f6", color: "#6b7280" },
-  body: { fontSize: 13, color: "#374151", lineHeight: 20, marginBottom: 6 },
-  note: { fontSize: 11, color: "#9ca3af", lineHeight: 16, marginBottom: 8 },
-  meta: { fontSize: 12, color: "#6b7280", marginBottom: 8 },
-  primaryButton: { backgroundColor: "#2563eb", borderRadius: 10, padding: 12 },
-  primaryText: { color: "#fff", fontSize: 14, fontWeight: "600", textAlign: "center" },
-  ghostButton: { borderWidth: 1, borderColor: "#d1d5db", backgroundColor: "#fff", borderRadius: 10, padding: 12 },
-  ghostText: { color: "#374151", fontSize: 14, fontWeight: "600", textAlign: "center" },
-  pointRow: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6", paddingVertical: 8 },
+  badgeOn: { backgroundColor: extraColors.successBg, color: "#15803d" },
+  badgeOff: { backgroundColor: colors.secondary, color: colors.mutedForeground },
+  body: { fontSize: 13, color: extraColors.foregroundSoft, lineHeight: 20, marginBottom: 6 },
+  note: { fontSize: 11, color: extraColors.subtle, lineHeight: 16, marginBottom: 8 },
+  meta: { fontSize: 12, color: colors.mutedForeground, marginBottom: 8 },
+  primaryButton: { backgroundColor: colors.primary, borderRadius: 10, padding: 12 },
+  primaryText: { color: extraColors.white, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  ghostButton: { borderWidth: 1, borderColor: colors.border, backgroundColor: extraColors.white, borderRadius: 10, padding: 12 },
+  ghostText: { color: extraColors.foregroundSoft, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  pointRow: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary, paddingVertical: 8 },
   rowTitle: { fontSize: 14 },
-  picked: { marginTop: 8, backgroundColor: "#f9fafb", borderRadius: 8, padding: 10 },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 8 },
-  error: { color: "#dc2626", fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 8 },
+  picked: { marginTop: 8, backgroundColor: extraColors.canvas, borderRadius: 8, padding: 10 },
+  error: { color: colors.destructive, fontSize: 12, backgroundColor: "#fef2f2", padding: 8, borderRadius: 8, marginBottom: 8 },
 });

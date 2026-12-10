@@ -9,8 +9,8 @@ from __future__ import annotations
 import difflib
 import re
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
+from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"
 AGENT_ID = "a5_bid"
@@ -77,7 +77,7 @@ async def impact_summary(old_text: str, new_text: str, *, tenant_id: int,
     user = (f"结构化差异（系统计算）：\n{diff_payload}\n\n"
             f"被删除的条款号（系统检测）：{sorted(removed_clauses) or '无'}\n\n"
             "输出影响归纳（1-5 条）。")
-    result = await chat_completion(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
+    result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=500, temperature=0.2,
                                    call_data_class=skill_data_class)

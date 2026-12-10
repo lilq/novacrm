@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.bid import service as bid
-from modules.bid.models import (BidDocSection, BidLedger, BidMember, BidRequest,
+from modules.bid.models import (BidDocSection, BidLedger, BidRequest,
                                 BidTemplate, Performance, Qualify, Quote, TechDoc,
                                 TenderDoc, TenderingInfo)
 from modules.identity.models import SysUser

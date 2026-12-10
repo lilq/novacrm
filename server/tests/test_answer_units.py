@@ -47,7 +47,7 @@ async def test_answer_with_verified_citation(monkeypatch):
 
         return R()
 
-    monkeypatch.setattr(ka, "chat_completion", fake)
+    monkeypatch.setattr(ka, "call_model", fake)
     out = await answer(None, 1, 1, "幕墙投标保证金多少钱", HITS)
     assert out["refused"] is False and out["answer"]
     assert out["citations"] and out["citations"][0]["verified"] is True
@@ -68,7 +68,7 @@ async def test_answer_insufficient_self_assessed(monkeypatch):
 
         return R()
 
-    monkeypatch.setattr(ka, "chat_completion", fake)
+    monkeypatch.setattr(ka, "call_model", fake)
     out = await answer(None, 1, 1, "量子色动力学在幕墙工程的应用", HITS)
     assert out["refused"] is True and "不足以" in out["refuse_reason"]
 
@@ -87,7 +87,7 @@ async def test_answer_citation_retry_once(monkeypatch):
             return _fake_llm(_json.dumps({"answer": "保证金 2% [9]。"}))(**kw)
         return _fake_llm(_json.dumps({"answer": "保证金为预估金额的 2% [1]。"}))(**kw)
 
-    monkeypatch.setattr(ka, "chat_completion", fake)
+    monkeypatch.setattr(ka, "call_model", fake)
     out = await answer(None, 1, 1, "幕墙投标保证金多少钱", HITS)
     assert calls["n"] == 2, "越界引用必须触发一次打回"
     assert out["degraded"] is False and out["citations"][0]["verified"] is True
@@ -102,7 +102,7 @@ async def test_answer_degraded_when_llm_down(monkeypatch):
 
         raise LlmUnavailable("端点超时")
 
-    monkeypatch.setattr(ka, "chat_completion", boom)
+    monkeypatch.setattr(ka, "call_model", boom)
     out = await answer(None, 1, 1, "幕墙投标保证金多少钱", HITS)
     assert out["degraded"] is True and out["answer"] is None and out["refused"] is False
 

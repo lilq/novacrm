@@ -200,7 +200,6 @@ def test_gateway_explicit_param_still_tightens_for_normal_tenant(monkeypatch):
     import asyncio
 
     import infra.llm_gateway as gw
-    from infra.llm_gateway import ContractError
 
     async def resolver(tenant_id, key):
         return False
@@ -240,7 +239,6 @@ class _FakeClamd:
 
 
 def _clamd_says(monkeypatch, built) -> None:
-    from datetime import UTC, datetime
     from infra import upload_gate as g
 
     g._db_stale_cache = None

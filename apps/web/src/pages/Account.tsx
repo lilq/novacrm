@@ -1,6 +1,7 @@
 /** P51 账号与安全(I8 提前部分):个人资料(/auth/me)+ 改密(旧密码校验+强度+强制下线)
  *  + 会话管理(列表/强制下线/全部下线)。
  *  改密语义:除当前会话外全部失效(旧凭据可能已泄露);MFA/隐私同意记录随 I8/I9 完整版。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, ApiError } from "@/api/client";
@@ -83,7 +84,7 @@ export default function Account() {
       <div className={`${CARD} p-4 text-sm`}>
         <div className="font-medium mb-2">个人资料</div>
         {me.data && (
-          <div className="grid grid-cols-2 gap-y-1 text-gray-600">
+          <div className="grid grid-cols-2 gap-y-1 text-muted-foreground">
             <span>姓名:{me.data.realname ?? "-"}</span>
             <span>数据范围:{SCOPES[me.data.data_scope] ?? me.data.data_scope}{isTenantAdmin(me.data) ? "(租户管理员)" : ""}</span>
             <span>角色:{me.data.roles.join(" / ") || "-"}</span>
@@ -95,14 +96,14 @@ export default function Account() {
       <div className={`${CARD} p-4 text-sm`}>
         <div className="font-medium mb-2">修改密码</div>
         <div className="grid grid-cols-3 gap-2">
-          <input className={INPUT} type="password" placeholder="当前密码" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} />
-          <input className={INPUT} type="password" placeholder="新密码(≥8 位含字母数字)" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} />
-          <input className={INPUT} type="password" placeholder="确认新密码" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
+          <Input className={INPUT} type="password" placeholder="当前密码" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} />
+          <Input className={INPUT} type="password" placeholder="新密码(≥8 位含字母数字)" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} />
+          <Input className={INPUT} type="password" placeholder="确认新密码" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
         </div>
-        <div className="mt-2 text-xs text-gray-500">改密后除当前会话外全部强制下线(旧凭据可能已泄露);新密码强度校验 ≥8 位含字母数字,与注册口径一致。</div>
-        <button className={`${BTN} mt-2`} disabled={!pw.old_password || pw.new_password.length < 8 || change.isPending} onClick={() => change.mutate()}>
+        <div className="mt-2 text-xs text-muted-foreground">改密后除当前会话外全部强制下线(旧凭据可能已泄露);新密码强度校验 ≥8 位含字母数字,与注册口径一致。</div>
+        <Button className={`${BTN} mt-2`} disabled={!pw.old_password || pw.new_password.length < 8 || change.isPending} onClick={() => change.mutate()}>
           {change.isPending ? "提交中…" : "修改密码"}
-        </button>
+        </Button>
       </div>
 
       <div className={`${CARD} p-4 text-sm`}>
@@ -111,90 +112,90 @@ export default function Account() {
           <>
             <div className="text-green-700 mb-2">已启用——登录时需输入认证器验证码。</div>
             <div className="flex gap-2 items-center">
-              <input className={INPUT} placeholder="认证器当前验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
-              <button className={BTN_PLAIN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "disable" })}>关闭 MFA</button>
-              <button className={BTN_PLAIN} disabled={!mfa.code || regenRecovery.isPending} onClick={() => regenRecovery.mutate()}>重新生成恢复码</button>
+              <Input className={INPUT} placeholder="认证器当前验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
+              <Button className={BTN_PLAIN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "disable" })}>关闭 MFA</Button>
+              <Button className={BTN_PLAIN} disabled={!mfa.code || regenRecovery.isPending} onClick={() => regenRecovery.mutate()}>重新生成恢复码</Button>
             </div>
           </>
         ) : mfa.secret ? (
           <>
-            <div className="text-xs text-gray-600 mb-1">
+            <div className="text-xs text-muted-foreground mb-1">
               用认证器(App/Google Authenticator)扫码或手动输入密钥,然后输入 6 位验证码确认:
             </div>
-            <div className="font-mono text-xs bg-gray-900 text-gray-100 rounded px-3 py-2 mb-2 break-all">{mfa.secret}</div>
-            <div className="text-xs text-gray-500 mb-2 break-all">{mfa.otpauthUri ?? ""}</div>
+            <div className="font-mono text-xs bg-sidebar text-sidebar-foreground rounded px-3 py-2 mb-2 break-all">{mfa.secret}</div>
+            <div className="text-xs text-muted-foreground mb-2 break-all">{mfa.otpauthUri ?? ""}</div>
             <div className="flex gap-2 items-center">
-              <input className={INPUT} placeholder="6 位验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
-              <button className={BTN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "enable" })}>确认启用</button>
-              <button className={BTN_PLAIN} onClick={() => setMfa({ secret: "", code: "" })}>取消</button>
+              <Input className={INPUT} placeholder="6 位验证码" value={mfa.code} onChange={(e) => setMfa({ ...mfa, code: e.target.value })} />
+              <Button className={BTN} disabled={!mfa.code || mfaToggle.isPending} onClick={() => mfaToggle.mutate({ action: "enable" })}>确认启用</Button>
+              <Button className={BTN_PLAIN} onClick={() => setMfa({ secret: "", code: "" })}>取消</Button>
             </div>
           </>
         ) : (
-          <button className={BTN} onClick={() => mfaSetup.mutate()}>绑定两步验证</button>
+          <Button className={BTN} onClick={() => mfaSetup.mutate()}>绑定两步验证</Button>
         )}
       </div>
 
       {recoveryCodes.length > 0 && (
         <div className={`${CARD} p-4 text-sm border-2 border-amber-300`}>
           <div className="font-medium mb-2 text-amber-700">恢复码（只显示这一次，请离线保存）</div>
-          <div className="text-xs text-gray-600 mb-2">
+          <div className="text-xs text-muted-foreground mb-2">
             认证器丢失时，每个恢复码可登录一次；使用后立即失效。关闭 MFA 会作废全部恢复码。
           </div>
           <div className="grid grid-cols-5 gap-2 font-mono text-xs">
-            {recoveryCodes.map((c) => <span key={c} className="bg-gray-900 text-gray-100 rounded px-2 py-1 text-center">{c}</span>)}
+            {recoveryCodes.map((c) => <span key={c} className="bg-sidebar text-sidebar-foreground rounded px-2 py-1 text-center">{c}</span>)}
           </div>
-          <button className={`${BTN} mt-3`} onClick={() => setRecoveryCodes([])}>我已保存</button>
+          <Button className={`${BTN} mt-3`} onClick={() => setRecoveryCodes([])}>我已保存</Button>
         </div>
       )}
 
       <div className={`${CARD} overflow-hidden`}>
         <div className="px-4 py-3 text-sm font-medium border-b">隐私与同意(逐项状态;撤回即停采集并删除已采集数据,append-only 留痕)</div>
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr><th className={TH}>同意项</th><th className={TH}>状态</th><th className={TH}>版本</th><th className={TH}>最近操作</th><th className={TH}>操作</th></tr>
-          </thead>
-          <tbody>
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow><TableHead className={TH}>同意项</TableHead><TableHead className={TH}>状态</TableHead><TableHead className={TH}>版本</TableHead><TableHead className={TH}>最近操作</TableHead><TableHead className={TH}>操作</TableHead></TableRow>
+          </TableHeader>
+          <TableBody>
             {(consents.data?.data.items ?? []).map((c) => (
-              <tr key={c.consent_type} className="border-t">
-                <td className={`${TD} font-medium`}>{CONSENT_LABELS[c.consent_type] ?? c.consent_type}</td>
-                <td className={TD}><Badge tone={c.granted ? "green" : "gray"}>{c.granted ? "已同意" : "未同意/已撤回"}</Badge></td>
-                <td className={TD}>{c.version ?? "-"}</td>
-                <td className={`${TD} text-gray-500`}>{c.time ? fmtTime(c.time) : "-"}</td>
-                <td className={TD}>
+              <TableRow key={c.consent_type} className="border-t">
+                <TableCell className={`${TD} font-medium`}>{CONSENT_LABELS[c.consent_type] ?? c.consent_type}</TableCell>
+                <TableCell className={TD}><Badge tone={c.granted ? "green" : "gray"}>{c.granted ? "已同意" : "未同意/已撤回"}</Badge></TableCell>
+                <TableCell className={TD}>{c.version ?? "-"}</TableCell>
+                <TableCell className={`${TD} text-muted-foreground`}>{c.time ? fmtTime(c.time) : "-"}</TableCell>
+                <TableCell className={TD}>
                   {c.granted
-                    ? <button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "revoke" })}>撤回</button>
-                    : <button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "grant" })}>同意</button>}
-                </td>
-              </tr>
+                    ? <Button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "revoke" })}>撤回</Button>
+                    : <Button className={BTN_PLAIN} onClick={() => consentMut.mutate({ type: c.consent_type, action: "grant" })}>同意</Button>}
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
 
       <div className={`${CARD} overflow-hidden`}>
         <div className="px-4 py-3 text-sm font-medium border-b flex items-center justify-between">
           <span>登录会话(设备管理)</span>
-          <button className={BTN_PLAIN} disabled={revoke.isPending} onClick={() => revoke.mutate({ all: true })}>下线其他全部会话</button>
+          <Button className={BTN_PLAIN} disabled={revoke.isPending} onClick={() => revoke.mutate({ all: true })}>下线其他全部会话</Button>
         </div>
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr><th className={TH}>设备(UA)</th><th className={TH}>IP</th><th className={TH}>登录时间</th><th className={TH}>最近刷新</th><th className={TH}>剩余有效期</th><th className={TH}>操作</th></tr>
-          </thead>
-          <tbody>
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow><TableHead className={TH}>设备(UA)</TableHead><TableHead className={TH}>IP</TableHead><TableHead className={TH}>登录时间</TableHead><TableHead className={TH}>最近刷新</TableHead><TableHead className={TH}>剩余有效期</TableHead><TableHead className={TH}>操作</TableHead></TableRow>
+          </TableHeader>
+          <TableBody>
             {(sessions.data?.data ?? []).map((s) => (
-              <tr key={s.sid} className="border-t">
-                <td className={`${TD} max-w-md truncate`}>{s.ua || "-"}{s.current && <Badge tone="green">当前</Badge>}</td>
-                <td className={TD}>{s.ip || "-"}</td>
-                <td className={`${TD} text-gray-500`}>{s.login_at ? fmtTime(new Date(s.login_at * 1000).toISOString()) : "-"}</td>
-                <td className={`${TD} text-gray-500`}>{s.last_refreshed ? fmtTime(new Date(s.last_refreshed * 1000).toISOString()) : "-"}</td>
-                <td className={TD}>{s.expires_in_days} 天</td>
-                <td className={TD}>
-                  {!s.current && <button className={BTN_PLAIN} onClick={() => revoke.mutate({ sid: s.sid })}>下线</button>}
-                </td>
-              </tr>
+              <TableRow key={s.sid} className="border-t">
+                <TableCell className={`${TD} max-w-md truncate`}>{s.ua || "-"}{s.current && <Badge tone="green">当前</Badge>}</TableCell>
+                <TableCell className={TD}>{s.ip || "-"}</TableCell>
+                <TableCell className={`${TD} text-muted-foreground`}>{s.login_at ? fmtTime(new Date(s.login_at * 1000).toISOString()) : "-"}</TableCell>
+                <TableCell className={`${TD} text-muted-foreground`}>{s.last_refreshed ? fmtTime(new Date(s.last_refreshed * 1000).toISOString()) : "-"}</TableCell>
+                <TableCell className={TD}>{s.expires_in_days} 天</TableCell>
+                <TableCell className={TD}>
+                  {!s.current && <Button className={BTN_PLAIN} onClick={() => revoke.mutate({ sid: s.sid })}>下线</Button>}
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {sessions.isSuccess && !sessions.data.data.length && <div className="p-6 text-sm text-gray-400 text-center">暂无会话记录</div>}
       </div>
     </div>

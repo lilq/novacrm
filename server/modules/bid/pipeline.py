@@ -18,15 +18,15 @@ import time
 from dataclasses import dataclass, field
 
 from pydantic_graph import End, GraphBuilder
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import LlmUnavailable, chat_completion
+from infra.llm_gateway import LlmUnavailable
 from infra.llm_json import parse_json_object
 from infra.log import get_logger
 from infra.snowflake import new_id
 
 from .draft import DraftUnavailable
+from infra.model_call import call_model
 
 log = get_logger("bid.pipeline")
 
@@ -105,7 +105,7 @@ def _sections_done(state: PipelineState) -> bool:
 
 async def _llm_json(deps: Deps, system: str, user: str, *, max_tokens: int = 3000,
                     state_truncated: bool = False) -> dict:
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=deps.tenant_id, route_key=ROUTE_KEY, agent_id=AGENT_ID,
         skill_version=deps.skill_version, call_data_class=deps.skill_data_class,
         system=system, user_content=user, response_json=True, max_tokens=max_tokens,

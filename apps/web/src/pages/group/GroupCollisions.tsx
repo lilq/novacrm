@@ -2,6 +2,7 @@
  *
  * 裁决由**人工作出**（global_forbidden：AI 连 Plan 都不能产生）；须申请双方所在子公司均在裁决人的管辖范围内。
  * 超过 SLA 未裁决的申请由调度器自动升级并留痕。 */
+import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -44,58 +45,58 @@ export default function GroupCollisions() {
     <GroupGate roles={["admin", "manager"]}>
       <div className="space-y-4">
         <PageHead page="P60" title="撞单仲裁" desc="只有申请双方所在子公司都在你的管辖范围内时才能裁决；裁决由人工作出，AI 不参与。"
-          right={<select className="border rounded px-2 py-1.5 text-sm" value={status} onChange={(e) => setStatus(e.target.value === "" ? "" : Number(e.target.value))}>
+          right={<NativeSelect className="border rounded px-2 py-1.5 text-sm" value={status} onChange={(e) => setStatus(e.target.value === "" ? "" : Number(e.target.value))}>
             <option value="">全部</option><option value={0}>待仲裁</option><option value={1}>已裁决 · 归申请方</option>
             <option value={2}>已裁决 · 归原跟进方</option><option value={3}>已裁决 · 允许并存</option>
-          </select>} />
+          </NativeSelect>} />
         <Notice msg={m.msg} />
         <div className={`${CARD} overflow-hidden`}>
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr><th className={TH}>项目</th><th className={TH}>申请方</th><th className={TH}>被申请方</th><th className={TH}>状态</th><th className={TH}>SLA</th><th className={TH}>裁决</th></tr>
-            </thead>
-            <tbody>
+          <Table className="w-full text-sm">
+            <TableHeader className="bg-secondary text-muted-foreground">
+              <TableRow><TableHead className={TH}>项目</TableHead><TableHead className={TH}>申请方</TableHead><TableHead className={TH}>被申请方</TableHead><TableHead className={TH}>状态</TableHead><TableHead className={TH}>SLA</TableHead><TableHead className={TH}>裁决</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
               {(list.data?.data ?? []).map((c) => {
                 const overdue = c.status === 0 && c.sla_hours_left !== null && c.sla_hours_left <= 0;
                 return (
-                  <tr key={c.id} className="border-t hover:bg-gray-50">
-                    <td className={`${TD} font-medium`}>{c.project_name}{c.tender_code && <span className="text-xs text-gray-400 ml-1">{c.tender_code}</span>}
-                      <div className="text-xs text-gray-400">{c.reason ?? ""}</div></td>
-                    <td className={TD}>{c.requester_tenant_name}</td>
-                    <td className={TD}>{c.target_tenant_name}</td>
-                    <td className={TD}><Badge tone={c.status === 0 ? "amber" : "green"}>{c.status_label}</Badge>{c.urgent && <Badge tone="red">加急</Badge>}{c.escalated_at && <Badge tone="red">已升级</Badge>}</td>
-                    <td className={`${TD} ${overdue ? "text-red-600 font-medium" : "text-gray-500"}`}>
+                  <TableRow key={c.id} className="border-t hover:bg-secondary">
+                    <TableCell className={`${TD} font-medium`}>{c.project_name}{c.tender_code && <span className="text-xs text-gray-400 ml-1">{c.tender_code}</span>}
+                      <div className="text-xs text-gray-400">{c.reason ?? ""}</div></TableCell>
+                    <TableCell className={TD}>{c.requester_tenant_name}</TableCell>
+                    <TableCell className={TD}>{c.target_tenant_name}</TableCell>
+                    <TableCell className={TD}><Badge tone={c.status === 0 ? "amber" : "green"}>{c.status_label}</Badge>{c.urgent && <Badge tone="red">加急</Badge>}{c.escalated_at && <Badge tone="red">已升级</Badge>}</TableCell>
+                    <TableCell className={`${TD} ${overdue ? "text-destructive font-medium" : "text-muted-foreground"}`}>
                       {c.status === 0 ? (c.sla_hours_left !== null ? `剩 ${Math.max(0, c.sla_hours_left).toFixed(1)} 小时` : "-") : `裁决于 ${fmtTime(c.decided_at)}`}
-                    </td>
-                    <td className={TD}>
-                      {c.status === 0 ? <button className={BTN_PLAIN} onClick={() => { setCur(c); setDecision(2); setNote(""); }}>裁决</button>
-                        : <span className="text-gray-500">{c.decision_note ?? "-"}{c.arbiter_name ? `（${c.arbiter_name}）` : ""}</span>}
-                    </td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className={TD}>
+                      {c.status === 0 ? <Button className={BTN_PLAIN} onClick={() => { setCur(c); setDecision(2); setNote(""); }}>裁决</Button>
+                        : <span className="text-muted-foreground">{c.decision_note ?? "-"}{c.arbiter_name ? `（${c.arbiter_name}）` : ""}</span>}
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {list.isSuccess && !list.data.data.length && <Empty text="没有符合条件的撞单申请" />}
         </div>
       </div>
 
       {cur && (
         <WideModal title={`裁决：${cur.project_name}`} onClose={() => setCur(null)}>
-          <div className="text-sm text-gray-600">申请方 <b>{cur.requester_tenant_name}</b> · 被申请方 <b>{cur.target_tenant_name}</b>{cur.reason && ` · 理由：${cur.reason}`}</div>
+          <div className="text-sm text-muted-foreground">申请方 <b>{cur.requester_tenant_name}</b> · 被申请方 <b>{cur.target_tenant_name}</b>{cur.reason && ` · 理由：${cur.reason}`}</div>
           <div className="space-y-2">
             {DECISIONS.map((d) => (
-              <label key={d.v} className={`flex gap-2 items-start border rounded p-2 text-sm cursor-pointer ${decision === d.v ? "border-blue-500 bg-blue-50" : "hover:bg-gray-50"}`}>
-                <input type="radio" name="decision" className="mt-1" checked={decision === d.v} onChange={() => setDecision(d.v)} />
-                <span><b>{d.label}</b><div className="text-xs text-gray-500">{d.desc}</div></span>
+              <label key={d.v} className={`flex gap-2 items-start border rounded p-2 text-sm cursor-pointer ${decision === d.v ? "border-blue-500 bg-blue-50" : "hover:bg-secondary"}`}>
+                <Input type="radio" name="decision" className="mt-1" checked={decision === d.v} onChange={() => setDecision(d.v)} />
+                <span><b>{d.label}</b><div className="text-xs text-muted-foreground">{d.desc}</div></span>
               </label>
             ))}
           </div>
-          <textarea className="border rounded px-2 py-1.5 text-sm w-full" rows={3} placeholder="裁决说明（双侧留痕）" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Textarea className="border rounded px-2 py-1.5 text-sm w-full" rows={3} placeholder="裁决说明（双侧留痕）" value={note} onChange={(e) => setNote(e.target.value)} />
           <Notice msg={m.msg} />
           <div className="flex justify-end gap-2">
-            <button className={BTN_PLAIN} onClick={() => setCur(null)}>取消</button>
-            <button className={BTN} disabled={decide.isPending} onClick={() => decide.mutate()}>作出裁决</button>
+            <Button className={BTN_PLAIN} onClick={() => setCur(null)}>取消</Button>
+            <Button className={BTN} disabled={decide.isPending} onClick={() => decide.mutate()}>作出裁决</Button>
           </div>
         </WideModal>
       )}

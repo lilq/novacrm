@@ -54,21 +54,35 @@
 
 > 开源属性：**OSI** = OSI 认可的开源许可；**源码可用** = 非 OSI 但源码可获取；**商业例外** = 外部服务，不要求开源。版本基线是“不低于/兼容”，具体 patch 由 OPS 发布单锁定。
 >
-> **实现状态（2026-12，见 `docs/build/BUILD_DECISIONS.md` ADR-051）**：`shadcn/ui`、`React Hook Form + Zod`、`ECharts`、`openapi-typescript` 为**目标态 / 接入中**（非已全部实现）；其余选型已落地。原则 10 的登记差集**收窄为“直接依赖已登记”**（不含传递依赖——lock 全集不可能等于登记表），避免“悄悄改小文档”。
+> **实现状态（2026-12）**：状态词口径见 `CONTRIBUTING.md`「文档状态词（四态）」；决策与轮次见 `docs/build/BUILD_DECISIONS.md` ADR-051 与 `docs/review/NovaCRM_三项未完成能力实施计划_20261210.md`。
+>
+> | 能力 | 状态 | 当前证据 |
+> |---|---|---|
+> | shadcn/ui | **已实现** | 19 个原子 + `components/ui/index.ts` 唯一入口；55 条路由全量 token 化，`check_ui_atoms.py` 禁裸标签与中性/品牌色阶（ADR-053） |
+> | React Hook Form + Zod | **接入中** | Login/Register 已切；LeadImport 手工 `safeParse`；AiCapture 无 schema |
+> | Pydantic AI v2 编排 | **灰度中** | `GatewayCallContext` 全字段透传 + `run_skill` 三态开关（`ff_runner_pydantic`）+ shadow 对比表已落（ADR-054）；默认仍 `off`，转默认待 G2/G4 证据 |
+> | ECharts | **接入中** | 依赖保留（实施计划 13.2），`lib/chart.ts` 有封装，页面 0 引用；D 波接 AiQuality |
+> | openapi-typescript | **未开始**（维持暂缓） | 仅 path/query 类型，`response_model` 治理在 backlog |
+> | 前端依赖登记 | **已实现** | `check_manifest.py::check_node`（阶段 0.2） |
+> | 双端 1:1（页面级） | **已实现** | `docs/build/page_parity.yaml` + `check_page_parity.py`：缺口 0 屏、动作缺口 8 组显式登记（〔R6〕口径，ADR-055） |
+>
+> 原则 10 的登记差集**收窄为「直接依赖已登记」**（不含传递依赖——lock 全集不可能等于登记表）；npm 面同口径（dependencies + 构建链 devDeps，测试/lint 豁免），对账记录见 `docs/build/NPM_DEPENDENCY_AUDIT.md`。
 
 **客户端与前端**
 
 | 模块 | 选型 | 版本基线 | 许可证 | 开源属性 | 用途/边界 |
 |---|---|---|---|---|---|
 | Web 框架 | React + Vite + TypeScript | React 19.x / Vite 7.x / TS 5.x | MIT / MIT / Apache-2.0 | OSI | `apps/web` |
-| UI 组件 | shadcn/ui + Radix UI + Tailwind CSS | 当前稳定版 | MIT / MIT / MIT | OSI | 设计系统与可访问性 |
+| UI 组件 | shadcn/ui + Radix UI + Tailwind CSS（+ lucide-react / clsx / tailwind-merge / CVA / tw-animate-css） | 当前稳定版 | MIT / MIT / MIT | OSI | 设计系统与可访问性；图标用 shadcn 官方图标库，`cn()` 由 clsx+tailwind-merge 组成，变体由 CVA 定义（阶段 0.2 对账回写，见 `docs/build/NPM_DEPENDENCY_AUDIT.md`） |
 | 数据请求/状态 | TanStack Query + Zustand | v5.x / v5.x | MIT | OSI | 服务端状态与本地状态分离 |
-| 表单/校验 | React Hook Form + Zod | 当前稳定版 | MIT | OSI | 双端共享 schema |
-| 图表 | Apache ECharts | 5.x | Apache-2.0 | OSI | 报表/仪表盘 |
+| 表单/校验 | React Hook Form + Zod（+ `@hookform/resolvers`） | 当前稳定版 | MIT | OSI | 双端共享 schema |
+| 国际化 | i18next + react-i18next | 当前稳定版 | MIT | OSI | 文案走 i18n 资源文件（一期仅简体中文，PRD 兼容口径）；阶段 0.2 补登记 |
+| 图表 | Apache ECharts（`echarts/core`） | 6.x | Apache-2.0 | OSI | 报表/仪表盘；ADR-051 明令不用 `echarts-for-react`（2026-05 供应链投毒）；13.2 决策保留，仅 P46 质量看板趋势图 |
 | 移动端 | React Native（bare workflow） | 0.8x | MIT | OSI | `apps/mobile`；与 web 共享 TS 逻辑层 |
-| 移动导航/本地存储 | React Navigation + MMKV | 当前稳定版 | MIT / BSD-3-Clause | OSI | 导航与离线缓存 |
-| 本地推送/通知 | Notifee | 当前稳定版 | Apache-2.0 | OSI | 本地通知；远程推送见 §1.2 商业例外 |
-| 包管理/构建 | pnpm + Turborepo | 当前稳定版 | MIT / MPL-2.0 | OSI | Monorepo |
+| 移动导航/本地存储 | React Navigation + **AsyncStorage** | 当前稳定版 | MIT | OSI | 导航与离线缓存；**MMKV 移出本期需用清单**（仓内实际用 `@react-native-async-storage/async-storage`，阶段 0.2 对账修正） |
+| 移动端原生能力 | datetimepicker / geolocation / picker / image-picker / audio-recorder-player | 当前稳定版 | MIT | OSI | 日期选择、签到定位、下拉、拍照/相册、语音录入（阶段 0.2 补登记） |
+| 本地推送/通知 | Notifee | 当前稳定版 | Apache-2.0 | OSI | 本地通知；**W2 前不安装**（无引用）；远程推送见 §1.2 商业例外 |
+| 包管理/构建 | pnpm（Turborepo **暂缓**） | 当前稳定版 | MIT | OSI | Monorepo；仓内无 `turbo.json`，脚本直接走 `pnpm --filter`（阶段 0.2 对账修正） |
 | API 客户端生成 | openapi-typescript | 当前稳定版 | MIT | OSI | 从 OpenAPI 生成类型 |
 
 **服务端与业务模块**

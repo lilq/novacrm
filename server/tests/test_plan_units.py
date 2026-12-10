@@ -117,7 +117,6 @@ def test_field_stale_judges_on_table_name_target_type():
     """copilot 落库的 target_type 恒为表名（crm_opportunity）——此前 table_map 只认对象名，
     判定入口直接 return，字段级 stale 从未生效（快照非空也一样放行）。"""
     import asyncio
-    from types import SimpleNamespace
 
     from ai import plan_service as ps
 
@@ -173,10 +172,7 @@ def test_undo_table_follows_tool():
 @pytest.mark.asyncio
 async def test_plan_superseded_on_repropose():
     """superseded：同对象同 op 的旧 pending 被新提案替代（八态 superseded 赋值路径）。"""
-    from ai.ledger import AiPlan
     from ai.plan_service import create_plan
-    from infra.db import get_session_factory
-    from infra.snowflake import new_id
 
     from infra.db import tenant_session
 
@@ -206,7 +202,6 @@ async def test_plan_modified_on_accept_with_diff():
     """modified：确认人修改 args → status=modified，diff 记两版（八态 modified 赋值路径）。"""
     from ai.ledger import AiPlan
     from ai.plan_service import accept_plan
-    from infra.db import get_session_factory
     from infra.snowflake import new_id
 
     from infra.db import tenant_session

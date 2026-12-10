@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useWsEvents } from "@/hooks/useWsEvents";
 import { CmdK } from "@/pages/CmdK";
 import AiQuality from "@/pages/AiQuality";
+import { NativeSelect } from "@/components/ui/native-select";
 
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
@@ -123,66 +124,68 @@ const NAV_GROUP = [
   { to: "/group/ai-governance", labelKey: "nav.groupAiGov", page: "P64" },
 ];
 
+/** 侧边导航项（阶段 2 波次 S）：原先 4 处重复的 NavLink 类名字符串收成一处。
+ * 颜色走 sidebar token（值 = 迁移前的 gray-900/gray-800/blue-600），替换后视觉不变。 */
+function NavItem({ to, label, code }: { to: string; label: string; code: string }) {
+  return (
+    <NavLink
+      to={to}
+      end /* 导航项都是叶子路由：精确匹配，避免 /customers 在 /customers/merge 上也被点亮 */
+      className={({ isActive }) =>
+        `flex items-center justify-between px-4 py-2 text-sm ${
+          isActive ? "bg-sidebar-primary text-primary-foreground" : "hover:bg-sidebar-accent"
+        }`
+      }
+    >
+      <span>{label}</span>
+      <span className="text-[10px] text-sidebar-muted">{code}</span>
+    </NavLink>
+  );
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { tenants, tenantId, switchTenant, realname, logout } = useAuthStore();
   const navigate = useNavigate();
   useWsEvents(); // WS 实时事件：notification 到达即刷新 Inbox 未读（断线 5s 重连 + last_event_id 补发）
+  const isGroup = tenants.find((x) => String(x.id) === String(tenantId))?.type === 2;
   // C-R10：⌘K 全局搜索（P02 统一入口——跨对象 + KB，行级权限内结果）
   return (
     <div className="flex h-screen">
       <CmdK />
-      <aside className="w-52 shrink-0 bg-gray-900 text-gray-100 flex flex-col">
-        <div className="px-4 py-4 text-lg font-semibold border-b border-gray-700">{i18n.t("app.name")}</div>
+      <aside className="w-52 shrink-0 bg-sidebar text-sidebar-foreground flex flex-col">
+        <div className="px-4 py-4 text-lg font-semibold border-b border-sidebar-border">{i18n.t("app.name")}</div>
         <nav className="flex-1 py-2 overflow-y-auto min-h-0">
           {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end  /* 导航项都是叶子路由：精确匹配，避免 /customers 在 /customers/merge 上也被点亮 */
-              className={({ isActive }) =>
-                `flex items-center justify-between px-4 py-2 text-sm ${isActive ? "bg-blue-600 text-white" : "hover:bg-gray-800"}`
-              }
-            >
-              <span>{t(n.labelKey)}</span>
-              <span className="text-[10px] text-gray-400">{n.page}</span>
-            </NavLink>
+            <NavItem key={n.to} to={n.to} label={t(n.labelKey)} code={n.page} />
           ))}
           {/* 子公司视角也需要集团工作台入口（接入集团 / 开通集团账户），故不随集团导航隐藏 */}
-          <NavLink to="/group" className={({ isActive }) =>
-            `flex items-center justify-between px-4 py-2 text-sm ${isActive ? "bg-blue-600 text-white" : "hover:bg-gray-800"}`}>
-            <span>{t("nav.group")}</span><span className="text-[10px] text-gray-400">P55</span>
-          </NavLink>
-          {tenants.find((x) => String(x.id) === String(tenantId))?.type === 2 && NAV_GROUP.filter((n) => n.to !== "/group").map((n) => (
-            <NavLink key={n.to} to={n.to} className={({ isActive }) =>
-              `flex items-center justify-between px-4 py-2 text-sm ${isActive ? "bg-blue-600 text-white" : "hover:bg-gray-800"}`}>
-              <span>{t(n.labelKey)}</span><span className="text-[10px] text-gray-400">{n.page}</span>
-            </NavLink>
-          ))}
-          <NavLink to="/approval-flows" className={({ isActive }) =>
-            `flex items-center justify-between px-4 py-2 text-sm ${isActive ? "bg-blue-600 text-white" : "hover:bg-gray-800"}`}>
-            <span>{t("nav.approvalFlows")}</span><span className="text-[10px] text-gray-400">P62</span>
-          </NavLink>
+          <NavItem to="/group" label={t("nav.group")} code="P55" />
+          {isGroup &&
+            NAV_GROUP.filter((n) => n.to !== "/group").map((n) => (
+              <NavItem key={n.to} to={n.to} label={t(n.labelKey)} code={n.page} />
+            ))}
+          <NavItem to="/approval-flows" label={t("nav.approvalFlows")} code="P62" />
         </nav>
-        <div className="px-4 py-3 text-xs text-gray-400 border-t border-gray-700">
+        <div className="px-4 py-3 text-xs text-sidebar-muted border-t border-sidebar-border">
           <div>{realname ?? "已登录"}</div>
-          <button className="mt-1 underline hover:text-white" onClick={() => { logout(); navigate("/login"); }}>{t("nav.logout")}</button>
+          <button className="mt-1 underline hover:text-primary-foreground" onClick={() => { logout(); navigate("/login"); }}>{t("nav.logout")}</button>
         </div>
       </aside>
       <main className="flex-1 overflow-auto">
-        <header className="h-12 bg-white border-b flex items-center justify-end gap-3 px-6">
+        <header className="h-12 bg-card border-b border-border flex items-center justify-end gap-3 px-6">
           {tenants.length > 1 ? (
-            <select
-              className="text-sm border rounded px-2 py-1"
+            <NativeSelect
+              className="text-sm"
               value={tenantId ?? ""}
               onChange={(e) => switchTenant(e.target.value)}  /* 租户 id 是 18 位雪花 ID：不能 Number()，会丢精度 */
             >
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>{t.name}</option>
               ))}
-            </select>
+            </NativeSelect>
           ) : (
-            tenants[0] && <span className="text-sm text-gray-500">{tenants[0].name}</span>
+            tenants[0] && <span className="text-sm text-muted-foreground">{tenants[0].name}</span>
           )}
         </header>
         <div className="p-6">{children}</div>

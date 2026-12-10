@@ -44,6 +44,12 @@ async def lifespan(app: FastAPI):
     log.info("rls status", **rls)
     # W3 Skill 注册表：把 Git 技能同步进 ai_skill（首次最高版本 active；后续新版本 candidate）。
     # 迁移窗口/离线环境失败只告警——运行期 resolve_skill 会标记 legacy 回退 filesystem。
+    # 阶段 3.4：runner 三态开关需要开关读取器——`ai/` 不能 import `modules/*`（分层红线），
+    # 只能在启动时注入（worker 侧在 worker/main.py 同样注入）。
+    from infra.model_call import configure_flag_reader
+    from modules.identity.service import is_flag_on
+
+    configure_flag_reader(is_flag_on)
     try:
         from ai.skill_registry import sync_registry
         from infra.db import get_session_factory

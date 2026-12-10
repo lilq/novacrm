@@ -6,6 +6,7 @@ import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity, Modal, TextInput } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPatch, apiPost, ApiError } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Stage { id: number; code: string; name: string; is_terminal: boolean; end_type: number | null }
 interface Opp { id: number; project_name: string; stage_code: string | null; estimate_amount: number | null; end_type: number | null }
@@ -171,8 +172,8 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                   style={[styles.card, { opacity: c.end_type === 1 ? 0.75 : 0.55 }]}
                   onPress={() => c.end_type === 1 && openCard(c)}
                 >
-                  <Text style={[styles.cardTitle, { textDecorationLine: "line-through", color: "#6b7280" }]} numberOfLines={2}>{c.project_name}</Text>
-                  {c.end_type === 1 && <Text style={[styles.cardMeta, { color: "#2563eb" }]}>点击 → 合同签订</Text>}
+                  <Text style={[styles.cardTitle, { textDecorationLine: "line-through", color: colors.mutedForeground }]} numberOfLines={2}>{c.project_name}</Text>
+                  {c.end_type === 1 && <Text style={[styles.cardMeta, { color: colors.primary }]}>点击 → 合同签订</Text>}
                 </TouchableOpacity>
               ))}
               {!list.length && !endedList.length && <Text style={styles.colEmpty}>空</Text>}
@@ -194,13 +195,13 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                 onPress={() => pick && advance(pick, s.code)}
                 disabled={busy}
               >
-                <Text style={[styles.stageOptionText, pick?.stage_code === s.code && { color: "#fff" }]}>
+                <Text style={[styles.stageOptionText, pick?.stage_code === s.code && { color: extraColors.white }]}>
                   {s.name}{pick?.stage_code === s.code ? "（当前）" : ""}
                 </Text>
               </TouchableOpacity>
             ))}
             {/* 终态（中标/失标/合同签订）：进入报告/签约流程 */}
-            <View style={{ borderTopWidth: 1, borderTopColor: "#e5e7eb", marginVertical: 8 }} />
+            <View style={{ borderTopWidth: 1, borderTopColor: extraColors.hairline, marginVertical: 8 }} />
             <Text style={styles.gateErr}>{pick?.end_type === 1 ? "中标后下一步：" : "置终态（须先归档分析报告）："}</Text>
             {pick?.end_type === 1 && (
               <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#0ea5e9", borderColor: "#0ea5e9" }]}
@@ -213,16 +214,16 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                     await load();
                   } catch (e) { setGateMsg(e instanceof Error ? e.message : "置合同签订失败"); } finally { setBusy(false); }
                 }} disabled={busy}>
-                <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>📝 合同签订（对应合同管理）</Text>
+                <Text style={{ color: extraColors.white, textAlign: "center", fontWeight: "600" }}>📝 合同签订（对应合同管理）</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={[styles.stageOption, { borderColor: "#16a34a" }]}
+            <TouchableOpacity style={[styles.stageOption, { borderColor: extraColors.successSolid }]}
               onPress={() => pick && setReportFor({ opp: pick, endType: 1, name: "中标" })} disabled={busy}>
-              <Text style={[styles.stageOptionText, { color: "#16a34a" }]}>🏆 中标（填中标分析报告）</Text>
+              <Text style={[styles.stageOptionText, { color: extraColors.successSolid }]}>🏆 中标（填中标分析报告）</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.stageOption, { borderColor: "#dc2626" }]}
+            <TouchableOpacity style={[styles.stageOption, { borderColor: colors.destructive }]}
               onPress={() => pick && setReportFor({ opp: pick, endType: 2, name: "失标" })} disabled={busy}>
-              <Text style={[styles.stageOptionText, { color: "#dc2626" }]}>失标（填失标分析报告）</Text>
+              <Text style={[styles.stageOptionText, { color: colors.destructive }]}>失标（填失标分析报告）</Text>
             </TouchableOpacity>
 
             {(missing.length > 0 || gateMsg) && (
@@ -239,7 +240,7 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                             style={[styles.optChip, values[m.field] === String(o) && styles.optChipOn]}
                             onPress={() => setValues({ ...values, [m.field]: String(o) })}
                           >
-                            <Text style={[styles.optChipText, values[m.field] === String(o) && { color: "#fff", fontWeight: "600" }]}>
+                            <Text style={[styles.optChipText, values[m.field] === String(o) && { color: extraColors.white, fontWeight: "600" }]}>
                               {BIDDING_LABELS[String(o)] ?? String(o)}
                             </Text>
                           </TouchableOpacity>
@@ -257,15 +258,15 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                 ))}
                 {missing.some((m) => m.type !== "prerequisite") && (
                   <TouchableOpacity style={styles.saveButton} onPress={saveAndAdvance} disabled={busy}>
-                    <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
+                    <Text style={{ color: extraColors.white, textAlign: "center", fontWeight: "600" }}>
                       {busy ? "保存中…" : "补全并推进"}
                     </Text>
                   </TouchableOpacity>
                 )}
               </View>
             )}
-            <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#e5e7eb" }]} onPress={() => setPick(null)}>
-              <Text style={[styles.stageOptionText, { color: "#374151" }]}>取消</Text>
+            <TouchableOpacity style={[styles.stageOption, { backgroundColor: extraColors.hairline }]} onPress={() => setPick(null)}>
+              <Text style={[styles.stageOptionText, { color: extraColors.foregroundSoft }]}>取消</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -298,7 +299,7 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
                   {LOST_REASONS.map((r) => (
                     <TouchableOpacity key={r.code} style={[styles.optChip, report.close_reason_code === r.code && styles.optChipOn]}
                       onPress={() => setReport({ ...report, close_reason_code: r.code })}>
-                      <Text style={[styles.optChipText, report.close_reason_code === r.code && { color: "#fff", fontWeight: "600" }]}>{r.label}</Text>
+                      <Text style={[styles.optChipText, report.close_reason_code === r.code && { color: extraColors.white, fontWeight: "600" }]}>{r.label}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -307,14 +308,14 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
               </>
             )}
             {gateMsg ? <Text style={styles.gateErr}>{gateMsg}</Text> : null}
-            <TouchableOpacity style={[styles.stageOption, { backgroundColor: reportFor?.endType === 1 ? "#16a34a" : "#dc2626", borderColor: "transparent" }]}
+            <TouchableOpacity style={[styles.stageOption, { backgroundColor: reportFor?.endType === 1 ? extraColors.successSolid : colors.destructive, borderColor: "transparent" }]}
               onPress={submitReport} disabled={busy}>
-              <Text style={{ color: "#fff", textAlign: "center", fontWeight: "600" }}>
+              <Text style={{ color: extraColors.white, textAlign: "center", fontWeight: "600" }}>
                 {busy ? "归档中…" : `归档报告并置「${reportFor?.name ?? ""}」`}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.stageOption, { backgroundColor: "#e5e7eb" }]} onPress={() => setReportFor(null)}>
-              <Text style={[styles.stageOptionText, { color: "#374151" }]}>取消</Text>
+            <TouchableOpacity style={[styles.stageOption, { backgroundColor: extraColors.hairline }]} onPress={() => setReportFor(null)}>
+              <Text style={[styles.stageOptionText, { color: extraColors.foregroundSoft }]}>取消</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
@@ -326,27 +327,27 @@ export default function BoardScreen({ navigation }: { navigation?: { navigate: (
 const styles = StyleSheet.create({
   col: { width: 220, marginRight: 10, backgroundColor: "#eef0f3", borderRadius: 12, padding: 8 },
   colHead: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 4, paddingTop: 2, paddingBottom: 6 },
-  colTitle: { fontSize: 14, fontWeight: "600", color: "#374151" },
-  colCount: { fontSize: 12, color: "#6b7280", backgroundColor: "#fff", borderRadius: 8, paddingHorizontal: 7, overflow: "hidden" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
+  colTitle: { fontSize: 14, fontWeight: "600", color: extraColors.foregroundSoft },
+  colCount: { fontSize: 12, color: colors.mutedForeground, backgroundColor: extraColors.white, borderRadius: 8, paddingHorizontal: 7, overflow: "hidden" },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
   cardTitle: { fontSize: 13, fontWeight: "600" },
-  cardMeta: { fontSize: 11, color: "#6b7280", marginTop: 3 },
-  colEmpty: { fontSize: 12, color: "#9ca3af", textAlign: "center", padding: 16 },
+  cardMeta: { fontSize: 11, color: colors.mutedForeground, marginTop: 3 },
+  colEmpty: { fontSize: 12, color: extraColors.subtle, textAlign: "center", padding: 16 },
   listLink: { padding: 10, backgroundColor: "#eff6ff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#bfdbfe" },
-  listLinkText: { color: "#2563eb", fontSize: 12, fontWeight: "600" },
+  listLinkText: { color: colors.primary, fontSize: 12, fontWeight: "600" },
   modalMask: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
   modalScroll: { maxHeight: 560 },
-  modalBody: { backgroundColor: "#fff", borderRadius: 14, padding: 20 },
+  modalBody: { backgroundColor: extraColors.white, borderRadius: 14, padding: 20 },
   modalTitle: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  stageOption: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 10, padding: 11, marginBottom: 8 },
-  stageOptionOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  stageOptionText: { fontSize: 14, color: "#374151", textAlign: "center" },
+  stageOption: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 11, marginBottom: 8 },
+  stageOptionOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  stageOptionText: { fontSize: 14, color: extraColors.foregroundSoft, textAlign: "center" },
   gateBox: { backgroundColor: "#fffbeb", borderWidth: 1, borderColor: "#fcd34d", borderRadius: 10, padding: 12, marginBottom: 8 },
-  gateErr: { fontSize: 13, color: "#b45309", marginBottom: 8, lineHeight: 19 },
-  fieldLabel: { fontSize: 12, color: "#6b7280", marginTop: 6, marginBottom: 4 },
-  input: { backgroundColor: "#f5f6f8", borderRadius: 10, padding: 10, fontSize: 14 },
-  optChip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
-  optChipOn: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
-  optChipText: { fontSize: 13, color: "#374151" },
-  saveButton: { backgroundColor: "#2563eb", borderRadius: 10, padding: 12, marginTop: 4 },
+  gateErr: { fontSize: 13, color: extraColors.warning, marginBottom: 8, lineHeight: 19 },
+  fieldLabel: { fontSize: 12, color: colors.mutedForeground, marginTop: 6, marginBottom: 4 },
+  input: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10, fontSize: 14 },
+  optChip: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  optChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  optChipText: { fontSize: 13, color: extraColors.foregroundSoft },
+  saveButton: { backgroundColor: colors.primary, borderRadius: 10, padding: 12, marginTop: 4 },
 });

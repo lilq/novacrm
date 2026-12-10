@@ -48,6 +48,60 @@ packages:
   sqlglot: {license: MIT, source: "I7 AI 问数 NL2SQL 安全层（单条 SELECT / 禁 DDL-DML / 函数黑名单的 AST 校验，CONTRACTS §3.4；AI_DESIGN §7.4）"}
   pydantic-ai: {license: MIT, source: "W2.1 PydanticAI runner；模型仍经自研 LLM Gateway（GatewayModel），不绕过路由/密级/kill switch/记账"}
 
+# 前端依赖登记（阶段 0.2；check_manifest.check_node 差集断言源）
+# 口径：运行时 dependencies + 构建链 devDependencies 必登记；测试/lint 工具豁免。
+# 对账记录见 docs/build/NPM_DEPENDENCY_AUDIT.md（2026-12-10 存量三表）。
+node_packages:
+  # —— 两端共享 / Web 运行时 ——
+  react: {license: MIT, source: "TECH §1.2 Web 框架（React 19）"}
+  react-dom: {license: MIT, source: "TECH §1.2 Web 框架"}
+  react-router-dom: {license: MIT, source: "TECH §1.2 Web 路由（SPA 客户端路由）"}
+  "@tanstack/react-query": {license: MIT, source: "TECH §1.2 数据请求/状态"}
+  zustand: {license: MIT, source: "TECH §1.2 本地状态"}
+  react-hook-form: {license: MIT, source: "TECH §1.2 表单/校验（RHF + Zod）"}
+  "@hookform/resolvers": {license: MIT, source: "TECH §1.2 RHF × Zod 适配器"}
+  zod: {license: MIT, source: "TECH §1.2 校验（双端共享 schema）"}
+  i18next: {license: MIT, source: "TECH §9 文案走 i18n 资源文件（PRD 国际化口径）"}
+  react-i18next: {license: MIT, source: "TECH §9 i18n React 绑定"}
+  lucide-react: {license: ISC, source: "TECH §1.2 UI 组件（shadcn 官方图标库）"}
+  clsx: {license: MIT, source: "TECH §1.2 UI 组件（cn() 基础工具）"}
+  tailwind-merge: {license: MIT, source: "TECH §1.2 UI 组件（cn() 冲突合并）"}
+  class-variance-authority: {license: Apache-2.0, source: "TECH §1.2 UI 组件（变体定义）"}
+  tw-animate-css: {license: MIT, source: "TECH §1.2 UI 组件（Tailwind v4 动画；替代 v3 的 tailwindcss-animate）"}
+  "@radix-ui/react-dialog": {license: MIT, source: "TECH §1.2 UI 组件（Radix 底座）"}
+  "@radix-ui/react-slot": {license: MIT, source: "TECH §1.2 UI 组件（Radix 底座）"}
+  # 阶段 1.3 原子补齐（页面迁移用；保 `-b radix` 底座，不用 Base UI）
+  "@radix-ui/react-tabs": {license: MIT, source: "TECH §1.2 UI 组件（Tabs 原子）"}
+  "@radix-ui/react-label": {license: MIT, source: "TECH §1.2 UI 组件（Label 原子：表单可访问性）"}
+  "@radix-ui/react-checkbox": {license: MIT, source: "TECH §1.2 UI 组件（Checkbox 原子）"}
+  "@radix-ui/react-switch": {license: MIT, source: "TECH §1.2 UI 组件（Switch 原子：AI 开关）"}
+  "@radix-ui/react-alert-dialog": {license: MIT, source: "TECH §1.2 UI 组件（AlertDialog：不可撤销操作二次确认）"}
+  "@radix-ui/react-tooltip": {license: MIT, source: "TECH §1.2 UI 组件（Tooltip 原子）"}
+  "@radix-ui/react-progress": {license: MIT, source: "TECH §1.2 UI 组件（Progress 原子）"}
+  "@radix-ui/react-scroll-area": {license: MIT, source: "TECH §1.2 UI 组件（ScrollArea 原子）"}
+  "@radix-ui/react-dropdown-menu": {license: MIT, source: "TECH §1.2 UI 组件（DropdownMenu 原子）"}
+  echarts: {license: Apache-2.0, source: "TECH §1.2 图表（ADR-051 按需；13.2 决策保留，仅 P46 质量看板）"}
+  # —— 移动端运行时 ——
+  react-native: {license: MIT, source: "TECH §1.2 移动端（bare workflow 0.88）"}
+  "@react-navigation/native": {license: MIT, source: "TECH §1.2 移动导航"}
+  "@react-navigation/native-stack": {license: MIT, source: "TECH §1.2 移动导航"}
+  "@react-navigation/bottom-tabs": {license: MIT, source: "TECH §1.2 移动导航"}
+  react-native-screens: {license: MIT, source: "TECH §1.2 移动导航（native-stack 必需原生依赖）"}
+  react-native-safe-area-context: {license: MIT, source: "TECH §1.2 移动导航"}
+  "@react-native-async-storage/async-storage": {license: MIT, source: "TECH §1.2 移动端本地存储（实测替代 MMKV；MMKV 暂不安装）"}
+  "@react-native-community/datetimepicker": {license: MIT, source: "TECH §1.2 移动端原生能力（日期选择）"}
+  "@react-native-community/geolocation": {license: MIT, source: "TECH §1.2 移动端原生能力（签到定位 ≤50m）"}
+  "@react-native-picker/picker": {license: MIT, source: "TECH §1.2 移动端原生能力（下拉选择）"}
+  react-native-image-picker: {license: MIT, source: "TECH §1.2 移动端原生能力（拍照/相册，AI 录入与附件）"}
+  react-native-audio-recorder-player: {license: MIT, source: "TECH §1.2 移动端原生能力（语音录入；FunASR 链路）"}
+  "@react-native/new-app-screen": {license: MIT, source: "RN 模板残留；NPM_DEPENDENCY_AUDIT §三 标记待删（随阶段 1.3 一次 lock 变更）"}
+  # —— 构建链（devDependencies 必登记者） ——
+  vite: {license: MIT, source: "TECH §1.2 Web 框架（Vite 7）"}
+  typescript: {license: Apache-2.0, source: "TECH §1.2 Web 框架（TS 5）"}
+  tailwindcss: {license: MIT, source: "TECH §1.2 UI 组件（Tailwind v4）"}
+  "@tailwindcss/vite": {license: MIT, source: "TECH §1.2 UI 组件（Tailwind v4 Vite 插件）"}
+  "@vitejs/plugin-react": {license: MIT, source: "TECH §1.2 Web 构建链"}
+
 images:
   pgvector/pgvector:pg19: {license: PostgreSQL License, source: "OPS §1.2 postgres 基座（2026-12-09 升级 PG19：pg_jieba v2.0.1 源码编译验证通过，deploy/postgres/Dockerfile）"}
   valkey/valkey:9.2.1: {license: BSD-3-Clause, source: "OPS §1.2 〔O32〕（2026-12-09 升级：forkless snapshots；taskiq-redis 队列全链路回归见 docs/review 选型方案 §6）"}

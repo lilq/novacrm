@@ -4,13 +4,17 @@
  * 口径（设计 v2.2 §6.9）：AI 生成内容 100% 带显式标识（不可自助关闭）；降级显式说明原因；
  * 可撤销卡 = 72h（24h–7d 租户配置）撤销窗口内的 L1 动作（P1-05：移动端补齐，双端 1:1 成立）。 */
 import React, { useState } from "react";
+import {
+  AI_BADGE_TEXT, formatCitationQuote, formatCitationSource, formatPercent, formatScore,
+} from "@nova/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { colors, extraColors } from "../theme/tokens";
 
 /** 「AI 生成」显式标识。 */
 export function AiBadge() {
   return (
     <View testID="ai-badge" style={s.badge}>
-      <Text style={s.badgeText}>✦ AI 生成</Text>
+      <Text style={s.badgeText}>{AI_BADGE_TEXT}</Text>
     </View>
   );
 }
@@ -35,8 +39,8 @@ export function CitationList({ citations }: { citations: { quote?: string; sourc
       <Text style={s.citationsHead}>引用来源（{citations.length}）：</Text>
       {citations.slice(0, 5).map((c, i) => (
         <Text key={i} style={s.citationsLine}>
-          「{(c.quote || "").slice(0, 50)}{(c.quote || "").length > 50 ? "…" : ""}」
-          {c.source ? ` —— ${c.source}` : ""}
+          {formatCitationQuote(c.quote)}
+          {formatCitationSource(c) ? ` —— ${formatCitationSource(c)}` : ""}
         </Text>
       ))}
     </View>
@@ -101,7 +105,7 @@ export function SourcePanel({ rows }: { rows: { label: string; value: string; ok
         <View style={s.sourceBody}>
           {rows.map((r, i) => (
             <View key={i} style={s.sourceRow}>
-              <Text style={[s.sourceMark, { color: r.ok === false ? "#dc2626" : r.ok ? "#16a34a" : "#9ca3af" }]}>
+              <Text style={[s.sourceMark, { color: r.ok === false ? colors.destructive : r.ok ? extraColors.successSolid : extraColors.subtle }]}>
                 {r.ok === false ? "✕" : r.ok ? "✓" : "·"}
               </Text>
               <Text style={s.sourceLabel}>{r.label}</Text>
@@ -132,7 +136,7 @@ export function AiEvidencePanel({ investigation }: { investigation?: Investigati
   const tools = investigation.tools ?? [];
   const sources = investigation.sources ?? [];
   if (!tools.length && !sources.length) return null;
-  const conf = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(2));
+  const conf = formatScore;
   return (
     <View testID="ai-evidence-panel" style={{ marginTop: 4 }}>
       <Pressable onPress={() => setOpen(!open)}>
@@ -145,7 +149,7 @@ export function AiEvidencePanel({ investigation }: { investigation?: Investigati
             {investigation.used === "second" ? "（采信复评）" : "（保留首轮）"}
           </Text>
           {tools.map((t, i) => (
-            <Text key={i} style={[s.agenticQuery, { color: t.ok === false ? "#dc2626" : "#4b5563" }]}>
+            <Text key={i} style={[s.agenticQuery, { color: t.ok === false ? colors.destructive : "#4b5563" }]}>
               {t.ok === false ? "✕" : "✓"} {t.tool} · {t.n ?? 0} 条
             </Text>
           ))}
@@ -155,7 +159,7 @@ export function AiEvidencePanel({ investigation }: { investigation?: Investigati
             </Text>
           ))}
           {investigation.degraded ? (
-            <Text style={{ color: "#b45309", fontSize: 11 }}>调查降级：{investigation.reason ?? "证据不足"}</Text>
+            <Text style={{ color: extraColors.warning, fontSize: 11 }}>调查降级：{investigation.reason ?? "证据不足"}</Text>
           ) : null}
         </View>
       )}
@@ -195,7 +199,7 @@ export function AgenticTrace({ trace }: { trace?: AgenticTraceData | null }) {
             <Text key={i} style={s.agenticQuery}>• {q}</Text>
           ))}
           {trace.sufficiency && (
-            <Text style={[s.agenticQuery, { color: trace.sufficiency.passed ? "#16a34a" : "#b45309" }]}>
+            <Text style={[s.agenticQuery, { color: trace.sufficiency.passed ? extraColors.successSolid : extraColors.warning }]}>
               充分性：{trace.sufficiency.passed ? "通过" : "未通过"}——{trace.sufficiency.reason}
             </Text>
           )}
@@ -361,7 +365,7 @@ export interface TrajectoryData {
   note?: string;
 }
 
-const pctOrDash = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+const pctOrDash = formatPercent;
 
 export function TrajectoryPanel({ data }: { data?: TrajectoryData | null }) {
   if (!data) return null;
@@ -397,19 +401,19 @@ export function TrajectoryPanel({ data }: { data?: TrajectoryData | null }) {
 }
 
 const s = StyleSheet.create({
-  uiCard: { backgroundColor: "#f9fafb", borderColor: "#eef2ff", borderWidth: 1, borderRadius: 8, padding: 8 },
-  uiTitle: { color: "#1f2937", fontSize: 13, fontWeight: "600" },
+  uiCard: { backgroundColor: extraColors.canvas, borderColor: "#eef2ff", borderWidth: 1, borderRadius: 8, padding: 8 },
+  uiTitle: { color: colors.sidebarAccent, fontSize: 13, fontWeight: "600" },
   uiText: { color: "#4b5563", fontSize: 12, marginTop: 2 },
   uiLink: { color: "#4f46e5", fontSize: 12, marginTop: 2 },
   agenticToggle: { color: "#4f46e5", fontSize: 11 },
-  agenticBody: { backgroundColor: "#f9fafb", borderColor: "#f3f4f6", borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 3 },
+  agenticBody: { backgroundColor: extraColors.canvas, borderColor: colors.secondary, borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 3 },
   agenticQuery: { color: "#4b5563", fontSize: 11, marginTop: 2 },
-  trajPanel: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  trajHint: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  trajPanel: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  trajHint: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   trajRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 },
-  trajKey: { fontSize: 12, color: "#6b7280" },
-  trajVal: { fontSize: 12, color: "#111827", fontWeight: "600" },
-  trajFail: { fontSize: 11, color: "#dc2626", marginTop: 2 },
+  trajKey: { fontSize: 12, color: colors.mutedForeground },
+  trajVal: { fontSize: 12, color: colors.foreground, fontWeight: "600" },
+  trajFail: { fontSize: 11, color: colors.destructive, marginTop: 2 },
   badge: {
     alignSelf: "flex-start", backgroundColor: "#eef2ff", borderColor: "#c7d2fe", borderWidth: 1,
     borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2,
@@ -417,25 +421,25 @@ const s = StyleSheet.create({
   badgeText: { color: "#4338ca", fontSize: 10, fontWeight: "600" },
   degraded: { backgroundColor: "#fffbeb", borderColor: "#fde68a", borderWidth: 1, borderRadius: 6, padding: 8 },
   degradedTitle: { color: "#92400e", fontSize: 11, fontWeight: "600" },
-  degradedLine: { color: "#b45309", fontSize: 11, marginTop: 2 },
+  degradedLine: { color: extraColors.warning, fontSize: 11, marginTop: 2 },
   citations: { marginTop: 6, borderLeftWidth: 2, borderLeftColor: "#c7d2fe", paddingLeft: 8 },
   citationsHead: { color: "#4f46e5", fontSize: 11 },
-  citationsLine: { color: "#6b7280", fontSize: 11, marginTop: 2 },
-  undoCard: { backgroundColor: "#fff", borderColor: "#e5e7eb", borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 4 },
+  citationsLine: { color: colors.mutedForeground, fontSize: 11, marginTop: 2 },
+  undoCard: { backgroundColor: extraColors.white, borderColor: extraColors.hairline, borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 4 },
   undoHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  undoTitle: { color: "#374151", fontSize: 12, fontWeight: "600", flexShrink: 1 },
+  undoTitle: { color: extraColors.foregroundSoft, fontSize: 12, fontWeight: "600", flexShrink: 1 },
   undoBtn: { borderColor: "#fca5a5", borderWidth: 1, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: "#fef2f2" },
-  undoBtnText: { color: "#dc2626", fontSize: 11 },
-  undoDetail: { color: "#6b7280", fontSize: 11, marginTop: 3 },
-  undoDeadline: { color: "#9ca3af", fontSize: 10, marginTop: 2 },
-  undoErr: { color: "#dc2626", fontSize: 11, marginTop: 3 },
-  undoDone: { backgroundColor: "#f3f4f6", borderRadius: 6, padding: 8, marginTop: 4 },
-  undoDoneText: { color: "#6b7280", fontSize: 11 },
+  undoBtnText: { color: colors.destructive, fontSize: 11 },
+  undoDetail: { color: colors.mutedForeground, fontSize: 11, marginTop: 3 },
+  undoDeadline: { color: extraColors.subtle, fontSize: 10, marginTop: 2 },
+  undoErr: { color: colors.destructive, fontSize: 11, marginTop: 3 },
+  undoDone: { backgroundColor: colors.secondary, borderRadius: 6, padding: 8, marginTop: 4 },
+  undoDoneText: { color: colors.mutedForeground, fontSize: 11 },
   sourcePanel: { marginTop: 6 },
-  sourceToggle: { color: "#6b7280", fontSize: 11 },
-  sourceBody: { backgroundColor: "#f9fafb", borderColor: "#f3f4f6", borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 3 },
+  sourceToggle: { color: colors.mutedForeground, fontSize: 11 },
+  sourceBody: { backgroundColor: extraColors.canvas, borderColor: colors.secondary, borderWidth: 1, borderRadius: 6, padding: 8, marginTop: 3 },
   sourceRow: { flexDirection: "row", alignItems: "flex-start", marginTop: 2 },
   sourceMark: { fontSize: 11, width: 14 },
-  sourceLabel: { color: "#6b7280", fontSize: 11, width: 88 },
-  sourceValue: { color: "#374151", fontSize: 11, flex: 1, fontFamily: "monospace" },
+  sourceLabel: { color: colors.mutedForeground, fontSize: 11, width: 88 },
+  sourceValue: { color: extraColors.foregroundSoft, fontSize: 11, flex: 1, fontFamily: "monospace" },
 });

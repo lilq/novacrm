@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
-import { buildWsUrl, parseWsFrame } from "@nova/shared";
+import { buildWsUrl, EventDeduper, parseWsFrame } from "@nova/shared";
 
 export type StreamState = {
   runId: string | null;
@@ -19,6 +19,7 @@ export function useAiStream() {
   const [state, setState] = useState<StreamState>({ runId: null, text: "", status: "idle" });
   const runRef = useRef<string | null>(null);
   const lastSeqRef = useRef<number>(-1);
+  const seqDeduper = useRef(new EventDeduper());
 
   // 独立 WS：与 useWsEvents（notification）分开，生命周期跟随一次直答会话
   const wsRef = useRef<WebSocket | null>(null);
@@ -38,6 +39,7 @@ export function useAiStream() {
       }
       setState({ runId: null, text: "", status: "pending" });
       lastSeqRef.current = -1;
+      seqDeduper.current.reset(); // 跨 run 复用同一 hook 时不能带着上一轮序号
       // 先开 WS 再受理（避免 202 后首帧早于订阅）；run_id 以服务端 ai.stream.begin 帧为准
       // 复用共享 buildWsUrl（凭据走子协议头，不进 URL）
       const ws = new WebSocket(
@@ -54,7 +56,7 @@ export function useAiStream() {
         } else if (m.type === "ai.stream.delta" && (!runRef.current || m.run_id === runRef.current)) {
           const seq = (m as { seq?: number }).seq;
           if (typeof seq === "number") {
-            if (seq <= lastSeqRef.current) return; // 补发去重
+            if (!seqDeduper.current.accept(seq)) return; // 补发去重（规则与 RN 共用）
             lastSeqRef.current = seq;
           }
           setState((s) => ({ ...s, text: s.text + String(m.delta ?? ""), status: "streaming" }));

@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
 import { loginSchema, type LoginInput } from "@/lib/schemas";
+import { Button, Input } from "@/components/ui";
 
 export default function Login() {
   const { t } = useTranslation();
@@ -63,24 +64,24 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
-      <form onSubmit={submit} className="w-96 bg-white rounded-lg shadow p-8 space-y-4">
+    <div className="min-h-screen flex items-center justify-center bg-secondary">
+      <form onSubmit={submit} className="w-96 bg-background rounded-lg shadow p-8 space-y-4">
         <h1 className="text-xl font-semibold text-center">{t("login.title")}</h1>
-        {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
+        {error && <div role="alert" className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{error}</div>}
         {forgotMsg && <div className="text-sm text-green-700 bg-green-50 rounded px-3 py-2">{forgotMsg}</div>}
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.email")} {...register("email")} />
-        {errors.email && <div className="text-xs text-red-600">{errors.email.message}</div>}
-        <input className="w-full border rounded px-3 py-2 text-sm" placeholder={t("login.password")} type="password" {...register("password")} />
-        {errors.password && <div className="text-xs text-red-600">{errors.password.message}</div>}
+        <Input placeholder={t("login.email")} aria-label={t("login.email")} autoComplete="username" {...register("email")} />
+        {errors.email && <div className="text-xs text-destructive">{errors.email.message}</div>}
+        <Input placeholder={t("login.password")} aria-label={t("login.password")} type="password" autoComplete="current-password" {...register("password")} />
+        {errors.password && <div className="text-xs text-destructive">{errors.password.message}</div>}
         {mfaNeeded && (
-          <input className="w-full border rounded px-3 py-2 text-sm" placeholder="MFA 验证码 / 恢复码" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} autoFocus />
+          <Input placeholder="MFA 验证码 / 恢复码" aria-label="MFA 验证码" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} autoFocus />
         )}
-        <button disabled={loading} className="w-full bg-blue-600 text-white rounded py-2 text-sm disabled:opacity-50">
+        <Button type="submit" disabled={loading} className="w-full">
           {loading ? t("login.submitting") : t("login.submit")}
-        </button>
-        <div className="flex items-center justify-between text-xs text-gray-500">
-          <button type="button" className="text-blue-600 underline" onClick={forgot}>忘记密码</button>
-          <span>{t("login.noAccount")}<Link to="/register" className="text-blue-600 underline ml-1">{t("login.register")}</Link></span>
+        </Button>
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <Button type="button" className="text-primary underline" onClick={forgot}>忘记密码</Button>
+          <span>{t("login.noAccount")}<Link to="/register" className="text-primary underline ml-1">{t("login.register")}</Link></span>
         </div>
       </form>
     </div>

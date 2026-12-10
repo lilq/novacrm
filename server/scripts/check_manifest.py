@@ -7,17 +7,27 @@
   4. ENDPOINT_ID 硬编码回归断言（A-P0-1 / A-04 验收）：server/ 生产代码出现 ENDPOINT_ID
      模块常量即 fail——路由键是端点解析的唯一入口（model_routes.yaml），硬编码常量回潮 =
      路由/成本归因/降级全部失效（配置文件与测试文件不算，历史基线 8 处常量已清零）
+  5. 前端直接依赖已登记（阶段 0.2）：各 package.json 的 dependencies + 构建链 devDependencies
+     必须在 registry.yaml 的 node_packages 段；测试/lint 工具豁免（ADR-051 §B 口径，
+     对账记录见 docs/build/NPM_DEPENDENCY_AUDIT.md）
 红 = 阻断合并（exit 1）。
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent  # 仓库根
 SERVER = ROOT / "server"
+
+# 构建链 devDependencies：随产物分发或决定产物形态，必须登记；测试/lint 工具不登。
+NODE_BUILD_CHAIN = {
+    "vite", "typescript", "tailwindcss", "@tailwindcss/vite", "@vitejs/plugin-react",
+}
+NODE_INTERNAL_PREFIX = "@nova/"  # workspace 内部包，不属外部依赖
 
 
 def load_registry(path: Path) -> dict[str, dict]:
@@ -26,6 +36,8 @@ def load_registry(path: Path) -> dict[str, dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     out = {}
     for key, spec in (data.get("packages") or {}).items():
+        out[key.lower().replace("_", "-")] = spec or {}
+    for key, spec in (data.get("node_packages") or {}).items():
         out[key.lower().replace("_", "-")] = spec or {}
     for key, spec in (data.get("images") or {}).items():
         out[key] = spec or {}
@@ -110,18 +122,50 @@ def check_dev_endpoints() -> list[str]:
     return problems
 
 
+def check_node(registry: dict[str, dict]) -> list[str]:
+    """前端直接依赖差集（阶段 0.2；原则 10 补 npm 面）。
+
+    纯 JSON 解析：不用 `node -e`——server-gate job 不装 node，调外部运行时会让门禁变环境依赖。
+    范围 = 各 package.json 的 dependencies + NODE_BUILD_CHAIN 里的 devDependencies；
+    测试/lint 工具豁免；@nova/* 为 workspace 内部包，不走登记。
+    """
+    problems: list[str] = []
+    manifests = [ROOT / "package.json"]
+    manifests += sorted(ROOT.glob("apps/*/package.json"))
+    manifests += sorted(ROOT.glob("packages/*/package.json"))
+    checked = 0
+    for mf in manifests:
+        if not mf.exists():
+            continue
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        deps = dict(data.get("dependencies") or {})
+        for name, ver in (data.get("devDependencies") or {}).items():
+            if name in NODE_BUILD_CHAIN:
+                deps[name] = ver
+        rel = mf.relative_to(ROOT)
+        for name in sorted(deps):
+            if name.startswith(NODE_INTERNAL_PREFIX):
+                continue
+            checked += 1
+            if name.lower() not in registry:
+                problems.append(f"{rel}: 依赖 {name} 未登记（原则 10：未登记即不可引入；先登记 node_packages 段）")
+    if problems:
+        return problems
+    print(f"check_node: {checked} 项直接依赖均已登记")
+    return []
+
+
 def main() -> int:
-    import yaml
 
     registry = load_registry(ROOT / "deploy" / "manifests" / "registry.yaml")
     problems = (check_python(registry) + check_images(registry) + check_dev_endpoints()
-                + check_endpoint_id_constants())
+                + check_endpoint_id_constants() + check_node(registry))
     if problems:
         print(f"check_manifest: FAIL（{len(problems)} 处）")
         for p in problems:
             print(f"  - {p}")
         return 1
-    print("check_manifest: PASS（登记表差集 = 0；无 kind=dev 端点引用）")
+    print("check_manifest: PASS（登记表差集 = 0；无 kind=dev 端点引用；前端依赖已登记）")
     return 0
 
 

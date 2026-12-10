@@ -10,10 +10,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import ContractError, LlmUnavailable, LocalPoolFull, chat_completion
+from infra.llm_gateway import ContractError, LlmUnavailable, LocalPoolFull
 from infra.log import get_logger
 from infra.quota import QuotaExceeded
 from modules.kb.service import search as kb_search
+from infra.model_call import call_model
 
 log = get_logger("voice.agent")
 
@@ -79,7 +80,7 @@ async def run_agent(session: AsyncSession, *, tenant_id: int, user_id: int, tran
             log.warning("voice query degraded", error=str(exc))
             return {"intent": intent, "answer": "检索暂不可用，请稍后再试。", "degraded": True}
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key="chat.assistant",
             system="你是 NovaCRM 语音助手。用 1-2 句简体中文回答；不做承诺、不编造数据。",
             user_content=text, temperature=0.2, max_tokens=300, agent_id="m0_copilot",

@@ -1,12 +1,11 @@
 /** P07 客户列表：+ 新建客户（直连建档，不经线索立项）。 */
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "@/api/client";
 import { fmtDate } from "@/i18n";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 
 interface Customer { id: number; customer_code: string; customer_name: string; owner_user_id: number | null; mobile_mask: string | null; last_time: string | null }
 
@@ -33,29 +32,29 @@ export default function Customers() {
           <Button onClick={() => setShowNew(true)}>{t("customers.new")}</Button>
         </div>
       </div>
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2.5">{t("customers.col.code")}</th>
-              <th className="text-left px-4 py-2.5">{t("customers.col.name")}</th>
-              <th className="text-left px-4 py-2.5">{t("customers.col.owner")}</th>
-              <th className="text-left px-4 py-2.5">{t("customers.col.mobile")}</th>
-              <th className="text-left px-4 py-2.5">{t("customers.col.lastFollow")}</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow>
+              <TableHead className="text-left px-4 py-2.5">{t("customers.col.code")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("customers.col.name")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("customers.col.owner")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("customers.col.mobile")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("customers.col.lastFollow")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {(data?.data ?? []).map((c) => (
-              <tr key={c.id} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2.5 text-gray-500">{c.customer_code}</td>
-                <td className="px-4 py-2.5"><Link to={`/customers/${c.id}`} className="hover:text-blue-600">{c.customer_name}</Link></td>
-                <td className="px-4 py-2.5 text-gray-500">{c.owner_user_id ?? "-"}</td>
-                <td className="px-4 py-2.5">{c.mobile_mask ?? "-"}</td>
-                <td className="px-4 py-2.5 text-gray-500">{fmtDate(c.last_time)}</td>
-              </tr>
+              <TableRow key={c.id} className="border-t hover:bg-secondary">
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{c.customer_code}</TableCell>
+                <TableCell className="px-4 py-2.5"><Link to={`/customers/${c.id}`} className="hover:text-primary">{c.customer_name}</Link></TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{c.owner_user_id ?? "-"}</TableCell>
+                <TableCell className="px-4 py-2.5">{c.mobile_mask ?? "-"}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{fmtDate(c.last_time)}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {isLoading && <div className="p-4 text-sm text-gray-400">{t("common.loading")}</div>}
         {!isLoading && !data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("customers.emptyHint")}</div>}
       </div>
@@ -74,13 +73,13 @@ export function CustomerForm({ onSubmit, submitting, error }: { onSubmit: (p: Re
   const [form, setForm] = useState({ customer_name: "", social_credit_code: "", mobile: "", address: "" });
   return (
     <>
-      {error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</div>}
+      {error && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{error}</div>}
       <Input placeholder={t("customers.form.name")} value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })} />
       <Input placeholder={t("customers.form.scc")} value={form.social_credit_code} onChange={(e) => setForm({ ...form, social_credit_code: e.target.value })} />
       <Input placeholder={t("customers.form.mobile")} value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
       <Input placeholder={t("customers.form.address")} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
       <div className="flex justify-end gap-2 pt-2">
-        <button type="button" onClick={() => undefined} className="px-4 py-1.5 text-sm border rounded hidden" />
+        <Button type="button" onClick={() => undefined} className="px-4 py-1.5 text-sm border rounded hidden" />
         <Button disabled={!form.customer_name || submitting}
           onClick={() => onSubmit({ ...form, mobile: form.mobile || null, social_credit_code: form.social_credit_code || null, address: form.address || null })}>
           {submitting ? t("common.loading") : t("common.create")}
@@ -93,7 +92,7 @@ export function CustomerForm({ onSubmit, submitting, error }: { onSubmit: (p: Re
 export function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-white rounded-lg p-6 w-96 space-y-3" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-background rounded-lg p-6 w-96 space-y-3" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-medium">{title}</h3>
         {children}
       </div>

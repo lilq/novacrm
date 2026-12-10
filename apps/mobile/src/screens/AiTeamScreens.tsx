@@ -7,8 +7,10 @@
 import React, { useCallback, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
 import { CostData, CostPanel, TrajectoryData, TrajectoryPanel } from "../components/aiui";
+import { colors, extraColors } from "../theme/tokens";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 
@@ -34,13 +36,13 @@ interface UsageRow { day: string; calls: number; tokens_in: number; tokens_out: 
 interface PlanBundle { plans: PlanRow[]; auto_actions: AutoActionRow[] }
 
 const PLAN_STATUS: Record<string, [string, string, string]> = {
-  pending: ["待确认", "#fef3c7", "#b45309"], executed: ["已执行", "#dcfce7", "#166534"],
-  execution_failed: ["执行失败", "#fee2e2", "#991b1b"], accepted: ["已接受", "#dbeafe", "#1d4ed8"],
-  rejected: ["已拒绝", "#f3f4f6", "#6b7280"], expired: ["已过期", "#f3f4f6", "#6b7280"],
-  stale: ["已失效", "#ffedd5", "#c2410c"], modified: ["已修改", "#dbeafe", "#1d4ed8"],
+  pending: ["待确认", "#fef3c7", extraColors.warning], executed: ["已执行", extraColors.successBg, extraColors.success],
+  execution_failed: ["执行失败", extraColors.dangerBg, extraColors.dangerStrong], accepted: ["已接受", "#dbeafe", colors.accentForeground],
+  rejected: ["已拒绝", colors.secondary, colors.mutedForeground], expired: ["已过期", colors.secondary, colors.mutedForeground],
+  stale: ["已失效", "#ffedd5", "#c2410c"], modified: ["已修改", "#dbeafe", colors.accentForeground],
 };
 const RUN_STATUS: Record<number, [string, string, string]> = {
-  0: ["运行中", "#dbeafe", "#1d4ed8"], 1: ["成功", "#dcfce7", "#166534"], 2: ["失败", "#fee2e2", "#991b1b"],
+  0: ["运行中", "#dbeafe", colors.accentForeground], 1: ["成功", extraColors.successBg, extraColors.success], 2: ["失败", extraColors.dangerBg, extraColors.dangerStrong],
 };
 
 export function AiTeamScreen() {
@@ -78,11 +80,11 @@ export function AiTeamScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={S.tabRowWrap}>
         {([["agents", "数字员工"], ["tools", "工具"], ["runs", "运行记录"], ["proposals", "提案/撤销"], ["usage", "用量"]] as const).map(([k, label]) => (
           <TouchableOpacity key={k} style={[S.chip, tab === k && S.chipActive]} onPress={() => setTab(k)}>
-            <Text style={{ fontSize: 12, color: tab === k ? "#fff" : "#374151" }}>{label}</Text>
+            <Text style={{ fontSize: 12, color: tab === k ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -91,7 +93,7 @@ export function AiTeamScreen() {
           <View key={a.id} style={[S.card, { opacity: a.status === "active" ? 1 : 0.6 }]}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text style={S.cardTitle}>{a.name}</Text>
-              <Text style={[S.badge, { backgroundColor: a.status === "active" ? "#dbeafe" : "#f3f4f6", color: a.status === "active" ? "#1d4ed8" : "#6b7280" }]}>{a.status === "active" ? "在线" : "规划中"}</Text>
+              <Text style={[S.badge, { backgroundColor: a.status === "active" ? "#dbeafe" : colors.secondary, color: a.status === "active" ? colors.accentForeground : colors.mutedForeground }]}>{a.status === "active" ? "在线" : "规划中"}</Text>
             </View>
             <Text style={S.meta}>{a.id} · {a.queue_class} · {a.max_effect}</Text>
             {a.description ? <Text style={S.meta}>{a.description}</Text> : null}
@@ -105,7 +107,7 @@ export function AiTeamScreen() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{t.id}</Text>
               <Text style={[S.badge, { backgroundColor: "#ede9fe", color: "#6d28d9" }]}>{t.effect}</Text>
-              <Text style={[S.badge, { backgroundColor: t.available_to_me ? "#dcfce7" : "#f3f4f6", color: t.available_to_me ? "#166534" : "#6b7280" }]}>{t.available_to_me ? "对我可用" : "无权限"}</Text>
+              <Text style={[S.badge, { backgroundColor: t.available_to_me ? extraColors.successBg : colors.secondary, color: t.available_to_me ? extraColors.success : colors.mutedForeground }]}>{t.available_to_me ? "对我可用" : "无权限"}</Text>
             </View>
             <Text style={S.meta}>{t.description}</Text>
             <Text style={S.meta}>权限 {t.required_permission} · 超时 {Math.round(t.timeout_ms / 1000)}s</Text>
@@ -115,15 +117,15 @@ export function AiTeamScreen() {
           <View key={r.id} style={S.card}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <Text style={S.cardTitle}>{r.agent_id}</Text>
-              <Text style={[S.badge, { backgroundColor: RUN_STATUS[r.status]?.[1] ?? "#f3f4f6", color: RUN_STATUS[r.status]?.[2] ?? "#6b7280" }]}>{RUN_STATUS[r.status]?.[0] ?? r.status}</Text>
-              {r.degraded && <Text style={[S.badge, { backgroundColor: "#fef3c7", color: "#b45309" }]}>已降级:{r.degrade_reason ?? ""}</Text>}
+              <Text style={[S.badge, { backgroundColor: RUN_STATUS[r.status]?.[1] ?? colors.secondary, color: RUN_STATUS[r.status]?.[2] ?? colors.mutedForeground }]}>{RUN_STATUS[r.status]?.[0] ?? r.status}</Text>
+              {r.degraded && <Text style={[S.badge, { backgroundColor: "#fef3c7", color: extraColors.warning }]}>已降级:{r.degrade_reason ?? ""}</Text>}
             </View>
             <Text style={S.meta}>{fmtTime(r.time)} · {r.skill}@{r.skill_version} · {r.trigger} · {r.turns} 轮</Text>
             <Text style={S.meta}>tokens {r.tokens_in}/{r.tokens_out} · {r.model} · {r.latency_ms ?? "-"}ms(首字 {r.first_token_ms ?? "-"})</Text>
             {(r.tool_calls?.length || r.error) && (
               <>
                 <TouchableOpacity onPress={() => setOpenRun(openRun === r.id ? null : r.id)}>
-                  <Text style={{ fontSize: 12, color: "#2563eb", marginTop: 4 }}>回放 ▾</Text>
+                  <Text style={{ fontSize: 12, color: colors.primary, marginTop: 4 }}>回放 ▾</Text>
                 </TouchableOpacity>
                 {openRun === r.id && (
                   <View style={S.detailBox}>
@@ -135,11 +137,11 @@ export function AiTeamScreen() {
             )}
           </View>
         ))}
-        {tab === "runs" && !runs.length && <Text style={S.empty}>暂无运行记录——用工作台的 AI 录入/AI 助手跑一次</Text>}
+        {tab === "runs" && !runs.length && <EmptyState text="暂无运行记录——用工作台的 AI 录入/AI 助手跑一次" />}
         {tab === "proposals" && plans && (
           <>
             {plans.plans.map((p) => {
-              const st = PLAN_STATUS[p.status] ?? ["", "#f3f4f6", "#6b7280"];
+              const st = PLAN_STATUS[p.status] ?? ["", colors.secondary, colors.mutedForeground];
               return (
                 <View key={p.id} style={S.card}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -152,8 +154,8 @@ export function AiTeamScreen() {
                   {p.error ? <Text style={S.meta}>错误:{p.error}</Text> : null}
                   {p.status === "pending" && (
                     <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-                      <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => decide(p.id, "reject")}><Text style={{ fontSize: 12, color: "#991b1b" }}>拒绝</Text></TouchableOpacity>
-                      <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => decide(p.id, "accept")}><Text style={{ fontSize: 12, color: "#fff" }}>确认执行</Text></TouchableOpacity>
+                      <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => decide(p.id, "reject")}><Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>拒绝</Text></TouchableOpacity>
+                      <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => decide(p.id, "accept")}><Text style={{ fontSize: 12, color: extraColors.white }}>确认执行</Text></TouchableOpacity>
                     </View>
                   )}
                 </View>
@@ -163,17 +165,17 @@ export function AiTeamScreen() {
             {plans.auto_actions.map((a) => (
               <View key={a.id} style={S.card}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Text style={[S.badge, { backgroundColor: a.status === "auto_applied" ? "#dbeafe" : "#f3f4f6", color: a.status === "auto_applied" ? "#1d4ed8" : "#6b7280" }]}>{a.status === "auto_applied" ? "自动执行" : "已撤销"}</Text>
+                  <Text style={[S.badge, { backgroundColor: a.status === "auto_applied" ? "#dbeafe" : colors.secondary, color: a.status === "auto_applied" ? colors.accentForeground : colors.mutedForeground }]}>{a.status === "auto_applied" ? "自动执行" : "已撤销"}</Text>
                   <Text style={S.meta}>{fmtTime(a.time)} · {a.created_by_name ?? "-"}</Text>
                 </View>
                 {a.status === "auto_applied" && (
                   <TouchableOpacity style={[S.btn, S.btnPlain, { marginTop: 6, alignSelf: "flex-start" }]} onPress={() => undo(a.id)}>
-                    <Text style={{ fontSize: 12, color: "#991b1b" }}>撤销(72h 窗口内)</Text>
+                    <Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>撤销(72h 窗口内)</Text>
                   </TouchableOpacity>
                 )}
               </View>
             ))}
-            {!plans.plans.length && !plans.auto_actions.length && <Text style={S.empty}>暂无提案</Text>}
+            {!plans.plans.length && !plans.auto_actions.length && <EmptyState text="暂无提案" />}
           </>
         )}
         {tab === "usage" && (
@@ -184,7 +186,7 @@ export function AiTeamScreen() {
                 <Text style={S.meta}>调用 {u.calls} · tokens in {u.tokens_in} / out {u.tokens_out}</Text>
               </View>
             ))}
-            {!usage.length && <Text style={S.empty}>近 7 天无 AI 调用</Text>}
+            {!usage.length && <EmptyState text="近 7 天无 AI 调用" />}
           </>
         )}
       </ScrollView>
@@ -234,17 +236,17 @@ export function AiGovernanceScreen() {
   const rate = ov?.undo_rate;
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? "#166534" : "#dc2626" }]}>{e.msg.text}</Text>}
+      {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       {ov && (
         <View style={[S.card, ov.kill_switch && { borderColor: "#fca5a5", borderWidth: 1 }]}>
           <Text style={S.cardTitle}>全局止血:{ov.kill_switch ? "🔴 止血中(所有 AI 入口暂停)" : "🟢 正常"}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 }}>
             <Text style={S.meta}>AUTO_WRITE:{ov.auto_write ? "开" : "关"}</Text>
-            <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={toggleAutoWrite}><Text style={{ fontSize: 12, color: "#374151" }}>{ov.auto_write ? "关闭" : "开启"}</Text></TouchableOpacity>
+            <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={toggleAutoWrite}><Text style={{ fontSize: 12, color: extraColors.foregroundSoft }}>{ov.auto_write ? "关闭" : "开启"}</Text></TouchableOpacity>
           </View>
           <Text style={S.meta}>Plan 计数:{Object.entries(ov.plan_counts).map(([k, v]) => `${k}=${v}`).join(" ") || "-"}</Text>
           <Text style={S.meta}>自动执行 {ov.auto_executed} · 撤销 {ov.undone} · 撤销率 {rate != null ? `${Math.round(rate * 100)}%` : "-"}(门禁 ≤{Math.round(ov.g2_5_threshold * 100)}%)</Text>
-          {rate != null && rate > ov.g2_5_threshold && <Text style={{ color: "#dc2626", fontSize: 12, marginTop: 4 }}>⚠️ 撤销率超门禁</Text>}
+          {rate != null && rate > ov.g2_5_threshold && <Text style={{ color: colors.destructive, fontSize: 12, marginTop: 4 }}>⚠️ 撤销率超门禁</Text>}
           <Text style={S.meta}>tokens in {ov.usage.tokens_in} / out {ov.usage.tokens_out} · llm {ov.usage.llm_calls} · runs {ov.usage.agent_runs}</Text>
         </View>
       )}
@@ -253,13 +255,13 @@ export function AiGovernanceScreen() {
         <View key={o.id} style={S.card}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <Text style={S.cardTitle}>{o.agent_id}</Text>
-            <Text style={[S.badge, { backgroundColor: o.state === "effective" ? "#dcfce7" : o.state === "pending_confirm" ? "#fef3c7" : "#f3f4f6", color: o.state === "effective" ? "#166534" : o.state === "pending_confirm" ? "#b45309" : "#6b7280" }]}>{o.state}</Text>
+            <Text style={[S.badge, { backgroundColor: o.state === "effective" ? extraColors.successBg : o.state === "pending_confirm" ? "#fef3c7" : colors.secondary, color: o.state === "effective" ? extraColors.success : o.state === "pending_confirm" ? extraColors.warning : colors.mutedForeground }]}>{o.state}</Text>
           </View>
           <Text style={S.meta}>{JSON.stringify(o.overlay)} · {o.note ?? ""} · {fmtTime(o.time)}</Text>
           {o.state === "pending_confirm" && (
             <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
-              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => confirmOverlay(o.id, "reject")}><Text style={{ fontSize: 12, color: "#991b1b" }}>拒绝</Text></TouchableOpacity>
-              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => confirmOverlay(o.id, "confirm")}><Text style={{ fontSize: 12, color: "#fff" }}>确认</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPlain]} onPress={() => confirmOverlay(o.id, "reject")}><Text style={{ fontSize: 12, color: extraColors.dangerStrong }}>拒绝</Text></TouchableOpacity>
+              <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => confirmOverlay(o.id, "confirm")}><Text style={{ fontSize: 12, color: extraColors.white }}>确认</Text></TouchableOpacity>
             </View>
           )}
         </View>
@@ -308,13 +310,13 @@ export function AiConfigScreen() {
   }, []));
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {error && <Text style={S.empty}>{error}</Text>}
+      {error && <EmptyState text={error} />}
       <View style={S.card}>
         <Text style={S.cardTitle}>AI 能力开关</Text>
         {Object.entries(FLAG_LABELS).map(([k, label]) => (
           <View key={k} style={[S.timelineRow, { justifyContent: "space-between" }]}>
-            <Text style={{ fontSize: 13, color: "#374151" }}>{label} <Text style={S.meta}>({k})</Text></Text>
-            <Text style={[S.badge, { backgroundColor: flags[k] ? "#dcfce7" : "#f3f4f6", color: flags[k] ? "#166534" : "#6b7280" }]}>{flags[k] ? "开启" : "关闭"}</Text>
+            <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>{label} <Text style={S.meta}>({k})</Text></Text>
+            <Text style={[S.badge, { backgroundColor: flags[k] ? extraColors.successBg : colors.secondary, color: flags[k] ? extraColors.success : colors.mutedForeground }]}>{flags[k] ? "开启" : "关闭"}</Text>
           </View>
         ))}
         <Text style={S.meta}>AUTO_WRITE 开启需 GATE-2 机检通过(observe 窗口);变更在 PC 设置页/治理台操作。</Text>
@@ -370,7 +372,7 @@ export function AiQualityScreen() {
   const pct = (v: number | null | undefined, digits = 1) => (v == null ? "-" : `${(v * 100).toFixed(digits)}%`);
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
-      {error && <Text style={S.empty}>{error}</Text>}
+      {error && <EmptyState text={error} />}
       {r && (
         <>
           <View style={S.card}>
@@ -419,26 +421,25 @@ export function AiQualityScreen() {
           </View>
         </>
       )}
-      {!r && !error && <Text style={S.empty}>加载中…</Text>}
+      {!r && !error && <EmptyState text="加载中…" />}
     </ScrollView>
   );
 }
 
 const S = StyleSheet.create({
-  notice: { fontSize: 12, padding: 10, backgroundColor: "#f9fafb" },
-  tabRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10, backgroundColor: "#fff", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#e5e7eb" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 10, marginBottom: 8 },
-  cardTitle: { fontSize: 13, fontWeight: "600", color: "#1f2937" },
-  sectionTitle: { fontSize: 13, fontWeight: "600", color: "#374151", marginTop: 10, marginBottom: 6 },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 2 },
+  notice: { fontSize: 12, padding: 10, backgroundColor: extraColors.canvas },
+  tabRowWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, padding: 10, backgroundColor: extraColors.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: extraColors.hairline },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 10, marginBottom: 8 },
+  cardTitle: { fontSize: 13, fontWeight: "600", color: colors.sidebarAccent },
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft, marginTop: 10, marginBottom: 6 },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 2 },
   badge: { fontSize: 11, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  empty: { fontSize: 13, color: "#9ca3af", textAlign: "center", padding: 32 },
-  detailBox: { marginTop: 6, backgroundColor: "#f9fafb", borderRadius: 8, padding: 8 },
+  detailBox: { marginTop: 6, backgroundColor: extraColors.canvas, borderRadius: 8, padding: 8 },
   pickerRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  chip: { borderWidth: 1, borderColor: "#d1d5db", borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
-  chipActive: { backgroundColor: "#2563eb", borderColor: "#2563eb" },
+  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 5 },
+  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   btn: { borderRadius: 8, paddingVertical: 7, paddingHorizontal: 12, alignItems: "center" },
-  btnPlain: { backgroundColor: "#f5f6f8" },
-  btnPrimary: { backgroundColor: "#2563eb" },
-  timelineRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6" },
+  btnPlain: { backgroundColor: extraColors.surfaceAlt },
+  btnPrimary: { backgroundColor: colors.primary },
+  timelineRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary },
 });

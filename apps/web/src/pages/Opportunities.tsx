@@ -1,4 +1,5 @@
 /** P11 商机列表（P12 看板 I2）。 */
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -19,36 +20,36 @@ export default function Opportunities() {
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">{t("opportunities.title")}</h2>
-      <div className="bg-white rounded-lg shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.name")}</th>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.stage")}</th>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.amount")}</th>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.estimateBid")}</th>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.tenderCode")}</th>
-              <th className="text-left px-4 py-2.5">{t("opportunities.col.endType")}</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="bg-background rounded-lg shadow overflow-hidden">
+        <Table className="w-full text-sm">
+          <TableHeader className="bg-secondary text-muted-foreground">
+            <TableRow>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.name")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.stage")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.amount")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.estimateBid")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.tenderCode")}</TableHead>
+              <TableHead className="text-left px-4 py-2.5">{t("opportunities.col.endType")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {(data?.data ?? []).map((o) => (
-              <tr key={o.id} className="border-t hover:bg-gray-50">
-                <td className="px-4 py-2.5">
-                  <Link to={`/opportunities/${o.id}`} className="hover:text-blue-600">
+              <TableRow key={o.id} className="border-t hover:bg-secondary">
+                <TableCell className="px-4 py-2.5">
+                  <Link to={`/opportunities/${o.id}`} className="hover:text-primary">
                     {o.window_expired && <span className="text-amber-500 mr-1" title={t("opportunities.windowExpired")}>▲</span>}
                     {o.project_name}
                   </Link>
-                </td>
-                <td className="px-4 py-2.5">{o.stage_code ?? "-"}</td>
-                <td className="px-4 py-2.5">{o.estimate_amount != null ? `¥${Number(o.estimate_amount).toLocaleString()}` : "-"}</td>
-                <td className="px-4 py-2.5 text-gray-500">{fmtDate(o.estimate_bid_date)}</td>
-                <td className="px-4 py-2.5 text-gray-500">{o.tender_code ?? "-"}</td>
-                <td className="px-4 py-2.5">{o.end_type != null ? t(`opportunities.endType.${END_TYPE_KEYS[o.end_type]}`) : t("opportunities.inProgress")}</td>
-              </tr>
+                </TableCell>
+                <TableCell className="px-4 py-2.5">{o.stage_code ?? "-"}</TableCell>
+                <TableCell className="px-4 py-2.5">{o.estimate_amount != null ? `¥${Number(o.estimate_amount).toLocaleString()}` : "-"}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{fmtDate(o.estimate_bid_date)}</TableCell>
+                <TableCell className="px-4 py-2.5 text-muted-foreground">{o.tender_code ?? "-"}</TableCell>
+                <TableCell className="px-4 py-2.5">{o.end_type != null ? t(`opportunities.endType.${END_TYPE_KEYS[o.end_type]}`) : t("opportunities.inProgress")}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {isLoading && <div className="p-4 text-sm text-gray-400">{t("common.loading")}</div>}
         {!isLoading && !data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("common.empty")}</div>}
       </div>

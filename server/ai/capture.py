@@ -13,16 +13,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.ledger import AgentRun, AiAction
 from ai.policy.kernel import Effect, declare_effect
 from ai.skill_loader import get_skill
-from infra.llm_gateway import chat_completion
 from infra.log import get_logger
 from infra.snowflake import new_id
+from infra.model_call import call_model
 
 log = get_logger("capture")
 
@@ -81,7 +81,7 @@ async def run_capture(
     skill = resolved.spec
     skill_version = resolved.version
     # G0-4 全局止血：ff_kill_switch 开启 → 所有 AI 入口 KILL.RUNNING（rules/ 照常运行）
-    from ai.gateway import KillSwitchActive, check_kill_switch
+    from ai.gateway import check_kill_switch
 
     async def _flag_checker(t, key):
         from api.routes.flags import is_flag_on
@@ -144,7 +144,7 @@ async def run_capture(
     from infra.otel import new_trace_id
 
     run_trace_id = new_trace_id()
-    result = await chat_completion(
+    result = await call_model(
         tenant_id=tenant_id,
         route_key=ROUTE_KEY,
         require_serving=require_serving,

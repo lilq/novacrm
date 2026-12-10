@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ai.skill_loader import get_skill  # noqa: E402
 from infra.db import bind_tenant, get_session_factory  # noqa: E402
-from modules.extract.extract import run_extract, verify_fields  # noqa: E402
+from modules.extract.extract import run_extract  # noqa: E402
 
 CASES_PATH = Path("ai/skills/crm/doc.extract/eval/cases.jsonl")
 

@@ -1,0 +1,19 @@
+# iOS「AI 录入 → 提交」：验证粘贴文本可进入解析（结果卡片由后端决定，只校验入口可用）。
+appId: com.novamobile
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "login-btn"
+- extendedWaitUntil:
+    visible: "工作台"
+    timeout: 30000
+- tapOn: "AI 录入"
+- extendedWaitUntil:
+    visible:
+      id: "ai-capture-input"
+    timeout: 20000
+- tapOn:
+    id: "ai-capture-input"
+- inputText: "今天拜访杭州湾建设集团王总，对接总部幕墙项目，意向 800 万"
+- takeScreenshot: ios-ai-capture

@@ -4,6 +4,7 @@ import React, { useCallback, useState } from "react";
 import { ScrollView, View, Text, RefreshControl, StyleSheet } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { ApiError, apiGet } from "../api/client";
+import { colors, extraColors } from "../theme/tokens";
 
 interface Posture {
   open_events: number; events_24h: number; egress_24h: number;
@@ -23,7 +24,7 @@ interface Waiver {
 }
 
 const SEV_COLOR: Record<string, string> = {
-  "SEC-P0": "#dc2626", "SEC-P1": "#ea580c", "SEC-P2": "#ca8a04",
+  "SEC-P0": colors.destructive, "SEC-P1": "#ea580c", "SEC-P2": "#ca8a04",
 };
 
 export default function SecurityScreen() {
@@ -57,9 +58,9 @@ export default function SecurityScreen() {
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: "#f5f6f8" }} contentContainerStyle={{ padding: 16 }}
+    <ScrollView style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }} contentContainerStyle={{ padding: 16 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
-      {error && <Text style={[S.notice, { color: "#dc2626", backgroundColor: "#fef2f2" }]}>{error}</Text>}
+      {error && <Text style={[S.notice, { color: colors.destructive, backgroundColor: "#fef2f2" }]}>{error}</Text>}
       <View style={S.grid}>
         {[
           ["未关闭事件", posture?.open_events],
@@ -81,7 +82,7 @@ export default function SecurityScreen() {
           <View key={ev.id} style={S.row}>
             <View style={{ flex: 1 }}>
               <Text style={S.title} numberOfLines={2}>
-                <Text style={{ color: SEV_COLOR[ev.severity] ?? "#6b7280", fontWeight: "700" }}>{ev.severity} </Text>
+                <Text style={{ color: SEV_COLOR[ev.severity] ?? colors.mutedForeground, fontWeight: "700" }}>{ev.severity} </Text>
                 {ev.title}
               </Text>
               <Text style={S.meta}>{ev.category} · {ev.source} · {ev.status} · {String(ev.detected_at).slice(0, 19)}</Text>
@@ -126,13 +127,13 @@ export default function SecurityScreen() {
 
 const S = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 },
-  metric: { width: "31%", backgroundColor: "#fff", borderRadius: 10, padding: 12 },
-  metricLabel: { fontSize: 11, color: "#6b7280" },
-  metricValue: { fontSize: 22, fontWeight: "700", marginTop: 4, color: "#111827" },
-  card: { backgroundColor: "#fff", borderRadius: 10, padding: 14, marginBottom: 8 },
+  metric: { width: "31%", backgroundColor: extraColors.white, borderRadius: 10, padding: 12 },
+  metricLabel: { fontSize: 11, color: colors.mutedForeground },
+  metricValue: { fontSize: 22, fontWeight: "700", marginTop: 4, color: colors.foreground },
+  card: { backgroundColor: extraColors.white, borderRadius: 10, padding: 14, marginBottom: 8 },
   cardTitle: { fontSize: 14, fontWeight: "600", marginBottom: 6 },
-  row: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#f3f4f6", paddingVertical: 8 },
-  title: { fontSize: 13, color: "#374151" },
-  meta: { fontSize: 11, color: "#9ca3af", marginTop: 3, lineHeight: 16 },
+  row: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.secondary, paddingVertical: 8 },
+  title: { fontSize: 13, color: extraColors.foregroundSoft },
+  meta: { fontSize: 11, color: extraColors.subtle, marginTop: 3, lineHeight: 16 },
   notice: { borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 12 },
 });

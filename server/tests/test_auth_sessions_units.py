@@ -12,7 +12,7 @@ import uuid
 import pytest
 
 from api.routes import auth as auth_routes
-from infra.security import issue_access_token, issue_refresh_token, new_session_id
+from infra.security import issue_refresh_token, new_session_id
 
 
 class FakeValkey:

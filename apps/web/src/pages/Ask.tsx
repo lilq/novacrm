@@ -1,4 +1,5 @@
 /** P02 问一问（⌘K 会话入口）：知识库混合检索 + 拒答 + chunk 级引用（点开回原文，再鉴权）+ 反馈（P40 采纳面）。 */
+import { Button, Input, NativeSelect } from "@/components/ui";
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
@@ -118,18 +119,18 @@ export default function Ask() {
         <h2 className="text-lg font-semibold">问一问 <span className="text-xs text-gray-400 font-normal">P02 · 引用可溯源，无据拒答</span></h2>
         <div className="flex items-center gap-2">
           <div className="flex text-xs rounded border overflow-hidden">
-            <button onClick={() => setMode("kb")} className={`px-2 py-1 ${mode === "kb" ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>知识问答</button>
-            <button onClick={() => setMode("direct")} className={`px-2 py-1 ${mode === "direct" ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>AI 直答</button>
+            <Button onClick={() => setMode("kb")} className={`px-2 py-1 ${mode === "kb" ? "bg-primary text-white" : "bg-background text-muted-foreground"}`}>知识问答</Button>
+            <Button onClick={() => setMode("direct")} className={`px-2 py-1 ${mode === "direct" ? "bg-primary text-white" : "bg-background text-muted-foreground"}`}>AI 直答</Button>
           </div>
           {mode === "kb" && (
-            <select className="text-sm border rounded px-2 py-1" value={space} onChange={(e) => setSpace(e.target.value)}>
+            <NativeSelect className="text-sm border rounded px-2 py-1" value={space} onChange={(e) => setSpace(e.target.value)}>
               <option value="">全部空间</option>
               {Object.entries(SPACE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
+            </NativeSelect>
           )}
           {mode === "kb" && (
-            <label className="flex items-center gap-1 text-xs text-gray-600" title="多跳检索：问题分解→多次检索→充分性判定">
-              <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
+            <label className="flex items-center gap-1 text-xs text-muted-foreground" title="多跳检索：问题分解→多次检索→充分性判定">
+              <Input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
               深度检索
             </label>
           )}
@@ -146,14 +147,14 @@ export default function Ask() {
         {mode === "direct" && (aiStream.state.status !== "idle" || aiStream.state.text) && (
           <div data-testid="ai-stream" className="space-y-1">
             <div className="flex justify-end">
-              <div className="bg-blue-600 text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{q || "（已发送）"}</div>
+              <div className="bg-primary text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{q || "（已发送）"}</div>
             </div>
             <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-3 text-sm">
               <div className="flex items-center gap-2 mb-1.5"><AiBadge /></div>
               {aiStream.state.status === "error" ? (
-                <div className="text-red-600">{aiStream.state.error ?? "直答失败"}</div>
+                <div className="text-destructive">{aiStream.state.error ?? "直答失败"}</div>
               ) : (
-                <div className="whitespace-pre-wrap text-gray-800">
+                <div className="whitespace-pre-wrap text-foreground">
                   {aiStream.state.text || (aiStream.state.status === "pending" ? "受理中…" : "")}
                   {aiStream.state.status === "streaming" && <span className="animate-pulse">▍</span>}
                 </div>
@@ -170,9 +171,9 @@ export default function Ask() {
         {mode === "kb" && turns.map((turn, i) => (
           <div key={i} className="space-y-2">
             <div className="flex justify-end">
-              <div className="bg-blue-600 text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{turn.q}</div>
+              <div className="bg-primary text-white rounded-lg px-3 py-2 text-sm max-w-[80%]">{turn.q}</div>
             </div>
-            {turn.error && <div className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{turn.error}</div>}
+            {turn.error && <div className="text-sm text-destructive bg-red-50 rounded px-3 py-2">{turn.error}</div>}
             {turn.resp && (
               <div className="space-y-2">
                 {turn.resp.refused ? (
@@ -188,25 +189,25 @@ export default function Ask() {
                     ) : turn.resp.answer ? (
                       <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-3 text-sm">
                         <div className="flex items-center gap-2 mb-1.5">
-                          <span className="text-[10px] bg-blue-600 text-white rounded px-1.5 py-0.5">AI 生成</span>
+                          <span className="text-[10px] bg-primary text-white rounded px-1.5 py-0.5">AI 生成</span>
                           {turn.resp.answer_degraded && (
                             <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
                               答案降级：{turn.resp.answer_degraded_reason ?? "模型暂不可用"}
                             </span>
                           )}
                         </div>
-                        <div className="whitespace-pre-wrap text-gray-800">{turn.resp.answer}</div>
+                        <div className="whitespace-pre-wrap text-foreground">{turn.resp.answer}</div>
                         {(turn.resp.citations ?? []).length > 0 && (
                           <div className="flex flex-wrap gap-1.5 mt-2">
                             {(turn.resp.citations ?? []).map((c) => {
                               const hit = turn.resp!.hits.find((h) => h.chunk_id === c.chunk_id);
                               return hit ? (
-                                <button key={c.n} onClick={() => toggleHit(hit)}
-                                  className="text-[11px] bg-white border border-blue-300 text-blue-700 rounded px-1.5 py-0.5 hover:bg-blue-100">
+                                <Button key={c.n} onClick={() => toggleHit(hit)}
+                                  className="text-[11px] bg-background border border-blue-300 text-blue-700 rounded px-1.5 py-0.5 hover:bg-blue-100">
                                   [{c.n}] {c.title ?? "未命名"}
-                                </button>
+                                </Button>
                               ) : (
-                                <span key={c.n} className="text-[11px] bg-white border border-gray-200 text-gray-500 rounded px-1.5 py-0.5">
+                                <span key={c.n} className="text-[11px] bg-background border border-border text-muted-foreground rounded px-1.5 py-0.5">
                                   [{c.n}] {c.title ?? "未命名"}
                                 </span>
                               );
@@ -224,22 +225,22 @@ export default function Ask() {
                         <AgenticTrace trace={turn.resp.agentic} />
                       </div>
                     )}
-                    <div className="bg-white rounded-lg shadow border divide-y">
+                    <div className="bg-background rounded-lg shadow border divide-y">
 
-                  <div className="bg-white rounded-lg shadow border divide-y">
+                  <div className="bg-background rounded-lg shadow border divide-y">
                     {turn.resp.hits.map((h) => (
                       <div key={h.chunk_id} className="px-3 py-2 text-sm">
-                        <button className="w-full text-left" onClick={() => toggleHit(h)}>
+                        <Button className="w-full text-left" onClick={() => toggleHit(h)}>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-gray-400">[{SPACE_LABELS[h.space_key] ?? h.space_key}]</span>
-                            <span className="font-medium text-gray-700 truncate">{h.title}</span>
+                            <span className="font-medium text-foreground truncate">{h.title}</span>
                             {h.heading_path.length > 0 && <span className="text-xs text-blue-500 truncate">{h.heading_path.join(" › ")}</span>}
-                            <span className="ml-auto text-xs text-gray-300">{h.cosine != null ? `相似 ${h.cosine}` : `关键词 ${h.score_kw > 0 ? "命中" : "-"}`}</span>
+                            <span className="ml-auto text-xs text-muted-foreground">{h.cosine != null ? `相似 ${h.cosine}` : `关键词 ${h.score_kw > 0 ? "命中" : "-"}`}</span>
                           </div>
-                          <div className="text-gray-500 mt-1 line-clamp-2">{h.quote}</div>
-                        </button>
+                          <div className="text-muted-foreground mt-1 line-clamp-2">{h.quote}</div>
+                        </Button>
                         {openHit === h.chunk_id && (
-                          <div className="mt-2 bg-gray-50 rounded p-2 text-xs text-gray-600 whitespace-pre-wrap border">
+                          <div className="mt-2 bg-secondary rounded p-2 text-xs text-muted-foreground whitespace-pre-wrap border">
                             <div className="text-gray-400 mb-1">
                               引用：{h.title} · v{h.doc_version} · chunk#{h.seq}
                               {h.block_kind === 2 && " · 表格"}
@@ -260,8 +261,8 @@ export default function Ask() {
                                 <span className="text-gray-400">已反馈 ✓</span>
                               ) : (
                                 <>
-                                  <button className="border rounded px-2 py-0.5 hover:bg-green-50" onClick={() => sendFeedback(turn.q, h, true)}>👍 有用</button>
-                                  <button className="border rounded px-2 py-0.5 hover:bg-red-50" onClick={() => sendFeedback(turn.q, h, false)}>👎 不准确</button>
+                                  <Button className="border rounded px-2 py-0.5 hover:bg-green-50" onClick={() => sendFeedback(turn.q, h, true)}>👍 有用</Button>
+                                  <Button className="border rounded px-2 py-0.5 hover:bg-red-50" onClick={() => sendFeedback(turn.q, h, false)}>👎 不准确</Button>
                                 </>
                               )}
                             </div>
@@ -273,7 +274,7 @@ export default function Ask() {
                     </div>
                   </>
                 )}
-                <div className="text-[10px] text-gray-300 text-right">
+                <div className="text-[10px] text-muted-foreground text-right">
                   {turn.resp.vector_enabled ? "向量+关键词混合" : "仅关键词（向量载体不可用）"} · {turn.resp.latency_ms}ms · top1 相似 {turn.resp.top_cosine ?? "-"}
                   {turn.resp.cache_hit ? " · 缓存" : ""}{turn.resp.rerank_degraded ? " · rerank 降级" : ""}
                 </div>
@@ -284,17 +285,17 @@ export default function Ask() {
         <div ref={bottomRef} />
       </div>
       <div className="flex gap-2 pt-2">
-        <input
+        <Input
           className="flex-1 border rounded px-3 py-2 text-sm"
           placeholder={mode === "direct" ? "问点什么…（AI 直答，流式输出）" : "向知识库提问…（Enter 发送）"}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
         />
-        <button onClick={submit} disabled={q.trim().length < 2 || ask.isPending}
-          className="bg-blue-600 text-white rounded px-4 py-2 text-sm disabled:opacity-50">
+        <Button onClick={submit} disabled={q.trim().length < 2 || ask.isPending}
+          className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">
           {ask.isPending ? "检索中…" : "提问"}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -7,16 +7,15 @@
 """
 from __future__ import annotations
 
-import statistics
 from datetime import UTC, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.llm_gateway import chat_completion
 from infra.llm_json import parse_json_object
 from infra.log import get_logger
 from infra.snowflake import new_id
+from infra.model_call import call_model
 
 log = get_logger("bid.quote_hint")
 ROUTE_KEY = "*.evaluate"  # 快档：解读类小输出
@@ -77,7 +76,7 @@ async def quote_hint(session: AsyncSession, tenant_id: int, *, estimate_amount: 
         band = (stats["p25"], stats["p75"])
         band_basis = "历史报价金额分位 P25–P75"
     try:
-        result = await chat_completion(
+        result = await call_model(
             tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id="a5_bid", skill_version=skill_version,
             system=(skill_body or
                     "你是投标定价顾问。基于给定的统计区间（算术已由系统完成，不要重新计算或修改任何数字）"

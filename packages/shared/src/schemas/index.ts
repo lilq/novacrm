@@ -31,3 +31,11 @@ export const leadImportRowSchema = z.object({
   contact_mobile: z.string().max(32).optional().or(z.literal("")),
 });
 export type LeadImportRow = z.infer<typeof leadImportRowSchema>;
+
+/** AI 录入（P01 粘贴/语音）：最少 10 字才有识别价值——与后端 /ai/capture 的
+ *  前置判定同口径，双端共用一份规则（阶段 2 B 波：此前该页在 web 侧手写 `raw.length < 10`，
+ *  mobile 侧完全没有校验）。 */
+export const aiCaptureSchema = z.object({
+  raw_text: z.string().trim().min(10, "至少 10 个字才能识别"),
+});
+export type AiCaptureInput = z.infer<typeof aiCaptureSchema>;
