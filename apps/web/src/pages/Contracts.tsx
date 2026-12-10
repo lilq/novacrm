@@ -106,7 +106,7 @@ export default function Contracts() {
               return (
                 <TableRow key={c.id} className="border-t hover:bg-secondary">
                   <TableCell className="px-4 py-2.5 font-medium">
-                    <Button className="text-primary hover:underline" onClick={() => setDetailId(detailId === c.id ? null : c.id)}>
+                    <Button variant="link" onClick={() => setDetailId(detailId === c.id ? null : c.id)}>
                       {c.name}
                     </Button>
                     {c.sign_date && <div className="text-xs text-gray-400">签约 {fmtTime(c.sign_date)}</div>}
@@ -118,7 +118,7 @@ export default function Contracts() {
                   <TableCell className="px-4 py-2.5"><span className={`text-xs rounded px-1.5 py-0.5 ${ck[1]}`}>{ck[0]}</span></TableCell>
                   <TableCell className="px-4 py-2.5 space-x-2">
                     {c.check_status === 0 && c.lifecycle_status === 0 && (
-                      <Button className="text-primary hover:underline text-xs" disabled={submit.isPending}
+                      <Button variant="link" className="text-xs" disabled={submit.isPending}
                         onClick={() => submit.mutate(c.id)}>提交审批</Button>
                     )}
                     <Button className="text-muted-foreground hover:underline text-xs"
@@ -128,7 +128,7 @@ export default function Contracts() {
                         <Input autoFocus type="number" min="0" placeholder="回款金额（元）"
                           className="border rounded px-2 py-1 text-xs w-32" value={recvMoney}
                           onChange={(e) => setRecvMoney(e.target.value)} />
-                        <Button className="text-primary hover:underline text-xs" disabled={!(Number(recvMoney) > 0) || addReceivable.isPending}
+                        <Button variant="link" className="text-xs" disabled={!(Number(recvMoney) > 0) || addReceivable.isPending}
                           onClick={() => addReceivable.mutate({ contractId: c.id, money: Number(recvMoney) })}>确认</Button>
                       </span>
                     )}

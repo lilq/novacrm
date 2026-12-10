@@ -27,6 +27,7 @@ export default function Login() {
 
   const submit = handleSubmit(async (values) => {
     setError(null);
+    setForgotMsg(null); // 浏览器实测：旧提示会与新的字段错误并存，先清
     setLoading(true);
     try {
       const { data } = await api.post<never>("/auth/login", {
@@ -80,7 +81,7 @@ export default function Login() {
           {loading ? t("login.submitting") : t("login.submit")}
         </Button>
         <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <Button type="button" className="text-primary underline" onClick={forgot}>忘记密码</Button>
+          <Button variant="link" type="button" className="underline" onClick={forgot}>忘记密码</Button>
           <span>{t("login.noAccount")}<Link to="/register" className="text-primary underline ml-1">{t("login.register")}</Link></span>
         </div>
       </form>

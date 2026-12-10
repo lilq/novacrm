@@ -79,7 +79,7 @@ export default function Receivables() {
                   <TableCell className="px-4 py-2.5"><span className={`text-xs rounded px-1.5 py-0.5 ${ck[1]}`}>{ck[0]}</span></TableCell>
                   <TableCell className="px-4 py-2.5">
                     {r.check_status === 0 && (
-                      <Button className="text-primary hover:underline text-xs" disabled={submit.isPending}
+                      <Button variant="link" className="text-xs" disabled={submit.isPending}
                         onClick={() => submit.mutate(r.id)}>提交审批</Button>
                     )}
                   </TableCell>

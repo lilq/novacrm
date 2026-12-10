@@ -19,6 +19,9 @@ const buttonVariants = cva(
         outline: "border border-border bg-background hover:bg-secondary",
         ghost: "hover:bg-secondary",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        // 文字按钮：默认 variant 是 primary（蓝底），直接写 className="text-primary" 会出现
+        // 「蓝底蓝字不可见」——统一用本变体（真实缺陷，2026-12-10 浏览器实测发现）
+        link: "bg-transparent text-primary underline-offset-4 hover:underline h-auto p-0",
       },
       size: {
         default: "h-9 px-4 py-2",

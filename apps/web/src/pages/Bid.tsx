@@ -520,7 +520,7 @@ export default function Bid() {
                       <TableCell className="px-2 py-1.5 text-muted-foreground">{q.creator_name ?? "-"}</TableCell>
                       <TableCell className="px-2 py-1.5 text-muted-foreground">{q.reviewer_name ?? "-"}</TableCell>
                       <TableCell className="px-2 py-1.5 space-x-2">
-                        {q.status === 0 && d.can_edit && <Button className="text-primary hover:underline" onClick={() => act.mutate({ path: `quotes/${q.id}/submit` })}>提交审定</Button>}
+                        {q.status === 0 && d.can_edit && <Button variant="link" onClick={() => act.mutate({ path: `quotes/${q.id}/submit` })}>提交审定</Button>}
                         {q.status === 1 && d.can_head && <Button className="text-green-700 hover:underline" onClick={() => act.mutate({ path: `quotes/${q.id}/review`, body: { decision: "approve" } })}>审定通过</Button>}
                         {q.status === 1 && d.can_head && <Button className="text-destructive hover:underline" onClick={() => { const r = prompt("打回理由："); if (r != null) act.mutate({ path: `quotes/${q.id}/review`, body: { decision: "reject", reason: r } }); }}>打回</Button>}
                       </TableCell>
@@ -551,7 +551,7 @@ export default function Bid() {
                       <span className={ps[1]}>{ps[0]}</span>
                       {(doc.parse_status === 3 || doc.parse_status === 4) && d.can_edit && (
                         <>
-                          <Button className="text-primary hover:underline" onClick={() => rawAct.mutate({ path: `/bid/docs/${doc.id}/reparse`, method: "POST" })}>重新解析</Button>
+                          <Button variant="link" onClick={() => rawAct.mutate({ path: `/bid/docs/${doc.id}/reparse`, method: "POST" })}>重新解析</Button>
                           <Button className="text-amber-600 hover:underline" onClick={() => { setManualOpen(true); setManual({ project_name: "", deadline: "", earnest_money: "", quals: "", scores: "", note: "" }); }}>人工补录确认</Button>
                         </>
                       )}

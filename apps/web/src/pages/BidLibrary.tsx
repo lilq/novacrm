@@ -115,7 +115,7 @@ export default function BidLibrary() {
                         : <span className="text-xs rounded px-1.5 py-0.5 bg-green-100 text-green-700">有效</span>}
                     </TableCell>
                     <TableCell className="px-4 py-2.5 space-x-2 text-xs">
-                      <Button className="text-primary hover:underline" onClick={() => {
+                      <Button variant="link" onClick={() => {
                         const name = prompt("资质名称：", r.name);
                         if (name == null) return;
                         const exp = prompt("到期日（YYYY-MM-DD）：", r.expired_at?.slice(0, 10));
@@ -160,7 +160,7 @@ export default function BidLibrary() {
                     <TableCell className="px-4 py-2.5">{r.contract_amount != null ? `${r.contract_amount.toLocaleString()} 元` : "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 text-muted-foreground">{r.role ?? "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 space-x-2 text-xs">
-                      <Button className="text-primary hover:underline" onClick={() => {
+                      <Button variant="link" onClick={() => {
                         const amt = prompt("合同额（元）：", r.contract_amount != null ? String(r.contract_amount) : "");
                         if (amt == null) return;
                         patchRow.mutate({ path: `/bid/performance/${r.id}`, body: { contract_amount: amt ? Number(amt) : null } });
@@ -196,7 +196,7 @@ export default function BidLibrary() {
                     <TableCell className="px-4 py-2.5 text-muted-foreground">{r.category_path ?? "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 text-muted-foreground text-xs">{(r.summary ?? "-").slice(0, 60)}</TableCell>
                     <TableCell className="px-4 py-2.5 space-x-2 text-xs">
-                      <Button className="text-primary hover:underline" onClick={() => {
+                      <Button variant="link" onClick={() => {
                         const summary = prompt("摘要：", r.summary ?? "");
                         if (summary == null) return;
                         patchRow.mutate({ path: `/bid/tech/${r.id}`, body: { summary } });
@@ -291,7 +291,7 @@ export default function BidLibrary() {
                     <TableCell className="px-4 py-2.5 text-muted-foreground">{r.competitor ?? "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 text-xs">{r.notice_url ? <a className="text-primary hover:underline" href={r.notice_url} target="_blank" rel="noreferrer">公告链接</a> : "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 text-xs">
-                      <Button className="text-primary hover:underline" onClick={() => {
+                      <Button variant="link" onClick={() => {
                         const t = prompt("投标/开标节点（YYYY-MM-DD HH:MM）：", r.tender_time ? r.tender_time.slice(0, 16) : "");
                         if (t == null) return;
                         patchRow.mutate({

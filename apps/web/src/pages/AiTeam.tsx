@@ -172,7 +172,7 @@ export default function AiTeam() {
                   <TableCell className="px-4 py-2.5">{r.latency_ms}ms{r.first_token_ms ? `（首字 ${r.first_token_ms}ms）` : ""}</TableCell>
                   <TableCell className="px-4 py-2.5">
                     {(r.tool_calls ?? []).length > 0 || r.error ? (
-                      <Button className="text-primary hover:underline text-xs" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
+                      <Button variant="link" className="text-xs" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
                         {openRun === r.id ? "收起" : "回放"}
                       </Button>
                     ) : null}

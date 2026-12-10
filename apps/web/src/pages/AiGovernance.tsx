@@ -167,7 +167,7 @@ export default function AiGovernance() {
           <div className={`text-lg font-semibold ${ov?.auto_write ? "text-blue-700" : "text-gray-400"}`}>
             {ov?.auto_write ? "已开启" : "关闭（提案制）"}
           </div>
-          <Button className="text-xs text-primary hover:underline mt-1"
+          <Button variant="link" className="text-xs mt-1"
             onClick={() => toggleAuto.mutate(!ov?.auto_write)}>
             {ov?.auto_write ? "关闭" : "开启（机检 GATE-2）"}
           </Button>

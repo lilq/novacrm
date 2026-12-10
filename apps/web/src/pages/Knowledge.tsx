@@ -226,7 +226,7 @@ export default function Knowledge() {
                       <>
                         <Button className="text-muted-foreground hover:underline text-xs"
                           onClick={() => setViewId(viewId === d.id ? null : d.id)}>{viewId === d.id ? "收起" : "查看"}</Button>
-                        <Button className="text-primary hover:underline text-xs"
+                        <Button variant="link" className="text-xs"
                           onClick={() => { setEditDoc(d); setEditContent(""); }}>更新</Button>
                         <Button className="text-indigo-600 hover:underline text-xs" disabled={graphIndex.isPending}
                           onClick={() => graphIndex.mutate(d.id)}>图谱</Button>

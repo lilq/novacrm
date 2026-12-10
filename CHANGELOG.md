@@ -25,6 +25,7 @@
 
 - `infra/quota.reconcile()` 聚合补齐 `kind='business'` 过滤——此前 eval/judge/ingest 的成本每 5 分钟被算进租户额度，与实时累加口径不一致
 - 设计 token 在生产构建中丢失（`:root` 自定义属性被构建链丢弃）——改为 `@theme` 直接声明，Playwright 读 `getComputedStyle` 断言实际颜色
+- 文字按钮「蓝底蓝字不可见」（`<Button className="text-primary">` 落在 primary 变体上）：新增 `link` 变体，全站同类 14 处修正，浏览器复验对比度 5.3:1
 
 - **RN 设计 token 与组件层**（阶段 4.3/4.5）：`tokens.json` 为唯一事实源，RN 侧 1224 处裸 hex 收敛为 token（1023 处迁移 + 201 处登记为业务标签色）；新增 `apps/mobile/src/components/ui`（Card/Button/Notice/EmptyState/Badge），`check_tokens.py` 双向校验并禁止未登记色值
 - **双端 WS 内核与 ai-ui 逻辑同源**（阶段 4.2）：`ws-session.ts`（`WsSession`/`EventDeduper`）收敛四处重连实现；`ai-ui.ts` 下沉 `AI_BADGE_TEXT`、`formatCitationQuote`（截断统一 60，修正 web/mobile 60 vs 50 不一致）、`formatCitationSource`、`formatScore`、`formatPercent`、`normalizeDegradeReason`、`formatUndoDeadline`；`check_component_parity` 新增两条断言防回流
