@@ -61,22 +61,26 @@ jobs:
   web-e2e:
     name: web e2e (playwright visual)
     runs-on: ubuntu-latest
-    # 阶段 0.3：全站基线（screens.spec.ts）默认跳过，因为基线必须在同一镜像内生成；
-    # 重录走 .github/workflows/visual-baseline.yml（container: playwright:v1.65.2-noble + fonts-noto-cjk），
-    # 基线入库后再把本 job 切到同一 container 并打开 NOVA_VISUAL_ALL=1。
+    # 阶段 0.3：视觉基线必须「生成与对比同镜像」——字体光栅化不同即全红。
+    # 基线生成走 .github/workflows/visual-baseline.yml（同一 image + fonts-noto-cjk）；
+    # 本 job 用同一 container，并打开 NOVA_VISUAL_ALL=1，把 55 条需登录路由全部纳入门禁。
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --user root
     steps:
       - uses: actions/checkout@v7
+      - name: Install CJK font
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+          fc-list | grep -i "noto sans cjk" | head -3
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Install Playwright chromium
-        run: pnpm --filter @nova/web exec playwright install --with-deps chromium
       - name: Run visual regression
+        env:
+          NOVA_VISUAL_ALL: "1"
         run: pnpm --filter @nova/web test:e2e
 
   secret-scan:
