@@ -24,9 +24,15 @@ interface MemRow {
   value_text: string; trust_level: number; status: number; pinned: boolean;
   author_agent_id: string | null; recorded_at: string; use_count: number;
 }
+/** 键注册表（阶段 4.1 动作对齐）：web 的 `/ai/memory/keys` 与 key 级熔断在移动端此前零引用。 */
+interface MemKeyRow {
+  mem_key: string; scope: string | null; ttl_days: number | null; enabled: boolean;
+  tripped: boolean; max_cardinality: number | null; data_class: number;
+}
 
 export function MemoryScreen() {
   const [rows, setRows] = useState<MemRow[]>([]);
+  const [keys, setKeys] = useState<MemKeyRow[]>([]);
   const [text, setText] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [keyFilter, setKeyFilter] = useState("");
@@ -46,9 +52,20 @@ export function MemoryScreen() {
         keyFilter ? `mem_key=${encodeURIComponent(keyFilter)}` : "",
       ].filter(Boolean).join("&");
       setRows(await apiGet<MemRow[]>(`/ai/memory${qs ? `?${qs}` : ""}`));
+      // 键注册表需租户管理员；无权限时静默降级为空（不阻断记忆列表）
+      try { setKeys((await apiGet<MemKeyRow[]>("/ai/memory/keys")) ?? []); } catch { setKeys([]); }
     } catch (e2) { setError(e2 instanceof ApiError ? e2.message : "记忆加载失败"); }
   }, [statusFilter, keyFilter]);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  const toggleKey = async (k: MemKeyRow) => {
+    try {
+      await apiPost(`/ai/memory/keys/${encodeURIComponent(k.mem_key)}/state`,
+        { tripped: !k.tripped, reason: k.tripped ? null : "APP 管理员熔断" });
+      setMsg(k.tripped ? "已恢复该键（读写与抽取恢复）" : "已熔断该键（停止读写与抽取产出）");
+      void load();
+    } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "操作失败"); }
+  };
 
   const addMine = async () => {
     if (text.trim().length < 2) { setMsg("内容至少 2 个字"); return; }
@@ -128,6 +145,26 @@ export function MemoryScreen() {
             </TouchableOpacity>
           </View>
           <RelationTimeline edges={gEdges} />
+        </View>
+        <View style={St.card}>
+          <Text style={St.cardTitle}>记忆键注册表（熔断后停止读写与抽取）</Text>
+          {keys.map((k) => (
+            <View key={k.mem_key} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={St.meta}>{k.mem_key}</Text>
+                <Text style={St.meta}>
+                  {k.scope ?? "-"} · TTL {k.ttl_days ?? "-"} 天 · 密级 L{k.data_class} · {k.enabled ? "启用" : "已停用"}
+                  {k.tripped ? " · 已熔断" : ""}
+                </Text>
+              </View>
+              <TouchableOpacity style={[St.btn, k.tripped ? St.btnPrimary : St.btnPlain]} onPress={() => toggleKey(k)}>
+                <Text style={{ fontSize: 12, color: k.tripped ? extraColors.white : extraColors.foregroundSoft }}>
+                  {k.tripped ? "恢复" : "熔断"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+          {!keys.length && <Text style={St.meta}>暂无键（需租户管理员权限）</Text>}
         </View>
         <View style={St.pickerRow}>
           {Object.entries(MEM_KEY_LABELS).map(([k, label]) => (

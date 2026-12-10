@@ -75,7 +75,7 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
       contentContainerStyle={styles.container}
       ListHeaderComponent={
         <View>
-          <TouchableOpacity style={styles.aiButton} onPress={() => navigation.navigate("AiCapture")}>
+          <TouchableOpacity style={styles.aiButton} testID="workbench-ai-capture" onPress={() => navigation.navigate("AiCapture")}>
             {summary && (
               <View testID="inbox-summary" style={styles.summaryCard}>
                 <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 4 }}><AiBadge />
@@ -101,13 +101,13 @@ export default function WorkbenchScreen({ navigation }: { navigation: { navigate
             <Text style={styles.copilotText}>📊 AI 问数（自然语言查数据 · 只读安全视图）</Text>
           </TouchableOpacity>
           {/* 全部功能枢纽：保证「PC 有、APP 就有」的可发现性（商务/绩效/集团/AI/管理各域） */}
-          <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} onPress={() => navigation.navigate("AllFeatures")}>
+          <TouchableOpacity style={[styles.copilotButton, { marginBottom: 8 }]} testID="workbench-all-features" onPress={() => navigation.navigate("AllFeatures")}>
             <Text style={styles.copilotText}>🧭 全部功能（合同 · 报表 · 目标 · 集团 · AI 管理）</Text>
           </TouchableOpacity>
 
           <View style={styles.shortcutRow}>
             {shortcuts.map((s) => (
-              <TouchableOpacity key={s.target} style={styles.shortcut} onPress={() => navigation.navigate(s.target)}>
+              <TouchableOpacity key={s.target} testID={`shortcut-${s.target}`} style={styles.shortcut} onPress={() => navigation.navigate(s.target)}>
                 <Text style={styles.shortcutText}>{s.label}</Text>
               </TouchableOpacity>
             ))}

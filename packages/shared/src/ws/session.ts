@@ -14,7 +14,7 @@
  * 明确不放进来：业务语义（哪些帧要刷新查询、哪些帧要追加到消息列表）。宿主在 `onFrame` 里做。
  */
 
-import { buildWsUrl, parseWsFrame, type WsFrame } from "./ws";
+import { buildWsUrl, parseWsFrame, type WsFrame } from "./frames";
 
 export interface WsLike {
   onopen: ((ev?: unknown) => void) | null;

@@ -203,11 +203,19 @@ interface GovOverview {
 }
 interface OverlayRow { id: string; agent_id: string; skill: string | null; overlay: Record<string, unknown>; state: string; proposed_by: string | null; confirmed_by: string | null; cooling_until: string | null; note: string | null; time: string }
 interface ObserveRow { agent_id: string; skill: string; count: number; span_days: number; satisfied: boolean; first_at: string | null; last_at: string | null }
+/** 技能注册表（阶段 4.1 动作对齐）：web 的 `/ai/skills/registry` 在移动端此前零引用。
+ *  读面对租户管理员开放（只读全局状态），写面（状态迁移）仍仅平台运营。 */
+interface SkillRow {
+  skill_id: string; version: string; domain: string; agents: string[];
+  status: string; gray_tenants: string[]; quarantine_reason: string | null;
+  superseded_by: string | null; time: string;
+}
 
 export function AiGovernanceScreen() {
   const [ov, setOv] = useState<GovOverview | null>(null);
   const [overlays, setOverlays] = useState<OverlayRow[]>([]);
   const [observe, setObserve] = useState<ObserveRow[]>([]);
+  const [skills, setSkills] = useState<SkillRow[]>([]);
   const e = useErr();
 
   const load = useCallback(async () => {
@@ -216,6 +224,8 @@ export function AiGovernanceScreen() {
         apiGet<GovOverview>("/ai/gov/overview"), apiGet<OverlayRow[]>("/ai/gov/overlays"), apiGet<ObserveRow[]>("/ai/gov/observe"),
       ]);
       setOv(o); setOverlays(ol ?? []); setObserve(ob ?? []);
+      // 注册表读面需租户管理员；无权限时降级为空，不阻断治理台
+      try { setSkills((await apiGet<SkillRow[]>("/ai/skills/registry")) ?? []); } catch { setSkills([]); }
     } catch (e2) { e.setMsg({ ok: false, text: e2 instanceof ApiError ? e2.message : "治理台加载失败" }); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -275,6 +285,24 @@ export function AiGovernanceScreen() {
         </View>
       ))}
       {!observe.length && <Text style={S.meta}>暂无 observe 数据</Text>}
+      <Text style={S.sectionTitle}>技能注册表（只读；版本迁移由平台运营执行）</Text>
+      {skills.map((sk) => (
+        <View key={`${sk.skill_id}-${sk.version}`} style={S.card}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <Text style={S.cardTitle}>{sk.skill_id}@{sk.version}</Text>
+            <Text style={[S.badge, {
+              backgroundColor: sk.status === "active" ? extraColors.successBg : sk.status === "quarantined" ? "#fee2e2" : sk.status === "gray" ? "#fef3c7" : colors.secondary,
+              color: sk.status === "active" ? extraColors.success : sk.status === "quarantined" ? colors.destructive : sk.status === "gray" ? extraColors.warning : colors.mutedForeground,
+            }]}>{sk.status}</Text>
+          </View>
+          <Text style={S.meta}>
+            {sk.domain} · {sk.agents.join(" / ") || "-"}
+            {sk.gray_tenants.length ? ` · 灰度 ${sk.gray_tenants.length} 租户` : ""}
+          </Text>
+          {sk.quarantine_reason ? <Text style={{ fontSize: 11, color: colors.destructive, marginTop: 2 }}>熔断：{sk.quarantine_reason}</Text> : null}
+        </View>
+      ))}
+      {!skills.length && <Text style={S.meta}>暂无技能版本（需租户管理员权限）</Text>}
       <Text style={S.meta}>overlay 发起/Plan 裁决的完整表单在 PC 治理台;APP 保留确认面与只读统计。</Text>
     </ScrollView>
   );

@@ -23,7 +23,7 @@ export function LeadsScreen({ navigation }: { navigation: { navigate: (s: string
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} testID="leads-screen">
       <FlatList
         data={leads}
         keyExtractor={(i) => String(i.id)}
@@ -274,7 +274,7 @@ export function InboxScreen() {
   const ICON: Record<string, string> = { task_assigned: "📋", task_completed: "✅", pool_recalled: "🌊", pool_claimed: "🤝", system: "📣" };
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} testID="inbox-screen">
       <View style={styles.tabs}>
         <TouchableOpacity style={[styles.tab, tab === "todos" && styles.tabOn]} onPress={() => setTab("todos")}>
           <Text style={[styles.tabText, tab === "todos" && styles.tabTextOn]}>待办（{todos.length}）</Text>

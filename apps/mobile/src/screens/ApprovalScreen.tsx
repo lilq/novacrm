@@ -1,5 +1,6 @@
-/** 审批中心（P18，双端 1:1；APP I5 增量「审批中心（待我审批/我发起）+ 卡片撤销」）：
- * 待我审批 → 同意/拒绝（拒绝必填理由）；我发起 → 状态跟踪 + 撤回。 */
+/** 审批中心（P18，双端 1:1；APP I5 增量「审批中心（待我审批/我发起/已办）+ 卡片撤销」）：
+ * 待我审批 → 同意/拒绝（拒绝必填理由）；我发起 → 状态跟踪 + 撤回；已办 → 只读查看我的决定。
+ * 已办为只读：〔R6〕豁免的是维护类交互，不豁免查看（TECH §9）。 */
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl, TextInput, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -16,13 +17,20 @@ interface MineItem {
   instance_id: string; biz_type: string; status: number;
   biz: { name?: string; money?: number }; time: string;
 }
+interface DoneItem {
+  task_id: string; instance_id: string; biz_type: string; task_status: number;
+  comment: string | null; decided_at: string | null; instance_status: number;
+  biz: { name?: string; money?: number };
+}
 const BIZ_LABEL: Record<string, string> = { contract: "合同", receivables: "回款", contract_void: "合同作废" };
 const INST_STATUS: Record<number, string> = { 0: "进行中", 1: "已通过", 2: "已拒绝", 3: "已撤回" };
+const TASK_STATUS: Record<number, string> = { 1: "同意", 2: "拒绝", 3: "转交", 4: "已改派" };
 
 export default function ApprovalScreen() {
-  const [tab, setTab] = useState<"todo" | "mine">("todo");
+  const [tab, setTab] = useState<"todo" | "mine" | "done">("todo");
   const [todo, setTodo] = useState<TodoItem[]>([]);
   const [mine, setMine] = useState<MineItem[]>([]);
+  const [done, setDone] = useState<DoneItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<TodoItem | null>(null);
@@ -33,6 +41,7 @@ export default function ApprovalScreen() {
     try {
       setTodo(await apiGet<TodoItem[]>("/approvals/todo"));
       setMine(await apiGet<MineItem[]>("/approvals/mine"));
+      setDone(await apiGet<DoneItem[]>("/approvals/done"));
     } catch (e) {
       Alert.alert("加载失败", e instanceof ApiError ? e.message : "请重试");
     } finally {
@@ -93,13 +102,34 @@ export default function ApprovalScreen() {
         <TouchableOpacity testID="approval-tab-mine" style={[styles.tab, tab === "mine" && styles.tabOn]} onPress={() => setTab("mine")}>
           <Text style={[styles.tabText, tab === "mine" && styles.tabTextOn]}>我发起（{mine.length}）</Text>
         </TouchableOpacity>
+        <TouchableOpacity testID="approval-tab-done" style={[styles.tab, tab === "done" && styles.tabOn]} onPress={() => setTab("done")}>
+          <Text style={[styles.tabText, tab === "done" && styles.tabTextOn]}>已办（{done.length}）</Text>
+        </TouchableOpacity>
       </View>
       <FlatList
-        data={tab === "todo" ? todo : (mine as unknown as TodoItem[])}
+        data={tab === "todo" ? todo : tab === "mine" ? (mine as unknown as TodoItem[]) : (done as unknown as TodoItem[])}
         keyExtractor={(i) => (tab === "todo" ? (i as TodoItem).task_id : (i as unknown as MineItem).instance_id)}
         contentContainerStyle={{ padding: 16 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         renderItem={({ item }) => {
+          if (tab === "done") {
+            const d = item as unknown as DoneItem;
+            return (
+              <View style={styles.card}>
+                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  <Text style={styles.cardTitle}>{BIZ_LABEL[d.biz_type] ?? d.biz_type}{d.biz.name ? ` · ${d.biz.name}` : ""}{money(d.biz.money) && ` · ${money(d.biz.money)}`}</Text>
+                  <Text style={[styles.stateBadge, {
+                    color: d.instance_status === 1 ? extraColors.successSolid : d.instance_status === 2 ? colors.destructive : extraColors.subtle,
+                    marginLeft: "auto",
+                  }]}>
+                    {INST_STATUS[d.instance_status] ?? d.instance_status}
+                  </Text>
+                </View>
+                <Text style={styles.meta}>我的决定：{TASK_STATUS[d.task_status] ?? d.task_status} · {d.decided_at?.slice(0, 16).replace("T", " ")}</Text>
+                {d.comment ? <Text style={styles.meta}>意见：{d.comment}</Text> : null}
+              </View>
+            );
+          }
           if (tab === "todo") {
             const t = item as TodoItem;
             return (
@@ -136,7 +166,11 @@ export default function ApprovalScreen() {
             </View>
           );
         }}
-        ListEmptyComponent={<EmptyState text={tab === "todo" ? "暂无待审批单据" : "暂无发起记录（合同/回款提交审批后在这里跟踪）"} />}
+        ListEmptyComponent={<EmptyState text={
+          tab === "todo" ? "暂无待审批单据"
+            : tab === "mine" ? "暂无发起记录（合同/回款提交审批后在这里跟踪）"
+              : "暂无已办记录（我审批过的单据会出现在这里）"
+        } />}
       />
 
       <Modal visible={!!rejecting} transparent animationType="slide" onRequestClose={() => setRejecting(null)}>

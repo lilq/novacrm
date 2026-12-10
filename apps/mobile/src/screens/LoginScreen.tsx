@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView } from "react-native";
+import { loginSchema } from "@nova/shared/schemas";
 import { ApiError, apiPost } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
 
@@ -25,6 +26,12 @@ export default function LoginScreen({ onLogin, onRegister }: { onLogin: (token: 
   const [notice, setNotice] = useState<string | null>(null);
 
   const login = async () => {
+    // 提交前校验与 web 同源（packages/shared/src/schemas）：邮箱格式 / 密码长度不发请求
+    const parsed = loginSchema.safeParse({ email, password });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "请检查输入");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {

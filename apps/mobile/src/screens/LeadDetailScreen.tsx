@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { EmptyState } from "../components/ui";
 import { apiGet, apiPost } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
@@ -17,6 +17,7 @@ const STATUS = ["待处理", "跟进中", "培育中", "已立项", "无效"];
 
 export default function LeadDetailScreen(props: { route?: { params?: { id?: number } } }) {
   const id = props.route?.params?.id;
+  const nav = useNavigation<{ goBack: () => void }>();
   const [lead, setLead] = useState<Lead | null>(null);
   const [acts, setActs] = useState<Activity[]>([]);
   const [follow, setFollow] = useState("");
@@ -66,6 +67,42 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
     }
   };
 
+  // 阶段 4.1 动作对齐：web 的「转培育 / 标记无效 / 删除（进回收站）」在移动端此前缺失。
+  // 状态 3=已立项只能经 /establish 立项事务置位，故与 web 同条件隐藏操作区。
+  const setStatus = async (status: number) => {
+    setBusy(true);
+    try {
+      await apiPost(`/leads/${id}/status`, { status });
+      await load();
+    } catch (e) {
+      Alert.alert("状态更新失败", e instanceof Error ? e.message : "");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = () => {
+    Alert.alert("删除线索", "删除后进入回收站，30 天内可恢复。确认删除？", [
+      { text: "取消", style: "cancel" },
+      {
+        text: "删除",
+        style: "destructive",
+        onPress: async () => {
+          setBusy(true);
+          try {
+            await apiPost(`/leads/${id}/delete`, {});
+            Alert.alert("已删除", "线索已移入回收站");
+            nav.goBack();
+          } catch (e) {
+            Alert.alert("删除失败", e instanceof Error ? e.message : "");
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
   if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
   if (error && !lead) return <EmptyState text={error} />;
   if (!lead) return <EmptyState text="线索不存在" />;
@@ -86,6 +123,19 @@ export default function LeadDetailScreen(props: { route?: { params?: { id?: numb
           <TextInput style={styles.input} placeholder="客户名称（默认=项目名）" value={customerName} onChangeText={setCustomerName} />
           <TouchableOpacity style={styles.button} onPress={establish} disabled={busy}>
             <Text style={styles.buttonText}>{busy ? "处理中…" : "确认立项"}</Text>
+          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity style={[styles.ghostBtn, { flex: 1 }]} onPress={() => setStatus(2)} disabled={busy}>
+              <Text style={styles.ghostText}>转培育中</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.ghostBtn, { flex: 1, borderColor: colors.destructive }]}
+              onPress={() => setStatus(4)} disabled={busy}>
+              <Text style={[styles.ghostText, { color: colors.destructive }]}>标记无效</Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity style={[styles.ghostBtn, { borderColor: colors.destructive, marginTop: 10 }]}
+            onPress={remove} disabled={busy}>
+            <Text style={[styles.ghostText, { color: colors.destructive }]}>删除线索（进回收站）</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -124,6 +174,8 @@ const styles = StyleSheet.create({
   input: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 10, fontSize: 14, textAlignVertical: "top" },
   button: { backgroundColor: colors.primary, borderRadius: 10, padding: 13, alignItems: "center", marginBottom: 10 },
   buttonText: { color: extraColors.white, fontWeight: "600" },
+  ghostBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingVertical: 9, alignItems: "center" },
+  ghostText: { fontSize: 13, color: colors.foreground },
   rowCard: { backgroundColor: extraColors.white, borderRadius: 10, padding: 12, marginBottom: 8 },
   rowTitle: { fontSize: 14 },
   meta: { fontSize: 12, color: colors.mutedForeground },

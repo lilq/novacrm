@@ -68,7 +68,6 @@ export function wsProtocols(token: string | null): string[] {
 }
 
 export * from "./ws";
-export * from "./ws-session";
 export * from "./ai-ui";
 // 注意：`./schemas` **不**从此处导出——它依赖 zod，若随 index 进入移动端 bundle 会触发
 // RN/Metro 无法转译的 ESM 语法（`export * as core`）。Web 侧按子路径 `@nova/shared/schemas` 引入。
