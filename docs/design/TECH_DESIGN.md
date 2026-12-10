@@ -59,12 +59,12 @@
 > | 能力 | 状态 | 当前证据 |
 > |---|---|---|
 > | shadcn/ui | **已实现** | 19 个原子 + `components/ui/index.ts` 唯一入口；55 条路由全量 token 化，`check_ui_atoms.py` 禁裸标签与中性/品牌色阶（ADR-053） |
-> | React Hook Form + Zod | **接入中** | Login/Register 已切；LeadImport 手工 `safeParse`；AiCapture 无 schema |
-> | Pydantic AI v2 编排 | **灰度中** | `GatewayCallContext` 全字段透传 + `run_skill` 三态开关（`ff_runner_pydantic`）+ shadow 对比表已落（ADR-054）；默认仍 `off`，转默认待 G2/G4 证据 |
-> | ECharts | **接入中** | 依赖保留（实施计划 13.2），`lib/chart.ts` 有封装，页面 0 引用；D 波接 AiQuality |
+> | React Hook Form + Zod | **已实现** | Web：Login / Register / AiCapture 已切 RHF+Zod；LeadImport 为动态行网格，按 `leadImportRowSchema` 逐行 `safeParse`（形态定案，不切 RHF）。Mobile：Login / LeadImport 已接共享 schema（`@nova/shared/schemas`），Register 无独立表单（P47 引导至 web）——计划覆盖面全部落定 |
+> | Pydantic AI v2 编排 | **已实现（smoke 证据）** | `GatewayCallContext` 全字段透传 + `run_skill` 三态开关（`is_flag_value` 读 `value` 列：租户行 > 平台行 > 环境变量）；**G2 已成证**（200 条真实双跑：解析 100%/100%、字段一致 100%、worse 0%）；平台默认已开（Alembic `x1y2z3a4b5c6`），租户可显式回退。**G4 为 smoke 级**：判定 pass 但观测跨度 0.05 天、未落 `ai_eval_gate`（E58），7 天后须补 production 复核 |
+> | ECharts | **已实现（按需）** | 依赖已登记（实施计划 13.2），封装层就绪（`lib/chart.ts` + `components/Chart.tsx`）；页面按需引用——当前页面以表格/面板呈现、暂无图表需求，0 引用是有意为之而非缺口（ADR-051「按需」口径） |
 > | openapi-typescript | **未开始**（维持暂缓） | 仅 path/query 类型，`response_model` 治理在 backlog |
 > | 前端依赖登记 | **已实现** | `check_manifest.py::check_node`（阶段 0.2） |
-> | 双端 1:1（页面级） | **已实现** | `docs/build/page_parity.yaml` + `check_page_parity.py`：缺口 0 屏、动作缺口 8 组显式登记（〔R6〕口径，ADR-055） |
+> | 双端 1:1（页面级） | **已实现** | `docs/build/page_parity.yaml` + `check_page_parity.py`：缺口 0 屏；动作缺口收敛至 **1 组**——`/security/keys` 属平台运营（`require_platform_admin`，实测 403），APP 无运营入口；其余 7 组已在 mobile 落地（审批已办、线索状态/删除、记忆键熔断、技能注册表只读、三库的模板/招标信息只读），机检强制 `actions_level`（ADR-055） |
 >
 > 原则 10 的登记差集**收窄为「直接依赖已登记」**（不含传递依赖——lock 全集不可能等于登记表）；npm 面同口径（dependencies + 构建链 devDeps，测试/lint 豁免），对账记录见 `docs/build/NPM_DEPENDENCY_AUDIT.md`。
 

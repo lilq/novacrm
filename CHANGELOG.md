@@ -15,7 +15,12 @@
 ### Added
 
 - **设计系统全量落地**（ADR-053）：19 个原子组件 + `components/ui/index.ts` 唯一入口；55 条路由调色板→语义 token（62 文件 856 处）；新增 `check_ui_atoms.py` 机检（禁裸原子标签与中性/品牌色阶），接入 `make static-checks`
-- **双端页面能力矩阵**（ADR-055）：`docs/build/page_parity.yaml` + `check_page_parity.py` 五段断言（路由闭合/屏存在/可达性闭包/豁免有据/无孤儿屏）；补齐 mobile P39「出处与失效」屏，**缺口 0 屏**、动作缺口 8 组显式登记
+- **双端页面能力矩阵**（ADR-055）：`docs/build/page_parity.yaml` + `check_page_parity.py` 六段断言（路由闭合/屏存在/可达性闭包/豁免有据/无孤儿屏/**动作缺口逐条定级**）；补齐 mobile P39「出处与失效」屏，**缺口 0 屏**；动作缺口从 8 组收敛到 **1 组**——mobile 已补 `/approvals/done`（已办只读）、`/leads/:id/status`（转培育/标记无效）、`/leads/:id/delete`（软删进回收站）、`/ai/memory/keys` 与键级熔断、`/ai/skills/registry` 只读查看、`/bid/templates`（P34 模板）与 `/bid/tendering`（P33 招标信息）只读 Tab；唯一剩余 `/security/keys` 属平台运营（`require_platform_admin`，实测租户管理员 403），按 `platform_ops` 登记
+- **Maestro 五链路实跑通过**：5 条 yaml 在 Android 模拟器 **5 passed / 0 failed（38 步）**（Maestro CLI 2.13.0，镜像下载 + `sha256` 校验）；修复合规缺陷：`inbox` 断言错屏（`inbox-summary` 在工作台）→ 新增 `inbox-screen`、`leads` 断言与 Tab 同值 → `leads-screen`、emoji 文本点入口不被 Maestro 匹配 → 新增 `workbench-ai-capture` / `shortcut-*` testID、冷启动补 `NovaCRM` 等待
+- **本地真模型 golden**：`llama-server` + `Qwen3-8B-Q4_K_M` 于 `172.30.0.1:8088` 跑通 `make golden`——字段抽取准确率 **0.93（53/57）**，验收线 0.8 PASS，含 1 例幻觉拦截
+- **runner 转默认可执行门禁**（阶段 3.6）：`make runner-default-gate` 把「shadow ≥200 样本 / worse ≤15% / G4 verdict=pass / 平台 `value='on'`」四项硬条件做成机检，任一不满足 exit 1——转默认不再靠人读报告（G4 的 7 天滚动指标属运行期累积，当前实测为拒绝，属设计预期）
+- **共享逻辑目录化**（阶段 4.2）：`packages/shared/src/ws/`（`frames.ts` 帧协议 + `session.ts` 的 `WsSession`/`EventDeduper` + 统一出口）与 `packages/shared/src/ai-ui/index.ts`，双端只留渲染；重构后 web-check 与 mobile jest / Metro bundle 全绿
+- **视觉基线全站入库**（阶段 0.3）：`playwright:v1.65.2-noble` + `fonts-noto-cjk` 容器内生成 55 条需登录路由基线（+ 登录页共 56 张）；CI 的 `web-e2e` 切同一镜像并打开 `NOVA_VISUAL_ALL=1`，生成与对比同镜像，字体光栅化不再跨环境漂移
 - **Runner 治理上下文与三态开关**（ADR-054）：`GatewayCallContext` 透传 12 个治理参数（此前 `response_json` 写死 False、密级/截断/服务约束全丢）；`run_skill` 支持 off/shadow/on；新增 `ai_runner_shadow_pair` 影子对比表（只存指针与差异）
 - **前端门禁**：`make web-check`（tsc + vitest + build，CI web job 同为一条命令）+ `make gate-all`；文件大小棘轮扩到 `apps/*/src`
 - **依赖登记补齐 npm 面**：`registry.yaml` 新增 `node_packages`，`check_manifest.check_node` 差集断言（48 项直接依赖）；对账记录见 `docs/build/NPM_DEPENDENCY_AUDIT.md`
@@ -24,6 +29,9 @@
 ### Fixed
 
 - `infra/quota.reconcile()` 聚合补齐 `kind='business'` 过滤——此前 eval/judge/ingest 的成本每 5 分钟被算进租户额度，与实时累加口径不一致
+- **runner 三态开关读不到 `shadow`**：api/worker 启动时注入的是布尔版 `is_flag_on`，`sys_feature_flag.value` 列的 `off/shadow/on` 从未被读取，三态被压平（shadow 只能靠环境变量），且平台默认开后租户无法回退——新增 `is_flag_value`（租户行 > 平台行 > 环境变量，`value` 优先）并改为注入；`ff_runner_pydantic` 补登记进 `I0_FLAG_KEYS`，`/flags/set` 支持写 `value`
+- 模型出口**白名单机检**：`check_architecture.py` 新增第 5 条断言——白名单（网关自身/`infra/model_call`/`ai/runners`/`scripts`/保留 legacy 的 `copilot` 与 `docparse`）外出现 `chat_completion` / `stream_chat_completion` 直调即红
+- **Maestro 五链路流程缺陷**：`inbox` 断言挂在工作台卡片（切 Tab 后必崩）、`leads` 断言与 Tab 标签同值（等于无断言）、三条流程 `clearState` 后未等登录页渲染；已分别改为 `inbox-screen`/`leads-screen` 断言与 `NovaCRM` 等待，并在 Android 模拟器以 adb + uiautomator 实跑 10 条断言全 PASS
 - 设计 token 在生产构建中丢失（`:root` 自定义属性被构建链丢弃）——改为 `@theme` 直接声明，Playwright 读 `getComputedStyle` 断言实际颜色
 - 文字按钮「蓝底蓝字不可见」（`<Button className="text-primary">` 落在 primary 变体上）：新增 `link` 变体，全站同类 14 处修正，浏览器复验对比度 5.3:1
 
@@ -33,11 +41,10 @@
 
 ### In progress
 
-- RHF+Zod 表单收口：Login / Register / AiCapture 已切 RHF；LeadImport 按形态定案为「逐行 schema 校验」（非 RHF 场景）
+- RHF+Zod 表单收口：Login / Register / AiCapture 已切 RHF；LeadImport 按形态定案为「逐行 schema 校验」（非 RHF 场景）；mobile 侧 Login / LeadImport 已接共享 schema（Register 在 mobile 无独立表单，P47 引导至 web）
 - RN 组件层已铺开：26/34 屏接入 `EmptyState`，局部空态样式清零（`check_ui_atoms` 新增 RN 段机检）
 - Maestro 五链路已写就（`tools/ci/maestro-ios-*.yaml` + `make mobile-e2e`），待 macOS 模拟器 + 演示种子账号执行
-- Runner 转默认：33 处业务调用点分批迁到 `run_skill`（批 1 建议卡类 → 批 4 平台类）
-- 全站 55 条路由视觉基线（需容器内生成）
+- Runner 转默认：24/26 文件已迁到 `run_skill`（流式 copilot 与同步 docparse 按 ADR-054 保留 legacy，白名单机检兜底），G2 成对对比 + canary 待运行证据
 
 ## [0.1.0] - 2026-12-10
 
