@@ -83,6 +83,20 @@ class Settings(BaseSettings):
     smtp_from: str = "no-reply@novacrm.local"
     smtp_starttls: bool = True
 
+    # 外部渠道分发（P2-5）：周用量摘要 / 配额预警外推到 webhook/飞书/Telegram。
+    # distrib_enabled 总开关默认关——生产启用需先在 deploy/egress/smokescreen.acl.yaml
+    # 登记目标域名（GATE-3 发布事件），再显式开启；渠道未配置 = 自动跳过。
+    distrib_enabled: bool = False
+    distrib_webhook_url: str = ""        # 通用 webhook（POST JSON；可选 HMAC 签名）
+    distrib_webhook_secret: str = ""     # HMAC-SHA256 签名密钥（空 = 不签名）
+    distrib_feishu_webhook: str = ""     # 飞书自定义机器人 incoming webhook
+    distrib_telegram_bot_token: str = "" # Telegram Bot API token（与 chat_id 成对生效）
+    distrib_telegram_chat_id: str = ""
+
+    # 对外只读 MCP Server（P2-4；TOOLS §12 最小只读子集——kb_search/kb_get/kb_stats）。
+    # 默认关：开启 = 对外暴露新攻击面，须先评估 nginx 暴露面与 OPS §1.2 服务清单登记
+    mcp_server_enabled: bool = False
+
     # 登录失败锁定（SECURITY §3：5 次失败锁 15min，退避 15m/1h/6h）
     login_max_failures: int = 5
     login_lock_base_min: int = 15

@@ -88,7 +88,19 @@ async def lifespan(app: FastAPI):
     from infra.embedding import warmup as _embed_warmup
 
     _asyncio.get_running_loop().run_in_executor(None, _embed_warmup)
-    yield
+
+    # P2-4：session_manager 生命周期（挂载到外部 ASGI 必须显式运行 session_manager）
+    mcp_lcm = None
+    if get_settings().mcp_server_enabled:
+        from .mcp_gateway import gateway_lifespan
+
+        mcp_lcm = gateway_lifespan()
+        await mcp_lcm.__aenter__()
+    try:
+        yield
+    finally:
+        if mcp_lcm is not None:
+            await mcp_lcm.__aexit__(None, None, None)
     from infra.db import dispose_engine
     from infra.cache import close_valkey
     from infra.otel import shutdown_otel
@@ -208,6 +220,13 @@ def create_app() -> FastAPI:
         await ws_endpoint(ws, ws_auth)
 
     app.include_router(api_router)
+
+    # P2-4：对外只读 MCP Server（TOOLS §12 最小只读子集）——开关默认关；
+    # 开启前须评估 nginx 暴露面（/api/ 已反代 → /api/v1/mcp-server/mcp 随开随通）
+    if get_settings().mcp_server_enabled:
+        from .mcp_gateway import mount as mount_mcp_gateway
+
+        mount_mcp_gateway(app)
 
     return app
 

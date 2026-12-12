@@ -14,6 +14,12 @@
 
 ### Added
 
+- **AI 工程化增量（迁移自 ai-knowledge-base v2–v4 的五项点状能力，2026-12-12）**：
+  - **预算用量预警**（P1-1）：`quota.maybe_warn` 接入 `accrue` 记账链——用量越 `warn_ratio: 0.8` / `critical_ratio: 0.95` 两档（`quotas.yaml` 预留锚点首次接线）触发站内信通知全部 tenant_admin + 哈希链审计（`QUOTA/quota.warn`），每租户每档每月最多一条（Valkey SETNX 当月锁），fail-open；另修复存量缺陷 `period_used`/`agent_period_used` 缺 `await`（redis.asyncio 客户端同步调用致实时读数恒 0——`check_budget` 只剩预估项在拒新）
+  - **RSS 订阅采集通道**（P1-2）：collection 第三通道 `rss_import`（trust=0.5）——`modules/collection/rss.py`（标准库 XML 解析 RSS2.0/Atom，零新依赖；DOCTYPE/实体子集剥离防 XXE；httpx `trust_env=False` 出网，域名须登记 Smokescreen ACL）；编排 = 三段短事务（事务外出网）；调度 `scheduler/rss_jobs.py` 每日 08:30 + 手动 `POST /ai/collection/fetch-rss`；落池继承同源同题幂等 / confidence / maker-checker
+  - **采集条目注入初筛**（P1-3）：`modules/collection/guard.py` 中英注入模式正则初筛（零 token 成本）——命中即把行级 `taint` 提到 3（对齐 run 级 TAINT_CAP 压 AUTO_WRITE），污点模型的入口增强
+  - **对外只读 MCP Server**（P2-4，W3 T39 预留表落库）：`sys_oauth_client` + `mcp_call_log`（迁移 `a3b5c7d9e1f3`）；网关 `api/mcp_gateway.py` 挂 `/api/v1/mcp-server/mcp`（Streamable HTTP；`NOVA_MCP_SERVER_ENABLED` 默认关）——kb_search/kb_get/kb_stats 三只读工具（scope 闭集 `kb.read`、`data_class_max=2`、限速、逐调用留痕）；client 签发/吊销 `/api/v1/mcp-server/clients`；OAuth 2.1 全量与 crm.* scope 留 W3
+  - **外部渠道分发**（P2-5）：`modules/distribution`（webhook HMAC 签名 / 飞书 / Telegram 三发布器抽象）+ `scheduler/distribution_jobs.py` 周 AI 用量摘要（llm_calls 真实聚合，周一 09:05）+ 配额预警外推接线；`NOVA_DISTRIB_*` 默认关，生产启用须先登记 egress ACL
 - **设计系统全量落地**（ADR-053）：19 个原子组件 + `components/ui/index.ts` 唯一入口；55 条路由调色板→语义 token（62 文件 856 处）；新增 `check_ui_atoms.py` 机检（禁裸原子标签与中性/品牌色阶），接入 `make static-checks`
 - **双端页面能力矩阵**（ADR-055）：`docs/build/page_parity.yaml` + `check_page_parity.py` 六段断言（路由闭合/屏存在/可达性闭包/豁免有据/无孤儿屏/**动作缺口逐条定级**）；补齐 mobile P39「出处与失效」屏，**缺口 0 屏**；动作缺口从 8 组收敛到 **1 组**——mobile 已补 `/approvals/done`（已办只读）、`/leads/:id/status`（转培育/标记无效）、`/leads/:id/delete`（软删进回收站）、`/ai/memory/keys` 与键级熔断、`/ai/skills/registry` 只读查看、`/bid/templates`（P34 模板）与 `/bid/tendering`（P33 招标信息）只读 Tab；唯一剩余 `/security/keys` 属平台运营（`require_platform_admin`，实测租户管理员 403），按 `platform_ops` 登记
 - **Maestro 五链路实跑通过**：5 条 yaml 在 Android 模拟器 **5 passed / 0 failed（38 步）**（Maestro CLI 2.13.0，镜像下载 + `sha256` 校验）；修复合规缺陷：`inbox` 断言错屏（`inbox-summary` 在工作台）→ 新增 `inbox-screen`、`leads` 断言与 Tab 同值 → `leads-screen`、emoji 文本点入口不被 Maestro 匹配 → 新增 `workbench-ai-capture` / `shortcut-*` testID、冷启动补 `NovaCRM` 等待

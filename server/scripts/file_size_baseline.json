@@ -21,6 +21,6 @@
   "modules/perf/service.py": 744,
   "modules/security/service.py": 501,
   "packages/api-client/src/generated.ts": 18523,
-  "scheduler/main.py": 1090,
+  "scheduler/main.py": 1091,
   "worker/trigger_tasks.py": 1050
 }

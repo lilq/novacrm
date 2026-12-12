@@ -30,3 +30,6 @@ tenant_monthly_quota: 2000000
 agent_daily_quota: 200000
 # 80% 预警线（站内通知管理员——通知面随批次接入，本文件先承载阈值）
 warn_ratio: 0.8
+# 95% 紧急预警线（quota.maybe_warn：降序取首个命中档——达紧急档不再重复发常规档；
+# 每租户每档每月最多一条，Valkey SETNX 当月锁防重复打扰；调整阈值属发布事件）
+critical_ratio: 0.95

@@ -35,7 +35,10 @@ async def test_budget_rejects_when_exhausted(monkeypatch):
     """硬上限：已用 ≥ 上限 → QuotaExceeded（拒新；〔R42〕检查点②）。"""
     import infra.quota as q
 
-    monkeypatch.setattr(q, "period_used", lambda tid: q.quota_limit(tid))
+    async def _used(tid):
+        return q.quota_limit(tid)
+
+    monkeypatch.setattr(q, "period_used", _used)
     with pytest.raises(QuotaExceeded):
         await check_budget(777)
 
@@ -45,11 +48,18 @@ async def test_budget_fails_when_incoming_overflows(monkeypatch):
     import infra.quota as q
 
     limit = q.quota_limit(777)
-    monkeypatch.setattr(q, "period_used", lambda tid: limit - 10)
+
+    async def _used(tid):
+        return limit - 10
+
+    async def _used_ok(tid):
+        return limit - 10_000
+
+    monkeypatch.setattr(q, "period_used", _used)
     with pytest.raises(QuotaExceeded):
         await check_budget(777, incoming_tokens=100)
     # 余量充足 → 通过
-    monkeypatch.setattr(q, "period_used", lambda tid: limit - 10_000)
+    monkeypatch.setattr(q, "period_used", _used_ok)
     await check_budget(777, incoming_tokens=100)
 
 
@@ -64,8 +74,21 @@ async def test_budget_fail_open_on_valkey_down(monkeypatch):
 
     monkeypatch.setattr(q, "get_valkey", lambda: _Boom())
     # period_used 读失败返回 0 → check_budget 通过（不抛 QuotaExceeded）
-    assert q.period_used(777) == 0
+    assert await q.period_used(777) == 0
     await check_budget(777)
+
+
+async def test_period_used_reads_real_valkey_value(monkeypatch):
+    """〔2026-12-12 回归〕实时读数必须真实反映 Valkey 计数（此前缺 await 恒 0——配额闸失灵）。"""
+    import infra.quota as q
+
+    class _Fake:
+        @staticmethod
+        async def get(key):
+            return "4321"
+
+    monkeypatch.setattr(q, "get_valkey", lambda: _Fake())
+    assert await q.period_used(777) == 4321
 
 
 async def test_accrue_swallows_valkey_errors(monkeypatch):
@@ -110,7 +133,10 @@ async def test_agent_budget_rejects_when_exhausted(monkeypatch):
     """Agent 日硬上限：已用 ≥ 上限 → QuotaExceeded（第二道闸：R 轨铺量的单 Agent 传染防护）。"""
     import infra.quota as q
 
-    monkeypatch.setattr(q, "agent_period_used", lambda t, a: q.agent_quota_limit())
+    async def _used(t, a):
+        return q.agent_quota_limit()
+
+    monkeypatch.setattr(q, "agent_period_used", _used)
     with pytest.raises(QuotaExceeded):
         await check_agent_budget(777, "a3_project")
 

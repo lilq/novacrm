@@ -40,7 +40,7 @@ async def _tenant_admin(session: AsyncSession, principal: PrincipalContext) -> b
 
 class SourceBody(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    kind: str = Field(default="manual", pattern=r"^(manual|mcp|http_import)$")
+    kind: str = Field(default="manual", pattern=r"^(manual|mcp|http_import|rss_import)$")
     endpoint_url: str | None = Field(default=None, max_length=500)
     scope_key: str = Field(default="competitor", max_length=60)
     max_sources: int | None = Field(default=None, ge=1, le=10)
@@ -113,6 +113,43 @@ async def fetch_logs(session: AsyncSession = Depends(provide_session),
                      principal: PrincipalContext = Depends(require_principal)):
     """P69 抓取日志。"""
     return {"code": "OK", "data": await col.list_fetch_logs(session, principal.tenant_id)}
+
+
+class RssFetchBody(BaseModel):
+    source_id: int
+    trigger: str = Field(default="manual", max_length=30)
+
+
+@router.post("/fetch-rss")
+async def fetch_rss(body: RssFetchBody, session: AsyncSession = Depends(provide_session),
+                    principal: PrincipalContext = Depends(require_principal)):
+    """P69 RSS 源抓取（rss_import 通道；租户管理员——出网拉取是平台级动作）：
+    服务端拉取 → 入池（幂等/注入初筛/复核继承）→ 采集完成事件。"""
+    from ..deps import ensure_ai_live
+
+    await ensure_ai_live(principal)
+    if not await is_flag_on(principal.tenant_id, "ff_ai_capture"):
+        raise HTTPException(status_code=403, detail={"code": "AI.DISABLED"})
+    if not await _tenant_admin(session, principal):
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
+                                                     "message": "RSS 抓取仅租户管理员"})
+    from modules.collection.rss import RssError, fetch_source_rss
+
+    uid, uname = actor_of(principal)
+    try:
+        out = await fetch_source_rss(principal.tenant_id, body.source_id,
+                                     person=(uid, uname), trigger=body.trigger)
+    except RssError as exc:
+        raise HTTPException(status_code=422, detail={"code": "COLLECTION.RSS_ERROR",
+                                                     "message": str(exc)}) from exc
+    if out["ok"]:
+        from ..trigger_bridge import dispatch_event
+
+        await dispatch_event("collection.fetch.completed", principal.tenant_id,
+                             {"source_id": body.source_id,
+                              "fetch_log_id": out["fetch_log_id"],
+                              "items_new": out["items_new"]})
+    return {"code": "OK", "data": out}
 
 
 @router.get("/review-queue")

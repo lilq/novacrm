@@ -4,8 +4,10 @@
 → review（P70 复核队列，<0.8 强制进）→ 入库（competitor 空间 proposed，KB maker-checker 既有闸）。
 - confidence 由代码计算：来源可信度(kind 权重) × 字段齐全度 × 去重命中惩罚——确定性〔R3〕；
   <0.8 进复核队列（单机本地档无云升级链，登记 OPS）。
-- 污点降级：外部内容 taint 基线 1（消费侧 trust_class 压 Effect，TOOLS §7.5 污点规则）。
+- 污点降级：外部内容 taint 基线 1（消费侧 trust_class 压 Effect，TOOLS §7.5 污点规则）；
+  入口注入初筛（guard.screen_item）命中 → taint=3（压 AUTO_WRITE，AI_SECURITY 污点增强）
 - 抓取通道：manual（粘贴/文件文本）与 http_import（内网白名单 URL，egress 闸内）；
+  rss_import（RSS 订阅源，真正出网抓取——域名须在 deploy/egress/smokescreen.acl.yaml 登记）；
   mcp 随 C-W02 试点接 mcp.call。本模块不 import ai/（摘要经组装层 LLM）。
 """
 from __future__ import annotations
@@ -17,9 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from infra.log import get_logger
 from infra.snowflake import new_id
 
+from .guard import screen_item
+
 log = get_logger("collection")
 
-SOURCE_KIND_TRUST = {"mcp": 0.9, "manual": 0.8, "http_import": 0.6}  # 来源可信度（代码常量）
+SOURCE_KIND_TRUST = {"mcp": 0.9, "manual": 0.8, "http_import": 0.6, "rss_import": 0.5}  # 来源可信度（代码常量）
 CONF_THRESHOLD = 80  # ×100 整数；<80 进复核队列
 DEFAULT_MAX_SOURCES = 5
 INDUSTRY_PACK_MAX = 10
@@ -88,17 +92,24 @@ def compute_confidence(source_kind: str, item: dict, duplicate: bool) -> int:
 
 async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int, str],
                        source_id: int, log_id: int, items: list[dict]) -> dict:
-    """入池：同源同题幂等；confidence 代码计算；<80 进复核队列（review 表）。"""
+    """入池：同源同题幂等；confidence 代码计算；<80 进复核队列（review 表）；
+    注入初筛命中 → taint=3 + 结构化日志（injection_flagged 计数随返回值可观察）。"""
     kind_row = (await session.execute(text(
         "SELECT kind FROM collection_source WHERE id = :s AND tenant_id = :t AND deleted_at IS NULL"),
         {"s": source_id, "t": tenant_id})).mappings().first()
     if kind_row is None:
         raise CollectionError("采集源不存在")
-    new_n, review_n = 0, 0
+    new_n, review_n, flagged_n = 0, 0, 0
     for it in items[:50]:  # 单次批量上限 50（防解析型 DoS 同口径）
         title = str(it.get("title") or "").strip()[:255]
         if not title:
             continue
+        screened, inj_hits = screen_item({"title": title, "content": it.get("content")})
+        taint = int(screened["taint"])
+        if inj_hits:
+            flagged_n += 1
+            await log.awarning("collection item injection flagged", tenant=tenant_id,
+                               source=source_id, hits=inj_hits, title=title[:60])
         dup = (await session.execute(text(
             "SELECT count(*) FROM collection_item WHERE tenant_id = :t AND source_id = :s "
             "AND title = :ti AND deleted_at IS NULL"), {"t": tenant_id, "s": source_id, "ti": title})).scalar()
@@ -107,11 +118,11 @@ async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int,
         await session.execute(text(
             "INSERT INTO collection_item (id, tenant_id, source_id, fetch_log_id, title, content, "
             "source_url, confidence, taint, pool_status, creator_id, creator_name, gmt_create_time) "
-            "VALUES (:id, :t, :s, :fl, :ti, :ct, :u, :cf, 1, :ps, :c, :cn, now()) "
+            "VALUES (:id, :t, :s, :fl, :ti, :ct, :u, :cf, :ta, :ps, :c, :cn, now()) "
             "ON CONFLICT DO NOTHING"),
             {"id": iid, "t": tenant_id, "s": source_id, "fl": log_id, "ti": title,
              "ct": str(it.get("content") or "")[:8000], "u": str(it.get("source_url") or "")[:500],
-             "cf": conf, "ps": "review" if conf < CONF_THRESHOLD else "pooled",
+             "cf": conf, "ta": taint, "ps": "review" if conf < CONF_THRESHOLD else "pooled",
              "c": person[0], "cn": person[1]})
         if conf < CONF_THRESHOLD:
             await session.execute(text(
@@ -121,7 +132,7 @@ async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int,
             review_n += 1
         else:
             new_n += 1
-    return {"items_new": new_n, "items_review": review_n,
+    return {"items_new": new_n, "items_review": review_n, "injection_flagged": flagged_n,
             "threshold": CONF_THRESHOLD}
 
 

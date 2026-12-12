@@ -723,6 +723,11 @@ async def main() -> None:
         eval_judge_drift_job,
         "cron", day=1, hour=6, minute=10, max_instances=1, coalesce=True,
     )
+    from .rss_jobs import register as _register_rss  # P1-2：RSS 订阅源每日拉取（08:30）
+    from .distribution_jobs import register as _register_distrib  # P2-5：周用量外推（周一 09:05）
+
+    _register_rss(scheduler)
+    _register_distrib(scheduler)
     log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S,
              pending_jobs_interval_min=PENDING_JOBS_INTERVAL_MIN, recheck_interval_min=RECHECK_INTERVAL_MIN)
 
