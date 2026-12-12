@@ -1,0 +1,24 @@
+{
+  "schema": "nova-perf-baseline/v1",
+  "dataset_tier": "reference",
+  "dataset_sha256": "36cb32416b7fe8554ca24a341d8b7aeb532311a8a7fd4a68fc10a65ea8505a70",
+  "git_sha": null,
+  "sample_min": 10,
+  "min_l3_rate": 0.9,
+  "min_qualified_rate": 0.85,
+  "min_goodput": 0.8,
+  "max_http_p95_ms": 800,
+  "stage_overrides": {
+    "ai-nl2sql": {"max_http_p95_ms": 5000},
+    "ai-copilot": {"max_http_p95_ms": 8000},
+    "ai-kb": {"max_http_p95_ms": 5000},
+    "bid": {"max_http_p95_ms": 3000}
+  },
+  "notes": [
+    "首版基线（2026-12-12，PERF_DESIGN §8.1）：阈值取宽容初值——先出数两周再收紧（先观测后门禁，§14 阶段 P-4）。",
+    "dataset_sha256 = source-manifest.json tiers.reference 档块的规范化 SHA-256（verify-run.py dataset_fingerprint 同算法）。",
+    "git_sha=null：首版不钉版本；发布基线（release-gate 用的 lead10k.json）按当时 HEAD 钉扎。",
+    "max_http_p95_ms=800 是 CRM 读面口径（PRD §7 列表/详情 SLA）；AI 面含模型时延（mock TTFT 200ms + TPOT）与写限流预算，按 stage_overrides 分面放宽（nl2sql/copilot/kb/bid）。",
+    "AI 面推荐速率 ≤1 req/s：POST 属写限流域（SECURITY §4.2 每成员 60/min）——超出预算测的是限流器不是业务（首跑实证）。"
+  ]
+}

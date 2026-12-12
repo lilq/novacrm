@@ -293,6 +293,50 @@ async def reject_plan_route(plan_id: int, body: PlanDecideBody,
     return {"code": "OK", "data": result}
 
 
+@router.get("/improvements")
+async def list_improvements(limit: int = 50,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """EV6 改进闭环列表（AI 质量看板「改进闭环」页签数据面）。
+
+    可见范围：本租户相关闭环（tenant_id = 本租户）∪ 平台级闭环聚合（tenant_id = 0，
+    只出脱敏摘要：kind/trigger/skill/status/时间——body_sha 不下发）；
+    平台运营（NOVA_PLATFORM_ADMIN_IDS 白名单）可看全量含哈希钉扎。
+    """
+    from ai.ledger import AiImprovementRun
+    from infra.config import get_settings
+
+    allow = {x.strip() for x in (get_settings().platform_admin_ids or "").split(",") if x.strip()}
+    is_platform_admin = str(principal.user_id) in allow
+    conds = [AiImprovementRun.deleted_at.is_(None)]
+    if not is_platform_admin:
+        conds.append(AiImprovementRun.tenant_id.in_((principal.tenant_id, 0)))
+    rows = (await session.execute(
+        select(AiImprovementRun).where(*conds)
+        .order_by(AiImprovementRun.id.desc()).limit(min(limit, 100)))).scalars().all()
+
+    def _dto(r: AiImprovementRun) -> dict:
+        d = {"id": str(r.id), "kind": r.kind, "trigger": r.trigger,
+             "skill_id": r.skill_id, "status": r.status,
+             "baseline_version": r.baseline_skill_version,
+             "candidate_version": r.candidate_skill_version,
+             "paired_gate_id": str(r.paired_gate_id) if r.paired_gate_id else None,
+             "proposed_by": r.proposed_by, "approved_by": r.approved_by,
+             "published_at": r.published_at, "adopted_at": r.adopted_at,
+             "rollback_at": r.rollback_at, "notes": r.notes,
+             "time": r.gmt_create_time}
+        if is_platform_admin:  # 哈希钉扎只给平台运营（复盘「评测对象=运行对象」）
+            d["baseline_body_sha"] = r.baseline_body_sha
+            d["candidate_body_sha"] = r.candidate_body_sha
+        return d
+
+    summary = {"total": len(rows),
+               "by_status": {}}
+    for r in rows:
+        summary["by_status"][r.status] = summary["by_status"].get(r.status, 0) + 1
+    return {"code": "OK", "data": {"items": [_dto(r) for r in rows], "summary": summary}}
+
+
 @router.get("/plans")
 async def list_plans(status: str | None = None,
                      session: AsyncSession = Depends(provide_session),

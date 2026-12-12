@@ -9,11 +9,16 @@ import asyncio
 import json
 import sys
 import time
+from pathlib import Path
 
 import httpx
 import websockets
 
 from e2e_common import RetryingClient
+
+# 统一口径（PERF_DESIGN §4.3〔P6〕）：首字/流式指标单一事实源在 server/infra/stream_metrics.py，
+# 本套件的首字断言与压测侧（tools/perf）同源——空 delta 帧不充当首字，缺失记 None 不填 0。
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "server"))
 
 BASE = "http://localhost/api/v1"
 WS_BASE = "ws://localhost/ws"
@@ -58,6 +63,16 @@ async def collect_stream(token: str, tid: str, run_id: str, accept_fn, timeout_s
     return frames, accept_s
 
 
+def _ttft_unified(frames_t: list, run_id: str | None) -> float | None:
+    """统一口径首字（秒）：首个**有效** delta 到达时刻（空内容帧不充当首字，PERF_DESIGN §4.3）。"""
+    from infra.stream_metrics import compute_stream_metrics
+
+    events = [(ev.get("delta", ""), t * 1000) for (t, ev) in frames_t
+              if ev.get("type") == "ai.stream.delta" and (run_id is None or ev.get("run_id") == run_id)]
+    stats = compute_stream_metrics(events)
+    return None if stats.ttft_ms is None else stats.ttft_ms / 1000
+
+
 def main() -> int:
     c = RetryingClient(timeout=30)
     d = c.post(f"{BASE}/auth/register", json={
@@ -87,7 +102,7 @@ def main() -> int:
     run_id = r.json()["data"]["run_id"]
     # 受理时 run_id 未定（服务端预生成后返回），按 run_id 过滤收集到的帧
     frames = [ev for (_t, ev) in frames_t if ev.get("run_id") == run_id]
-    first_delta_at = next((t for (t, ev) in frames_t if ev.get("run_id") == run_id and ev["type"] == "ai.stream.delta"), None)
+    first_delta_at = _ttft_unified(frames_t, run_id)
     kinds = [f["type"] for f in frames]
     check("S2 WS 帧序列 begin→delta*→end",
           kinds[:1] == ["ai.stream.begin"] and "ai.stream.end" in kinds
@@ -123,8 +138,7 @@ def main() -> int:
             rid = h2["resp"].json()["data"]["run_id"]
         except Exception:
             return None
-        return next((t for (t, ev) in frames_t2
-                     if ev.get("run_id") == rid and ev["type"] == "ai.stream.delta"), None)
+        return _ttft_unified(frames_t2, rid)
 
     while len(samples) < 3:
         ft2 = one_first_token()
@@ -134,7 +148,7 @@ def main() -> int:
             break  # 前两次均达标即收（中位必达标）
     vals = sorted(x for x in samples if x is not None)
     ft_median = vals[len(vals) // 2] if vals else 999
-    check("S5 首字 ≤3s（受理→首个 delta，3 样本中位）", 0 < ft_median <= 3.0,
+    check("S5 首字 ≤3s（受理→首个有效 delta，统一口径，空帧不计，3 样本中位）", 0 < ft_median <= 3.0,
           f"中位 {ft_median:.2f}s（样本 {['%.2f' % v for v in vals]}；受理返回 {accept_s:.2f}s）")
     return _summary()
 

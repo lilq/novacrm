@@ -424,10 +424,22 @@ interface QualityReport {
   note: string | null;
 }
 
+interface ImprovementItem {
+  id: string; kind: string; trigger: string; skill_id: string | null; status: string;
+  baseline_version: string | null; candidate_version: string | null;
+  proposed_by: string | null; approved_by: string | null;
+  notes: string | null; time: string;
+}
+const IMPROVEMENT_STATUS: Record<string, string> = {
+  proposed: "已提案", approved: "已批准", published: "已发布",
+  adopted: "已采用", rejected: "已拒绝", rolled_back: "已回退",
+};
+
 export function AiQualityScreen() {
   const [r, setR] = useState<QualityReport | null>(null);
   const [traj, setTraj] = useState<TrajectoryData | null>(null);
   const [cost, setCost] = useState<CostData | null>(null);
+  const [improvements, setImprovements] = useState<ImprovementItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useFocusEffect(useCallback(() => {
     let alive = true;
@@ -439,6 +451,9 @@ export function AiQualityScreen() {
       catch { if (alive) setTraj(null); }
       try { const c = await apiGet<CostData>("/ai/gov/cost?days=7"); if (alive) setCost(c); }
       catch { if (alive) setCost(null); }
+      // EV6 改进闭环：失败不阻断质量承诺主面板（显式缺省，不伪造）
+      try { const im = await apiGet<{ items: ImprovementItem[] }>("/ai/gov/improvements?limit=10"); if (alive) setImprovements(im?.items ?? []); }
+      catch { if (alive) setImprovements(null); }
     })();
     return () => { alive = false; };
   }, []));
@@ -495,7 +510,25 @@ export function AiQualityScreen() {
         </>
       )}
       {!r && !error && <EmptyState text="加载中…" />}
-    </ScrollView>
+              {/* EV6 改进闭环（方法论改进全链：提案→评测→发布→采用/回退，可审计） */}
+          <View style={S.card}>
+            <Text style={S.cardTitle}>改进闭环(提案→评测→发布→采用/回退)</Text>
+            {improvements == null ? <Text style={S.meta}>—</Text>
+              : improvements.length === 0 ? <Text style={S.meta}>暂无改进闭环记录——Skill 修订走人工 PR 时不产生本记录</Text>
+                : improvements.map((it) => (
+                  <View key={it.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: "#f1f5f9" }}>
+                    <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>
+                      {it.skill_id ?? "—"}({IMPROVEMENT_STATUS[it.status] ?? it.status})
+                      {"  "}{it.baseline_version ?? "—"} → {it.candidate_version ?? "—"}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: extraColors.subtle, marginTop: 2 }}>
+                      触发 {it.trigger} · 提案 {it.proposed_by ?? "—"} → 批准 {it.approved_by ?? "—"}
+                      {it.notes ? ` · ${String(it.notes).slice(0, 60)}` : ""}
+                    </Text>
+                  </View>
+                ))}
+          </View>
+        </ScrollView>
   );
 }
 

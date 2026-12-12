@@ -151,7 +151,7 @@ async def has_paired_pass(session, *, skill_id: str, version: str, body_sha: str
     """
     from sqlalchemy import select
 
-    from .ledger import AiEvalGate
+    from ..ledger import AiEvalGate
 
     rows = (await session.execute(select(AiEvalGate).where(
         AiEvalGate.gate == "G3", AiEvalGate.verdict.in_(("pass", "waived"))))).scalars().all()

@@ -17,6 +17,9 @@ export const ERROR_CODES = {
   EXPORT_BUSY: "EXPORT.BUSY",
   EGRESS_SECOND_CONFIRM_REQUIRED: "EGRESS.SECOND_CONFIRM_REQUIRED",
   KILL_RUNNING: "KILL.RUNNING",
+  STEPUP_REQUIRED: "STEPUP.REQUIRED",           // EV8 逐笔授权：确认请求缺一次性授权码
+  STEPUP_NO_GRANT: "STEPUP.NO_GRANT",           // 无有效授权（未签发/过期/已消费）
+  STEPUP_CODE_MISMATCH: "STEPUP.CODE_MISMATCH", // 授权码无效或已失效
   PERM_DENIED: "PERM.DENIED",
   COMMON_NOT_FOUND: "COMMON.NOT_FOUND",
   COMMON_RATE_LIMITED: "COMMON.RATE_LIMITED",
@@ -69,5 +72,6 @@ export function wsProtocols(token: string | null): string[] {
 
 export * from "./ws";
 export * from "./ai-ui";
+export * from "./stepupFlow";
 // 注意：`./schemas` **不**从此处导出——它依赖 zod，若随 index 进入移动端 bundle 会触发
 // RN/Metro 无法转译的 ESM 语法（`export * as core`）。Web 侧按子路径 `@nova/shared/schemas` 引入。

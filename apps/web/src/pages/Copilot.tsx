@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { AiBadge, DegradedNotice } from "./aiui";
+import { StepupConfirm } from "@/components/StepupConfirm";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -36,6 +37,7 @@ export default function CopilotDialog({
   const [resp, setResp] = useState<CopilotResp | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [decided, setDecided] = useState<Record<string, string>>({});
+  const [stepupPlan, setStepupPlan] = useState<CopilotAction | null>(null); // EV8 待授权的 plan
 
   // Esc 关闭对话框（与遮罩点击等效；输入框聚焦时同样生效）
   useEffect(() => {
@@ -51,11 +53,13 @@ export default function CopilotDialog({
   });
 
   const decide = useMutation({
-    mutationFn: ({ action, confirm }: { action: CopilotAction; confirm: boolean }) => {
+    mutationFn: ({ action, confirm, stepupCode }: { action: CopilotAction; confirm: boolean;
+                                                       stepupCode?: string }) => {
       // I5 单轨：copilot 写意图 = ai_plan → accept/reject；遗留 capture 卡 → 旧 confirm 端点
       if (action.ledger === "ai_plan") {
         return confirm
-          ? api.post<{ status: string; error?: string }>(`/ai/gov/plans/${action.action_id}/accept`, { note: null })
+          ? api.post<{ status: string; error?: string }>(`/ai/gov/plans/${action.action_id}/accept`,
+              { note: null, ...(stepupCode ? { stepup_code: stepupCode } : {}) })
           : api.post<{ status: string }>(`/ai/gov/plans/${action.action_id}/reject`, { note: null });
       }
       return api.post<{ status: string }>(`/ai/actions/${action.action_id}/confirm`, { confirm });
@@ -68,7 +72,16 @@ export default function CopilotDialog({
       void qc.invalidateQueries({ queryKey: ["inbox-todos"] });
       void qc.invalidateQueries({ queryKey: ["inbox-messages"] });
     },
-    onError: (e) => setErr(e instanceof ApiError ? e.message : "执行失败"),
+    onError: (e, vars) => {
+      // EV8 逐笔授权：423 STEPUP.* → 打开授权码对话框，确认后携码重提（前端不读 flag）
+      if (e instanceof ApiError && e.code.startsWith("STEPUP.") && vars.confirm
+          && vars.action.ledger === "ai_plan") {
+        setStepupPlan(vars.action);
+        setErr(null);
+        return;
+      }
+      setErr(e instanceof ApiError ? e.message : "执行失败");
+    },
   });
 
   return (
@@ -153,6 +166,13 @@ export default function CopilotDialog({
           </div>
         )}
       </div>
+      {stepupPlan && (
+        <StepupConfirm
+          planId={stepupPlan.action_id}
+          onCancel={() => setStepupPlan(null)}
+          onConfirm={(code) => { setStepupPlan(null); decide.mutate({ action: stepupPlan, confirm: true, stepupCode: code }); }}
+        />
+      )}
     </div>
   );
 }

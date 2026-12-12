@@ -1,0 +1,6 @@
+{
+  "name": "nova-perf",
+  "private": true,
+  "type": "module",
+  "description": "NovaCRM k6 性能场景工厂（PERF_DESIGN §5）。type=module 使 selfcheck.mjs 可在 node 下离线自测 lib 纯函数层（不依赖 k6 运行时）。"
+}

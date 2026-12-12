@@ -22,8 +22,18 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health():
-    """存活探针始终 200；data.rls 供运维与验收断言读取（不因 RLS 未全开而让探针失败——那会掩盖问题）。"""
-    return {"code": "OK", "data": {"status": "up", "rls": await rls_status()}}
+    """存活探针始终 200；data.rls 供运维与验收断言读取（不因 RLS 未全开而让探针失败——那会掩盖问题）。
+
+    data.version / data.git_sha：压测指纹探活（PERF_DESIGN §5.1 fingerprint.js〔P4〕）——
+    压测前校验「测的是哪一版」，产物记 run manifest；版本由部署注入（NOVA_VERSION /
+    NOVA_GIT_SHA），缺省如实报 dev/unknown，不伪造。
+    """
+    return {"code": "OK", "data": {
+        "status": "up",
+        "version": os.environ.get("NOVA_VERSION", "dev"),
+        "git_sha": os.environ.get("NOVA_GIT_SHA", "unknown"),
+        "rls": await rls_status(),
+    }}
 
 
 async def _llm_ready() -> dict:

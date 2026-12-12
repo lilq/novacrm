@@ -99,6 +99,9 @@ SECURITY_CONTROL_REJECTS = _Counter("nova_security_control_rejects_total",
                                     "安全控制拒绝次数（写限流/导出并发等）", ("control",))
 # 降级可观测（W0.4）：业务/AI 降级统一计数（观测采集失败不得计入，避免污染）
 DEGRADED = _Counter("nova_degraded_total", "业务/AI 降级次数（按原因、角色）", ("reason", "role"))
+# 观测旁路健康度（PERF_DESIGN §11.2〔P12〕）：OTLP 导出结果计数——终态异步批量、失败只计数
+# 不抛错；压测写放大下导出失败率突增记为「观测降级」而非业务失败（观测不干扰测量）
+OTEL_EXPORT = _Counter("nova_otel_export_total", "OTLP 导出结果计数（ok/failed；观测旁路健康度）", ("result",))
 
 _ID_SEGMENT = re.compile(r"/\d{3,}(?=/|$)")
 

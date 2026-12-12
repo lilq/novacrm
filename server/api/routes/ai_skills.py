@@ -51,6 +51,10 @@ def _err(exc: SkillRegistryError) -> HTTPException:
         "SKILL.GRAY_EMPTY": 422,
         "SKILL.STATUS_INVALID": 422,
         "SKILL.NOT_ACTIVE": 422,
+        # EV1/EV2 门禁语义：评测门未过 = 不可处理实体（422）；正文哈希漂移 = 状态冲突（409）
+        "SKILL.PAIRED_GATE": 422,
+        "SKILL.BODY_DRIFT": 409,
+        "SKILL.BODY_HASH_MISSING": 409,
     }.get(exc.code, 422)
     return HTTPException(status_code=status, detail={"code": exc.code, "errors": [str(exc)],
                                                      **exc.detail})

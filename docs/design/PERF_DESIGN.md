@@ -404,11 +404,11 @@ release-gate     # 追加 perf-gate（强制，lead10k 档）+ 判决件落库�
 
 ---
 
-## 16. 治理接入（本文件作为设计侧登记的后续动作）
+## 16. 治理接入（2026-12-12 已执行）
 
-按 `BUILD_TRACEABILITY.md` 维护规则（「新发现的设计文档能力必须补行」）与 `BUILD_ITERATIONS.md` DoD 第 7 条：
+按 `BUILD_TRACEABILITY.md` 维护规则（「新发现的设计文档能力必须补行」）与 `BUILD_ITERATIONS.md` DoD 第 7 条，以下登记**已完成**：
 
-1. `BUILD_TRACEABILITY.md` 新增「性能矩阵」小节：登记 §4–§11 各能力行（状态 = 未开始，轨道 = 本文件 §14 阶段号）；
-2. `BUILD_CONTRACTS.md` §2 登记 GATE-P（§8.1 门禁项清单），与 GATE-0~3 并列；
-3. `BUILD_ITERATIONS.md` §1 总览补一行独立轨道（不占 P01–P70 页面计数）；
-4. `REVIEW_FINDINGS.md` 若 P-2 阶段发现 SLA 在 1 万条下不成立（§14 阶段 P-2 验收句），按既有问题清单流程开编号，不在本文件内改 PRD SLA。
+1. `BUILD_TRACEABILITY.md` §16 新增「性能矩阵」：登记 §4–§11 各能力行（轨道 = 本文件 §14 阶段号，状态见矩阵）；
+2. `BUILD_CONTRACTS.md` §2 新增 **GATE-P**（GP-1…GP-7）、§3.11 新增性能基线数值表、§4 补性能轨道验收句；
+3. `BUILD_ITERATIONS.md` §1 总览补 P-0…P-4 独立轨道行（不占 P01–P70 页面计数）+ 轨道口径注；
+4. `REVIEW_FINDINGS.md`：若 P-2 阶段发现 SLA 在 1 万条下不成立（§14 阶段 P-2 验收句），按既有问题清单流程开编号，不在本文件内改 PRD SLA（**待活栈验证后决定是否开条**）。

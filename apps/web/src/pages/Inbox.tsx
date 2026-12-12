@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api } from "@/api/client";
+import { api, ApiError } from "@/api/client";
 import { fmtDate, fmtTime } from "@/i18n";
 import { AiBadge, AiEvidencePanel, AiUiRenderer, DegradedNotice, InvestigationData,
   UiComponentSpec, UndoCard } from "./aiui";
 import { Button } from "@/components/ui/button";
+import { StepupConfirm } from "@/components/StepupConfirm";
 
 /** C-R10：B-R06「今日该处理什么」AI 摘要卡（受打扰预算〔E45〕——每日一次摘要，不逐条打扰）。 */
 function InboxSummary() {
@@ -58,6 +59,7 @@ const CATEGORY_ICON: Record<string, string> = {
 export default function Inbox() {
   const { t } = useTranslation();
   const [tab, setTab] = useState<"todos" | "suggestions" | "messages">("todos");
+  const [stepupPlan, setStepupPlan] = useState<string | null>(null); // EV8：待逐笔授权的 plan
   const qc = useQueryClient();
   const todos = useQuery({ queryKey: ["inbox-todos"], queryFn: () => api.get<Todo[]>("/inbox/todos") });
   const msgs = useQuery({
@@ -100,8 +102,14 @@ export default function Inbox() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
   });
   const planAccept = useMutation({
-    mutationFn: (id: string) => api.post(`/ai/gov/plans/${id}/accept`, {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }),
+    // EV8 逐笔授权：flag 开启时后端返回 423 STEPUP.*（前端不读 flag，后端为唯一事实源）
+    // → 打开授权码对话框（签发绑定该 Plan 的一次性码）→ 携码重提。
+    mutationFn: (v: { id: string; stepupCode?: string }) =>
+      api.post(`/ai/gov/plans/${v.id}/accept`, v.stepupCode ? { stepup_code: v.stepupCode } : {}),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["inbox-suggestions"] }); setStepupPlan(null); },
+    onError: (e, variables) => {
+      if (e instanceof ApiError && e.code.startsWith("STEPUP.")) setStepupPlan(variables.id);
+    },
   });
   const planReject = useMutation({
     mutationFn: (id: string) => api.post(`/ai/gov/plans/${id}/reject`, {}),
@@ -182,7 +190,7 @@ export default function Inbox() {
                   {s.reason && <div className="text-xs text-muted-foreground mt-1">理由：{s.reason}</div>}
                   <pre className="text-xs bg-secondary rounded p-2 mt-1 overflow-auto max-h-32">{JSON.stringify(s.diff ?? {}, null, 2)}</pre>
                   <div className="flex gap-2 mt-2">
-                    <Button onClick={() => planAccept.mutate(s.id)} className="text-xs bg-primary text-primary-foreground rounded px-2 py-1 hover:bg-primary/90">确认执行</Button>
+                    <Button onClick={() => planAccept.mutate({ id: s.id })} className="text-xs bg-primary text-primary-foreground rounded px-2 py-1 hover:bg-primary/90">确认执行</Button>
                     <Button onClick={() => planReject.mutate(s.id)} className="text-xs border rounded px-2 py-1 hover:bg-secondary">拒绝</Button>
                   </div>
                 </>
@@ -233,6 +241,13 @@ export default function Inbox() {
           ))}
           {!msgs.data?.data?.length && <div className="p-8 text-sm text-gray-400 text-center">{t("inbox.messagesPlaceholder")}</div>}
         </div>
+      )}
+      {stepupPlan && (
+        <StepupConfirm
+          planId={stepupPlan}
+          onCancel={() => setStepupPlan(null)}
+          onConfirm={(code) => planAccept.mutate({ id: stepupPlan, stepupCode: code })}
+        />
       )}
     </div>
   );

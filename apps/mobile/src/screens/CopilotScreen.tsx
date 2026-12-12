@@ -3,9 +3,10 @@
  * 历史提案（P43 双端 1:1）：未处理提案跨会话不丢失——进入本页即加载 proposed 列表，可直接确认/拒绝。 */
 
 import React, { useCallback, useState } from "react";
-import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert } from "react-native";
+import { View, Text, ScrollView, TextInput, TouchableOpacity, StyleSheet, Alert, Modal } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { apiGet, apiPost, ApiError } from "../api/client";
+import { isStepupChallenge, type StepupGrant } from "@nova/api-client";
 import { AiBadge, DegradedNotice, UndoCard } from "../components/aiui";
 import { colors, extraColors } from "../theme/tokens";
 
@@ -48,6 +49,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   const [resp, setResp] = useState<CopilotResp | null>(null);
   const [busy, setBusy] = useState(false);
   const [decided, setDecided] = useState<Record<string, string>>({});
+  const [stepup, setStepup] = useState<{ planId: string; grant?: StepupGrant; typed: string; err?: string } | null>(null);
   const [hist, setHist] = useState<HistAction[]>([]);
   const [autoActions, setAutoActions] = useState<AutoAction[]>([]);
   const context = route?.params?.context;
@@ -94,16 +96,25 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
     }
   };
 
-  const decide = async (actionId: string, confirm: boolean, ledger?: string) => {
+  const decide = async (actionId: string, confirm: boolean, ledger?: string, stepupCode?: string) => {
     setBusy(true);
     try {
       // I5 ADR-019：copilot 写意图单轨 ai_plan——确认走 /ai/gov/plans/{id}/accept|reject；capture 卡走旧端点
       const r = ledger === "ai_plan"
-        ? await apiPost<{ status: string }>(`/ai/gov/plans/${actionId}/${confirm ? "accept" : "reject"}`, { note: null })
+        ? await apiPost<{ status: string }>(`/ai/gov/plans/${actionId}/${confirm ? "accept" : "reject"}`,
+            { note: null, ...(stepupCode ? { stepup_code: stepupCode } : {}) })
         : await apiPost<{ status: string }>(`/ai/actions/${actionId}/confirm`, { confirm });
       setDecided((m) => ({ ...m, [actionId]: r.status }));
       await loadHist();
     } catch (e) {
+      // EV8 逐笔授权：423 STEPUP.* → 签发一次性授权码并打开确认框（后端为唯一事实源，前端不读 flag）
+      if (e instanceof ApiError && confirm && ledger === "ai_plan" && isStepupChallenge(e.code)) {
+        try {
+          const grant = await apiPost<StepupGrant>(`/ai/gov/plans/${actionId}/authorize-challenge`, {});
+          setStepup({ planId: actionId, grant, typed: "" });
+        } catch { Alert.alert("授权失败", "授权码签发失败，请稍后重试"); }
+        return;
+      }
       Alert.alert("执行失败", e instanceof ApiError ? e.message : "稍后再试");
     } finally {
       setBusy(false);
@@ -111,6 +122,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   };
 
   return (
+    <>
     <ScrollView style={{ flex: 1, backgroundColor: extraColors.surfaceAlt }} contentContainerStyle={{ padding: 16 }}>
       <Text style={styles.intro}>
         告诉助手你要做什么（建任务 / 写跟进 / 补全商机要素）。所有写动作先出提案卡，你确认后才执行——AI 不直接改数据。
@@ -233,6 +245,46 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
         </View>
       )}
     </ScrollView>
+      {/* EV8 逐笔授权确认（一次性码，绑定当前 Plan，防转发/重放；后端 423 驱动，前端不读 flag） */}
+      <Modal visible={stepup !== null} transparent animationType="fade" onRequestClose={() => setStepup(null)}>
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }}>
+          <View style={{ backgroundColor: "#fff", borderRadius: 12, padding: 16 }}>
+            <Text style={{ fontSize: 16, fontWeight: "600", marginBottom: 8 }}>逐笔授权确认</Text>
+            <Text style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
+              该操作需要逐笔授权。授权码绑定当前待办，一次性有效（10 分钟内），请抄写完成确认。
+            </Text>
+            <View style={{ backgroundColor: "#f3f4f6", borderRadius: 8, padding: 12, marginBottom: 8 }}>
+              <Text style={{ fontSize: 20, letterSpacing: 6, textAlign: "center", fontWeight: "600" }}>
+                {stepup?.grant?.code ?? "签发中…"}
+              </Text>
+            </View>
+            <TextInput
+              style={{ borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, padding: 10, marginBottom: 4 }}
+              placeholder="输入上方授权码"
+              value={stepup?.typed ?? ""}
+              onChangeText={(v) => setStepup((s0) => (s0 ? { ...s0, typed: v, err: undefined } : s0))}
+              autoCapitalize="characters"
+            />
+            {!!stepup?.err && <Text style={{ color: "#dc2626", fontSize: 12, marginBottom: 4 }}>{stepup.err}</Text>}
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+              <TouchableOpacity style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: "#d1d5db" }}
+                onPress={() => setStepup(null)}>
+                <Text>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: "#16a34a" }}
+                onPress={async () => {
+                  if (!stepup?.typed.trim()) { setStepup((s0) => (s0 ? { ...s0, err: "请输入授权码" } : s0)); return; }
+                  const s0 = stepup;
+                  setStepup(null);
+                  await decide(s0.planId, true, "ai_plan", s0.typed.trim());
+                }}>
+                <Text style={{ color: "#fff" }}>确认并提交</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 

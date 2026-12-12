@@ -14,6 +14,10 @@ export interface paths {
         /**
          * Health
          * @description 存活探针始终 200；data.rls 供运维与验收断言读取（不因 RLS 未全开而让探针失败——那会掩盖问题）。
+         *
+         *     data.version / data.git_sha：压测指纹探活（PERF_DESIGN §5.1 fingerprint.js〔P4〕）——
+         *     压测前校验「测的是哪一版」，产物记 run manifest；版本由部署注入（NOVA_VERSION /
+         *     NOVA_GIT_SHA），缺省如实报 dev/unknown，不伪造。
          */
         get: operations["health_api_v1_health_get"];
         put?: never;
@@ -1985,6 +1989,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/gov/plans/{plan_id}/authorize-challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Authorize Plan Challenge
+         * @description EV8：签发绑定该 Plan 的一次性授权码（短过期 ≤10min，challenge 防跨单重放）。
+         */
+        post: operations["authorize_plan_challenge_api_v1_ai_gov_plans__plan_id__authorize_challenge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/gov/plans/{plan_id}/accept": {
         parameters: {
             query?: never;
@@ -2016,6 +2040,30 @@ export interface paths {
         put?: never;
         /** Reject Plan Route */
         post: operations["reject_plan_route_api_v1_ai_gov_plans__plan_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/gov/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Improvements
+         * @description EV6 改进闭环列表（AI 质量看板「改进闭环」页签数据面）。
+         *
+         *     可见范围：本租户相关闭环（tenant_id = 本租户）∪ 平台级闭环聚合（tenant_id = 0，
+         *     只出脱敏摘要：kind/trigger/skill/status/时间——body_sha 不下发）；
+         *     平台运营（NOVA_PLATFORM_ADMIN_IDS 白名单）可看全量含哈希钉扎。
+         */
+        get: operations["list_improvements_api_v1_ai_gov_improvements_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2249,6 +2297,30 @@ export interface paths {
          *     尚未写入 agent_runs.context，P0-2 落 investigation 后随 ai_derived 校准），不伪造。
          */
         get: operations["trajectory_route_api_v1_ai_gov_trajectory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/gov/runs/{run_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run Trace Route
+         * @description Run 因果树（ADR-056/M6）：`ai_run_events` 的 1:1 投影（零聚合丢失）+ 委派子 run 并入。
+         *
+         *     - run 不存在或属他租户 → 404（存在性不回显）；RLS 会话已保证租户隔离；
+         *     - 返回 = RunView 摘要（C-10 折叠）+ Span 树（含 DELEGATION 子 run 事件作为 children）；
+         *     - flag=off 期间无事件流的 run → 404 `RUNLOG.EMPTY`（如实：无事实可投影，不伪造）。
+         */
+        get: operations["run_trace_route_api_v1_ai_gov_runs__run_id__trace_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4941,6 +5013,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/collection/fetch-rss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch Rss
+         * @description P69 RSS 源抓取（rss_import 通道；租户管理员——出网拉取是平台级动作）：
+         *     服务端拉取 → 入池（幂等/注入初筛/复核继承）→ 采集完成事件。
+         */
+        post: operations["fetch_rss_api_v1_ai_collection_fetch_rss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/collection/review-queue": {
         parameters: {
             query?: never;
@@ -5255,6 +5348,50 @@ export interface paths {
         put?: never;
         /** Oauth Callback */
         post: operations["oauth_callback_api_v1_mcp_oauth_callback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp-server/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Clients
+         * @description 本租户可见的 client 台账（主体归属本租户成员；无明文/哈希回显）。
+         */
+        get: operations["list_clients_api_v1_mcp_server_clients_get"];
+        put?: never;
+        /**
+         * Create Client
+         * @description 签发对外只读 client（租户管理员）：返回明文 token（仅此一次）。
+         */
+        post: operations["create_client_api_v1_mcp_server_clients_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp-server/clients/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Client
+         * @description 吊销（立即生效——网关每次请求实查 status/revoked_at）。
+         */
+        post: operations["revoke_client_api_v1_mcp_server_clients_revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5736,6 +5873,18 @@ export interface components {
             /** Tender Code */
             tender_code?: string | null;
         };
+        /** ClientBody */
+        ClientBody: {
+            /** Name */
+            name: string;
+            /** Subject User Id */
+            subject_user_id: number;
+            /**
+             * Rate Limit Per Min
+             * @default 30
+             */
+            rate_limit_per_min: number;
+        };
         /** CommentBody */
         CommentBody: {
             /** Content */
@@ -6032,6 +6181,8 @@ export interface components {
             flag_key: string;
             /** Enabled */
             enabled: boolean;
+            /** Value */
+            value?: string | null;
             /**
              * Scope
              * @default tenant
@@ -6434,6 +6585,8 @@ export interface components {
             modified_args?: {
                 [key: string]: unknown;
             } | null;
+            /** Stepup Code */
+            stepup_code?: string | null;
         };
         /** Point */
         Point: {
@@ -6566,6 +6719,11 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** RevokeBody */
+        RevokeBody: {
+            /** Client Id */
+            client_id: string;
+        };
         /** RoleBody */
         RoleBody: {
             /** Role Codes */
@@ -6596,6 +6754,16 @@ export interface components {
         RollbackBody: {
             /** Run Id */
             run_id: number;
+        };
+        /** RssFetchBody */
+        RssFetchBody: {
+            /** Source Id */
+            source_id: number;
+            /**
+             * Trigger
+             * @default manual
+             */
+            trigger: string;
         };
         /** RunBody */
         RunBody: {
@@ -11099,6 +11267,40 @@ export interface operations {
             };
         };
     };
+    authorize_plan_challenge_api_v1_ai_gov_plans__plan_id__authorize_challenge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                plan_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     accept_plan_route_api_v1_ai_gov_plans__plan_id__accept_post: {
         parameters: {
             query?: never;
@@ -11154,6 +11356,40 @@ export interface operations {
                 "application/json": components["schemas"]["PlanDecideBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_improvements_api_v1_ai_gov_improvements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -11535,6 +11771,40 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_trace_route_api_v1_ai_gov_runs__run_id__trace_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                run_id: number;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -17072,6 +17342,42 @@ export interface operations {
             };
         };
     };
+    fetch_rss_api_v1_ai_collection_fetch_rss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RssFetchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     review_queue_api_v1_ai_collection_review_queue_get: {
         parameters: {
             query?: never;
@@ -17678,6 +17984,110 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["OAuthCallbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_clients_api_v1_mcp_server_clients_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_client_api_v1_mcp_server_clients_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_client_api_v1_mcp_server_clients_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeBody"];
             };
         };
         responses: {

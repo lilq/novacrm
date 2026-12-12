@@ -194,6 +194,49 @@ async def main():
         report("EV9 lease 互斥", got1 and got2,
                f"首次抢占={got1}，持有中他人抢占被拒={not got2}（不确定派发绝不重发）")
 
+    # ── EV5/EV7 flag 生效演练（rollout_bps on 的分桶路由 + evolution shadow 解析） ──
+    async def _flip_flag(flag_key: str, value: str) -> None:
+        import json as _json
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        engine = create_async_engine(
+            "postgresql+psycopg://novacrm_owner:novacrm_dev_pw@127.0.0.1:5432/novacrm")
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("SET row_security = off"))
+                await conn.execute(text(
+                    "UPDATE sys_feature_flag SET enabled = :on, value = :v, updated_at = now() "
+                    "WHERE flag_key = :k AND tenant_id IS NULL"),
+                    {"on": value != "off", "v": _json.dumps(value), "k": flag_key})
+        finally:
+            await engine.dispose()
+        from infra.cache import get_valkey
+
+        v = get_valkey()
+        try:
+            await v.delete(f"flag:{TENANT}:{flag_key}")
+            await v.delete(f"flag:None:{flag_key}")
+        except Exception:
+            pass
+
+    from ai.skill_rollout import resolve_candidate_route as _route
+    hit = _route(tenant_hit=True, policy={"bps": 5000}, tenant_id=TENANT,
+                 skill_id="lead.evaluate", run_id=42)
+    report("EV5 分桶路由生效", hit is True, "bps=5000 run=42 命中 candidate")
+    miss = _route(tenant_hit=True, policy={"bps": 0}, tenant_id=TENANT,
+                  skill_id="lead.evaluate", run_id=42)
+    report("EV5 bps=0 停投", miss is False, "权重 0 → 全落基线")
+
+    from ai.evolution.worker import evolution_mode as _mode
+    from modules.identity.service import is_flag_value as _fv
+
+    await _flip_flag("ff_skill_evolution", "shadow")
+    v = await _fv(None, "ff_skill_evolution")
+    report("EV7 flag shadow 生效", _mode(v) == "shadow", f"is_flag_value={v}")
+    await _flip_flag("ff_skill_evolution", "off")
+    v2 = await _fv(None, "ff_skill_evolution")
+    report("EV7 flag off 恢复", _mode(v2) == "off", f"is_flag_value={v2}")
+
     print("\n── 汇总 ──")
     fails = [r for r in RESULTS if not r[1]]
     print(f"{len(RESULTS) - len(fails)}/{len(RESULTS)} 项通过")

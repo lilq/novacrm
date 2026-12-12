@@ -1,0 +1,39 @@
+# 性能压测 compose override（PERF_DESIGN §7〔P8〕mock-perf 的运行载体）。
+# 用途：AI 面压测不走真实模型配额——api 与 worker 族以 NOVA_PERF_MODE=1 启动（copilot/
+# 触发器的执行体在 worker 进程里，只 mock api 会造成「受理 mock、执行真模型」的裂缝），
+# llm_gateway 把候选端点整体替换为 mock-perf 确定性 provider（时延/故障率可编程）。
+# 用法（压测会话）：
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.perf.yml \
+#     --env-file .env up -d api worker-interactive worker-standard worker-batch
+# 恢复生产形态：
+#   docker compose -f deploy/docker-compose.yml --env-file .env up -d api worker-interactive worker-standard worker-batch
+# **不可**把本文件用于长期运行：mock-perf 只服务性能基线复现，答案非真模型。
+services:
+  api:
+    environment:
+      NOVA_PERF_MODE: "1"
+      MOCK_TTFT_MS: "${MOCK_TTFT_MS:-200}"
+      MOCK_TPOT_MS: "${MOCK_TPOT_MS:-20}"
+      MOCK_FAILURE_RATE: "${MOCK_FAILURE_RATE:-0}"
+      MOCK_MAX_CONCURRENCY: "${MOCK_MAX_CONCURRENCY:-64}"
+  worker-interactive:
+    environment:
+      NOVA_PERF_MODE: "1"
+      MOCK_TTFT_MS: "${MOCK_TTFT_MS:-200}"
+      MOCK_TPOT_MS: "${MOCK_TPOT_MS:-20}"
+      MOCK_FAILURE_RATE: "${MOCK_FAILURE_RATE:-0}"
+      MOCK_MAX_CONCURRENCY: "${MOCK_MAX_CONCURRENCY:-64}"
+  worker-standard:
+    environment:
+      NOVA_PERF_MODE: "1"
+      MOCK_TTFT_MS: "${MOCK_TTFT_MS:-200}"
+      MOCK_TPOT_MS: "${MOCK_TPOT_MS:-20}"
+      MOCK_FAILURE_RATE: "${MOCK_FAILURE_RATE:-0}"
+      MOCK_MAX_CONCURRENCY: "${MOCK_MAX_CONCURRENCY:-64}"
+  worker-batch:
+    environment:
+      NOVA_PERF_MODE: "1"
+      MOCK_TTFT_MS: "${MOCK_TTFT_MS:-200}"
+      MOCK_TPOT_MS: "${MOCK_TPOT_MS:-20}"
+      MOCK_FAILURE_RATE: "${MOCK_FAILURE_RATE:-0}"
+      MOCK_MAX_CONCURRENCY: "${MOCK_MAX_CONCURRENCY:-64}"

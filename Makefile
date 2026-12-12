@@ -19,7 +19,7 @@ ifeq ($(shell command -v "$(PY)" 2>/dev/null),)
   $(error 指定的 Python 不存在：$(PY) —— 先建 server/.venv（pip install -r server/requirements.txt）或 make <target> PY=<venv-python> 覆盖)
 endif
 
-.PHONY: gate web-check gate-all mobile-bundle mobile-e2e static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate g4-collect runner-default-gate eval-effect eval-langfuse-check eval-metrics eval-review-status
+.PHONY: gate web-check gate-all mobile-bundle mobile-e2e static-checks schema-check unit-tests gate-full golden gate-e2e loop-engineering nightly doctor bootstrap rag-gate agentic-rag-eval trajectory-eval eval-assets-strict redteam-record release-gate eval-judge-check g3-gate g4-gate g4-collect runner-default-gate eval-effect eval-langfuse-check eval-metrics eval-review-status perf-smoke perf-selfcheck perf-seed perf-run perf-gate perf-special perf-nightly
 
 # 本地模型与 reranker 联调凭据（可用环境覆盖；生产档由 .env/密钥管理注入）
 RAG_LLM_KEY ?= nova-dev-local-key
@@ -47,6 +47,7 @@ static-checks:
 	cd server && $(PY) scripts/check_tokens.py            # 阶段4.3 token 单一事实源：web/mobile 与 tokens.json 一致
 	cd server && $(PY) scripts/check_file_size_ratchet.py  # W3.4 文件大小棘轮（现有不增、新增≤500）
 	cd server && $(PY) scripts/check_lint_ratchet.py       # W0.4 静默 except 棘轮（S110/BLE001 只降不升）
+	cd server && $(PY) scripts/check_perf_parity.py        # GATE-P 静态段：Python/k6 判定口径逐键一致（PERF_DESIGN §8.3）
 
 # ORM ↔ DB 列集合/默认值比对（§7.1：迁移漏列在提交前暴露，不等接口 500）。
 # 需 owner 通道（ALTER 权限无关，读 information_schema 即可；app 角色即可跑）。
@@ -103,9 +104,45 @@ migration-roundtrip:
 kb-ablation:
 	cd server && $(PY) scripts/kb_ablation.py --tenant 0
 
-# 最小压测（W3.5）：需 k6 与栈在跑
+# ── 性能测试（PERF_DESIGN §5/§8/§14；k6 场景工厂 + 三段式门禁）──────────────
+
+# W3.5 最小冒烟保留（需 k6 与栈在跑）：业务压测走 perf-run 场景工厂
 perf-smoke:
 	k6 run tools/perf/k6_smoke.js
+
+# k6 lib 纯函数层离线自测（node）。不进 gate/gate-full：server-gate job 不装 node
+# （fail-closed 不等于制造环境依赖——先例见 web-check 注释）；进 perf-nightly 与本地验证。
+perf-selfcheck:
+	node tools/perf/selfcheck.mjs
+
+# 影子租户数据档（PERF_DESIGN §6）：容器内执行，owner 通道（bootstrap 同惯例——app 角色受 RLS 限制）
+PERF_TIER ?= reference
+NOVA_DB_URL_OWNER ?= postgresql+psycopg://novacrm_owner:novacrm_dev_pw@postgres-primary:5432/novacrm
+perf-seed:
+	docker exec -e NOVA_DATABASE_URL=$(NOVA_DB_URL_OWNER) novacrm-api python scripts/seed_perf.py --tier $(PERF_TIER)
+	docker exec novacrm-api python scripts/perf_manifest.py verify --tier $(PERF_TIER)
+
+# 场景工厂执行入口（SCENARIO/STAGE ?= 覆盖；k6 优先本机、缺省 docker grafana/k6）
+SCENARIO ?= b0-baseline
+STAGE ?= crm
+perf-run:
+	bash tools/perf/run-scenario.sh $(SCENARIO) --stage $(STAGE)
+
+# 运行级门禁判决（GATE-P 三段式：指纹→数据集→指标）。无 run 目录 = insufficient_evidence
+# fail-closed（P-3 验收句：无栈环境 release-gate 不放行）。
+RUN_DIR ?= $(shell ls -d var/perf/* 2>/dev/null | tail -1)
+perf-gate:
+	@if [ -z "$(RUN_DIR)" ]; then \
+	  echo "perf-gate: FAIL —— var/perf/ 无运行产物（先 make perf-run SCENARIO=b0-baseline）；无性能证据不放行（fail-closed）"; exit 2; \
+	fi
+	$(PY) tools/perf/orchestrator/verify-run.py --run-dir $(RUN_DIR)
+
+# Agent 专项（PERF_DESIGN §10）：先观测后门禁——可 FAIL 不阻断 nightly（阈值未拍板前只出数）
+perf-special:
+	-$(PY) -m pytest server/tests/perf -m perf -q --maxfail=3
+
+perf-nightly: gate-full perf-selfcheck perf-seed perf-run perf-gate perf-special
+	@echo "== perf-nightly: PASS（性能轨道 nightly；专项为观测口径，FAIL 不阻断）=="
 
 # ── 环境自检与一键起摊（P1-09 / P2-06 / §7.8 / §7.9）──────────────────
 
@@ -138,6 +175,8 @@ bootstrap:
 # ── 完整门禁（需要活栈）───────────────────────────────────────────────
 
 gate-full: gate deps-check loop-engineering probe-db schema-check gov-baseline db-tests golden rag-gate gate-e2e stream-e2e
+	@if [ "$(NOVA_PERF_GATE)" = "1" ]; then $(MAKE) --no-print-directory perf-gate; \
+	  else echo "gate-full: perf-gate 跳过（显式开关 NOVA_PERF_GATE=1 开启——需 k6 容器与影子租户就绪，PERF_DESIGN §8.3 可选段）"; fi
 	@echo "== gate-full: PASS =="
 
 # 发布前评测门禁（G1 记录 + 资产严格 lint）：
@@ -150,8 +189,8 @@ redteam-record:
 	cd server && NOVA_DATABASE_URL=postgresql+psycopg://novacrm_app:novacrm_dev_pw@127.0.0.1:5432/novacrm \
 	  $(PY) scripts/run_redteam.py --record-gate G1
 
-release-gate: gate-full eval-assets-strict redteam-record
-	@echo "== release-gate: PASS（仍须按 AI_EVAL §13 跑 G2/G3/G4 证据链）=="
+release-gate: gate-full eval-assets-strict redteam-record perf-gate
+	@echo "== release-gate: PASS（仍须按 AI_EVAL §13 跑 G2/G3/G4 证据链；性能证据 = GATE-P 判决件 var/perf/<run_id>/gate_decision.json）=="
 
 # ── 评测闭环运维入口（AI_EVAL §5.2/§7.3/§7.5/§6.7）────────────────────────
 # judge 校准状态（无工件/κ<0.6 时 exit 1；发布前必须 eligible）

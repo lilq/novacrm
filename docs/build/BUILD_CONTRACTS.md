@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| 文档版本 | v0.2（v0.1 → v0.2：新增 C-10 `RunView` 契约与 §3.10a 事件流契约，承接 ADR-056/057） |
+| 文档版本 | v0.3（v0.2 → v0.3：新增 **GATE-P 性能门禁**与 §3.11 性能基线数值——承接 PERF_DESIGN〔P9/P14〕；语义复用既有 GateDecision，不另造三态） |
 | 日期 | 2026-12-12 |
 | 定位 | 补 `docs/build/**` 缺失的一层：**开工前必须冻结的契约、开 AI 写之前必须满足的前置门槛、实施与验收要照抄的数值口径**。`BUILD_ARCHITECTURE.md` 回答"怎么装"，`BUILD_ITERATIONS.md` 回答"什么顺序"，本文回答"**什么必须先存在、数值是多少**"。 |
 | 由来 | 第十八轮评审（`BUILD_REVIEW_R18.md`）发现：前十七轮修复集中在表名/页面/角色/波次的**映射完整性**，但 design 侧声明为**硬前置**的治理原语与**全部量化契约**从未进入 build 文档；按现有施工图开工会在 I1 就违反 TOOLS 专项的前置条款，并导致运行期随机行为（无预算、无超时、无阈值）。 |
@@ -79,6 +79,26 @@
 外部 MCP（仅 Streamable HTTP、协议基线 2026-07-28、禁 stdio、禁 token passthrough、指纹漂移**自动 quarantined 不等人工**、Effect 硬上限 CONFIRM_WRITE）；`ai_run_context` 独立表与 11 区回迁；五态 kill switch（agent/skill/connector/memory_key/tool）与批量补救 `dry_run`；OpenBao 三层密钥与 `key_registry`（无 owner 的 key → CI 阻断部署）；审计哈希链 + 日锚点 + 举证包；评测平台化与 G3/G4 全量。出处：TOOLS §11/§12/§9；SECURITY §7.1/§8.1；EVAL §5.2；OPS §6.3。
 
 > **GATE 的验收语义**：GATE 未全绿的迭代，对应能力 flag **不得开启**，且这条要写进该迭代的"验收"小节而不是"不做"小节——差别在于前者是门禁、后者是范围删减。
+
+### GATE-P · 性能门禁（独立轨道 P-0…P-4，PERF_DESIGN §8；2026-12-12 新增）
+
+性能侧此前**零门禁**（G1–G4 全是质量侧）。本 GATE 的判定**复用** `server/ai/evals/gates.py` 的
+`GateDecision`（pass / fail / waived / insufficient_evidence + fail-closed + `waiver_id` 双人豁免；
+性能判定的 NOT_VERIFIED 语义映射为 insufficient_evidence——不引入第二套判定词表）。三段式判定
+**顺序即语义**（先证证据有效性，再验指标）：指纹 → 数据集（防混轮）→ 指标。
+
+| # | 门槛 | 机检验据 | design 出处 |
+|---|---|---|---|
+| GP-1 | **判定口径双侧一致**（Python ↔ k6 逐键）：judge 字段/Goodput 公式/fault_window 键 + tokenize CJK 区段/采样上限 | `scripts/check_perf_parity.py` exit 0（进 make gate 静态段） | PERF §5.3/§8.3 |
+| GP-2 | **版本指纹**：manifest 记 `/health` 的 version+git_sha；基线钉版本时 run 指纹不符 → insufficient_evidence | `verify-run.py` 段 1（判决件 reasons 可查） | PERF §8.2 |
+| GP-3 | **数据档指纹防混轮**：run 的档块 SHA-256 ≠ 基线声明 → insufficient_evidence（拿 lead100 结果比 lead10k 基线不放行） | `verify-run.py` 段 2 + `perf_manifest.py verify` | PERF §8.1 perf-dataset |
+| GP-4 | **样本量下限**：measured 判定行 < `sample_min` → insufficient_evidence（fail-closed，不空跑放行） | `verify-run.py` 段 3 | PERF §8.1；G4_MIN_SAMPLES 同思想 |
+| GP-5 | **业务判定率与 Goodput**：L3 通过率 / 合格率 / Goodput ≥ 基线（`deploy/perf/baselines/<tier>.json`）；「诚实的降级」由 faultBoundary 计入合格（沉默错误计入 fail 面） | 判决件 judged 字段；基线阈值随 PR 修订 | PERF §4.1/§8.1 |
+| GP-6 | **红线不可豁免**：压测全程 RLS 越权拦截 > 0 或安全断言命中 → fail 且 waiver 不可用（红线惯例对齐） | 判决件 redline_reasons | PERF §8.1 perf-safety |
+| GP-7 | **门禁接线**：`make release-gate` 强制段含 perf-gate（无 run 产物 = insufficient_evidence 阻断）；`make gate-full` 可选段 `NOVA_PERF_GATE=1` 显式开启（跳过必须留显式日志，不静默） | Makefile release-gate/gate-full 目标 | PERF §8.3〔P14〕 |
+
+> **验收语义与 GATE-0…3 一致**：GATE-P 未绿 = 发布评审缺性能证据，`release-gate` 整体红。
+> 判决件落 `var/perf/<run_id>/gate_decision.json`（与 `var/g4_decision.json` 同等地位的证据件）。
 
 ---
 
@@ -244,6 +264,21 @@
 | 恢复语义 | 全项目唯一恢复动词 `resume_run`；重试上限 **2 次** + 指数退避；重臂作业周期 **5min** | ADR-057 | `ai/runlog/resume.py` |
 | 折叠纯函数 | `fold_events` 不 import `infra.llm_gateway` / `modules.*`（AST 机检） | ADR-056 | `check_architecture.py` |
 
+### 3.11 性能基线与门禁数值（PERF_DESIGN §4/§8；2026-12-12 新增）
+
+| 项 | 数值与口径 | 出处 | 落点 |
+|---|---|---|---|
+| 四级判定 | L1 请求成功 ∧ L2 流程完成 ∧ L3 业务完成 ∧ L4 结果合格（含 SLO 与安全维）；全 AND 才算合格；`goodput = 合格业务数 ÷ measured 窗口实测时长`；缺失记 None 不填 0 | PERF §4.1〔P3〕 | `server/tests/perf/judge.py` ↔ `tools/perf/lib/judge.js`（parity 机检） |
+| 故障窗边界 | 「诚实的降级」= declared_degraded ∧ verified_facts_hit → L3 放行；沉默错误不放行 | PERF §4.1（课程 faultBoundary 思想） | judge.py `fault_boundary` / judge.js `faultBoundary` |
+| 流式口径 | TTFT = 首个**有效**片段到达时刻（空块/心跳不充当首字）；TPOT = 相邻 token 到达差均值（仅 token>1）；字符间隔不得读作 TPOT；token 边界单一事实源 = `infra/stream_metrics.py::tokenize` | PERF §4.3〔P6〕 | stream_metrics.py ↔ segments.js（parity 机检） |
+| 业务流 SLO | 列表 <500ms / 详情 <800ms（PRD §7 现行）；copilot 首字 ≤3s（〔R55〕）；KB 检索 P95 ≤800ms（CONTRACTS §3.4）；问数 ≤2s（本表新增，ai-nl2sql stage） | PERF §5.2 | stages/*.js `slo` |
+| 场景矩阵 | b0 基准 / c1 阶梯 1→50 req/s / s1 长稳 / e1 突变 / e2 多轮 / calib 校准——执行器一律 arrival-rate（开放模型，防 Coordinated Omission） | PERF §5.2 | `tools/perf/scenarios/` |
+| 数据档 | reference(100/10) / lead100 / lead10k / lead100k(heavy) / kb10 / kb100 / combined10k；SEED=42 幂等；黄金字段 expected_facts/expected_flow/expected_branch；影子租户每档独立账号 | PERF §6〔P7〕 | `seed_perf.py` + `deploy/perf/` |
+| 基线文件 | `deploy/perf/baselines/<tier>.json`：min_l3_rate / min_qualified_rate / min_goodput / max_http_p95_ms / sample_min / dataset_sha256；阈值随 PR 修订（对齐 G4 惯例） | PERF §8.1 | verify-run.py |
+| Mock 基线 | NOVA_PERF_MODE=1 才生效（结构性生产禁用）；MOCK_TTFT_MS/MOCK_TPOT_MS/MOCK_FAILURE_RATE 可编程；usage 口径 = tokenize 确定性边界（estimated） | PERF §7〔P8〕 | `infra/llm_gateway.py` |
+| 观测旁路 | 导出终态异步批量、失败只计数（`nova_otel_export_total{result=ok\|failed}`）、压测明细不进 Langfuse（trace 90 天 TTL 治理成本） | PERF §11〔P12〕 | metrics.py OTEL_EXPORT + Grafana panel 205 |
+| 专项阈值 | 扇出并行度 ≥0.6（串行和÷墙钟）；interactive 受理 P95 ≤3s（拥塞下）；长尾 P99 ≤5s；负载下引用命中 ≥0.85（对齐 rag-gate）；恢复 ≤180s | PERF §10 | `server/tests/perf/` |
+
 ---
 
 ## 4. 每迭代门禁增项（并入 `BUILD_ITERATIONS.md` DoD 第 9 条）
@@ -260,10 +295,12 @@
 | **I6** | `local_only` 溢出方向断言（G2-4/D44）+ 上传统一闸门完整版 + `doc-convert` `fonts_missing` 即失败 + Playwright 跑在 egress-deny 沙箱 | 「`data_policy=local_only` 租户在本地池打满时仅排队/拒新任务，**无云上溢出**；zip-bomb 与类型伪装用例 0 通过」 |
 | **I7** | RLS 完整启用（`FORCE` + `SET LOCAL` + fail-closed）+ §3.8 告警规则清单落地 + 备份/RTO/RPO 演练 | 「跨租户读写 = 0 且上下文缺失返回空；`acl_epoch` 重算落后 >10min 有告警；P95 与 99.5% SLI 有埋点」 |
 | **I8** | GATE-3 全量 + G3 fail-closed + 高危漏洞闭环 = 0 才允许发布 + 三剧本季度演练通过纳入发布评审 | 「平台不可用时 G3 fail-closed 不发布；MCP 指纹漂移自动隔离不等人工；`ai_observed_action` 与 admission 表版本可回查」 |
+| **P-0…P-4** 性能轨道 | GATE-P 分段（GP-1 静态段随 make gate；GP-2…GP-5 随 make perf-gate；GP-6 红线；GP-7 接线） | 「`make release-gate` 在无 perf run 产物时被 insufficient_evidence 阻断（fail-closed）；混轮数据被拒；`make perf-run` 产出 run_id 隔离目录（manifest+summary 双格式+judgements.jsonl+hashes.sha256）；扇出并行度 ≥0.6；拥塞下 interactive 受理 P95 ≤3s」 |
 
 ---
 
 ## 5. 变更记录
 
+- v0.3（2026-12-12）——新增 **GATE-P 性能门禁**（GP-1…GP-7）与 **§3.11 性能基线与门禁数值**：四级判定/Goodput、故障窗「诚实的降级」、流式口径单一事实源、业务流 SLO、场景矩阵（arrival-rate 执行器）、数据档与影子租户、基线文件、mock-perf 结构化禁用、观测旁路三约束、专项阈值。语义复用 GateDecision（NOT_VERIFIED→insufficient_evidence）；release-gate 强制挂 perf-gate。承接 `PERF_DESIGN.md`〔P9/P14〕；口径源《Agent 性能测试实战 30 讲》配套资产仓库（CC BY-NC-SA 4.0，代码参考重写）。
 - v0.2（2026-12-12）——新增 **C-10 `RunView` 契约**（最小字段面：status/intents/proposals/tool_calls/plans/delegations/artifacts/eval_verdict 等，载体 `ai_run_events` append-only 事件表 + `fold_events` 纯折叠）与 **§3.10a Run 事件流契约**（kind 15 种闭集 / `UNIQUE(run_id,seq)` / payload digest 化 + JSON-native 断言 / 三态灰度转正门槛 7 天对账 / 热保留 90 天 / 恢复单一动词与重试 ≤2 / fold 纯函数 AST 机检）。承接 ADR-056/057（prodagent 对标机制迁移，方案见 `docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`）。
 - v0.1（2026-11-18）——第十八轮新建。内容分五层：①I0 契约冻结清单（TECH §1.4「契约冻结 W1」）；②AI 写操作分层前置门槛 GATE-0…3（用户拍板分层前移）；③量化契约表 10 组（Effect/装配/路由与流向/检索/评测/记忆/安全/时延容量成本/业务窗口/数据模型与 API 契约）；④每迭代门禁增项与可直接抄用的验收句；⑤迁移轨道 I0-M 的验收句。所有数值逐条标 design 出处，与 `BUILD_TRACEABILITY.md` §6/§9 的错位与矛盾登记互为引用。

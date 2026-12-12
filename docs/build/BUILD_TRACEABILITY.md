@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| 文档版本 | v0.8（头部此前停在 v0.3 而变更记录已至 v0.7——同类头部滞后问题按 BUILD_DECISIONS 的纠正惯例对齐；v0.7 → v0.8：新增 §5.5 prodagent 对标机制迁移核销段） |
+| 文档版本 | v0.9（v0.8 → v0.9：新增 **§16 性能矩阵**——PERF_DESIGN 专项登记，独立轨道 P-0…P-4 与 GATE-P；口径源《Agent 性能测试实战 30 讲》配套资产仓库，CC BY-NC-SA 4.0 边界见 PERF_DESIGN §3） |
 | 日期 | 2026-11-18 |
 | 定位 | 参考文档（`docs/design/**`）能力 ↔ build 迭代（I0–I0-M、I1–I9）的**唯一追踪矩阵**。约束：任何参考文档中的能力不得从本文件消失；暂不实现的必须标「迭代 + 开关」；**被设计侧声明为前置条件的能力必须标「GATE」而不是「迭代 + 开关」**（见 §6B 与 `BUILD_CONTRACTS.md` §2）。 |
 | 维护规则 | 每个迭代收尾时更新状态列（未开始/进行中/已实现/有意后移/**GATE 未绿**）；新发现的设计文档能力必须补行；与本表冲突的 build 文档表述以本表为准并回改。**第十八轮起：`BUILD_CONTRACTS.md` 的契约项（§1）与 GATE 项（§2）也在本表 §10 建行核销，DoD 第 7 条要求同步。** |
@@ -529,8 +529,40 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | X-6 | **通知分期未登记**：PRD 明确"站内信（一期）→ 邮件（R1）→ 短信/钉钉（R2+ 接口预留）" | I2 只做站内信 + WS；邮件/短信在 build 里目前只有 `ff_notification` 一项，需在 I2 备注分期边界（第十八轮已在本行登记，待 ITERATIONS 下轮补句） |
 | X-7 | **`interrupted_rate ≤0.5%` / `truncated_state_count ≤10%` 此前只在 OPS/EVAL 出现**，build 验收无 | I5/I7 验收已补（`truncated_state_count >10%` 关闭该租户自动写入〔MM45〕） |
 
+## 16. 性能矩阵（2026-12-12 新建；PERF_DESIGN 专项 ↔ 独立轨道 P-0…P-4）
+
+> 性能口径此前在 build **无任何落点**（`tools/perf/k6_smoke.js` 仅 health 冒烟、`perf_check.py` 串行抽测）。
+> 专项权威规格 = `docs/design/PERF_DESIGN.md`（决策〔P1〕–〔P16〕）；判定语义复用 `ai/evals/gates.py`
+> GateDecision（NOT_VERIFIED → insufficient_evidence，不另造三态）；许可证边界：只迁移思想/口径/架构，
+> 代码参考重写（PERF_DESIGN §3〔P2〕）。本表为「新发现的设计文档能力必须补行」的登记行。
+
+| 能力（PERF_DESIGN 出处） | build 落点 | 轨道 | 状态 |
+|---|---|---|---|
+| 四级业务判定 + Goodput 口径（§4.1〔P3〕） | `server/tests/perf/judge.py`（k6 镜像 `tools/perf/lib/judge.js`；`check_perf_parity.py` 机检双侧一致） | P-0 | 已实现（单测 29 绿 + parity PASS） |
+| 流式口径单一事实源 TTFT/TPOT（§4.3〔P6〕） | `server/infra/stream_metrics.py`（运行时 `llm_calls.first_token_ms` 语义同源；`stream_e2e_test.py` 首字断言已切换） | P-0 | 已实现（单测 12 绿） |
+| `/health` 版本指纹字段（§12 探活） | `server/api/routes/health.py`（NOVA_VERSION/NOVA_GIT_SHA 注入） | P-0 | 已实现 |
+| k6 场景工厂（lib/scenarios/stages/orchestrator，§5.1〔P4〕） | `tools/perf/`（六场景 × 五业务流适配器；selfcheck.mjs 23 项离线绿） | P-1 | 已实现（活栈压测待跑，P-1 验收句见下） |
+| 场景 ↔ 业务流映射（§5.2〔P5〕） | stages/crm、ai-copilot（WS 订阅顺序红线）、ai-kb、ai-nl2sql、bid | P-1 | 已实现 |
+| 合成性能数据集 + 数据档 + 黄金字段（§6〔P7〕） | `server/scripts/seed_perf.py` + `perf_manifest.py` + `deploy/perf/`（SEED=42 幂等回放 PASS；影子租户每档独立账号） | P-2 | 已实现（golden/precheck/replay/manifest 全绿；活库落库待栈） |
+| 确定性 Mock Provider（§7〔P8〕） | `infra/llm_gateway.py`（NOVA_PERF_MODE=1 结构化生产禁用；token 口径同源；单测 6 绿） | P-4 | 已实现 |
+| 三段式性能门禁 GATE-P（§8〔P9/P14〕） | `tools/perf/orchestrator/verify-run.py`（指纹→数据集防混轮→指标；语义=GateDecision；判决件 `var/perf/<run_id>/gate_decision.json`）+ baselines `deploy/perf/baselines/` | P-3 | 已实现（活栈判决待跑） |
+| Makefile 门禁接线（§8.3〔P14〕） | `perf-selfcheck/perf-seed/perf-run/perf-gate/perf-special/perf-nightly`；static-checks 挂 parity；release-gate **强制挂 perf-gate**（无证据不放行）；gate-full 可选段 `NOVA_PERF_GATE=1` | P-3 | 已实现 |
+| 运行隔离编排 + 证据链（§9〔P10〕） | `orchestrator/run-isolated.sh`（run_id 目录/manifest/hashes.sha256）+ 判定双通道 JSONL + 对账字段 server_run_id（§9〔P13〕） | P-3 | 已实现（对账脚本随 c1 落库数据核对） |
+| Agent 专项五件（§10〔P11〕） | `server/tests/perf/`（fanout/cascade/longtail/rag_quality_load/checkpoint_recovery；pytest -m perf，无栈显式 skip、NOVA_PERF_REQUIRED=1 升红；kill9 需 NOVA_PERF_ALLOW_KILL=1） | P-4 | 已实现（活栈验证随 nightly） |
+| 观测旁路对齐（§11〔P12〕） | `infra/metrics.py` OTEL_EXPORT 计数 + `infra/otel.py` _HealthExporter 代理 + Grafana `nova-overview.json` panel 205 | P-4 | 已实现 |
+| 容量口径实测回填（§7 双基线〔P16〕） | c1 阶梯 → `ai_model_endpoint.max_concurrency`（OPS §1.2 W1 基准实测的执行载体） | P-4 | 进行中（c1 活栈跑后回填） |
+
+**P-1/P-3 活栈验收证据（2026-12-12 实测）**：
+- `make perf-run SCENARIO=b0-baseline`（crm 面）→ `var/perf/20261212-211055-*/`…`210813` 迭代调试后，末次 run 产出 manifest + summary 双格式 + judgements.jsonl（420 判定行）+ hashes.sha256；`perf-gate` 判决 **pass**（qualified 92%，`l1/l3/l4=1.0`）。
+- AI 面（`deploy/docker-compose.perf.yml` mock-perf 会话）：ai-nl2sql **pass**（四级 1.0，Goodput 1.03）；ai-copilot **pass**（四级 1.0，**TTFT p95=304.85ms / TPOT p95=21.03ms**——mock 可编程时延曲线被压测口径精确复算，§4.3 单一事实源成立）；ai-kb **诚实 fail**（嵌入后端 8091 不在线 → KB 降级，fail-closed 按设计亮红）；bid 链式流四级 4/4 全绿（calib 小样本触发 insufficient_evidence——样本量下限门禁语义正确）。
+- 混轮拒绝已验证：verify-run 对基线缺档/数据档不符判 insufficient_evidence（fail-closed）。
+- **首跑发现并落档的真实业务约束**（压测体系的第一批产出）：①写限流（SECURITY §4.2 每成员 60/min）覆盖全部 POST——AI 面压测速率上限=写预算；②kb.search 工具限流 6 次/60s——copilot 压测预算 ≤0.1 run/s；③KB 重名护栏（同名客户 → 立项 422）要求压测命名跨 VU 唯一（k6 每 VU 独立 VM 的坑，crm.js 已用 `__VU/__ITER` 根治）；④k6 `ws.connect` 回调即 open 且返回即关会话（timer 保活语义）。均已写入对应 stage/docstring。
+
+---
+
 ## 变更记录
 
+- v0.9（2026-12-12）——**新增 §16 性能矩阵**：`docs/design/PERF_DESIGN.md` 专项登记（四级判定/流式口径/k6 场景工厂/性能数据集/mock-perf/GATE-P/运行隔离/Agent 专项/观测旁路），独立轨道 P-0…P-4，判定语义复用 GateDecision（NOT_VERIFIED→insufficient_evidence）。许可证边界〔P2〕：口径源《Agent 性能测试实战 30 讲》配套资产仓库（CC BY-NC-SA 4.0），代码参考重写。`check_perf_parity.py` 进 static-checks（GATE-P 静态段）；release-gate 强制挂 perf-gate（fail-closed）。
 - v0.8（2026-12-12）——**prodagent 对标机制迁移核销**（§5.5 追加）：M1 ScriptedLlm / M2 CI 双种子 / M3 事件流（`ai_run_events` + `RunRecorder` 单一咽喉 + `fold_events` 纯折叠 + `ff_run_event_log` 三态）/ M4 恢复语义单一动词 / M5 部分结算 / M6 因果树 / M7 裁决门 / M8 指针事件 / M9 写歧义防线 / M10 JSON-native 断言。决策 ADR-056/057；契约 C-10 + CONTRACTS §3.10a；方案 `docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`。**头部版本号对齐**：此前头部停在 v0.3 而变更记录已至 v0.7（同类滞后问题按 BUILD_DECISIONS 纠正惯例处理）。
 - v0.7（2026-12-06）——**V3.0 P1/P2 全量落地**：迁移 `n9c4e1a7b3d5` 新增 `agent_memory_edge` / `ai_workflow` / `ai_workflow_run` / `kb_graph_edge` / `ai_voice_session`，并扩 `ai_mcp_tenant_grant`（scopes/tool_allowlist/consent/health/oauth）。**①投标 Checkpoint**：`POST /bid/requests/{id}/pipeline/resume` + status `progress/resumable`，双端进度/续跑。**②记忆关系图**：upsert/list/neighbors/extract/invalidate + `memory.search graph_expand`，双端时间线。**③AG-UI**：`ai/ui_protocol` 白名单 + `/ai/ui/protocol|validate` + 双端 `AiUiRenderer`（Inbox 接入）。**④工作流**：`/ai/workflows` CRUD/run/runs，DSL 仅 notify/task.create/suggestion，双端 Settings。**⑤语义层**：dims/terms/lineage + 问数命中口径，双端 AskData。**⑥文档版面**：`tender_extract.layout`（页码/表格）双端展示。**⑦MCP**：servers/consent/revoke/health/OAuth，双端 Settings。**⑧语音 Agent**：`/ai/voice/agent`（文本/录音）+ 会话表 + 双端 AiCapture。**⑨知识图谱**：`kb_graph_edge` + 文档索引 + Agentic RAG 邻居改写。**⑩成本 UX**：`/ai/gov/cost` + 双端 CostPanel。**验证**：`make gate` 333 passed、`make db-tests` 44 passed、`make gate-e2e` 13/13、schema-check PASS、web/mobile tsc PASS、parity 12 组件 1:1、本地 API 真 DB/Valkey 冒烟全通过。
 - v0.6（2026-12-06）——**V3.0 P0 第一批落地（设计 `NovaCRM_AI-First改造方案_v3.0.md` / 计划 `AI_FIRST_V3_IMPLEMENTATION_PLAN.md`）**：**①Agentic RAG**——新增 `modules/kb/agentic.py`（规划→≤4 次检索→代码充分性→补检→答案），`POST /kb/ask` 增 `mode=single|agentic`，API 层写 `agent_runs`（modules 不 import ai）；双端 `Ask` 深度检索开关 + `AgenticTrace`；golden 22 例与 `eval_agentic_rag.py`。**②Agentic Evaluation**——触发器 `_investigate()` 低置信（<0.72）只读调查记忆/知识后复评，白名单 5 个 skill，`ai_derived.value.investigation` + `agent_runs.tool_calls` 留证，失败保留首轮；`_code_confidence` 增来源加分。**③Inbox Action Loop**——`GET /inbox/suggestions`（derived/plan/action 聚合、按负责人过滤）、`POST .../{id}/task`（task.create Plan、幂等）、`POST .../{id}/feedback`；PC/APP Inbox 三 Tab 与「采纳/建任务/确认 Plan/撤销」；Workbench 摘要「去办理」。**④轨迹评测**——`GET /ai/gov/trajectory`、`scripts/eval_trajectory.py`、`agent_runs.tool_calls` 统一步骤、`gen_ai.response.model` span；PC/APP AI 质量页 `TrajectoryPanel`。**验证**：`make gate` 325 passed、`make db-tests` 41 passed、`make gate-e2e` 13/13、`make schema-check` PASS、web/mobile tsc PASS、双端组件 parity 8/8；`agentic-rag-eval`/`trajectory-eval` 待活栈重建后跑。

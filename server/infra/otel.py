@@ -199,6 +199,39 @@ def otel_status() -> dict:
     return {"available": _OTEL_AVAILABLE, "exporting": _OTLP_READY}
 
 
+class _HealthExporter:
+    """OTLP 导出器健康度代理（PERF_DESIGN §11.2〔P12〕观测旁路三约束之「导出健康度」）。
+
+    - 成功/失败只经 infra.metrics.OTEL_EXPORT 计数（/metrics 暴露，Grafana panel 读取）；
+    - 失败吞掉异常返回 FAILURE——**观测失败永不反向阻断业务**（P1-01 同源原则）；
+    - 其余方法透传内层 exporter（BatchSpanProcessor 只需要 export/shutdown/force_flush）。
+    """
+
+    def __init__(self, inner) -> None:  # noqa: ANN001
+        self._inner = inner
+
+    def export(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        # SpanExportResult 在 _OTEL_AVAILABLE 时已随顶层导入可用；导出器只在该分支创建
+        from opentelemetry.sdk.trace.export import SpanExportResult
+        from .metrics import OTEL_EXPORT
+
+        try:
+            result = self._inner.export(*args, **kwargs)
+            OTEL_EXPORT.inc("ok")
+            return result
+        except Exception as exc:  # noqa: BLE001 —— 有意吞异常：观测降级不阻断业务（PERF_DESIGN §11.2〔P12〕），失败经 OTEL_EXPORT 计数 + debug 日志
+            OTEL_EXPORT.inc("failed")
+            log.debug("otlp export failed——只计数不阻断（观测降级）", error=str(exc)[:160])
+            return SpanExportResult.FAILURE
+
+    def shutdown(self):  # noqa: ANN201
+        return getattr(self._inner, "shutdown", lambda: None)()
+
+    def force_flush(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        fn = getattr(self._inner, "force_flush", None)
+        return fn(*args, **kwargs) if fn else True
+
+
 def shutdown_otel() -> None:
     """进程退出前 flush：BatchSpanProcessor 未 flush 时最后一批 span 会丢。"""
     global _provider
@@ -261,7 +294,7 @@ def _init():
                 except TypeError:
                     # 旧版 exporter 无 session 参数：退回默认（此时依赖 NO_PROXY 兜底）
                     exporter = OTLPSpanExporter(endpoint=endpoint, headers=headers)
-                provider.add_span_processor(BatchSpanProcessor(exporter))
+                provider.add_span_processor(BatchSpanProcessor(_HealthExporter(exporter)))
                 _OTLP_READY = True
             except Exception as exc:  # 导出器缺失/配置错 → 记账层继续（观测降级显式告警）
                 log.warning("OTLP exporter init failed——trace 仍在进程内与记账层", error=str(exc))

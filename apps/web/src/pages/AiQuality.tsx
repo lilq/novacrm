@@ -27,6 +27,25 @@ interface Report {
   note: string;
 }
 
+interface ImprovementItem {
+  id: string; kind: string; trigger: string; skill_id: string | null; status: string;
+  baseline_version: string | null; candidate_version: string | null;
+  proposed_by: string | null; approved_by: string | null;
+  published_at: string | null; adopted_at: string | null; rollback_at: string | null;
+  notes: string | null; time: string;
+}
+interface ImprovementList { items: ImprovementItem[]; summary: { total: number; by_status: Record<string, number> }; }
+
+const STATUS_LABEL: Record<string, string> = {
+  proposed: "已提案", approved: "已批准", published: "已发布",
+  adopted: "已采用", rejected: "已拒绝", rolled_back: "已回退",
+};
+const STATUS_CLASS: Record<string, string> = {
+  proposed: "bg-secondary text-muted-foreground", approved: "bg-blue-100 text-blue-700",
+  published: "bg-indigo-100 text-indigo-700", adopted: "bg-green-100 text-green-700",
+  rejected: "bg-secondary text-muted-foreground", rolled_back: "bg-amber-100 text-amber-700",
+};
+
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
 export default function AiQuality() {
@@ -39,6 +58,12 @@ export default function AiQuality() {
   const cost = useQuery({
     queryKey: ["ai-cost"],
     queryFn: () => api.get<CostData>("/ai/gov/cost?days=7"),
+    staleTime: 60_000,
+  });
+  // EV6 改进闭环：一次「失败发现→候选→评测→发布→采用/回退」聚合为一件可追溯的事（脱敏：不出哈希与 trace）
+  const improvements = useQuery({
+    queryKey: ["improvement-runs"],
+    queryFn: () => api.get<ImprovementList>("/ai/gov/improvements?limit=20"),
     staleTime: 60_000,
   });
   const d = rep.data?.data;
@@ -103,6 +128,44 @@ export default function AiQuality() {
       </Panel>
       <Panel title="成本与模型档位（V3-P2-3）">
         <CostPanel data={cost.data?.data} />
+      </Panel>
+      <Panel title="改进闭环（EV6：方法论改进全链——提案→评测→发布→采用/回退，可审计）">
+        {improvements.data?.data ? (
+          improvements.data.data.items.length ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>对象</TableHead><TableHead>触发</TableHead>
+                  <TableHead>版本变更</TableHead><TableHead>状态</TableHead>
+                  <TableHead>提案→批准</TableHead><TableHead>说明</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {improvements.data.data.items.map((it) => (
+                  <TableRow key={it.id} data-testid="improvement-run-row">
+                    <TableCell className={TD}>{it.skill_id ?? "—"}<span className="block text-xs text-muted-foreground">{it.kind}</span></TableCell>
+                    <TableCell className={TD}>{it.trigger}</TableCell>
+                    <TableCell className={TD}>{it.baseline_version ?? "—"} → {it.candidate_version ?? "—"}</TableCell>
+                    <TableCell className={TD}><span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_CLASS[it.status] ?? "bg-secondary"}`}>
+                      {STATUS_LABEL[it.status] ?? it.status}</span></TableCell>
+                    <TableCell className={`${TD} text-xs text-muted-foreground`}>{it.proposed_by ?? "—"} → {it.approved_by ?? "—"}</TableCell>
+                    <TableCell className={`${TD} text-xs text-muted-foreground max-w-56 truncate`} title={it.notes ?? ""}>{it.notes ?? "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <div className="text-sm text-gray-400 py-4 text-center">暂无改进闭环记录——Skill 修订走人工 PR 时不产生本记录</div>
+          )
+        ) : (
+          <div className="text-sm text-gray-400 py-4 text-center">加载中…</div>
+        )}
+        {improvements.data?.data && (
+          <div className="text-xs text-muted-foreground mt-2">
+            合计 {improvements.data.data.summary.total} 条 ·
+            {" "}{Object.entries(improvements.data.data.summary.by_status).map(([k, n]) => `${STATUS_LABEL[k] ?? k} ${n}`).join(" / ") || "无"}
+          </div>
+        )}
       </Panel>
       <Panel title="承诺边界">
         <ul className="text-xs text-muted-foreground space-y-1 list-disc pl-4">

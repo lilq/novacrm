@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| 文档版本 | v0.5（v0.4 → v0.5：第十八轮——**每迭代并入 `BUILD_CONTRACTS.md` 的 GATE 门槛与量化验收**、新增 **I0-M 存量迁移轨道**〔ADR-022〕、I0 加契约冻结与两条 CI 脚本与 egress-proxy、I1 补 AI 写前置与红线四类、I3 数值对齐 KB/EVAL（引用正确率 0.95、`iterative_scan`、`embed_profile`、检索 P95）、I4 补 M0 验收职责、I5 改 `base_field_versions` 与 `observe` 前置〔ADR-025〕、I6 补 `local_only` 不溢出断言、I7 补告警规则与 RLS 口径、I8 去 `eval_run` 残留、页面加总修正（I1 4 / I8 8）、APP 离线 `SYNC.CONFLICT` 契约、DoD 增第 9/10 条） |
+| 文档版本 | v0.6（v0.5 → v0.6：新增 **P-0…P-4 性能测试独立轨道**——PERF_DESIGN 专项，非页面能力不占 P01–P70 计数；GATE-P 契约见 `BUILD_CONTRACTS.md` §2/§3.11） |
 | 日期 | 2026-11-18 |
 | 定位 | 把 `BUILD_ARCHITECTURE.md` 的架构拆成**可演示、可验收、可回退**的纵向切片；每一期都能看到业务结果，同时为后续全量功能预留接口。 |
 | 范围 | **不缩小业务范围**。PRD / AI_DESIGN / 五专项 / SECURITY / **TECH §10 存量迁移** 中的能力全部进入本计划；未在本期实现的能力必须有 `feature_flag` 和后续迭代号；**被设计侧声明为前置条件的能力必须写成 GATE 门槛（进"验收"，不进"不做"）**。 |
@@ -25,6 +25,18 @@
 | **I7** | 多租户/集团/记忆/报表 | 从单工作区到 SaaS | 3–4 周 / 5–6 周 | 18 | +postgres-standby/observability | RLS 完整口径 + **告警规则清单落地** |
 | **I8** | MCP/评测平台/安全加固 | 对外开放与可举证 | 3–4 周 / 5–6 周 | **8**（正文列 9 项，P45 已首发） | +openbao/egress-proxy/langfuse/clickhouse/ai-eval-sandbox | **GATE-3** |
 | **I9** | 全量打磨 | P01–P70 与全功能验收 | 2 周 / 3–4 周 | 0（补深度） | 0（按需 sglang/decision-serve） | 演练通过纳入发布评审 |
+| **P-0** | 性能口径基座（独立轨道，PERF_DESIGN §14） | 四级判定 + Goodput + 流式口径单一事实源可机检 | 0.5–1 周（可与任意迭代并行） | 0（非页面能力） | 0 | GP-1（parity 机检进 make gate） |
+| **P-1** | k6 场景工厂 | 六场景 × 五业务流压测可复现、run_id 隔离产物 | 1–2 周 | 0 | 0（k6 走 docker） | GP-1 + perf-selfcheck |
+| **P-2** | 性能数据集 | SEED=42 幂等 + 黄金字段 + 数据档 + SHA-256 manifest + 影子租户 | 1 周 | 0 | 0 | GP-3（防混轮指纹） |
+| **P-3** | 门禁接入 | GATE-P 三段式判决 + release-gate 强制段 + Makefile 接线 | 1 周 | 0 | 0 | GP-2…GP-5、GP-7 |
+| **P-4** | 专项与观测对齐 | Agent 专项五件 + mock-perf provider + export_health；c1 实测回填 `max_concurrency` | 1–2 周 | 0 | 0（mock 为进程内 provider） | GP-6 红线；先观测后门禁 |
+
+> **P 轨道口径（2026-12-12 新增）**：性能测试是能力不是页面——**不占 P01–P70 页面加总**（与 I0-M 同为独立轨道）。
+> 专项权威规格 = `docs/design/PERF_DESIGN.md`（决策〔P1〕–〔P16〕）；判定语义复用 `ai/evals/gates.py` GateDecision；
+> 许可证边界：口径源《Agent 性能测试实战 30 讲》配套资产仓库（CC BY-NC-SA 4.0），代码参考重写（PERF_DESIGN §3〔P2〕）。
+> 落点：`tools/perf/`（场景工厂）、`server/infra/stream_metrics.py`（口径）、`server/tests/perf/`（专项）、
+> `server/scripts/seed_perf.py`（数据档）、`deploy/perf/`（manifest 与 baselines）、`server/tests/perf/judge.py`（判定口径）。
+> P-3 的 release-gate 接入点建议在 I9（全量打磨）前完成，使发布评审（I9 GATE）拿到性能证据。
 
 > 周期是"单人 + AI 工具"的保守估计；全职按每周 40h、业余按每周 10–15h。每期都能演示，不等到最后。
 >
@@ -740,6 +752,8 @@ Mem0/Graphiti、跨租户知识共享、集团 AI 明细。
 ---
 
 ## 变更记录
+
+- v0.6（2026-12-12）——**新增 P-0…P-4 性能测试独立轨道**（PERF_DESIGN §14）：口径基座（四级判定/Goodput/流式单一事实源）→ k6 场景工厂（六场景×五业务流）→ 合成数据集（SEED 幂等+黄金字段+数据档+防混轮指纹）→ GATE-P 门禁接入（release-gate 强制、gate-full 可选）→ Agent 专项与观测对齐（mock-perf/专项五件/export_health）。性能是能力非页面，不占 P01–P70 加总（I0-M 同例）；契约见 `BUILD_CONTRACTS.md` GATE-P 与 §3.11；许可证边界（CC BY-NC-SA 4.0 只迁移思想、代码重写）随轨道登记。
 
 - v0.5（2026-11-18）——第十八轮（契约层与前置门槛并入迭代，详见 `BUILD_REVIEW_R18.md` 与 `BUILD_CONTRACTS.md`）：**①新增 I0-M 存量迁移轨道**（§3.5，ADR-022，用户拍板）：TECH §10 的映射归一 / `tools/migration/` 独立仓 / 双写行数与金额对账 / 明文号码迁移即加密 /〔T55〕三类明确不迁移 /〔O12④〕治理列分版本顺序在 v0.4 **一个落点都没有**，只有 P06 的 Excel 导入（那是用户自助录入，不是存量迁移），而项目本身就是"CRM 改造"。**②GATE 并入每迭代验收**：I0 加契约冻结八项 + egress-proxy + 两条 CI 脚本 + `global_forbidden` + 止血 + 治理列回填顺序 + 端点登记 + 红线四类 + `pg_jieba` spike；I1 加 GATE-1 六条（主体令牌闭包 / admission / Skill 注册与 lint / Gateway 降级 a–e / 装配预算与拒跑 / 幂等 24h）；I5 加 GATE-2 五条（**`observe` 影子窗口是升 L1 的前置**、`(tenant,agent,skill)` 粒度、六键 overlay）；I8 加 GATE-3。**③数值并入验收**：I0 补详情 P95<800ms 与 WS<2s；I1 补首字 P95≤3s 与"未走 Gateway=0"；I2 补队列三档/`interactive` 预留 40%/scheduler 分片 ≤20 租户与 0–30min 抖动/WS 事件与 24h 补发；**I3 更正引用正确率 0.90→0.95**、补 `iterative_scan`〔N98 P0〕、1024 维与 `embed_profile`、`k=8`/候选 40/τ=0.35/rerank 300ms/检索 P95≤800ms/融合权重/缓存键含令牌指纹、分块 300–800 字 overlap≤15%、八态与待审 SLA 3 工作日、正式集 200 问/60 例/越权 80/投毒 40，并把"rerank 服务"从"不做"改为"不做独立服务"（rerank 本身是 KB §5.1 的必需环节，载体是 tei）；I4 补超时/重试/分页/大结果落盘与 **M0 结果验收**；I5 改 `base_version`→**`base_field_versions`**、Plan op 16 项、执行前重判、撤销 72h、`confirmed_by≠proposed_by`；I6 补 **`local_only` 不溢出断言**（D44/AI83 称违反即"合规级错误"，v0.4 全文无此词）、上传完整闸门数字、`doc-convert` `fonts_missing` 即失败；I7 补 RLS 完整口径与 `SECURITY DEFINER`〔N69〕、记忆参数表、NL2SQL 安全层、**OPS §4.2 告警规则清单**与 RPO/RTO/SLO；I8 补 G1 触发面〔E50〕、judge κ≥0.6、G3 fail-closed 与高危漏洞闭环=0 门槛、演练三剧本；I9 补 GATE/契约留证与迁移对账复跑。**④页面加总修正**：I1 3→**4**（P45 首次可用在 I1）、I8 9→**8**（P45 转完整属增强），两处误差同源、相加仍为 70 故未被上一轮加总校验发现。**⑤APP 轨道补离线与版本契约**（仅三类离线写、409 `SYNC.CONFLICT`、API 兼容 ≥2 个大版本、热更新边界）。**⑥DoD 增第 9/10 条**（GATE 与契约、**可回退**——本文自称"可回退"但 v0.4 DoD 无任何回退项）。**⑦残留清理**：附录 C S21 `eval_run`→`ai_eval_gate`、S27 egress-proxy I8→I0、I0 服务去"可选 otel-collector"（与附录 C S18 的 I7 互相矛盾）、附录 D 补 8 个已排期能力的 flag 与 GATE 类 flag、附录 E 加"排期偏好 vs 前置条件"的口径区分、MEMORY 波次按原文更正为 **W3 批量回滚与灰度结论**（第十七轮的"W2 末灰度"不准确）。
 - v0.4（2026-11-18）——第十七轮：**①新增 APP 轨道**（§1.1，ADR-016）：PRD §6 明确 APP 为主场、双端 1:1、W1 双端 P0 交付，v0.3 只有 Browser/Mobile Web 且无移动端迭代，属静默缩小范围；I0 RN 骨架、I1 拍照/语音、I2 推送/签到、I5 审批、I6 拍照 OCR、I7 轨迹、I8 加固，并注明 APP 不占常驻服务。**②I0 补组织与角色**（ADR-018）：`sys_dept`/`sys_role`/`sys_membership_role` + 5 内置角色（投标两角色按行业包）+ 复制裁剪；理由：P48 组织与角色、I6 投标双视角、本部门数据范围均依赖它，v0.3 的 3 角色与无部门表会让这些页面/权限无落点。**③表名对齐**：`lead`→`crm_lead`、`lead.establish`→`crm.lead.establish`、`crm.project.read`→`crm.opportunity.read`、`crm.record.update`→`crm.lead.update`；I2 补 `crm_visit`、I7 补 `crm_location_track`（ADR-017）。**④内部矛盾修正**：I8 正文页数 5→9（P67–P70 已排 I8；**第十八轮注**：9 里含首次可用在 I1 的 P45，正确值是 I8 新增 8、I1 改 4——当时 I1=3 与 I8=9 相加仍等于 70，加总校验发现不了，v0.5 已按"首次可用唯一计数"根治并写入总览口径注）、I9「65 页」→P01–P70、I9「9 个 Profile」→M0+9、I4 去掉未启用的 a2 并补 M0。**⑤口径修正**：P68–P70 模块由「投标」归位「线索/采集」（PRD §6 导航①）；P51 含个人设置；附录 A 注明工具列为完整期能力面、A8 为「全量工具 ∩ 权限交集」；附录 D 补 `ff_mobile_app`/`ff_bid_roles`；附录 E 细化 W1 的双端、集团开通、治理地基落点。

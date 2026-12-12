@@ -1,6 +1,6 @@
 # 评审文档归档
 
-- `NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md`——对标自进化教学项目的机制迁移方案 v1.1（**已实施**）：EV1–EV9 九项全部落地（paired replay 严格增益门/发布哈希强校验/记忆乐观锁与修订链/记忆只供对照原则/请求级分桶灰度守卫/改进闭环证据链/半自动 Skill 演化 worker/逐笔授权/lease 续跑），§9.1 十项实施期调整（含 sync_registry 升版本缺陷修复）；单测 +71、迁移 5 个（head ac3d4e5f6a7b8）、业务连通演练 `scripts/verify_evolution_chain.py` 12/12；3 项文件大小既有漂移（plan_service/copilot/AiTeamScreens）保持红待责任方处置
+- `NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md`——对标自进化教学项目的机制迁移方案 v1.2（**已实施 + 双端生效闭环**）：EV1–EV9 九项全部落地；EV8 双端 UI 适配（web Dialog/RN Modal，423 驱动、前端不读 flag）与 EV6 改进闭环双端看板（web Panel/mobile 卡片 + GET /ai/gov/improvements）；flag 生效 API 级验证 4 用例（TestClient 走真实路由：423 链路/发布门拦截全绿）；演练脚本 16/16；实施期修复 sync_registry 升版本缺陷、rollback 恢复边界、paired_replay 错导入等 4 处
 - `NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`——对标 prodagent 运行时内核的机制迁移方案 v1.0：M1–M10 十项（事件流/重放恢复/确定性测试/回放观测等）与 S0–S5 六阶段，核心增量 `ai_run_events` append-only 事件流 + 单一折叠入口 RunRecorder.apply
 
 - `NovaCRM_三项未完成能力实施计划_20261210.md`——README 三处标注（shadcn/ui / Pydantic AI / 双端 1:1）的落地计划 v2：实测基线、阶段 0 度量与门禁基建、token 化与 55 路由六波迁移、runner 治理上下文与 shadow→canary→default、双端〔R6〕口径，含 10 项独立评审勘误

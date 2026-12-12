@@ -1,761 +1,798 @@
 {
- "uid": "nova-overview",
- "title": "NovaCRM 运行总览",
- "tags": [
-  "novacrm"
- ],
- "timezone": "browser",
- "schemaVersion": 39,
- "version": 2,
- "refresh": "30s",
- "time": {
-  "from": "now-3h",
-  "to": "now"
- },
- "templating": {
-  "list": []
- },
- "annotations": {
-  "list": []
- },
- "links": [
-  {
-   "title": "告警规则",
-   "type": "link",
-   "url": "/alerting/list"
-  }
- ],
- "panels": [
-  {
-   "id": 100,
-   "type": "row",
-   "title": "",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
+  "uid": "nova-overview",
+  "title": "NovaCRM 运行总览",
+  "tags": [
+    "novacrm"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "30s",
+  "time": {
+    "from": "now-3h",
+    "to": "now"
   },
-  {
-   "id": 1,
-   "type": "timeseries",
-   "title": "API 请求速率（每秒）",
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 1,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "reqps"
-    },
-    "overrides": []
-   },
-   "targets": [
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "sum(rate(nova_http_requests_total[5m]))",
-     "legendFormat": "全部",
-     "refId": "A"
-    },
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "sum(rate(nova_http_requests_total{code=~\"5..\"}[5m]))",
-     "legendFormat": "5xx",
-     "refId": "A"
+      "title": "告警规则",
+      "type": "link",
+      "url": "/alerting/list"
     }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 2,
-   "type": "timeseries",
-   "title": "API 错误率（5 分钟）",
-   "description": "告警阈值 5%（OPS §4.2，P0）",
-   "gridPos": {
-    "x": 8,
-    "y": 1,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percentunit"
-    },
-    "overrides": []
-   },
-   "targets": [
+  ],
+  "panels": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "sum(rate(nova_http_requests_total{code=~\"5..\"}[5m])) / clamp_min(sum(rate(nova_http_requests_total[5m])), 1e-9)",
-     "legendFormat": "错误率",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 3,
-   "type": "timeseries",
-   "title": "接口 P95 时延（10 分钟）",
-   "description": "",
-   "gridPos": {
-    "x": 16,
-    "y": 1,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class=\"list\"}[10m])))",
-     "legendFormat": "列表 (<500ms)",
-     "refId": "A"
+      "id": 100,
+      "type": "row",
+      "title": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
     },
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class=\"detail\"}[10m])))",
-     "legendFormat": "详情 (<800ms)",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 109,
-   "type": "row",
-   "title": "",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 9,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 4,
-   "type": "timeseries",
-   "title": "模型调用首字 P95（含排队）",
-   "description": "interactive 阈值 3s（OPS §4.2〔O26〕）",
-   "gridPos": {
-    "x": 0,
-    "y": 10,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_llm_first_token_seconds_bucket[10m])))",
-     "legendFormat": "{{pool}}",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 5,
-   "type": "timeseries",
-   "title": "调用池排队等待 P95",
-   "description": "阈值 2s（OPS §4.2〔O10〕）",
-   "gridPos": {
-    "x": 8,
-    "y": 10,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_llm_pool_wait_seconds_bucket[10m])))",
-     "legendFormat": "{{pool}}",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 6,
-   "type": "timeseries",
-   "title": "池在途并发 / 被拒次数",
-   "description": "",
-   "gridPos": {
-    "x": 16,
-    "y": 10,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "sum(rate(nova_llm_pool_wait_seconds_count{outcome=\"rejected\"}[10m]))",
-     "legendFormat": "rejected/s",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 118,
-   "type": "row",
-   "title": "",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 18,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 7,
-   "type": "timeseries",
-   "title": "Agent 运行与失败（近 24 小时）",
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 19,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_agent_runs_24h",
-     "legendFormat": "运行 {{agent}}",
-     "refId": "A"
+      "id": 1,
+      "type": "timeseries",
+      "title": "API 请求速率（每秒）",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(nova_http_requests_total[5m]))",
+          "legendFormat": "全部",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(nova_http_requests_total{code=~\"5..\"}[5m]))",
+          "legendFormat": "5xx",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_agent_failed_24h",
-     "legendFormat": "失败 {{agent}}",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 8,
-   "type": "timeseries",
-   "title": "Agent 连续失败次数",
-   "description": "阈值 ≥5",
-   "gridPos": {
-    "x": 8,
-    "y": 19,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_agent_consecutive_failures",
-     "legendFormat": "{{agent}}",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 9,
-   "type": "timeseries",
-   "title": "状态截断占比（7 日）",
-   "description": "阈值 10%（〔MM45〕）",
-   "gridPos": {
-    "x": 16,
-    "y": 19,
-    "w": 8,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percentunit"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_llm_truncated_calls_7d / clamp_min(nova_llm_judged_calls_7d, 1)",
-     "legendFormat": "占比",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 127,
-   "type": "row",
-   "title": "",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 27,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 10,
-   "type": "timeseries",
-   "title": "发件箱未派发存量",
-   "description": "v1 的 domain_events 只写不派（无派发器），本图用于核对该缺口，未配告警",
-   "gridPos": {
-    "x": 0,
-    "y": 28,
-    "w": 6,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_outbox_backlog",
-     "legendFormat": "条数",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 11,
-   "type": "timeseries",
-   "title": "规则作业连续失败",
-   "description": "阈值 ≥2",
-   "gridPos": {
-    "x": 6,
-    "y": 28,
-    "w": 6,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "max(nova_rule_consecutive_failures)",
-     "legendFormat": "最大连续失败",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 12,
-   "type": "timeseries",
-   "title": "止血开关 / 隔离文件",
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 28,
-    "w": 6,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_kill_switch_on",
-     "legendFormat": "止血中的开关数",
-     "refId": "A"
+      "id": 2,
+      "type": "timeseries",
+      "title": "API 错误率（5 分钟）",
+      "description": "告警阈值 5%（OPS §4.2，P0）",
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(nova_http_requests_total{code=~\"5..\"}[5m])) / clamp_min(sum(rate(nova_http_requests_total[5m])), 1e-9)",
+          "legendFormat": "错误率",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_files_quarantined",
-     "legendFormat": "隔离文件",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 13,
-   "type": "timeseries",
-   "title": "指标快照可用性",
-   "description": "",
-   "gridPos": {
-    "x": 18,
-    "y": 28,
-    "w": 6,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
+      "id": 3,
+      "type": "timeseries",
+      "title": "接口 P95 时延（10 分钟）",
+      "description": "",
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class=\"list\"}[10m])))",
+          "legendFormat": "列表 (<500ms)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_http_request_duration_seconds_bucket{route_class=\"detail\"}[10m])))",
+          "legendFormat": "详情 (<800ms)",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "nova_metrics_db_up",
-     "legendFormat": "1=正常",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   }
-  },
-  {
-   "id": 134,
-   "type": "row",
-   "title": "",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 34,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 14,
-   "type": "timeseries",
-   "title": "API 日志（Loki）",
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 35,
-    "w": 24,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
+      "id": 109,
+      "type": "row",
+      "title": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "loki",
-      "uid": "loki"
-     },
-     "expr": "sum(count_over_time({job=\"dockerlogs\"} |~ \"(?i)error|traceback\" [5m]))",
-     "legendFormat": "error/traceback 行数",
-     "refId": "A"
-    }
-   ],
-   "datasource": {
-    "type": "loki",
-    "uid": "loki"
-   }
-  },
-  {
-   "id": 200,
-   "type": "row",
-   "title": "SLO（99.5%，SLI = 非 5xx 请求占比；按月出数、按年考核，年度预算 ≈43.8h）",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 41,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 204,
-   "type": "stat",
-   "title": "所选时间范围内的可用率（时间范围选「本月」= 月度 SLI）",
-   "description": "SLI = 非 5xx 请求占比。SLO 99.5%：月度值只展示、不作违约口径；按年考核，年度不可用预算 ≈43.8 小时。小样本（< 20 个请求）不显示。",
-   "gridPos": {
-    "x": 0,
-    "y": 42,
-    "w": 8,
-    "h": 7
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percentunit",
-     "decimals": 3,
-     "min": 0.98,
-     "max": 1,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 0.995
-       }
+      "id": 4,
+      "type": "timeseries",
+      "title": "模型调用首字 P95（含排队）",
+      "description": "interactive 阈值 3s（OPS §4.2〔O26〕）",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_llm_first_token_seconds_bucket[10m])))",
+          "legendFormat": "{{pool}}",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "调用池排队等待 P95",
+      "description": "阈值 2s（OPS §4.2〔O10〕）",
+      "gridPos": {
+        "x": 8,
+        "y": 10,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(nova_llm_pool_wait_seconds_bucket[10m])))",
+          "legendFormat": "{{pool}}",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "池在途并发 / 被拒次数",
+      "description": "",
+      "gridPos": {
+        "x": 16,
+        "y": 10,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(nova_llm_pool_wait_seconds_count{outcome=\"rejected\"}[10m]))",
+          "legendFormat": "rejected/s",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 118,
+      "type": "row",
+      "title": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Agent 运行与失败（近 24 小时）",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_agent_runs_24h",
+          "legendFormat": "运行 {{agent}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_agent_failed_24h",
+          "legendFormat": "失败 {{agent}}",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Agent 连续失败次数",
+      "description": "阈值 ≥5",
+      "gridPos": {
+        "x": 8,
+        "y": 19,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_agent_consecutive_failures",
+          "legendFormat": "{{agent}}",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "状态截断占比（7 日）",
+      "description": "阈值 10%（〔MM45〕）",
+      "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_llm_truncated_calls_7d / clamp_min(nova_llm_judged_calls_7d, 1)",
+          "legendFormat": "占比",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 127,
+      "type": "row",
+      "title": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "发件箱未派发存量",
+      "description": "v1 的 domain_events 只写不派（无派发器），本图用于核对该缺口，未配告警",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 6,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_outbox_backlog",
+          "legendFormat": "条数",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "规则作业连续失败",
+      "description": "阈值 ≥2",
+      "gridPos": {
+        "x": 6,
+        "y": 28,
+        "w": 6,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(nova_rule_consecutive_failures)",
+          "legendFormat": "最大连续失败",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "止血开关 / 隔离文件",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 6,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_kill_switch_on",
+          "legendFormat": "止血中的开关数",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_files_quarantined",
+          "legendFormat": "隔离文件",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "指标快照可用性",
+      "description": "",
+      "gridPos": {
+        "x": 18,
+        "y": 28,
+        "w": 6,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "nova_metrics_db_up",
+          "legendFormat": "1=正常",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "id": 134,
+      "type": "row",
+      "title": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "API 日志（Loki）",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"dockerlogs\"} |~ \"(?i)error|traceback\" [5m]))",
+          "legendFormat": "error/traceback 行数",
+          "refId": "A"
+        }
+      ],
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      }
+    },
+    {
+      "id": 200,
+      "type": "row",
+      "title": "SLO（99.5%，SLI = 非 5xx 请求占比；按月出数、按年考核，年度预算 ≈43.8h）",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 204,
+      "type": "stat",
+      "title": "所选时间范围内的可用率（时间范围选「本月」= 月度 SLI）",
+      "description": "SLI = 非 5xx 请求占比。SLO 99.5%：月度值只展示、不作违约口径；按年考核，年度不可用预算 ≈43.8 小时。小样本（< 20 个请求）不显示。",
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 3,
+          "min": 0.98,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.995
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "(1 - sum(increase(nova_http_requests_total{code=~\"5..\"}[$__range])) / clamp_min(sum(increase(nova_http_requests_total[$__range])), 1)) and (sum(increase(nova_http_requests_total[$__range])) >= 20)",
+          "legendFormat": "可用率"
+        }
       ]
-     }
     },
-    "overrides": []
-   },
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
-    },
-    "orientation": "auto",
-    "textMode": "value",
-    "colorMode": "value",
-    "graphMode": "area",
-    "justifyMode": "auto"
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "refId": "A",
-     "expr": "(1 - sum(increase(nova_http_requests_total{code=~\"5..\"}[$__range])) / clamp_min(sum(increase(nova_http_requests_total[$__range])), 1)) and (sum(increase(nova_http_requests_total[$__range])) >= 20)",
-     "legendFormat": "可用率"
-    }
-   ]
-  },
-  {
-   "id": 202,
-   "type": "timeseries",
-   "title": "滚动 30 天可用率（告警口径）",
-   "description": "低于 99.5% 持续 1 小时触发 NovaAvailability30dLow；需要 Prometheus 保留期 > 30 天（已设 45 天）",
-   "gridPos": {
-    "x": 8,
-    "y": 42,
-    "w": 8,
-    "h": 7
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "percentunit",
-     "min": 0.98,
-     "max": 1,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 0.995
-       }
+      "id": 202,
+      "type": "timeseries",
+      "title": "滚动 30 天可用率（告警口径）",
+      "description": "低于 99.5% 持续 1 小时触发 NovaAvailability30dLow；需要 Prometheus 保留期 > 30 天（已设 45 天）",
+      "gridPos": {
+        "x": 8,
+        "y": 42,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0.98,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.995
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "1 - sum(increase(nova_http_requests_total{code=~\"5..\"}[30d])) / clamp_min(sum(increase(nova_http_requests_total[30d])), 1)",
+          "legendFormat": "30 天",
+          "refId": "A"
+        }
       ]
-     }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "1 - sum(increase(nova_http_requests_total{code=~\"5..\"}[30d])) / clamp_min(sum(increase(nova_http_requests_total[30d])), 1)",
-     "legendFormat": "30 天",
-     "refId": "A"
-    }
-   ]
-  },
-  {
-   "id": 203,
-   "type": "timeseries",
-   "title": "不可用时间（滚动 30 天，分钟）",
-   "description": "年度预算 ≈43.8 小时 = 2628 分钟；这里只是 30 天窗口内的折算值",
-   "gridPos": {
-    "x": 16,
-    "y": 42,
-    "w": 8,
-    "h": 7
-   },
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "m",
-     "min": 0,
-     "max": null,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       }
+      "id": 203,
+      "type": "timeseries",
+      "title": "不可用时间（滚动 30 天，分钟）",
+      "description": "年度预算 ≈43.8 小时 = 2628 分钟；这里只是 30 天窗口内的折算值",
+      "gridPos": {
+        "x": 16,
+        "y": 42,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "min": 0,
+          "max": null,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(nova_http_requests_total{code=~\"5..\"}[30d])) / clamp_min(sum(increase(nova_http_requests_total[30d])), 1) * 30 * 24 * 60",
+          "legendFormat": "分钟",
+          "refId": "A"
+        }
       ]
-     }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     },
-     "expr": "sum(increase(nova_http_requests_total{code=~\"5..\"}[30d])) / clamp_min(sum(increase(nova_http_requests_total[30d])), 1) * 30 * 24 * 60",
-     "legendFormat": "分钟",
-     "refId": "A"
+      "id": 205,
+      "type": "timeseries",
+      "title": "OTLP 导出健康度（观测旁路〔P12〕：ok/failed 计数；压测写放大下失败率突增=观测降级而非业务失败）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (result) (rate(nova_otel_export_total[10m]))",
+          "legendFormat": "{{result}}"
+        }
+      ]
     }
-   ]
-  }
- ]
+  ]
 }

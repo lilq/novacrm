@@ -1,0 +1,18 @@
+{
+  "schema": "nova-perf-dataset/v1",
+  "seed": 42,
+  "tiers": {
+    "reference": {
+      "files": {
+        "kb.jsonl": "eaafe9f18aedf174eb2eec9c99197c234ce636ea059df2ab6c7d447f5ffb2574",
+        "leads.jsonl": "fc77d7da9677ef819f751167f29e03b8e82ab1a462f6f9704ca0fda2a18de27f"
+      },
+      "params": {
+        "kb": 10,
+        "leads": 100,
+        "seed": 42
+      },
+      "schema": "nova-perf-dataset/v1"
+    }
+  }
+}

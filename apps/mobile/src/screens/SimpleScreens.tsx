@@ -3,7 +3,8 @@
 import React, { useCallback, useState } from "react";
 import { View, Text, FlatList, StyleSheet, RefreshControl, TextInput, TouchableOpacity, Modal, Alert } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { apiGet, apiGetFull, apiPost, refreshSession, session } from "../api/client";
+import { apiGet, apiGetFull, apiPost, refreshSession, session, ApiError } from "../api/client";
+import { isStepupChallenge } from "@nova/shared";
 import { createWsSession, type WsLike } from "@nova/shared";
 import { EmptyState } from "../components/ui";
 import { AiBadge, AiEvidencePanel, AiUiRenderer, InvestigationData, UiComponentSpec, UndoCard } from "../components/aiui";
@@ -200,6 +201,7 @@ interface Suggestion {
 
 export function InboxScreen() {
   const [tab, setTab] = useState<"todos" | "suggestions" | "messages">("todos");
+  const [stepupPlan, setStepupPlan] = useState<{ planId: string; code: string; typed: string } | null>(null); // EV8
   const [todos, setTodos] = useState<{ id: number; title: string; overdue: boolean; deadline: string | null }[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [messages, setMessages] = useState<{ id: number; category: string; title: string; content: string | null; read: boolean; time: string }[]>([]);
@@ -267,9 +269,23 @@ export function InboxScreen() {
     try { await apiPost(`/inbox/suggestions/${id}/feedback`, { decision }); await load(); }
     catch (e) { Alert.alert("反馈失败", e instanceof Error ? e.message : "请稍后重试"); }
   };
-  const decidePlan = async (id: string, accept: boolean) => {
-    try { await apiPost(`/ai/gov/plans/${id}/${accept ? "accept" : "reject"}`, {}); await load(); }
-    catch (e) { Alert.alert("操作失败", e instanceof Error ? e.message : "请稍后重试"); }
+  const decidePlan = async (id: string, accept: boolean, stepupCode?: string) => {
+    try {
+      await apiPost(`/ai/gov/plans/${id}/${accept ? "accept" : "reject"}`,
+        accept ? { note: null, ...(stepupCode ? { stepup_code: stepupCode } : {}) } : {});
+      setStepupPlan(null);
+      await load();
+    } catch (e) {
+      // EV8 逐笔授权：423 STEPUP.* → 签发一次性授权码并打开确认框（后端为唯一事实源，前端不读 flag）
+      if (e instanceof ApiError && accept && isStepupChallenge(e.code)) {
+        try {
+          const grant = await apiPost<{ code: string }>(`/ai/gov/plans/${id}/authorize-challenge`, {});
+          setStepupPlan({ planId: id, code: String(grant?.code ?? ""), typed: "" });
+        } catch { Alert.alert("授权失败", "授权码签发失败，请稍后重试"); }
+        return;
+      }
+      Alert.alert("操作失败", e instanceof Error ? e.message : "请稍后重试");
+    }
   };
   const ICON: Record<string, string> = { task_assigned: "📋", task_completed: "✅", pool_recalled: "🌊", pool_claimed: "🤝", system: "📣" };
 
@@ -385,6 +401,42 @@ export function InboxScreen() {
           />
         </View>
       )}
+      {/* EV8 逐笔授权确认（一次性码，绑定当前 Plan；后端 423 驱动，前端不读 flag） */}
+      <Modal visible={stepupPlan !== null} transparent animationType="fade" onRequestClose={() => setStepupPlan(null)}>
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }}>
+          <View style={{ backgroundColor: "#fff", borderRadius: 12, padding: 16 }}>
+            <Text style={{ fontSize: 16, fontWeight: "600", marginBottom: 8 }}>逐笔授权确认</Text>
+            <Text style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
+              该操作需要逐笔授权。授权码绑定当前待办，一次性有效（10 分钟内），请抄写完成确认。
+            </Text>
+            <View style={{ backgroundColor: "#f3f4f6", borderRadius: 8, padding: 12, marginBottom: 8 }}>
+              <Text style={{ fontSize: 20, letterSpacing: 6, textAlign: "center", fontWeight: "600" }}>{stepupPlan?.code}</Text>
+            </View>
+            <TextInput
+              style={{ borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8, padding: 10, marginBottom: 12 }}
+              placeholder="输入上方授权码"
+              value={stepupPlan?.typed ?? ""}
+              onChangeText={(v) => setStepupPlan((s0) => (s0 ? { ...s0, typed: v } : s0))}
+              autoCapitalize="characters"
+            />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <TouchableOpacity style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: "#d1d5db" }}
+                onPress={() => setStepupPlan(null)}>
+                <Text>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={{ paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: "#16a34a" }}
+                onPress={async () => {
+                  if (!stepupPlan?.typed.trim()) return;
+                  const s0 = stepupPlan;
+                  setStepupPlan(null);
+                  await decidePlan(s0.planId, true, s0.typed.trim());
+                }}>
+                <Text style={{ color: "#fff" }}>确认并提交</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

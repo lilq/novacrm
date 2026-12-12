@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import os
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +22,7 @@ from typing import Any
 import httpx
 
 from ai.contracts import ContractError
+from infra import llm_mock_perf
 from infra.log import get_logger
 from infra.snowflake import new_id
 
@@ -162,8 +165,14 @@ def _llm_span_stream(fn):
 
 log = get_logger("llm_gateway")
 
+# ── mock-perf 确定性 provider（PERF_DESIGN §7〔P8〕）：实现移至 infra/llm_mock_perf.py ──
+# 独立模块理由：本文件受文件大小棘轮约束（scripts/file_size_baseline.json）。语义要点：
+# 仅 NOVA_PERF_MODE=1 时候选被整体替换（生产禁用是结构性的——不入端点登记表）；
+# token 口径与 infra/stream_metrics.tokenize 同源；kind=dev → evidence_tier=smoke；cost=0 不计费。
+
 
 def _default_kind(explicit: str | None = None) -> str:
+
     """调用类别默认值：评测进程（NOVA_EVAL_MODE=1）一律记 eval。
 
     AI_EVAL §9.2：judge/实验/nightly 的模型调用进平台成本池，不吃租户配额。
@@ -440,9 +449,14 @@ async def chat_completion(
         raise LlmUnavailable("KILL.RUNNING：AI 全局止血生效中（网关步骤 0 拒绝）")
 
     if route_key is not None:
-        from ai.routes_registry import resolve_candidates
+        if not llm_mock_perf.enabled():
+            from ai.routes_registry import resolve_candidates
 
-        candidates = resolve_candidates(route_key, serving=required, call_data_class=dc)
+            candidates = resolve_candidates(route_key, serving=required, call_data_class=dc)
+        else:
+            # PERF_DESIGN §7〔P8〕：mock-perf 模式跳过路由解析（生产端点表为空时 resolve
+            # 会先 fail——mock 候选在下方统一替换；路由键仍要求登记语义由 perf 侧保证）
+            candidates = []
     else:
         ep = None
         for e in _load_endpoints():
@@ -464,6 +478,10 @@ async def chat_completion(
                 f"密级闸：call_data_class=L{dc} > 端点 {endpoint_id} data_class_max=L{dcm}"
                 f"（AI_DESIGN §8.4.1 fail-closed）")
         candidates = [ep]
+
+    # PERF_DESIGN §7〔P8〕：mock-perf 模式整体替换候选（仅 NOVA_PERF_MODE=1；结构性生产禁用）
+    if llm_mock_perf.enabled():
+        candidates = [llm_mock_perf.endpoint()]
 
     failures: list[str] = []
     for ep in candidates:
@@ -576,6 +594,16 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                      call_data_class: int | None = None,
                      degraded: bool = False, degraded_reason: str | None = None) -> LlmResult:
     """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
+    # PERF_DESIGN §7〔P8〕：mock-perf provider 分支（同口径记账，不发 HTTP；实现见 llm_mock_perf）
+    if ep.get("provider") == "mock-perf":
+        return await llm_mock_perf.chat_call(
+            gateway=sys.modules[__name__], tenant_id=tenant_id, endpoint_id=endpoint_id,
+            model=model, messages=messages, system=system, user_content=user_content,
+            max_tokens=max_tokens, run_id=run_id, route_key=route_key,
+            trace_id=trace_id, kind=kind, state_truncated=state_truncated,
+            degraded=degraded, degraded_reason=degraded_reason,
+            call_data_class=call_data_class,
+        )
     run_id = run_id or new_id()
     # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——由 _llm_span 装饰器
     # 生成并注入（span 与记账行同 trace）；直调兜底取当前 run span，最后才新生成（测试桩场景）
@@ -732,7 +760,10 @@ async def stream_chat_completion(
     dc = 2 if call_data_class is None else int(call_data_class)
     if await _kill_switch_active(tenant_id):
         raise LlmUnavailable("KILL.RUNNING：AI 全局止血生效中（网关步骤 0 拒绝）")
-    candidates = resolve_candidates(route_key, serving=required, call_data_class=dc)
+    candidates = [] if llm_mock_perf.enabled() else resolve_candidates(route_key, serving=required, call_data_class=dc)
+    # PERF_DESIGN §7〔P8〕：mock-perf 模式整体替换候选（流式同口径；仅 NOVA_PERF_MODE=1）
+    if llm_mock_perf.enabled():
+        candidates = [llm_mock_perf.endpoint()]
     rid = run_id or new_id()
     # B-G03：流式同样三处同值（此前流式 llm_calls 行缺 trace_id——三处同值在流式路径断裂）
     trace_id = trace_id or new_trace_id()
@@ -780,6 +811,21 @@ async def stream_chat_completion(
         pool = "interactive" if pool_wait_s <= 0 else "queued"
         limit = int(ep.get("max_concurrency") or 4)
         slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
+        # PERF_DESIGN §7〔P8〕：mock-perf 流式分支（确定性 token 产出 + 可编程 TTFT/TPOT；
+        # 故障注入在首 delta 之前 → 走 fallback/fail-closed 路径，与真端点语义一致）
+        if ep.get("provider") == "mock-perf":
+            async with slot:
+                async for frame in llm_mock_perf.stream_frames(
+                    gateway=sys.modules[__name__], tenant_id=tenant_id, endpoint_id=endpoint_id,
+                    model=model, messages=messages, system=system, user_content=user_content,
+                    max_tokens=max_tokens, run_id=rid, route_key=route_key,
+                    trace_id=trace_id, call_data_class=dc, pool=pool,
+                ):
+                    if not frame.get("final") and first_token_ms is None:
+                        first_token_ms = frame.get("first_token_ms")
+                    chunks.append(frame["delta"]) if not frame.get("final") else None
+                    yield frame
+            return
         try:
             async with slot:
                 # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
