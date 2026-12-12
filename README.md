@@ -50,20 +50,10 @@
 - **集团多租户**：集团 → 子公司 → 事业部、跨租户集团审批、撞单仲裁；只改状态不删数据（审计哈希链）
 - **自进化机制（EV1–EV9）**：paired replay 候选评测门 · 发布/装配哈希强校验 · 记忆乐观锁与修订链（CAS 防双 active）· 记忆「只供对照、现状以实测为准」消费协议 · 请求级分桶灰度（`gray_tenants ∩ bps` 双闸）+ 自动守卫 · 改进闭环证据链 · 半自动 Skill 演化 worker · 高危操作逐笔授权（challenge → 一次性码 → 原子消费）· 定时任务 lease/fencing
 - **Run 编排内核机制**：`ai_run_events` append-only 事件流（15 种事实闭集 + 单一写入咽喉）· 波次屏障式部分结算（多意图失败不整批回滚）· 事件级裁决门（止血/密级 checker 抛错即否决，fail-closed）· 同对象写歧义显式失败（advisory lock 关竞态）· Plan 批准即「喂值恢复」（恢复期重判止血/权限/字段级 stale）· P42 因果瀑布双端可展开（run → 工具/验收/委派子树 1:1 投影）
-- **成本闸三层**：调用前预估拒新（`check_budget`）→ 调用后折算记账（`llm_calls` 事实源 + Valkey 实时口径 + 5 分钟对账）→ 越线预警（80%/95% 两档站内信 + 审计留痕，当月每档一条，可外推 IM 渠道）
-- **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核、注入初筛命中污点提至 3
-
-## 2026-12 工程化增量（迁移自 ai-knowledge-base 实战项目）
-
-五项点状能力的迁移对照——设计思想 · 技术落点 · 关联业务：
-
-| 能力 | 设计思想 | 技术落点 | 关联业务 |
-|---|---|---|---|
-| **预算用量预警** | 成本闸的「事后告知」层：记账即检查（accrue 接线），双档越线即知；Valkey SETNX 当月锁防告警风暴；预警是成本告知面非安全闸，fail-open 不影响记账与调用 | `infra/quota.py` `maybe_warn` + `ai/config/quotas.yaml`（`warn_ratio`/`critical_ratio`）→ 站内信 tenant_admin + 哈希链审计（`QUOTA/quota.warn`） | 租户成本运营：管理员当月即知用量越线，不等月账单；经分发渠道外推 IM |
-| **RSS 订阅采集** | 第一个真正出网通道：标准库 XML 解析（零新依赖）+ DOCTYPE/实体子集剥离防 XXE + `trust_env=False`（出网管控交给 Smokescreen 网络层，代码不旁路）+ 三段短事务编排（事务外出网不占连接池） | `modules/collection/rss.py` + `scheduler/rss_jobs.py`（每日 08:30）+ `POST /ai/collection/fetch-rss` | 竞对情报/招标公告订阅：新源登记即自动追踪，条目走既有复核流入 KB competitor 空间 |
-| **注入初筛** | 廉价确定性规则是污点模型的**入口增强而非替代**：黑名单可被绕过，但零 token、可解释（命中名进日志/审计）；命中即把行级 taint 提到 3，对齐 run 级 TAINT_CAP——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据 | `modules/collection/guard.py`（中英 12 模式）+ `ingest_items` 接线（`injection_flagged` 可观察） | 采集内容安全（四通道共用）：复核队列显示「注入嫌疑」徽标，人工复核有据 |
-| **对外只读 MCP Server** | 对外面 = 客户端两段闸的**镜像治理**：token 只存 sha256、scope 闭集（禁通配）、密级上限 L2 不返回 L3/L4、按 (tenant, client) 限速、逐调用留痕（`mcp_call_log`）、主体 membership 实时校验（禁用/离职即拒）——最小面 + 开关默认关 | `api/mcp_gateway.py`（`/api/v1/mcp-server/mcp`，Streamable HTTP）+ `sys_oauth_client`/`mcp_call_log`（迁移 `a3b5c7d9e1f3`）+ client 签发吊销 `/api/v1/mcp-server/clients` | 租户自有 Claude/Cursor/IDE 直接检索 CRM 知识库（`kb_search`/`kb_get`/`kb_stats`）；OAuth 2.1 全量与 crm.* scope 留 W3 |
-| **外部渠道分发** | 增强面非主链路：渠道未配置自动跳过、单渠道失败不传染（gather + 结果隔离）、生产出网须先登记 egress ACL | `modules/distribution/publisher.py`（webhook HMAC 签名 / 飞书 / Telegram 三发布器抽象）+ `scheduler/distribution_jobs.py`（周 AI 用量摘要，周一 09:05） | 周 AI 用量摘要与配额预警外推到 IM；月度绩效推送留扩展点 |
+- **成本闸三层与外部触达**：调用前预估拒新（`check_budget`）→ 调用后折算记账（`llm_calls` 事实源 + Valkey 实时口径 + 5 分钟对账）→ 越线预警（80%/95% 两档站内信 + 审计，当月每档一条防告警风暴；预警是成本告知面而非安全闸，fail-open 不影响记账与调用）；周用量摘要与预警经 webhook（HMAC 签名）/飞书/Telegram 外推，渠道未配置自动跳过、单渠道失败不传染
+- **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发，竞对情报/招标公告订阅）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核；RSS 出网走标准库 XML 解析（DOCTYPE 剥离防 XXE，零新依赖）+ egress 白名单，出网管控在 Smokescreen 网络层、代码不旁路
+- **注入初筛（污点入口增强）**：中英注入模式零 token 确定性初筛，命中条目行级污点提至 3（对齐 run 级 TAINT_CAP）——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据；复核队列显式标注「注入嫌疑」
+- **对外只读 MCP Server**：租户自有 Claude/Cursor/IDE 直连检索知识库（`kb_search`/`kb_get`/`kb_stats`）——客户端两段闸的镜像治理：token 只存 sha256、scope 闭集、密级上限 L2 不返回 L3/L4、按 (tenant, client) 限速、逐调用留痕、主体禁用/离职即拒；最小面 + 开关默认关
 
 ## 界面
 
@@ -169,7 +159,7 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 | [`AI_DESIGN.md`](docs/design/AI_DESIGN.md) + 五专项 | Skills / Tools·MCP / KB / Memory / Eval |
 | [`AI_SECURITY_DESIGN.md`](docs/design/AI_SECURITY_DESIGN.md) · [`OPS_DESIGN.md`](docs/design/OPS_DESIGN.md) | 安全基线 SG1–SG23 · 部署与运营 |
 | [`自进化机制迁移实施方案`](docs/review/NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md) | EV1–EV9 机制详述 / 实施记录 / 双端生效闭环（对标 self-evolving-agent-harness） |
-| [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（含 2026-12 五项工程化增量的实现明细） |
+| [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（实现明细与迁移记录） |
 | [`Agent 内核机制迁移实施方案`](docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md) | run 事件流 / 恢复语义 / 部分结算 / 因果树 / 裁决门 M1–M10 详述与实施记录（对标 prodagent；ADR-056/057、契约 C-10） |
 | [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR |
 
@@ -177,7 +167,7 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 
 ## 项目状态与 Roadmap
 
-活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的**五项工程化增量**（预算预警 / RSS 采集通道 / 注入初筛 / 对外只读 MCP Server / 渠道分发——设计思想与落点见上文增量对照表），并完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿）。后续波次：
+活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的五项工程化能力（成本预警 / RSS 订阅采集 / 注入初筛 / 对外只读 MCP Server / 渠道分发），并完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿）。后续波次：
 
 - [ ] W2：run 事件流转正（影子对账连续 7 天偏差 0 → flag on）/ 预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
 - [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 全量（**只读子集已先行**：`kb_search`/`kb_get`/`kb_stats` 三工具 + client 签发吊销已落地，OAuth 2.1 全量与 crm.* scope 待全量）

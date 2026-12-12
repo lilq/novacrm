@@ -552,7 +552,16 @@ P01 工作台、P03 线索列表、P04 线索详情、P05 线索公海、P07 客
 | 观测旁路对齐（§11〔P12〕） | `infra/metrics.py` OTEL_EXPORT 计数 + `infra/otel.py` _HealthExporter 代理 + Grafana `nova-overview.json` panel 205 | P-4 | 已实现 |
 | 容量口径实测回填（§7 双基线〔P16〕） | c1 阶梯 → `ai_model_endpoint.max_concurrency`（OPS §1.2 W1 基准实测的执行载体） | P-4 | 进行中（c1 活栈跑后回填） |
 
-**P-1/P-3 活栈验收证据（2026-12-12 实测）**：
+**真模型验证证据（2026-12-12，Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS @ llama-server :8088 + Qwen3-Reranker-0.6B-Q8_0 @ :8090 + Qwen3-Embedding-0.6B-Q8_0 @ :8091，引擎口径 = 选型方案_20261207 §5，启动脚本 `~/.cache/nova-i7/start_llama_qwen4.sh|start_rerank.sh|start_embed.sh`）**：
+- `make rag-gate` **pass 满分**：Recall@8=1.0、MRR=1.0、引用准确率=1.0（18/18 verified）、answer_rate=1.0、degraded=0、rerank_degraded=0（报告 `server/var/rag_gate_*.json`）；
+- `make golden` **pass**：字段抽取准确率 **0.98（58/59）**≥0.8 验收线（优于历史 0.93——Qwen4 升级带来质量提升）；
+- `tools/e2e/stream_e2e_test.py` **5/5 全量通过**：真模型 47 帧流式 + agent_runs 记账 + 首字中位 0.52s（统一口径实测，〔R55〕≤3s）；
+- GATE-P 真实端点小档压测（production 形态，影子租户 reference 档，双基线策略〔P16〕的真实层证据）：ai-nl2sql **pass**（四级 1.0，p95=2445ms，NL→SQL→真实数据统计）；ai-copilot **pass**（四级 1.0，**TTFT p95=1241.7ms / TPOT p95=5.18ms/token**——ngram 投机解码下 decode 极快，远优于 3s SLA）；ai-kb **pass**（四级 1.0，答案+引用逐字回指）；
+- 真实端点压测发现并修正的 stage 字段映射（对齐真实响应形态）：kb `citations`/`answer_degraded`、ask-data `data.rows` 直挂数组、rejected=诚实合格终态——stage 与真实契约同源；
+- 未决：`make agentic-rag-eval` Recall=0 属 **tenant 0 KB 语料未灌**（Refusal=1.0 证明拒答面正常；该评测依赖既有 tenant-0 语料，非性能专项范围）；agentic 面待语料重灌后复跑。
+
+---
+**mock-perf 会话与门禁链路验证（2026-12-12 实测）**：
 - `make perf-run SCENARIO=b0-baseline`（crm 面）→ `var/perf/20261212-211055-*/`…`210813` 迭代调试后，末次 run 产出 manifest + summary 双格式 + judgements.jsonl（420 判定行）+ hashes.sha256；`perf-gate` 判决 **pass**（qualified 92%，`l1/l3/l4=1.0`）。
 - AI 面（`deploy/docker-compose.perf.yml` mock-perf 会话）：ai-nl2sql **pass**（四级 1.0，Goodput 1.03）；ai-copilot **pass**（四级 1.0，**TTFT p95=304.85ms / TPOT p95=21.03ms**——mock 可编程时延曲线被压测口径精确复算，§4.3 单一事实源成立）；ai-kb **诚实 fail**（嵌入后端 8091 不在线 → KB 降级，fail-closed 按设计亮红）；bid 链式流四级 4/4 全绿（calib 小样本触发 insufficient_evidence——样本量下限门禁语义正确）。
 - 混轮拒绝已验证：verify-run 对基线缺档/数据档不符判 insufficient_evidence（fail-closed）。

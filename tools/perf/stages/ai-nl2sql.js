@@ -40,12 +40,13 @@ export default {
     // 三种诚实终态：ok（有表格）/ insufficient（明确数据不足）/ rejected（明确拒答）
     const status = body.status || (body.table !== undefined ? "ok" : "insufficient");
     if (status === "insufficient" || status === "rejected") {
-      out.business_correct = status === "insufficient"; // 拒答不编数 = 合格；语义与 §4.1 一致
+      // 明确声明（数据不足/护栏拒答）都是诚实终态——PRD 口径「无把握时明确说，不编数」= 合格业务行为
+      out.business_correct = true;
       out.fault_window = { declared_degraded: true, verified_facts_hit: status === "insufficient" };
       return out;
     }
-    // ok：必须返回数组表格（编不出数却说 ok = L3 失败）
-    const rows = body.table && body.table.rows;
+    // ok：必须返回数组表格（活栈实测：data.rows 直挂数组 + data.columns；编不出数却说 ok = L3 失败）
+    const rows = Array.isArray(body.rows) ? body.rows : (body.table && body.table.rows);
     out.business_correct = Array.isArray(rows);
     out.result_qualified = out.result_qualified && Array.isArray(rows);
     out.case_id = `ask-${seq}`;
