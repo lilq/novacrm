@@ -1,5 +1,6 @@
 // KB 问答业务流（POST /kb/ask：检索 → 充分性判定 → 带引用答案，PERF_DESIGN §5.2）。
-// 推荐速率 ≤1 req/s（POST = 写限流域，SECURITY §4.2 每成员 60/min；429 记诚实背压）。
+// 推荐速率 ≤0.1 req/s：/kb/ask 有检索限流（KB.RATE_LIMIT 6 次/60s，活栈实证）；
+// POST 另受写限流域 60/min 约束——两项预算取更紧者，429 记诚实背压。
 // L3 判定采用 §4.1 故障窗边界语义：模型不可用降级返回检索列表时，服务端 degraded 显式标记
 // + 引用命中已核实事实（文档存在）= 「诚实的降级」合格；引用编造（doc 不存在）= 沉默错误。
 import { authHeaders, okEnvelope } from "./base.js";
@@ -14,7 +15,7 @@ const QUERIES = [
 
 export default {
   name: "ai-kb",
-  slo: { ask_ms: 800 }, // CONTRACTS §3.4 检索 P95 ≤800ms 口径
+  slo: { ask_ms: 5000 }, // 答案层含真模型生成（检索 P95≤800ms 是 /kb/search 口径；ask 实测 ~0.7-4s）
 
   flow(sess, ctx) {
     seq += 1;
@@ -39,9 +40,11 @@ export default {
     }
     out.flow_complete = true;
 
+    // 真实响应形态（活栈实测）：data.answer=答案串（含 [n] 标记）、data.citations=[{n,doc_id,...}]、
+    // data.answer_degraded=答案层降级标志（模型不可用返回检索列表）
     const body = r.json().data || {};
-    const degraded = body.degraded === true;
-    const refs = (body.answer && body.answer.refs) || body.refs || body.search_refs || [];
+    const degraded = body.degraded === true || body.answer_degraded === true;
+    const refs = body.citations || body.refs || body.search_refs || [];
     const refIds = refs.map((x) => x.doc_id || x.id).filter(Boolean);
 
     if (degraded) {
@@ -49,13 +52,15 @@ export default {
       out.business_correct = refIds.length > 0;
       out.result_qualified = out.result_qualified && refIds.length > 0;
       out.fault_window = { declared_degraded: true, verified_facts_hit: refIds.length > 0 };
+      out.error = `kb degraded: ${String(body.answer_degraded_reason || "").slice(0, 100)}`;
       return out;
     }
-    // 正常路径：有引用且引用逐字回指（空知识库影子租户首次运行允许 0 引用——precheck 由数据集负责）
-    out.business_correct = refIds.length >= 0 && (body.answer || body.degraded !== undefined);
-    out.result_qualified = out.result_qualified
-      && !!body.answer
-      && String(body.answer.answer || body.answer.text || "").length >= 1;
+    // 正常路径：答案非空且引用存在（[n] 逐字回指由 citations 承载）
+    const answerText = typeof body.answer === "string"
+      ? body.answer
+      : String((body.answer && (body.answer.answer || body.answer.text)) || "");
+    out.business_correct = answerText.length >= 1 && refIds.length > 0;
+    out.result_qualified = out.result_qualified && answerText.length >= 1;
     out.case_id = `kb-${seq}`;
     return out;
   },

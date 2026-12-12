@@ -7,9 +7,9 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-> An AI-first, multi-tenant CRM where a **team of digital marketing agents** runs the full pipeline — lead → qualification → bidding → contract → payment. SaaS is just the delivery form; **the multi-agent system is the core**.
+> An AI-first, multi-tenant CRM where a **team of digital marketing agents** runs the full pipeline — lead → qualification → bidding → contract → payment — governed by a **self-evolution loop** (propose → paired-replay gate → hash-pinned release → guarded canary → auditable outcome) and an **append-only, replayable event trail** for every agent run. SaaS is just the delivery form; **the multi-agent system is the core**.
 
-多租户 SaaS 的「**AI 数字营销团队**」：一组有岗位、有记忆、有工具、有 KPI 的数字员工 Agent，自治跑完「线索 → 立项（商机）→ 投标 → 合同 → 回款」。**SaaS 只是交付形态，多 Agent 系统才是内核。**
+多租户 SaaS 的「**AI 数字营销团队**」：一组有岗位、有记忆、有工具、有 KPI 的数字员工 Agent，自治跑完「线索 → 立项（商机）→ 投标 → 合同 → 回款」；每一次方法论改进都走**受治理的自进化闭环**——机器产草案、评测门判定严格增益、哈希钉扎发布、分桶灰度守卫、闭环全程可审计；每一次 Agent 执行都留**可重放的过程事实**（append-only 事件流，状态 = 事件折叠、恢复 = 重放 + 喂值）。**SaaS 只是交付形态，多 Agent 系统才是内核。**
 
 ![界面实录](docs/screenshots/demo.gif)
 
@@ -21,24 +21,26 @@
 |---|---|
 | **3 分钟跑通业务闭环** | `bash deploy/demo.sh`（compose）或 `BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh`（本机原生） |
 | **5 分钟读懂架构** | 文档站 [施工图](https://lilq.github.io/novacrm/build/BUILD_ARCHITECTURE/) · [技术架构](https://lilq.github.io/novacrm/design/TECH_DESIGN/) |
-| **10 分钟验证工程质量** | `make gate`（静态机检 + deps-check + 红线评测 + 470+ 单测，fail-closed） |
+| **10 分钟验证工程质量** | `make gate`（静态机检 + deps-check + 红线评测 + 680+ 单测，fail-closed） |
 
 ## 项目亮点
 
 | 维度 | 数据 |
 |---|---|
-| 代码规模 | **8.8 万行**（Python / TS / Kotlin，527 文件） |
-| 测试 | **470+** 用例（单元 / RLS 双租户集成 / 红线评测 / E2E），fail-closed |
-| 设计文档 | **11 份约 165 万字**，15 轮评审（问题清单 N1–N192） |
-| AI 评测 | 红线对抗集 + Skill golden set + judge 校准，G1–G4 阻断发布 |
+| 代码规模 | **12.4 万行**（Python / TS / Kotlin，705 文件） |
+| 测试 | **680+** 用例（单元 / RLS 双租户集成 / 红线评测 / flag 生效 API 级 / E2E），fail-closed |
+| 设计文档 | **14 份约 170 万字**（design）+ 14 份评审归档，15 轮评审（问题清单 N1–N192） |
+| AI 评测 | 红线对抗集 + Skill golden set + judge 校准，G1–G4 阻断发布；**paired replay 严格增益门**（EV1）兜住候选发布 |
 | 迭代管理 | I0–I8 波次交付，每步可演示闭环，需求↔实现双向追溯 |
 
-**区别于「套壳 Demo」的四点**：
+**区别于「套壳 Demo」的六点**：
 
 - **模型提议、代码决定、证据留痕**——LLM 只出建议/草稿，状态、权限、幂等、审批由确定性代码执行
 - **权限四源交集 + 两闸**——执行人 ∩ Agent 能力 ∩ Skill 白名单 ∩ 全局禁列，再经密级/污点两闸**只向下压**
 - **确定性规则不依赖 AI**——公海回收、阶段联动、到期预警走规则引擎，不耗配额，AI 挂了业务照跑
 - **三层观测**——业务记账 · Langfuse trace · OTel，`trace_id` 三处同值
+- **自进化闭环（不是自动改代码）**——失败证据聚类产草案、paired replay 判定严格增益、正文哈希钉扎贯穿评测/发布/装配、请求级分桶灰度 + 守卫状态机自动停投/扩量、改进闭环全程可审计；机器产草案、人批准、机器执行发布
+- **过程可回放（Run 事件流）**——append-only `ai_run_events` 是执行重建的唯一事实源：状态 = 事件折叠（`fold_events` 纯函数，live 与 replay 同一折叠不漂移）、恢复 = replay + 喂值（全项目单一恢复动词）、大产物走指针事件；与审计哈希链分工固定（哈希链管合规取证 / 事件流管执行重建 / outbox 管通知 / Langfuse 管模型观测）
 
 ## 核心特性
 
@@ -46,6 +48,22 @@
 - **自治矩阵**：低风险写操作自动执行（事后卡片 + 可撤销），中高风险走 Plan 人确认，全程审计
 - **统一知识底座**：五类知识源，混合检索（pgvector + pg_jieba + 权限过滤）+ 重排 + 出处引用
 - **集团多租户**：集团 → 子公司 → 事业部、跨租户集团审批、撞单仲裁；只改状态不删数据（审计哈希链）
+- **自进化机制（EV1–EV9）**：paired replay 候选评测门 · 发布/装配哈希强校验 · 记忆乐观锁与修订链（CAS 防双 active）· 记忆「只供对照、现状以实测为准」消费协议 · 请求级分桶灰度（`gray_tenants ∩ bps` 双闸）+ 自动守卫 · 改进闭环证据链 · 半自动 Skill 演化 worker · 高危操作逐笔授权（challenge → 一次性码 → 原子消费）· 定时任务 lease/fencing
+- **Run 编排内核机制**：`ai_run_events` append-only 事件流（15 种事实闭集 + 单一写入咽喉）· 波次屏障式部分结算（多意图失败不整批回滚）· 事件级裁决门（止血/密级 checker 抛错即否决，fail-closed）· 同对象写歧义显式失败（advisory lock 关竞态）· Plan 批准即「喂值恢复」（恢复期重判止血/权限/字段级 stale）· P42 因果瀑布双端可展开（run → 工具/验收/委派子树 1:1 投影）
+- **成本闸三层**：调用前预估拒新（`check_budget`）→ 调用后折算记账（`llm_calls` 事实源 + Valkey 实时口径 + 5 分钟对账）→ 越线预警（80%/95% 两档站内信 + 审计留痕，当月每档一条，可外推 IM 渠道）
+- **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核、注入初筛命中污点提至 3
+
+## 2026-12 工程化增量（迁移自 ai-knowledge-base 实战项目）
+
+五项点状能力的迁移对照——设计思想 · 技术落点 · 关联业务：
+
+| 能力 | 设计思想 | 技术落点 | 关联业务 |
+|---|---|---|---|
+| **预算用量预警** | 成本闸的「事后告知」层：记账即检查（accrue 接线），双档越线即知；Valkey SETNX 当月锁防告警风暴；预警是成本告知面非安全闸，fail-open 不影响记账与调用 | `infra/quota.py` `maybe_warn` + `ai/config/quotas.yaml`（`warn_ratio`/`critical_ratio`）→ 站内信 tenant_admin + 哈希链审计（`QUOTA/quota.warn`） | 租户成本运营：管理员当月即知用量越线，不等月账单；经分发渠道外推 IM |
+| **RSS 订阅采集** | 第一个真正出网通道：标准库 XML 解析（零新依赖）+ DOCTYPE/实体子集剥离防 XXE + `trust_env=False`（出网管控交给 Smokescreen 网络层，代码不旁路）+ 三段短事务编排（事务外出网不占连接池） | `modules/collection/rss.py` + `scheduler/rss_jobs.py`（每日 08:30）+ `POST /ai/collection/fetch-rss` | 竞对情报/招标公告订阅：新源登记即自动追踪，条目走既有复核流入 KB competitor 空间 |
+| **注入初筛** | 廉价确定性规则是污点模型的**入口增强而非替代**：黑名单可被绕过，但零 token、可解释（命中名进日志/审计）；命中即把行级 taint 提到 3，对齐 run 级 TAINT_CAP——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据 | `modules/collection/guard.py`（中英 12 模式）+ `ingest_items` 接线（`injection_flagged` 可观察） | 采集内容安全（四通道共用）：复核队列显示「注入嫌疑」徽标，人工复核有据 |
+| **对外只读 MCP Server** | 对外面 = 客户端两段闸的**镜像治理**：token 只存 sha256、scope 闭集（禁通配）、密级上限 L2 不返回 L3/L4、按 (tenant, client) 限速、逐调用留痕（`mcp_call_log`）、主体 membership 实时校验（禁用/离职即拒）——最小面 + 开关默认关 | `api/mcp_gateway.py`（`/api/v1/mcp-server/mcp`，Streamable HTTP）+ `sys_oauth_client`/`mcp_call_log`（迁移 `a3b5c7d9e1f3`）+ client 签发吊销 `/api/v1/mcp-server/clients` | 租户自有 Claude/Cursor/IDE 直接检索 CRM 知识库（`kb_search`/`kb_get`/`kb_stats`）；OAuth 2.1 全量与 crm.* scope 留 W3 |
+| **外部渠道分发** | 增强面非主链路：渠道未配置自动跳过、单渠道失败不传染（gather + 结果隔离）、生产出网须先登记 egress ACL | `modules/distribution/publisher.py`（webhook HMAC 签名 / 飞书 / Telegram 三发布器抽象）+ `scheduler/distribution_jobs.py`（周 AI 用量摘要，周一 09:05） | 周 AI 用量摘要与配额预警外推到 IM；月度绩效推送留扩展点 |
 
 ## 界面
 
@@ -66,7 +84,7 @@
 | 客户端 | React 19 + Vite + TS + shadcn/ui（token 化 + 原子机检）· React Native 0.88（双端原生）· 共享 TS 层 `@nova/shared` |
 | 服务端 | Python 3.12 模块化单体：FastAPI + SQLAlchemy 2 (async) + Pydantic v2；Taskiq 三档 + APScheduler |
 | 数据 | PostgreSQL 16（pgvector + pg_jieba + pg_trgm）· Valkey · SeaweedFS（S3） |
-| AI | Pydantic AI v2 编排（`ff_runner_pydantic` 三态开关，平台默认开 + 租户可回退；G2 200 条真实样本达标）+ 自研 LLM Gateway；开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
+| AI | Pydantic AI v2 编排（`ff_runner_pydantic` 三态开关，平台默认开 + 租户可回退；G2 200 条真实样本达标）+ 自研 LLM Gateway；`ai/runlog` run 事件流（`ff_run_event_log` 三态灰度，append-only + 纯函数折叠 + 重放式恢复）；开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
 | 观测/部署 | OpenTelemetry + Langfuse（自托管）+ Prometheus/Grafana/Loki/Alloy；Docker Compose 全栈（nginx/api/worker/scheduler/pg/valkey/s3/egress/langfuse） |
 
 选型唯一事实源是 [`TECH_DESIGN.md`](docs/design/TECH_DESIGN.md) §1——**依赖未登记即不可引入**，`check_manifest.py` 在 CI 阻断合并。
@@ -83,11 +101,12 @@ graph TB
     M --> NG
     W -. "开发态：vite 代理 :8000" .-> API
     M -. "开发态：adb reverse :18080→:8000<br/>（iOS 模拟器直连 :8000）" .-> API
-    NG --> API["api · FastAPI 模块化单体<br/>/api/v1 + /ws"]
-    API --> MOD["modules/<br/>CRM 业务模块"]
+    EXT["外部 AI 客户端<br/>Claude / Cursor / IDE"] -.->|MCP 只读三工具<br/>Bearer client token| API
+    NG --> API["api · FastAPI 模块化单体<br/>/api/v1 + /ws + mcp-server（只读对外）"]
+    API --> MOD["modules/<br/>CRM 业务模块 · 采集管道（RSS/注入初筛）<br/>渠道分发（webhook/飞书/TG）"]
     API --> RUL["rules/<br/>确定性规则引擎<br/>（禁止 import ai/）"]
-    API --> AIC["ai/<br/>Policy · Context · Evidence<br/>Copilot · Tools · Eval"]
-    API --> INF["infra/<br/>LLM Gateway · OTel<br/>限流 · 审计哈希链"]
+    API --> AIC["ai/<br/>Policy · Context · Evidence<br/>Copilot · Tools · Eval · Evolution<br/>Runlog（事件流/折叠/恢复）"]
+    API --> INF["infra/<br/>LLM Gateway · OTel<br/>限流 · 审计哈希链 · 配额预警"]
     API --> WSK["ws/<br/>WebSocket 扇出<br/>（Valkey pub/sub）"]
     API --> WRK["worker（Taskiq 三档）<br/>scheduler（APScheduler）"]
     WRK --> PG[("PostgreSQL 16<br/>pgvector · pg_jieba")]
@@ -103,10 +122,10 @@ graph TB
 
 ```text
 apps/web · apps/mobile          # React 19 SPA · React Native（Android + iOS 双端原生工程）
-server/api|modules|rules        # FastAPI 路由 · CRM 业务模块 · 确定性规则引擎（禁止 import ai/）
-server/ai|infra|worker          # agents/skills/tools/memory/evals · db/gateway/otel/audit · Taskiq/scheduler
+server/api|modules|rules        # FastAPI 路由（含对外只读 MCP 网关）· CRM 业务模块（采集/RSS/分发）· 确定性规则引擎（禁止 import ai/）
+server/ai|infra|worker          # agents/skills/tools/memory/evals/evolution/runlog · db/gateway/quota/lease/audit · Taskiq/scheduler
 server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本 · pytest（-m db 为 RLS 集成档）
-deploy/                         # compose / nginx / postgres / langfuse / observability / backup
+deploy/                         # compose / nginx / postgres / langfuse / observability / backup（egress 白名单）
 docs/                           # design（需求与架构）/ build（施工图）/ review（评审归档）
 tools/                          # E2E 测试 / 演示 MCP server
 ```
@@ -136,11 +155,11 @@ pnpm install && pnpm --filter @nova/web dev        # 前端
 
 | 命令 | 范围 |
 |---|---|
-| `make gate` | 静态机检（架构/契约/清单/未定义名/双端导出对齐/文件大小与静默 except 棘轮）+ deps-check + 红线评测 + 单测 |
+| `make gate` | 静态机检（架构/契约/清单/未定义名/双端导出对齐/文件大小与静默 except 棘轮/**fold 折叠纯函数**）+ deps-check + 红线评测 + 单测（含 flag 生效 API 级验证） |
 | `make gate-full` | gate + 治理列断言 + RLS 双租户 db 测试 + golden + E2E（需 compose 栈在跑） |
 | `make release-gate` | gate-full + 评测资产严格 lint + G1 门禁结论落库 |
 
-CI（`ci.yml`）跑 server gate、web build 与 Playwright 视觉回归、workspace tests、安全扫描（gitleaks / Trivy / SBOM）；`ios-build.yml` 在 macos-latest 验证 iOS 构建与登录链路。全部命令与代码边界见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代序泄漏进事件折叠类控制流）、web build 与 Playwright 视觉回归、workspace tests、安全扫描（gitleaks / Trivy / SBOM）；`ios-build.yml` 在 macos-latest 验证 iOS 构建与登录链路。全部命令与代码边界见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 文档
 
@@ -149,16 +168,20 @@ CI（`ci.yml`）跑 server gate、web build 与 Playwright 视觉回归、worksp
 | [`PRD.md`](docs/design/PRD.md) · [`TECH_DESIGN.md`](docs/design/TECH_DESIGN.md) | 功能全集与验收承诺 · 选型与表结构唯一事实源 |
 | [`AI_DESIGN.md`](docs/design/AI_DESIGN.md) + 五专项 | Skills / Tools·MCP / KB / Memory / Eval |
 | [`AI_SECURITY_DESIGN.md`](docs/design/AI_SECURITY_DESIGN.md) · [`OPS_DESIGN.md`](docs/design/OPS_DESIGN.md) | 安全基线 SG1–SG23 · 部署与运营 |
+| [`自进化机制迁移实施方案`](docs/review/NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md) | EV1–EV9 机制详述 / 实施记录 / 双端生效闭环（对标 self-evolving-agent-harness） |
+| [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（含 2026-12 五项工程化增量的实现明细） |
+| [`Agent 内核机制迁移实施方案`](docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md) | run 事件流 / 恢复语义 / 部分结算 / 因果树 / 裁决门 M1–M10 详述与实施记录（对标 prodagent；ADR-056/057、契约 C-10） |
 | [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR |
 
 在线阅读（含界面速览、门禁全表与文档索引）：[https://lilq.github.io/novacrm/](https://lilq.github.io/novacrm/)
 
 ## 项目状态与 Roadmap
 
-活跃开发中（160+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程与云端模拟器 E2E，并完成 CI 门禁加固。后续波次：
+活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的**五项工程化增量**（预算预警 / RSS 采集通道 / 注入初筛 / 对外只读 MCP Server / 渠道分发——设计思想与落点见上文增量对照表），并完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿）。后续波次：
 
-- [ ] W2：预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
-- [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 接入
+- [ ] W2：run 事件流转正（影子对账连续 7 天偏差 0 → flag on）/ 预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
+- [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 全量（**只读子集已先行**：`kb_search`/`kb_get`/`kb_stats` 三工具 + client 签发吊销已落地，OAuth 2.1 全量与 crm.* scope 待全量）
+- [ ] 自进化 P3 深化：paired 评测接真实 golden 跑批报告、改进闭环看板扩展（采纳率趋势）
 - [ ] 行业包（垂直行业）阶段模板覆盖
 
 详见 [`BUILD_ITERATIONS.md`](docs/build/BUILD_ITERATIONS.md)。

@@ -224,16 +224,18 @@ async def ensure_shadow_tenant(session, tier: str) -> tuple[int, int]:
     return tenant.id, user.id
 
 
-async def insert_leads(session, tenant_id: int, user_id: int, tier: str, rows: list[dict]) -> int:
-    """直插 CRM 线索（seed.py 同模式；--force 先清档）。"""
+async def insert_leads(session, tenant_id: int, user_id: int, tier: str, rows: list[dict],
+                       force: bool = False) -> int:
+    """直插 CRM 线索（seed.py 同模式；--force 先清档——压测累积的写链数据一并清掉）。"""
     existing = (await session.execute(select(func.count()).select_from(CrmLead).where(
         CrmLead.tenant_id == tenant_id, CrmLead.deleted_at.is_(None)))).scalar_one()
-    if existing >= len(rows) and existing > 0:
-        print(f"seed_perf: {tier} 已有 {existing} 条线索，跳过（--force 重置）")
-        return existing
-    if existing:
+    if existing and (force or existing >= len(rows)):
         await session.execute(delete(CrmLead).where(CrmLead.tenant_id == tenant_id))
         await session.flush()
+        if not force:
+            print(f"seed_perf: {tier} 清掉 {existing} 条旧线索后按档重灌")
+    elif existing:
+        print(f"seed_perf: {tier} 已有 {existing} 条线索（少于档位 {len(rows)}），补灌增量")
     from datetime import UTC, datetime, timedelta
 
     now = datetime.now(UTC)
@@ -273,7 +275,7 @@ async def ingest_kb_docs(tenant_id: int, user_id: int, docs: list[dict]) -> dict
         async with factory() as session:
             try:
                 await kb_mod.ingest_document(session, tenant_id,
-                                             {"user_id": user_id, "name": "seed_perf"},
+                                             (user_id, "seed_perf"),
                                              space_key=d["space_key"], title=d["title"],
                                              content=d["content"], doc_type="md", data_class=2)
                 await session.commit()
@@ -371,7 +373,7 @@ async def main() -> int:
     async with factory() as session:
         tenant_id, user_id = await ensure_shadow_tenant(session, args.tier)
         if params["leads"]:
-            n = await insert_leads(session, tenant_id, user_id, args.tier, leads)
+            n = await insert_leads(session, tenant_id, user_id, args.tier, leads, force=args.force)
             print(f"seed_perf: leads 落库 {n} 条（租户 {tenant_id}）")
     if params["kb"]:
         status = await ingest_kb_docs(tenant_id, user_id, docs)
