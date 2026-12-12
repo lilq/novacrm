@@ -119,7 +119,7 @@ graph TB
 ```text
 apps/web · apps/mobile          # React 19 SPA · React Native（Android + iOS 双端原生工程）
 server/api|modules|rules        # FastAPI 路由（含对外只读 MCP 网关）· CRM 业务模块（采集/RSS/分发）· 确定性规则引擎（禁止 import ai/）
-server/ai                       # skills/tools/memory/evals · evolution/（演化 worker·drafts）· paired_replay · skill_rollout · improvement_runs · skill_hash · stepup
+server/ai                       # skills/tools/memory/evals · evolution/（演化 worker·drafts）· runlog/（run 事件流·折叠·恢复·因果树）· paired_replay · skill_rollout · improvement_runs · skill_hash · stepup
 server/infra                    # db · llm_gateway · lease.py（定时任务租约 + fencing token）· otel · audit 哈希链
 server/worker                   # Taskiq 三档 broker · rollout_tasks（灰度守卫）· evolution_tasks（演化草案）· scheduler
 server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本（含 verify_evolution_chain.py 演练）· pytest（-m db 为 RLS 集成档，-m perf 为性能专项档）
