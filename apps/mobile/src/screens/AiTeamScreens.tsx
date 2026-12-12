@@ -35,6 +35,22 @@ interface AutoActionRow { id: string; status: string; diff: Record<string, unkno
 interface UsageRow { day: string; calls: number; tokens_in: number; tokens_out: number }
 interface PlanBundle { plans: PlanRow[]; auto_actions: AutoActionRow[] }
 
+// ADR-056/M6：因果瀑布数据面（GET /ai/gov/runs/{id}/trace）——与 PC AiTeam 同构
+interface TraceSpan { seq: number; kind: string; ts: string | null; duration_ms: number | null; run_id: number; payload: Record<string, unknown>; children: TraceSpan[] }
+interface TraceResp {
+  view: { status: string; resume_count: number; event_count: number; degraded: boolean; suspend_reason: string | null };
+  trace: { span_count: number; spans: TraceSpan[] };
+}
+
+const KIND_LABEL: Record<string, string> = {
+  RUN_STARTED: "运行开始", RUN_COMPLETED: "运行完成", RUN_FAILED: "运行失败",
+  RUN_INTERRUPTED: "挂起(等人)", RUN_RESUMED: "恢复执行", INTENT_CLASSIFIED: "意图分类",
+  INTENT_VERIFIED: "意图裁决", PROPOSAL_CREATED: "提案产出", TOOL_CALLED: "工具调用",
+  TOOL_RESULT: "工具结果", PLAN_LIFECYCLE: "Plan 流转", DELEGATION: "委派",
+  ARTIFACT_WRITTEN: "产物落盘", EVAL_VERDICT: "结果验收", STATE_DELTA: "状态变更",
+};
+const TRACE_SPAN_KEYS = ["tool_id", "outcome", "to", "op", "verdict", "reason", "plan_id", "classify_mode", "resumed_by"];
+
 const PLAN_STATUS: Record<string, [string, string, string]> = {
   pending: ["待确认", "#fef3c7", extraColors.warning], executed: ["已执行", extraColors.successBg, extraColors.success],
   execution_failed: ["执行失败", extraColors.dangerBg, extraColors.dangerStrong], accepted: ["已接受", "#dbeafe", colors.accentForeground],
@@ -53,6 +69,8 @@ export function AiTeamScreen() {
   const [plans, setPlans] = useState<PlanBundle | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [openRun, setOpenRun] = useState<string | null>(null);
+  const [trace, setTrace] = useState<TraceResp | null>(null);
+  const [traceRun, setTraceRun] = useState<string | null>(null);
   const e = useErr();
 
   const load = useCallback(async () => {
@@ -77,6 +95,23 @@ export function AiTeamScreen() {
     e.setMsg({ ok: true, text: "已撤销(回滚目标对象)" });
     setPlans(await apiGet<PlanBundle>("/ai/gov/plans"));
   }, "撤销失败");
+  // ADR-056/M6：因果瀑布——ai_run_events 的 1:1 投影（404 = 无事件流，如实提示不伪造）
+  const toggleTrace = (id: string) => e.wrap(async () => {
+    if (traceRun === id) { setTraceRun(null); setTrace(null); return; }
+    setTraceRun(id); setTrace(null);
+    setTrace(await apiGet<TraceResp>(`/ai/gov/runs/${id}/trace`));
+  }, "该 run 无事件流(off 期间产生;开启 ff_run_event_log 后新 run 可见)");
+
+  const renderSpan = (span: TraceSpan, depth: number): React.ReactNode => (
+    <View key={`${span.run_id}-${span.seq}`} style={{ paddingLeft: depth * 14, marginTop: 2 }}>
+      <Text style={S.meta}>
+        <Text style={[S.badge, { backgroundColor: span.kind === "RUN_FAILED" ? extraColors.dangerBg : span.kind === "RUN_COMPLETED" ? extraColors.successBg : span.kind === "RUN_RESUMED" || span.kind === "RUN_INTERRUPTED" ? "#fef3c7" : colors.secondary, color: span.kind === "RUN_FAILED" ? extraColors.dangerStrong : span.kind === "RUN_COMPLETED" ? extraColors.success : span.kind === "RUN_RESUMED" || span.kind === "RUN_INTERRUPTED" ? extraColors.warning : colors.mutedForeground, overflow: "hidden" }]}>{" "}{KIND_LABEL[span.kind] ?? span.kind}{" "}</Text>
+        {" "}{Object.entries(span.payload ?? {}).filter(([k]) => TRACE_SPAN_KEYS.includes(k)).map(([k, v]) => `${k}=${v}`).join(" · ") || "-"}
+        {span.duration_ms != null ? ` · +${span.duration_ms}ms` : ""}
+      </Text>
+      {span.children.map((c) => renderSpan(c, depth + 1))}
+    </View>
+  );
 
   return (
     <View style={{ flex: 1 }}>
@@ -134,6 +169,16 @@ export function AiTeamScreen() {
                   </View>
                 )}
               </>
+            )}
+            {/* ADR-056/M6：因果瀑布（与 PC P42 同构） */}
+            <TouchableOpacity onPress={() => void toggleTrace(r.id)}>
+              <Text style={{ fontSize: 12, color: colors.primary, marginTop: 4 }}>{traceRun === r.id ? "收起因果瀑布 ▴" : "因果瀑布 ▾"}</Text>
+            </TouchableOpacity>
+            {traceRun === r.id && (
+              <View style={S.detailBox}>
+                <Text style={S.meta}>事件 {trace?.trace.span_count ?? "-"} 条 · 折叠态 {trace?.view.status ?? "-"} · 恢复 {trace?.view.resume_count ?? 0} 次{trace?.view.suspend_reason ? ` · 挂起:${trace.view.suspend_reason}` : ""}</Text>
+                {(trace?.trace.spans ?? []).map((s) => renderSpan(s, 0))}
+              </View>
             )}
           </View>
         ))}

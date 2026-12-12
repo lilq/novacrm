@@ -1,9 +1,9 @@
 {
   "ai/copilot.py": 714,
   "ai/plan_service.py": 864,
-  "ai/skill_registry.py": 696,
+  "ai/skill_registry.py": 747,
   "ai/tools/registry.py": 822,
-  "api/routes/ai_gov.py": 753,
+  "api/routes/ai_gov.py": 824,
   "api/routes/approval.py": 518,
   "api/routes/auth.py": 656,
   "api/routes/bid.py": 1474,
@@ -17,10 +17,10 @@
   "modules/crm/service.py": 1305,
   "modules/group/service.py": 567,
   "modules/kb/service.py": 946,
-  "modules/memory/service.py": 849,
+  "modules/memory/service.py": 904,
   "modules/perf/service.py": 744,
   "modules/security/service.py": 501,
   "packages/api-client/src/generated.ts": 18523,
-  "scheduler/main.py": 1091,
+  "scheduler/main.py": 1138,
   "worker/trigger_tasks.py": 1050
 }

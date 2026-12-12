@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import asyncio
 
-from taskiq_redis import ListQueueBroker
-
 from infra import llm_gateway
 
 # 阶段 3.4：runner 三态开关的读取器在启动时注入（`ai/` 不能 import `modules/*`，分层红线）。
@@ -29,29 +27,18 @@ try:  # pragma: no cover - 装配代码
     configure_flag_reader(_is_flag_value)
 except ImportError:  # pragma: no cover
     pass
-from infra.config import get_settings
 from modules.identity.service import is_flag_on
 
-FILE_QUEUE = "file-worker"
+# broker 实例集中定义（W3.4 棘轮拆分：make_broker/四实例见 worker/broker.py）
+from .broker import FILE_QUEUE, batch_broker, broker, file_broker, standard_broker
+
+# EV5/EV7 任务注册副作用（taskiq task 装饰器在 import 时绑定 broker；任务体见各自模块）
+from .evolution_tasks import skill_evolution_weekly  # noqa: F401,E402
+from .rollout_tasks import skill_rollout_guard  # noqa: F401,E402
 PARSE_TIMEOUT_S = 600       # 单个解析类任务时长上限（防解析型 DoS）
 POOL_WAIT_S = 600           # 本地池打满时「排队中」的最长等待（〔D44〕：只排队，不溢出云端）
 EXTRACT_TIMEOUT_S = 180     # 记忆抽取时长上限（一次结构化抽取 + 候选校验；超时即失败，不占隔离队列）
 
-
-def _make_broker(queue_name: str | None = None) -> ListQueueBroker:
-    # socket_timeout=None：redis-py 8 阻塞池默认 5s 读超时，会打断 brpop 长阻塞（worker 崩溃循环根因，
-    # 2026-11-22 修复——此前 worker 静默 crash-loop，接 scheduler 调度后才暴露）
-    kwargs: dict = {"url": get_settings().valkey_url, "socket_timeout": None}
-    if queue_name:
-        kwargs["queue_name"] = queue_name
-    return ListQueueBroker(**kwargs)
-
-
-broker = _make_broker()               # 交互队列（默认队列名 taskiq，与存量部署一致）
-file_broker = _make_broker(FILE_QUEUE)  # 解析隔离队列（仅 file-worker 容器消费）
-# B-W04 三档（〔O10/O31〕）：worker-standard / worker-batch 容器各消费同名队列
-standard_broker = _make_broker("standard")
-batch_broker = _make_broker("batch")
 
 # 〔D44〕local_only 溢出断言的租户判定：worker 是独立进程，同样要把开关查询注入网关
 # （API 进程在 api/router.py 注入；两处组装方一致，否则 worker 侧的抽取/纪要会绕过断言）。
@@ -379,7 +366,7 @@ async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, a
     from infra.log import get_logger
     from modules.identity.service import is_flag_on, resolve_membership
     from modules.memory.extract import AUTHOR_AGENT, extract_candidates
-    from modules.memory.service import commit_candidates
+    from modules.memory.service import attach_before_hashes, commit_candidates
 
     log = get_logger("file-worker")
     started = time.monotonic()
@@ -427,6 +414,9 @@ async def memory_extract(tenant_id: int, run_id: str, user_id: int, text: str, a
                                                  skill_body=resolved.body, skill_version=resolved.version,
                                                  skill_data_class=resolved.max_data_class,
                                                  exclude_keys=exclude)
+                # EV3：注入抽取时现行值哈希（乐观锁基准）——commit 侧据此拒绝 stale 覆盖
+                cands = await attach_before_hashes(session, tenant_id=tenant_id, candidates=cands,
+                                                   anchor_refs=anchors, owner_mid=principal.membership_id)
                 stats = await commit_candidates(session, p=principal, run_id=int(run_id), author_agent=AUTHOR_AGENT,
                                                sources=[{"kind": "member", "text": text}], source_taint=source_taint,
                                                candidates=cands)
@@ -475,3 +465,6 @@ async def _run_trigger_impl(tenant_id: int, card: dict) -> dict:
 run_trigger = broker.task(_run_trigger_impl)
 run_trigger_std = standard_broker.task(_run_trigger_impl)
 run_trigger_batch = batch_broker.task(_run_trigger_impl)
+
+
+

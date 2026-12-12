@@ -1,5 +1,8 @@
 # 评审文档归档
 
+- `NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md`——对标自进化教学项目的机制迁移方案 v1.1（**已实施**）：EV1–EV9 九项全部落地（paired replay 严格增益门/发布哈希强校验/记忆乐观锁与修订链/记忆只供对照原则/请求级分桶灰度守卫/改进闭环证据链/半自动 Skill 演化 worker/逐笔授权/lease 续跑），§9.1 十项实施期调整（含 sync_registry 升版本缺陷修复）；单测 +71、迁移 5 个（head ac3d4e5f6a7b8）、业务连通演练 `scripts/verify_evolution_chain.py` 12/12；3 项文件大小既有漂移（plan_service/copilot/AiTeamScreens）保持红待责任方处置
+- `NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`——对标 prodagent 运行时内核的机制迁移方案 v1.0：M1–M10 十项（事件流/重放恢复/确定性测试/回放观测等）与 S0–S5 六阶段，核心增量 `ai_run_events` append-only 事件流 + 单一折叠入口 RunRecorder.apply
+
 - `NovaCRM_三项未完成能力实施计划_20261210.md`——README 三处标注（shadcn/ui / Pydantic AI / 双端 1:1）的落地计划 v2：实测基线、阶段 0 度量与门禁基建、token 化与 55 路由六波迁移、runner 治理上下文与 shadow→canary→default、双端〔R6〕口径，含 10 项独立评审勘误
 - `NovaCRM_三项未完成能力验证报告_20261210.md`——对上述计划的**独立验证报告**：逐条实测矩阵（0.1–5）、14 项验证中发现并修复的缺陷（含 shadow 双跑 ImportError、G4 门禁空数据放行、legacy ok 口径不一致）、3.3 转默认的结构性阻塞链与复验命令
 - `NovaCRM_本地无Docker部署问题清单与解决方案_20261209.md`——WSL2 免 Docker/免 root 原生部署实录(1122→1208 四轮迭代)：3 项代码级问题(bigint_safe 分块/@nova 依赖未声明/模拟器明文放行)与 20 项环境问题清单、一键脚本与运行时注意事项

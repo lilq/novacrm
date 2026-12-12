@@ -12,7 +12,7 @@ interface SourceRow { id: string; name: string; kind: string; scope_key: string;
 interface FetchLogRow { id: string; source: string; trigger: string; status: string; items_new: number; items_review: number; error: string | null; started_at: string }
 interface ReviewRow { id: string; title: string; confidence: number | null; source_url: string | null; taint: number; source_name: string; time: string }
 
-const KIND: Record<string, string> = { manual: "手动粘贴", mcp: "MCP 连接器", http_import: "HTTP 导入" };
+const KIND: Record<string, string> = { manual: "手动粘贴", mcp: "MCP 连接器", http_import: "HTTP 导入", rss_import: "RSS 订阅" };
 const SCOPE: Record<string, string> = { competitor: "竞对情报", policy: "政策", tender_notice: "招标公告" };
 const FSTATUS: Record<string, [string, "green" | "red"]> = { ok: ["成功", "green"], failed: ["失败", "red"] };
 
@@ -42,6 +42,9 @@ export default function Collection() {
     mutationFn: () => {
       const src = (sources.data?.data ?? []).find((s) => s.id === sourceId);
       if (!src) throw new ApiError("COMMON.INVALID", 422, undefined, "请先选择采集源");
+      if (src.kind === "rss_import") {  // P1-2:RSS 源直接从订阅地址拉取(无需粘贴)
+        return api.post("/ai/collection/fetch-rss", { source_id: Number(src.id), trigger: "manual" });
+      }
       const items = paste.trim().split("\n").filter(Boolean).slice(0, 50).map((line) => {
         const c = line.split("|").map((s) => s.trim());
         return { title: c[0] ?? "", content: c[1] ?? "", source_url: c[2] || undefined };
@@ -49,7 +52,7 @@ export default function Collection() {
       if (!items.length) throw new ApiError("COMMON.INVALID", 422, undefined, "没有可抓取的条目(格式:标题 | 内容 | URL)");
       return api.post("/ai/collection/fetch", { source_id: Number(src.id), items, trigger: "manual" });
     },
-    onSuccess: () => { m.ok("抓取完成:新条目进库,低置信(confidence<80)自动进复核队列"); setPaste(""); void qc.invalidateQueries({ queryKey: ["col-logs"] }); },
+    onSuccess: () => { m.ok("抓取完成:新条目进库,低置信(confidence<80)自动进复核队列;注入初筛命中条目污点标记(taint=3)"); setPaste(""); void qc.invalidateQueries({ queryKey: ["col-logs"] }); void qc.invalidateQueries({ queryKey: ["col-review"] }); },
     onError: (e) => m.err(e, "抓取失败"),
   });
   const reviewMut = useMutation({
@@ -58,6 +61,7 @@ export default function Collection() {
     onSuccess: (_d, vars) => { m.ok(vars.approve ? "已采纳入库" : "已拒绝"); void qc.invalidateQueries({ queryKey: ["col-review"] }); },
     onError: (e) => m.err(e, "复核失败"),
   });
+  const selectedKind = (sources.data?.data ?? []).find((s) => s.id === sourceId)?.kind ?? "";
 
   return (
     <div className="space-y-4">
@@ -102,11 +106,13 @@ export default function Collection() {
                 {(sources.data?.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </NativeSelect>
               <Button className={BTN} disabled={!sourceId || fetchNow.isPending} onClick={() => fetchNow.mutate()}>
-                {fetchNow.isPending ? "抓取中…" : "手动抓取"}
+                {fetchNow.isPending ? "抓取中…" : selectedKind === "rss_import" ? "拉取 RSS" : "手动抓取"}
               </Button>
-              <span className="text-xs text-gray-400">MCP 连接器来源由调度扫描;粘贴形态每行「标题 | 内容 | URL」,≤50 条。</span>
+              <span className="text-xs text-gray-400">{selectedKind === "rss_import"
+                ? "RSS 源点击「拉取 RSS」即从订阅地址抓取(每日 08:30 亦自动拉取);新源域名须在 egress 白名单登记。"
+                : "MCP 连接器来源由调度扫描;粘贴形态每行「标题 | 内容 | URL」,≤50 条。"}</span>
             </div>
-            <Textarea className={`${INPUT} w-full h-24 font-mono text-xs`} placeholder={"竞对中标某幕墙工程公告 | 全文内容… | https://example.com/ggzy/1"} value={paste} onChange={(e) => setPaste(e.target.value)} />
+            {selectedKind !== "rss_import" && <Textarea className={`${INPUT} w-full h-24 font-mono text-xs`} placeholder={"竞对中标某幕墙工程公告 | 全文内容… | https://example.com/ggzy/1"} value={paste} onChange={(e) => setPaste(e.target.value)} />}
           </div>
           <div className={`${CARD} overflow-hidden`}>
             <Table className="w-full text-sm">
@@ -146,7 +152,7 @@ export default function Collection() {
                     {r.source_url && <a href={r.source_url} target="_blank" rel="noreferrer" className="text-xs text-primary underline ml-1">来源 ↗</a>}
                   </TableCell>
                   <TableCell className={TD}><Badge tone={(r.confidence ?? 0) < 50 ? "red" : "amber"}>{r.confidence != null ? r.confidence.toFixed(0) : "-"}</Badge></TableCell>
-                  <TableCell className={TD}>{r.taint > 0 ? <Badge tone="amber">污染 {r.taint}</Badge> : "-"}</TableCell>
+                  <TableCell className={TD}>{r.taint >= 3 ? <Badge tone="red">注入嫌疑({r.taint})</Badge> : r.taint > 0 ? <Badge tone="amber">污染 {r.taint}</Badge> : "-"}</TableCell>
                   <TableCell className={TD}>{r.source_name}</TableCell>
                   <TableCell className={`${TD} text-muted-foreground`}>{fmtTime(r.time)}</TableCell>
                   <TableCell className={TD}>
@@ -171,7 +177,7 @@ export default function Collection() {
           <NativeSelect className={`${INPUT} w-full`} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
             {Object.entries(KIND).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </NativeSelect>
-          {form.kind !== "manual" && <Input className={`${INPUT} w-full`} placeholder="端点 URL(mcp/http_import 必填)" value={form.endpoint_url} onChange={(e) => setForm({ ...form, endpoint_url: e.target.value })} />}
+          {form.kind !== "manual" && <Input className={`${INPUT} w-full`} placeholder={form.kind === "rss_import" ? "RSS 订阅地址(http/https,出网须在 egress 白名单登记)" : "端点 URL(mcp/http_import 必填)"} value={form.endpoint_url} onChange={(e) => setForm({ ...form, endpoint_url: e.target.value })} />}
           <NativeSelect className={`${INPUT} w-full`} value={form.scope_key} onChange={(e) => setForm({ ...form, scope_key: e.target.value })}>
             {Object.entries(SCOPE).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </NativeSelect>

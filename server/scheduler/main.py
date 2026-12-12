@@ -29,19 +29,33 @@ FIRST_RUN_DELAY_S = 60
 
 
 async def enqueue_rules_for_all_tenants() -> int:
-    """发现活跃租户并逐个入队规则作业；返回租户数。"""
+    """发现活跃租户并逐个入队规则作业；返回租户数。
+
+    EV9 lease：公海回收/到期预警重复入队 = 客户收到重复通知——多实例/重启重叠时
+    「不确定派发绝不重发」（对标 harness recovery_resume），抢不到租约即整轮跳过。
+    """
+    from infra.lease import acquire_lease
     from modules.identity.models import SysTenant
     from worker.main import run_rules_for_tenant
 
-    factory = get_session_factory()
-    async with factory() as session:
-        tenants = (
-            await session.execute(select(SysTenant.id).where(SysTenant.status != 4).order_by(SysTenant.id))
-        ).scalars().all()
-    for tid in tenants:
-        await run_rules_for_tenant.kiq(int(tid))  # worker 消费；kiq 仅入队不阻塞
-    log.info("rules enqueued", tenants=len(tenants))
-    return len(tenants)
+    async with acquire_lease("job:rules_enqueue", ttl_s=600) as lease:
+        if lease is None:
+            log.info("rules enqueue skipped（他实例持有租约）")
+            return 0
+        factory = get_session_factory()
+        async with factory() as session:
+            tenants = (
+                await session.execute(select(SysTenant.id).where(SysTenant.status != 4).order_by(SysTenant.id))
+            ).scalars().all()
+        n = 0
+        for tid in tenants:
+            if not await lease.check():  # EV9 fencing：已被接管 → 立即停止派发
+                log.warning("rules enqueue fence lost（旧实例自杀）", fence=lease.fence)
+                break
+            await run_rules_for_tenant.kiq(int(tid))  # worker 消费；kiq 仅入队不阻塞
+            n += 1
+        log.info("rules enqueued", tenants=n, fence=lease.fence)
+        return n
 
 
 PENDING_JOBS_INTERVAL_MIN = 10
@@ -188,30 +202,40 @@ OFFBOARD_FREEZE_DAYS = 90
 async def memory_daily_jobs() -> dict:
     """记忆每日作业（I7；MEMORY §8）：逐租户执行 TTL 过期/清墓碑、近重复合并、离职成员的 user scope 记忆清除。
 
-    需要更新**其他成员**的个人记忆行：会话显式带 app.system_job=1（仅作业会话；见迁移 d5f9b3c7a1e2 的限制性策略）。"""
+    需要更新**其他成员**的个人记忆行：会话显式带 app.system_job=1（仅作业会话；见迁移 d5f9b3c7a1e2 的限制性策略）。
+    EV9 lease：双实例重叠执行会产生重复过期/合并/清除动作——租约防并发，fence 防迟到写入。
+    """
+    from infra.lease import acquire_lease
     from sqlalchemy import text as sql_text
 
     from modules.memory import service as memory
 
     total = {"expired": 0, "purged": 0, "merged": 0, "offboard_purged": 0}
-    for tid in await _active_tenant_ids():
-        async with tenant_session(tid, **{"app.system_job": "1"}) as session:
-            ttl = await memory.ttl_job(session, tid)
-            merged = await memory.consolidate(session, tid)
-            # 离职冻结 90 天后清除其 user scope 记忆正文（可配置 ≤180 天）
-            purged = (await session.execute(sql_text("""
-                UPDATE agent_memory m SET value_text = '', embedding = NULL, evidence = '[]'::jsonb,
-                       status = 4, gmt_modify_time = now()
-                WHERE m.tenant_id = :t AND m.scope_type = 4 AND m.status IN (0, 1)
-                  AND EXISTS (SELECT 1 FROM sys_membership ms WHERE ms.id = m.owner_mid
-                                AND ms.tenant_id = m.tenant_id AND ms.status = 3
-                                AND ms.left_at IS NOT NULL AND ms.left_at < now() - interval '90 days')"""),
-                {"t": tid})).rowcount
-            await session.commit()
-            total["expired"] += ttl["expired"]
-            total["purged"] += ttl["purged"]
-            total["merged"] += merged
-            total["offboard_purged"] += purged
+    async with acquire_lease("job:memory_daily", ttl_s=1800) as lease:
+        if lease is None:
+            log.info("memory daily skipped（他实例持有租约）")
+            return total
+        for tid in await _active_tenant_ids():
+            if not await lease.check():  # EV9 fencing：已被接管 → 立即停止写入
+                log.warning("memory daily fence lost（旧实例自杀）", fence=lease.fence)
+                break
+            async with tenant_session(tid, **{"app.system_job": "1"}) as session:
+                ttl = await memory.ttl_job(session, tid)
+                merged = await memory.consolidate(session, tid)
+                # 离职冻结 90 天后清除其 user scope 记忆正文（可配置 ≤180 天）
+                purged = (await session.execute(sql_text("""
+                    UPDATE agent_memory m SET value_text = '', embedding = NULL, evidence = '[]'::jsonb,
+                           status = 4, gmt_modify_time = now()
+                    WHERE m.tenant_id = :t AND m.scope_type = 4 AND m.status IN (0, 1)
+                      AND EXISTS (SELECT 1 FROM sys_membership ms WHERE ms.id = m.owner_mid
+                                    AND ms.tenant_id = m.tenant_id AND ms.status = 3
+                                    AND ms.left_at IS NOT NULL AND ms.left_at < now() - interval '90 days')"""),
+                    {"t": tid})).rowcount
+                await session.commit()
+                total["expired"] += ttl["expired"]
+                total["purged"] += ttl["purged"]
+                total["merged"] += merged
+                total["offboard_purged"] += purged
     log.info("memory daily jobs done", **total)
     return total
 
@@ -539,6 +563,19 @@ async def eval_judge_drift_job() -> dict:
     return {"ok": not any(r["uncalibrated"] for r in results.values()), "results": results}
 
 
+_BATCH_TASKS = {  # EV5/EV7：batch 任务名 → 模块路径（延迟导入避开 scheduler→worker 装配环）
+    "skill_rollout_guard": ("worker.rollout_tasks", "skill_rollout_guard"),
+    "skill_evolution_weekly": ("worker.evolution_tasks", "skill_evolution_weekly"),
+}
+
+
+async def _kiq_batch(task_name: str) -> None:
+    """按名派发 batch 任务到 worker 队列（kiq 仅入队，执行在 worker 容器）。"""
+    mod_path, attr = _BATCH_TASKS[task_name]
+    module = __import__(mod_path, fromlist=[attr])
+    await getattr(module, attr).kiq()
+
+
 async def main() -> None:
     setup_logging(get_settings().log_level)
     log.info("scheduler starting", env=get_settings().env)
@@ -718,6 +755,14 @@ async def main() -> None:
     scheduler.add_job(  # AI_EVAL §5.2：G4 灰度指标判定（每小时；超阈值自动回滚标记）
         eval_g4_job,
         "cron", minute=35, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # EV5：灰度守卫评估（每小时第 5 分；分桶权重守卫 + 停投/扩量状态机）
+        lambda: _kiq_batch("skill_rollout_guard"),
+        "cron", minute=5, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(  # EV7：半自动 Skill 演化（每周一 06:30 产候选草案；flag off 时任务空转）
+        lambda: _kiq_batch("skill_evolution_weekly"),
+        "cron", day_of_week="mon", hour=6, minute=30, max_instances=1, coalesce=True,
     )
     scheduler.add_job(  # AI_EVAL §7.5：judge 月度漂移复检（每月 1 日 06:10）
         eval_judge_drift_job,

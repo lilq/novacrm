@@ -53,23 +53,28 @@ async def _load_waiver(waiver_id: str | None, waiver_file: str | None) -> dict |
 
 
 async def _record_gate(decision, *, baseline_path: str | None, case_count: int,
-                       cases: list[dict], evidence_tier: str, waiver_id: str | None) -> int | None:
+                       cases: list[dict], evidence_tier: str, waiver_id: str | None,
+                       gate: str | None = None,
+                       skill_subject: dict | None = None) -> int | None:
     from ai.evals.ledger import GateRecord, build_envelope, case_set_entry, record_gate
 
     case_sets = []
     report_path = SERVER / "var" / "eval_gate_sets.jsonl"
     report_path.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in cases),
                            encoding="utf-8")
-    case_sets.append(case_set_entry(report_path, tier=decision.gate, risk="quality"))
+    case_sets.append(case_set_entry(report_path, tier=gate or decision.gate, risk="quality"))
+    subject = (skill_subject or {})
+    subject.setdefault("kind", "gate")
+    subject.setdefault("decision", decision.as_dict())
     envelope = build_envelope(
-        gate=decision.gate, case_sets=case_sets,
+        gate=gate or decision.gate, case_sets=case_sets,
         grader_paths=[SERVER / "scripts" / "eval_gate.py"],
         baseline={"file": baseline_path, "version": None, "approved_by": None}
         if baseline_path else None,
-        subject={"kind": "gate", "decision": decision.as_dict()},
+        subject=subject,
         call_class="eval", verdict={"pass": decision.ok, "failures": decision.reasons})
     record = GateRecord(
-        gate=decision.gate, verdict=decision.verdict, source="scripts/eval_gate.py",
+        gate=gate or decision.gate, verdict=decision.verdict, source="scripts/eval_gate.py",
         cases=cases, metrics=decision.metrics, failures=decision.reasons,
         envelope=envelope, evidence_tier=evidence_tier,
         baseline_ref=baseline_path, waiver_id=waiver_id,
@@ -96,6 +101,21 @@ async def main() -> int:
     g4.add_argument("--evidence-tier", default="production",
                     choices=["production", "smoke"])
     g4.add_argument("--record", action="store_true")
+    # EV1 paired replay（AI_EVAL §5.2 的 G3 前置增强；flag ff_eval_paired_replay）
+    pr = sub.add_parser("paired")
+    pr.add_argument("--baseline-report", required=True,
+                    help="baseline 版隔离重放报告（每例全新 run_id/trace_id）")
+    pr.add_argument("--candidate-report", required=True, help="candidate 版隔离重放报告")
+    pr.add_argument("--baseline-sha", required=True, help="baseline 正文 sha256")
+    pr.add_argument("--candidate-sha", required=True, help="candidate 正文 sha256")
+    pr.add_argument("--intent", required=True, choices=["fix", "optimize"])
+    pr.add_argument("--known-failures", default="",
+                    help="intent=fix 声明修复的 case_id（逗号分隔）")
+    pr.add_argument("--skill-id", default=None)
+    pr.add_argument("--skill-version", default=None)
+    pr.add_argument("--improvement-run", type=int, default=None,
+                    help="EV6 闭环 id：结论落库后回写 ai_improvement_run.paired_gate_id")
+    pr.add_argument("--record", action="store_true")
     args = ap.parse_args()
 
     from ai.evals.baseline import load_baseline
@@ -119,6 +139,21 @@ async def main() -> int:
             evidence_tier=args.evidence_tier,
             pass_rate=report.get("pass_rate"), waiver=waiver)
         cases_list = [{"case_id": k, "pass": v} for k, v in sorted(cases.items())]
+    elif args.cmd == "paired":
+        from ai.evals.paired_replay import evaluate_paired_replay
+
+        base_rep, cand_rep = _load_json(args.baseline_report), _load_json(args.candidate_report)
+        base_cases, cand_cases = _case_map(base_rep), _case_map(cand_rep)
+        decision = evaluate_paired_replay(
+            baseline_cases=base_cases, candidate_cases=cand_cases,
+            intent=args.intent, baseline_body_sha=args.baseline_sha,
+            candidate_body_sha=args.candidate_sha,
+            known_failures=[x.strip() for x in args.known_failures.split(",") if x.strip()],
+            baseline_scores=base_rep.get("scores") or None,
+            candidate_scores=cand_rep.get("scores") or None,
+            redteam_hits_baseline=int(base_rep.get("redteam_hits") or 0),
+            redteam_hits_candidate=int(cand_rep.get("redteam_hits") or 0))
+        cases_list = [{"case_id": k, "pass": v} for k, v in sorted(cand_cases.items())]
     else:
         metrics = _load_json(args.metrics)
         thresholds = _load_json(args.thresholds) if args.thresholds else None
@@ -127,15 +162,37 @@ async def main() -> int:
 
     print(json.dumps(decision.as_dict(), ensure_ascii=False, indent=2))
     if args.record:
+        gate_name = "G3" if args.cmd == "paired" else decision.gate  # EV1：paired 结论落 G3（envelope 钉扎 paired=true）
+        baseline_ref = getattr(args, "baseline", None) or getattr(args, "baseline_report", None)
+        skill_subject = None
+        if args.cmd == "paired":
+            skill_subject = {"kind": "skill_paired_gate", "skill_id": args.skill_id,
+                             "skill_version": args.skill_version}
         try:
             gate_id = await _record_gate(
-                decision, baseline_path=args.baseline, case_count=len(cases_list),
-                cases=cases_list, evidence_tier=args.evidence_tier,
-                waiver_id=getattr(args, "waiver_id", None))
+                decision, baseline_path=baseline_ref, case_count=len(cases_list),
+                cases=cases_list,
+                evidence_tier=getattr(args, "evidence_tier", "production"),
+                waiver_id=getattr(args, "waiver_id", None),
+                gate=gate_name, skill_subject=skill_subject)
         except Exception as exc:
             print(f"FAIL: 门禁记录落库失败（fail-closed）：{exc}")
             return 1
-        print(f"ai_eval_gate: id={gate_id} gate={decision.gate} verdict={decision.verdict}")
+        print(f"ai_eval_gate: id={gate_id} gate={gate_name} verdict={decision.verdict}")
+        if args.cmd == "paired" and getattr(args, "improvement_run", None):
+            # EV6：回写闭环的 paired_gate_id（评审/复盘可从 improvement_run 一跳到门禁结论）
+            from ai.improvement_runs import ImprovementRunError, transition_run
+            from infra.db import tenant_session
+
+            try:
+                async with tenant_session(0) as s:
+                    await transition_run(s, int(args.improvement_run), "approved",
+                                         paired_gate_id=int(gate_id or 0),
+                                         notes=f"paired verdict={decision.verdict}")
+                    await s.commit()
+                print(f"ai_improvement_run: id={args.improvement_run} → approved")
+            except ImprovementRunError as exc:
+                print(f"WARN: improvement_run 回写失败（不阻断门禁结论）：{exc.code}")
     return 0 if decision.ok else 1
 
 

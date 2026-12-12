@@ -78,6 +78,7 @@ nav:
       - 知识库: design/AI_KB_DESIGN.md
       - 记忆: design/AI_MEMORY_DESIGN.md
       - 评测: design/AI_EVAL_DESIGN.md
+      - 性能测试: design/PERF_DESIGN.md
       - 安全基线: design/AI_SECURITY_DESIGN.md
       - 部署运营: design/OPS_DESIGN.md
   - 施工与治理:

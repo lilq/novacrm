@@ -32,6 +32,9 @@ from ai.ledger import Base
 from ai.skill_config import (AUTONOMY_ORDER, COOLING_HOURS, OVERLAY_PATCH_KEYS,
                              OVERLAY_STATES, SKILL_STATUSES, TIGHTEN_KEYS)
 from ai.skill_loader import SkillSpec, get_skill, load_skills
+from ai.skill_hash import (assert_body_consistent as _assert_body_consistent,
+                             assert_publishable as _assert_publishable,
+                             body_digest as _body_digest)
 from infra.db import AuditMixin
 from infra.log import get_logger
 
@@ -90,6 +93,8 @@ class AiSkill(Base, AuditMixin):
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     superseded_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     quarantine_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # EV5 请求级分桶灰度策略：{bps, expand_steps, guards, consecutive_ok_windows}；NULL = 未灰度（行为不变）
+    gray_policy: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class AiSkillOverlay(Base, AuditMixin):
@@ -176,7 +181,7 @@ def _spec_row(spec: SkillSpec, status: str, now: datetime) -> AiSkill:
     return AiSkill(
         skill_id=spec.skill_id, version=spec.version, domain=spec.domain,
         agents=list(spec.agents), status=status, frontmatter=frontmatter,
-        body_hash=hashlib.sha256(spec.body.strip().encode()).hexdigest(),
+        body_hash=_body_digest(spec.body),
         body_ref=None, refs={}, constraints={}, acceptance=dict(spec.acceptance),
         model_binding={}, author_user_id=None, approved_by=spec.approved_by,
         gray_tenants=[], published_at=now if status in ("active", "gray", "deprecated") else None,
@@ -205,13 +210,20 @@ async def sync_registry(session: AsyncSession, *, commit: bool = True) -> dict:
     for skill_id, versions in by_skill.items():
         known = [v for v in versions if (skill_id, v.version) in existing]
         if not known:
-            versions_sorted = sorted(versions, key=lambda s: _version_num(s.version))
-            highest = versions_sorted[-1].version
-            for spec in versions_sorted:
-                status = "active" if spec.version == highest else "deprecated"
-                session.add(_spec_row(spec, status, now))
-                inserted += 1
-            continue
+            # Git 升版本后旧版本文件被替换（如 v1→v2 只留 v2 文件）：DB 已有该 skill 的行 →
+            # 新版本一律 candidate（不自动上线，唯一 active 由状态机迁移产生——实测修复：
+            # 此前该场景误走「首次入库」分支把新版本设 active，撞 uq_ai_skill_active 唯一索引，
+            # 且绕过了 candidate→gray→active 发布链与 EV1/EV2 门禁）；
+            # 真正的首次入库（DB 无该 skill 任何行）才 active，保持现有运行行为。
+            has_db_rows = any(k[0] == skill_id for k in existing)
+            if not has_db_rows:
+                versions_sorted = sorted(versions, key=lambda s: _version_num(s.version))
+                highest = versions_sorted[-1].version
+                for spec in versions_sorted:
+                    status = "active" if spec.version == highest else "deprecated"
+                    session.add(_spec_row(spec, status, now))
+                    inserted += 1
+                continue
         for spec in versions:
             if (skill_id, spec.version) not in existing:
                 session.add(_spec_row(spec, "candidate", now))
@@ -258,6 +270,7 @@ def _choose_version(rows: list[AiSkill], specs: dict[str, SkillSpec], tenant_id:
         if row.status in ("draft", "candidate"):
             raise SkillNotAvailable("SKILL.NOT_ACTIVE", f"{key} 尚未发布（{row.status}）")
         # active/gray/deprecated：显式版本用于在途 run/Plan，允许 deprecated
+        _assert_body_consistent(row, spec)  # EV2：装配前哈希强校验（fail-closed）
         return spec, row.status, row.status == "gray"
 
     gray = [r for r in rows if r.status == "gray" and tenant_id in (r.gray_tenants or [])]
@@ -267,6 +280,7 @@ def _choose_version(rows: list[AiSkill], specs: dict[str, SkillSpec], tenant_id:
         if spec is None:
             raise SkillNotAvailable("SKILL.VERSION_MISSING",
                                     f"{row.skill_id}@{row.version} 的正文不在镜像内")
+        _assert_body_consistent(row, spec)  # EV2
         return spec, "gray", True
 
     active = [r for r in rows if r.status == "active"]
@@ -276,6 +290,7 @@ def _choose_version(rows: list[AiSkill], specs: dict[str, SkillSpec], tenant_id:
         if spec is None:
             raise SkillNotAvailable("SKILL.VERSION_MISSING",
                                     f"{row.skill_id}@{row.version} 的正文不在镜像内")
+        _assert_body_consistent(row, spec)  # EV2
         return spec, "active", False
 
     quarantined = [r for r in rows if r.status == "quarantined"]
@@ -385,8 +400,15 @@ async def effective_skill_overlay(session: AsyncSession, tenant_id: int,
 
 async def resolve_skill(session: AsyncSession, tenant_id: int, skill_id: str, *,
                         version: str | None = None,
-                        agent_id: str | None = None) -> ResolvedSkill:
-    """运行期唯一入口：状态机 + 租户 overlay → 生效版本/正文/约束。"""
+                        agent_id: str | None = None,
+                        run_id: int | str | None = None,
+                        rollout_bps_enabled: bool = False) -> ResolvedSkill:
+    """运行期唯一入口：状态机 + 租户 overlay → 生效版本/正文/约束。
+
+    EV5：`rollout_bps_enabled`（调用方按 flag `ff_skill_rollout_bps` 注入）且 `run_id` 非空时，
+    gray 命中租户还要过请求级 bps 分桶（`gray_tenants ∩ bps` 双闸）；不命中 → 该请求回落
+    active 版本（同 run 内不混版本）。flag off / run_id 缺省 = 纯 gray_tenants 现行为。
+    """
     specs = load_skills()
     if f"{skill_id}@{version}" not in specs and version is None:
         # 未注册技能：与 loader 同口径 fail-closed（不再隐式回落）
@@ -400,7 +422,7 @@ async def resolve_skill(session: AsyncSession, tenant_id: int, skill_id: str, *,
             spec=spec, version=spec.version, body=spec.body, state="legacy", gray=False,
             disabled=False, max_effect=spec.max_effect, autonomy=spec.autonomy_default,
             denied_tools=(), legacy=True,
-            reason="注册表未建表（迁移窗口/离线）——按 filesystem 最高版本运行",
+            reason="注册表未建表（迁移窗口/离线）——按 filesystem 最高版本运行（legacy 路径未做 EV2 哈希校验）",
         )
     if not rows:
         # 表已建但该技能尚未 sync：按 filesystem 最高版本补齐（生产启动 sync 会覆盖）
@@ -409,8 +431,14 @@ async def resolve_skill(session: AsyncSession, tenant_id: int, skill_id: str, *,
             spec=spec, version=spec.version, body=spec.body, state="unsynced", gray=False,
             disabled=False, max_effect=spec.max_effect, autonomy=spec.autonomy_default,
             denied_tools=(), legacy=True,
-            reason="技能尚未写入 ai_skill（请执行 sync_registry）",
+            reason="技能尚未写入 ai_skill（请执行 sync_registry；legacy 路径未做 EV2 哈希校验）",
         )
+
+    # EV5 请求级分桶：gray 命中租户但 bps 未命中 → 本请求移除 gray 候选，自然回落 active
+    if rollout_bps_enabled and run_id is not None and version is None:
+        from .skill_rollout import filter_gray_by_bps
+
+        rows = filter_gray_by_bps(rows, tenant_id=tenant_id, skill_id=skill_id, run_id=run_id)
 
     spec, state, gray = _choose_version(rows, specs, tenant_id, version)
     if agent_id and spec.agents and agent_id not in spec.agents:
@@ -487,8 +515,15 @@ async def set_skill_status(session: AsyncSession, skill_id: str, version: str, s
                            gray_tenants: list[int] | None = None,
                            reason: str | None = None,
                            actor_id: int | None = None,
-                           actor_name: str | None = None) -> dict:
-    """平台状态迁移（唯一 active / 唯一 gray 由 DB 部分索引兜底）。"""
+                           actor_name: str | None = None,
+                           require_paired_gate: bool = False,
+                           improvement_run_id: int | None = None) -> dict:
+    """平台状态迁移（唯一 active / 唯一 gray 由 DB 部分索引兜底）。
+
+    `require_paired_gate`（EV1）：candidate → gray 迁移前要求存在覆盖候选 body_hash 的
+    paired replay pass 结论（`ai_eval_gate`，envelope.subject.paired=true）；调用方按
+    flag `ff_eval_paired_replay` 决定传 True。default False = 现行为（flag off 语义）。
+    """
     row = (await session.execute(select(AiSkill).where(
         AiSkill.skill_id == skill_id, AiSkill.version == version))).scalar_one_or_none()
     if row is None:
@@ -496,6 +531,17 @@ async def set_skill_status(session: AsyncSession, skill_id: str, version: str, s
     _check_transition(row.status, status)
     now = datetime.now(UTC)
     old = row.status
+    approved_body_hash: str | None = None
+    if status in ("gray", "active"):
+        # EV2 发布校验：发布前必须证明 DB 行登记哈希 == 镜像正文哈希（批准的即所发布的），
+        # 产物哈希随审计留痕，供事后验证「评测对象 = 运行对象」。
+        approved_body_hash = _assert_publishable(row, get_skill(skill_id, version))
+        if status == "gray" and require_paired_gate:
+            # EV1 前置门：paired replay pass 且哈希钉扎命中该候选，才允许进入灰度
+            from .evals.paired_replay import assert_paired_gate_or_raise
+
+            await assert_paired_gate_or_raise(session, skill_id=skill_id, version=version,
+                                              body_sha=approved_body_hash)
 
     if status == "gray":
         tenants = [int(t) for t in (gray_tenants or row.gray_tenants or [])]
@@ -532,7 +578,15 @@ async def set_skill_status(session: AsyncSession, skill_id: str, version: str, s
                       target_type="ai_skill", target_id=f"{skill_id}@{version}",
                       before={"status": old}, after={"status": status,
                                                      "gray_tenants": row.gray_tenants,
+                                                     "body_hash": approved_body_hash,
                                                      "reason": reason})
+    if improvement_run_id is not None and status in ("gray", "active"):
+        # EV6：携带闭环 id 的发布回写 improvement_run=published（证据链聚合点之一）
+        from .improvement_runs import on_skill_published
+
+        await on_skill_published(session, improvement_run_id=improvement_run_id,
+                                 status=status, skill_ref=f"{skill_id}@{version}",
+                                 actor_name=actor_name)
     return {"skill_id": skill_id, "version": version, "status": status,
             "gray_tenants": list(row.gray_tenants or []), "reason": row.quarantine_reason}
 
@@ -556,18 +610,33 @@ async def rollback_on_g4(session: AsyncSession, skill_id: str, *, reason: str,
     previous = [r for r in rows
                 if r.status == "deprecated" and _version_num(r.version) < _version_num(current.version)]
     restored = None
+    restore_skip: str | None = None
     if previous:
+        from .skill_loader import SkillLintError
+
         prev = max(previous, key=lambda r: _version_num(r.version))
-        restored = await set_skill_status(
-            session, skill_id, prev.version, "active",
-            reason=f"G4 auto-rollback restore: {reason}"[:255], actor_name=actor_name)
+        try:
+            restored = await set_skill_status(
+                session, skill_id, prev.version, "active",
+                reason=f"G4 auto-rollback restore: {reason}"[:255], actor_name=actor_name)
+        except (SkillNotAvailable, SkillLintError) as exc:
+            # EV2 fail-closed 的回滚边界：恢复目标正文不在镜像（如升版后旧文件已删，
+            # get_skill 抛 SkillLintError）——「不确定恢复绝不恢复」，保持 quarantine
+            # 由人工处置，证据链照常终结
+            restore_skip = f"{getattr(exc, 'code', type(exc).__name__)}: {exc}"
+            await log.awarning("rollback restore skipped", skill_id=skill_id,
+                               version=prev.version, error=str(exc))
     from infra.audit_chain import audit_write
 
     await audit_write(session, 0, category="AI_EVAL_CONFIG", action="eval.g4.rollback",
                       actor_id=0, actor_name=actor_name, target_type="ai_skill",
                       target_id=f"{skill_id}@{current.version}",
                       after={"reason": reason, "quarantined": quarantined,
-                             "restored": restored})
+                             "restored": restored, "restore_skip": restore_skip})
+    # EV6：G4 自动回滚回写该 skill 最新 published 闭环 → rolled_back（证据链终点）
+    from .improvement_runs import on_skill_rolled_back
+
+    await on_skill_rolled_back(session, skill_id=skill_id, reason=reason, actor_name=actor_name)
     return {"skill_id": skill_id, "quarantined": quarantined, "restored": restored}
 
 

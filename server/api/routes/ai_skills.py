@@ -130,10 +130,15 @@ async def change_skill_status(skill_id: str, version: str, body: SkillStatusBody
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",
                                                      "errors": ["仅平台管理员可发布/隔离技能"]})
     uid, uname = actor_of(principal)
+    # EV1：flag 开启时 candidate→gray 前置 paired replay 门（平台级开关，平台管理员操作面）
+    from modules.identity.service import is_flag_on
+
+    require_paired = body.status == "gray" and await is_flag_on(None, "ff_eval_paired_replay")
     try:
         out = await set_skill_status(
             session, skill_id, version, body.status, gray_tenants=body.gray_tenants,
-            reason=body.reason, actor_id=uid, actor_name=uname)
+            reason=body.reason, actor_id=uid, actor_name=uname,
+            require_paired_gate=require_paired)
     except SkillRegistryError as exc:
         raise _err(exc) from exc
     await session.commit()

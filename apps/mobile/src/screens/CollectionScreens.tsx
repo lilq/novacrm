@@ -11,7 +11,7 @@ import { ApiError, apiGet, apiPost } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
-const KIND_LABEL: Record<string, string> = { manual: "手动粘贴", mcp: "MCP 连接器", http_import: "HTTP 导入" };
+const KIND_LABEL: Record<string, string> = { manual: "手动粘贴", mcp: "MCP 连接器", http_import: "HTTP 导入", rss_import: "RSS 订阅" };
 const SCOPE_LABEL: Record<string, string> = { competitor: "竞对情报", policy: "政策", tender_notice: "招标公告" };
 
 function useErr() {
@@ -73,14 +73,14 @@ export function CollectionSourcesScreen() {
         <TextInput style={S.input} placeholder="名称(如:幕墙行业招标公告)" value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} />
         <Text style={S.meta}>类型</Text>
         <View style={S.pickerRow}>
-          {(["manual", "mcp", "http_import"] as const).map((k) => (
+          {(["manual", "mcp", "http_import", "rss_import"] as const).map((k) => (
             <TouchableOpacity key={k} style={[S.chip, form.kind === k && S.chipActive]} onPress={() => setForm({ ...form, kind: k })}>
               <Text style={{ fontSize: 12, color: form.kind === k ? extraColors.white : extraColors.foregroundSoft }}>{KIND_LABEL[k]}</Text>
             </TouchableOpacity>
           ))}
         </View>
         {form.kind !== "manual" && (
-          <TextInput style={S.input} placeholder="端点 URL(mcp/http_import 必填)" autoCapitalize="none" value={form.endpoint_url} onChangeText={(v) => setForm({ ...form, endpoint_url: v })} />
+          <TextInput style={S.input} placeholder={form.kind === "rss_import" ? "RSS 订阅地址(http/https,出网须在 egress 白名单登记)" : "端点 URL(mcp/http_import 必填)"} autoCapitalize="none" value={form.endpoint_url} onChangeText={(v) => setForm({ ...form, endpoint_url: v })} />
         )}
         <Text style={S.meta}>入库空间</Text>
         <View style={S.pickerRow}>
@@ -122,6 +122,12 @@ export function FetchLogScreen() {
   const fetchNow = () => e.wrap(async () => {
     const src = sources.find((s) => s.id === sourceId);
     if (!src) { e.setMsg({ ok: false, text: "请先选择采集源" }); return; }
+    if (src.kind === "rss_import") {  // P1-2:RSS 源直接从订阅地址拉取(无需粘贴)
+      await apiPost("/ai/collection/fetch-rss", { source_id: Number(src.id), trigger: "manual" });
+      e.setMsg({ ok: true, text: "RSS 拉取完成:新条目进库,低置信(confidence<0.8)自动进复核队列;注入初筛命中条目污点标记(taint=3)" });
+      await load();
+      return;
+    }
     // 粘贴形态:每行「标题 | 内容 | URL(可选)」,1-50 条
     const items = paste.trim().split("\n").filter(Boolean).slice(0, 50).map((line) => {
       const cells = line.split("|").map((s2) => s2.trim());
@@ -147,12 +153,17 @@ export function FetchLogScreen() {
             ))}
           </View>
         </ScrollView>
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={fetchNow}><Text style={{ color: extraColors.white, fontSize: 12 }}>抓取</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={fetchNow}><Text style={{ color: extraColors.white, fontSize: 12 }}>{sources.find((s) => s.id === sourceId)?.kind === "rss_import" ? "拉取 RSS" : "抓取"}</Text></TouchableOpacity>
       </View>
-      <TextInput
-        style={[S.input, { height: 90, textAlignVertical: "top" }]}
-        placeholder={"粘贴条目(每行:标题 | 内容 | URL 可选)\n选中的采集源决定入库空间(竞对情报/政策/招标公告)"}
-        value={paste} multiline onChangeText={setPaste} />
+      {sources.find((s) => s.id === sourceId)?.kind !== "rss_import" && (
+        <TextInput
+          style={[S.input, { height: 90, textAlignVertical: "top" }]}
+          placeholder={"粘贴条目(每行:标题 | 内容 | URL 可选)\n选中的采集源决定入库空间(竞对情报/政策/招标公告)"}
+          value={paste} multiline onChangeText={setPaste} />
+      )}
+      {sources.find((s) => s.id === sourceId)?.kind === "rss_import" && (
+        <Text style={[S.meta, { paddingVertical: 6 }]}>RSS 源点击「拉取 RSS」即从订阅地址抓取(每日 08:30 亦自动拉取);新源域名须在 egress 白名单登记。</Text>
+      )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12 }}>
         {rows.map((r) => (
           <View key={r.id} style={S.card}>
@@ -204,7 +215,7 @@ export function ReviewQueueScreen() {
               <Text style={[S.badge, { backgroundColor: (r.confidence ?? 0) < 0.5 ? extraColors.dangerBg : "#fef3c7", color: (r.confidence ?? 0) < 0.5 ? extraColors.dangerStrong : extraColors.warning }]}>
                 置信 {r.confidence != null ? r.confidence.toFixed(2) : "-"}
               </Text>
-              {r.taint > 0 && <Text style={[S.badge, { backgroundColor: "#fef3c7", color: extraColors.warning }]}>污染标记 {r.taint}</Text>}
+              {r.taint >= 3 ? <Text style={[S.badge, { backgroundColor: extraColors.dangerBg, color: extraColors.dangerStrong }]}>注入嫌疑 {r.taint}</Text> : r.taint > 0 ? <Text style={[S.badge, { backgroundColor: "#fef3c7", color: extraColors.warning }]}>污染标记 {r.taint}</Text> : null}
             </View>
             <Text style={S.meta}>{r.source_name} · {fmtTime(r.time)}{r.source_url ? ` · ${r.source_url}` : ""}</Text>
             <TextInput style={[S.inlineInput, { marginTop: 6 }]} placeholder="拒绝理由(可选)" value={reason[r.id] ?? ""} onChangeText={(v) => setReason({ ...reason, [r.id]: v })} />

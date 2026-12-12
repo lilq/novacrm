@@ -40,8 +40,10 @@ from modules.identity.models import SysAuditLog
 from modules.identity.service import PrincipalContext
 
 from .acl import principals_for_memory, tenant_epoch
-from .models import AgentMemory
+from .models import AgentMemory, AiMemoryRevision
 from .policy import blocked_keys, effective_keys, user_memory_enabled
+from .revision import (attach_before_hashes, cas_supersede, check_before_hash,
+                       record_revision as _record_revision)
 
 log = get_logger("memory")
 
@@ -87,6 +89,9 @@ _REJECT_MESSAGES = {
     "anchor_scope_mismatch": "锚定对象类型与记忆键不符",
     "anchor_not_readable": "锚定对象不存在或不在你的数据范围内",
     "empty": "候选为空",
+    # EV3 乐观锁保留口径：stale = 抽取到提交之间现行值已被并发修改；single = 一次提交对同锚点只做一次值修订
+    "stale_revision": "该记忆刚被其他记录更新，本次候选未基于最新值（已拒绝，请重新确认后录入）",
+    "single_revision_per_anchor": "同一次提交对同一条记忆只允许一次修订，本候选已跳过",
 }
 
 
@@ -292,8 +297,10 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
     tenant_keys = await effective_keys(session, p.tenant_id)
     blocked = await blocked_keys(session, p.tenant_id)
     user_on = await user_memory_enabled(session, p.tenant_id, mid)
+    _revised: set[tuple[str, str]] = set()  # EV3 单动作约束：一次 commit 对同锚点至多一次值修订
     for cand in candidates[:MAX_CANDIDATES]:
         key = str(cand.get("mem_key") or "").strip()
+        before_hash = str(cand.get("before_value_sha256") or "").strip() or None  # EV3 乐观锁基准
         if key in blocked:
             stats["rejected"]["key_blocked"] = stats["rejected"].get("key_blocked", 0) + 1
             continue
@@ -339,6 +346,9 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
         if near is not None:  # 近重复：只刷新，不新增（〔MM21〕pinned / trust 4 的行不刷新）
             if near.pinned or near.trust_level == 4:
                 stats["suggestions"].append({"memory_id": str(near.id), "reason": "近重复于已确认记忆，不自动刷新"})
+            elif not check_before_hash(before_hash, {near.value_hash}):
+                # EV3：抽取到 commit 之间该值已被并发修改 → 拒绝，宁可重抽不可错覆
+                stats["rejected"]["stale_revision"] = stats["rejected"].get("stale_revision", 0) + 1
             else:
                 # 〔MM21〕证据追加以「新证据 trust ≥ 行内既有证据最低 trust」为条件：否则低信任候选
                 # 只要与既有记忆相似即可追加证据并按「被证据刷新」续命 TTL——合并路径成了绕过激活门的通道
@@ -347,6 +357,11 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
                     stats["suggestions"].append({"memory_id": str(near.id),
                                                  "reason": "近重复但新证据可信度更低，不自动刷新"})
                 else:
+                    await _record_revision(session, tenant_id=p.tenant_id, memory_id=int(near.id),
+                                           kind="refresh", before_value_hash=near.value_hash,
+                                           after_value_hash=near.value_hash, run_id=run_id,
+                                           author_agent=author_agent,
+                                           summary=f"证据追加（trust {prev_trust}→{trust}）")
                     near.last_used_at = datetime.now(UTC)
                     near.expires_at = expires_at_for(spec, norm.get("valid_to"))
                     near.evidence = [*(near.evidence or []), {"run_id": str(run_id) if run_id else None,
@@ -365,10 +380,30 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
                 and source_taint < 3 and not norm["injection"])
         by_mm45 = gate and not blocked and mm45  # 仅因〔MM45〕被压成待审（非校验/合并原因）
         status = 1 if gate and not blocked and not mm45 else 0
+        # EV3 覆盖前校验：①单动作（本 run 已修订过同锚点同键 → 拒绝，防候选批量连改写）；
+        # ②乐观锁（抽取时所见值已不在现行被覆盖集合 → stale 拒绝）
+        if supersede:
+            if (norm["mem_key"], primary or "") in _revised:
+                stats["rejected"]["single_revision_per_anchor"] = stats["rejected"].get(
+                    "single_revision_per_anchor", 0) + 1
+                continue
+            if not check_before_hash(before_hash, {e.value_hash for e in supersede}):
+                stats["rejected"]["stale_revision"] = stats["rejected"].get("stale_revision", 0) + 1
+                continue
         row_id = new_id()
         epoch = await tenant_epoch(session, p.tenant_id)
         principals = await principals_for_memory(session, p.tenant_id, SCOPE_TYPES[scope], anchors, mid)
         evidence = [{"run_id": str(run_id) if run_id else None, "quotes": norm["quotes"], "trust": trust}]
+        if supersede:
+            # EV3 CAS：旧行必须仍处于「生效 + 值未变」才允许取代（SAVEPOINT 内原子执行 + 修订链，
+            # 实现见 revision.cas_supersede）；行数不足 = 并发已改 → 本候选整体放弃，防双 active
+            cas_ok = await cas_supersede(session, tenant_id=p.tenant_id, old_rows=supersede,
+                                         new_row_id=row_id, new_value_hash=vhash, run_id=run_id,
+                                         author_agent=author_agent, new_trust=trust)
+            if not cas_ok:
+                stats["rejected"]["stale_revision"] = stats["rejected"].get("stale_revision", 0) + 1
+                continue
+            _revised.add((norm["mem_key"], primary or ""))
         await session.execute(text(
             "INSERT INTO agent_memory (id, tenant_id, scope_type, anchor_refs, owner_mid, mem_key, value_text, "
             "value_hash, embedding, trust_level, confidence, evidence, author_agent_id, on_behalf, data_class, status, "
@@ -387,9 +422,6 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
              "exp": expires_at_for(spec, norm.get("valid_to")), "taint": int(source_taint or 0),
              "epoch": epoch, "princ": principals,
              "ext": json.dumps({"skill_id": "memory.extract", "skill_version": "v1"})})
-        for e in supersede:
-            e.status, e.superseded_by, e.gmt_modify_time = 2, row_id, datetime.now(UTC)
-            session.add(e)
         await _evict_over_capacity(session, p.tenant_id, norm["mem_key"], SCOPE_TYPES[scope], primary, mid, spec)
         if status == 0:
             if by_mm45:
@@ -409,6 +441,10 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
 
 def _primary_of(anchors: list[dict]) -> str | None:
     return anchor_key(anchors[0]) if anchors else None
+
+
+# EV3 修订链实现在 revision.py（record_revision/attach_before_hashes/cas_supersede/check_before_hash，
+# 拆分见 W3.4 棘轮口径）；service 侧只保留接线。
 
 
 async def _evict_over_capacity(session: AsyncSession, tenant_id: int, mem_key: str, scope_type: int,
@@ -744,6 +780,9 @@ async def invalidate(session: AsyncSession, p: PrincipalContext, memory_id: int,
     if r.status != 1:
         raise MemoryError("仅生效中的记忆可失效", "MEMORY.STATE")
     r.status, r.gmt_modify_time = 3, datetime.now(UTC)
+    await _record_revision(session, tenant_id=p.tenant_id, memory_id=int(r.id), kind="invalidate",
+                           before_value_hash=r.value_hash, after_value_hash=r.value_hash,
+                           author_agent=None, summary=(reason or "人工失效")[:200])
     _audit(session, p, "memory.invalidate", r.id, {"reason": reason})
     return _dto(r)
 
@@ -756,14 +795,26 @@ async def rollback_run(session: AsyncSession, p: PrincipalContext, run_id: int) 
     ids = [int(i) for i in ids]
     if not ids:
         return {"run_id": str(run_id), "invalidated": 0, "restored": 0}
-    invalidated = (await session.execute(text(
+    invalidated_rows = (await session.execute(text(
         "UPDATE agent_memory SET status = 3, rejected_reason = :why, gmt_modify_time = now() "
-        "WHERE tenant_id = :t AND id = ANY(:ids) AND status IN (0, 1)"),
-        {"t": p.tenant_id, "ids": ids, "why": f"rollback:{run_id}"})).rowcount
-    restored = (await session.execute(text(
+        "WHERE tenant_id = :t AND id = ANY(:ids) AND status IN (0, 1) "
+        "RETURNING id, value_hash"),
+        {"t": p.tenant_id, "ids": ids, "why": f"rollback:{run_id}"})).all()
+    invalidated = len(invalidated_rows)
+    restored_rows = (await session.execute(text(
         "UPDATE agent_memory SET status = 1, superseded_by = NULL, gmt_modify_time = now() "
-        "WHERE tenant_id = :t AND superseded_by = ANY(:ids) AND status = 2"),
-        {"t": p.tenant_id, "ids": ids})).rowcount
+        "WHERE tenant_id = :t AND superseded_by = ANY(:ids) AND status = 2 "
+        "RETURNING id, value_hash"),
+        {"t": p.tenant_id, "ids": ids})).all()
+    restored = len(restored_rows)
+    for mid_, vh_ in invalidated_rows:  # EV3 修订链：回滚也是值生命周期事件
+        await _record_revision(session, tenant_id=p.tenant_id, memory_id=int(mid_), kind="rollback",
+                               before_value_hash=vh_, after_value_hash=vh_, run_id=int(run_id),
+                               summary=f"按 run 回滚失效（run {run_id}）")
+    for mid_, vh_ in restored_rows:
+        await _record_revision(session, tenant_id=p.tenant_id, memory_id=int(mid_), kind="rollback",
+                               before_value_hash=vh_, after_value_hash=vh_, run_id=int(run_id),
+                               summary=f"按 run 回滚恢复（run {run_id}）")
     _audit(session, p, "memory.rollback", run_id,
            {"run_id": str(run_id), "invalidated": int(invalidated), "restored": int(restored)})
     await session.flush()
@@ -787,6 +838,9 @@ async def forget(session: AsyncSession, p: PrincipalContext, memory_id: int) -> 
         "UPDATE agent_memory SET value_text = '', value_hash = :h, embedding = NULL, evidence = '[]'::jsonb, "
         "status = 4, gmt_modify_time = now() WHERE id = :i AND tenant_id = :t"),
         {"h": hashlib.sha256(b"").hexdigest(), "i": memory_id, "t": p.tenant_id})
+    await _record_revision(session, tenant_id=p.tenant_id, memory_id=int(memory_id), kind="erase",
+                           before_value_hash=r.value_hash, after_value_hash=hashlib.sha256(b"").hexdigest(),
+                           author_agent=None, summary="删除权行使：正文与向量清除，留墓碑")
     _audit(session, p, "memory.forget", memory_id, {})
     return {"id": str(memory_id), "status": 4}
 
@@ -844,6 +898,7 @@ async def consolidate(session: AsyncSession, tenant_id: int) -> int:
 
 
 __all__ = ["MEMBER_TRUST", "MemoryError", "SCOPE_TYPES", "TRUST_LABELS", "add_manual", "commit_candidates",
+           "attach_before_hashes",
            "confirm", "consolidate", "data_class_of", "expand_anchors", "expires_at_for", "forget", "injection_hit", "key_spec",
            "list_memories", "load_keys", "mark_cited", "norm_ws", "resolve_suggestion", "rollback_run",
            "search", "search_my_objects", "set_pin", "ttl_job", "validate_candidate", "visible_anchors"]

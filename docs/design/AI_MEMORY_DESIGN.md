@@ -551,6 +551,17 @@ run 结束（成功）→ outbox 事件 memory.extract_requested → worker 异�
 
 - 〔MM10〕**记忆不参与任何授权判断**。即使记忆里写着「张三是总经理，可以看全部报价」，也不会影响 Gateway 判定。权限只来自 RBAC / data_scope / 四源交集（TOOLS §4.2）。
 
+### 7.3 记忆消费原则：「记忆只供对照，现状以实测为准」（EV4，自进化机制迁移）
+
+> 来源：self-evolving-agent-harness 对标（`patrol/fact_handoff.py:141-144`）——新会话禁止用历史记忆判断当前状态，交接产物必须携带来源与时效并逐条核对。迁移为 NovaCRM 记忆消费的**硬协议**（非提示词建议），依据 OWASP LLM Top10 LLM09（过度依赖模型输出/陈旧上下文）。
+
+1. **定位**：记忆检索结果是「对照线索（lead）」而非当前事实（fact）。记忆记录的是「上次记录时」的快照，5 个记忆键全部是时变软知识（客户可能已换技术路线、承诺可能已改期、联系人可能已换岗）。
+2. **引用约束**：Agent 引用记忆必须在回复中标注来源 `[m:<id>]` 与时效（`recorded_at`，注入格式已携带）；缺失来源标注的记忆引用在 M0 验收（`copilot._verify_intents` 口径）中打回。
+3. **现状优先**：记忆与业务数据、当前会话内容冲突时，**以现状为准**；禁止把记忆作为唯一事实依据做出写操作建议（改报价/发标书/发合同/催款）。
+4. **写前验证**：任何写操作建议引用记忆前，必须先用业务查询工具（CRM READ 工具）或会话实测验证现状；未经现状验证的记忆引用不得进入 Plan 的事实依据。
+5. **执行点**（三层）：① 工具描述即指令面——`memory.search` / `memory.search_scope` 的 description 写明本原则（tool_registry.yaml）；② 注入协议——`copilot._memory_prompt` 渲染带 `recorded` 时效并声明冲突口径；③ 验收——memory.extract golden 与红线评测（`redteam/memory_matrix.jsonl`）覆盖「陈旧记忆当现状」对抗场景；写操作类 Skill 的 `# acceptance` 引用本节。
+6. **与修订链的关系**：记忆被修订（EV3 `ai_memory_revision`）不影响本原则——即使记忆是新的，它仍是「对照线索」；写操作的事实依据永远来自现状实测。
+
 ---
 
 ## 8. 冲突、失效与遗忘

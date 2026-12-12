@@ -125,3 +125,30 @@ class AiMemoryMetricDaily(Base):
     metric_date: Mapped[date] = mapped_column(Date, nullable=False)
     metrics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class AiMemoryRevision(Base, TenantMixin, AuditMixin):
+    """记忆修订链（EV3；append-only）：每次覆盖/刷新/失效/擦除/回滚写一行，值为回滚依据。
+
+    - 与 `ai_run_events`（ADR-056）同款 append-only 约定：不建更新通道、不建第二套哈希链，
+      完整性靠 seq 单调 + 应用角色仅 INSERT/SELECT 保证；
+    - W3「记忆批量回滚」的数据地基：回滚 = 按修订链逆向生成反向候选，仍走校验 a–g 与
+      激活门，不直接 UPDATE 历史行；
+    - before_value_hash 即 EV3 乐观锁基准：候选携带的 before_value_sha256 与行当前
+      value_hash 不一致 → stale_revision 拒绝（409 语义，不静默合并）。
+    """
+    __tablename__ = "ai_memory_revision"
+    __table_args__ = (
+        Index("uq_ai_memory_revision_seq", "tenant_id", "memory_id", "seq", unique=True),
+        Index("ix_ai_memory_revision_mem", "tenant_id", "memory_id", "gmt_create_time"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    memory_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 同一记忆内单调递增
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)  # supersede/refresh/invalidate/erase/rollback
+    before_value_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    after_value_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    diff_summary: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    source_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    author_agent: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -1,6 +1,6 @@
 ---
 skill_id: memory.extract
-version: v1
+version: v2
 domain: crm
 agents: [a8_coach]
 tools_allow: []
@@ -49,3 +49,8 @@ approved_by: platform-ai-review
 - golden 20 例：候选键命中 + evidence 逐字命中；纯业务文本 → 空候选
 - 隐私：候选文本不得含手机号/证件号/邮箱（代码扫描兜底）
 - 降级：LLM 不可用 → run 失败（status=2），不落半成品记忆
+- EV3 乐观锁：抽取侧注入 `before_value_sha256`（attach_before_hashes，只读哈希不读正文）；
+  commit 侧现行值已变 → stale_revision 拒绝（AI_MEMORY_DESIGN §6 修订链）
+- EV4 消费约束：本 skill 产出的记忆是「对照线索」而非当前事实——消费面（memory.search 工具
+  描述 / copilot._memory_prompt 注入协议）必须保留时效标注（recorded_at）与「现状以实测为准」
+  冲突口径；对应单测 test_memory_units.py::test_memory_prompt_ev4_protocol

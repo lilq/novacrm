@@ -38,7 +38,7 @@ from ai.plan_service import (
 from infra.db import provide_session
 from infra.snowflake import new_id
 from modules.identity.models import SysAuditLog, SysMembership
-from modules.identity.service import PrincipalContext, kb_tokens
+from modules.identity.service import PrincipalContext, is_flag_on, kb_tokens
 
 from ..deps import actor_of, require_principal, require_step_up
 
@@ -201,6 +201,30 @@ class PlanDecideBody(BaseModel):
     # B-W03 modified 生产入口（2026-11-28 核查修复）：确认人可改 args 后再接受——
     # 传 modified_args 且 ≠ 原始 args 时 Plan 落 modified 态（diff 记「AI 提案 vs 人改后」）
     modified_args: dict | None = Field(default=None, max_length=None)
+    # EV8 逐笔授权码（POST /plans/{id}/authorize-challenge 签发；flag ff_stepup_grant 开启时必填）
+    stepup_code: str | None = Field(default=None, max_length=16)
+
+
+@router.post("/plans/{plan_id}/authorize-challenge")
+async def authorize_plan_challenge(plan_id: int,
+                                   session: AsyncSession = Depends(provide_session),
+                                   principal: PrincipalContext = Depends(require_principal)):
+    """EV8：签发绑定该 Plan 的一次性授权码（短过期 ≤10min，challenge 防跨单重放）。"""
+    if not await is_flag_on(principal.tenant_id, "ff_stepup_grant"):
+        raise HTTPException(status_code=403, detail={"code": "STEPUP.DISABLED",
+                                                     "errors": ["逐笔授权未启用（ff_stepup_grant off）"]})
+    row = (await session.execute(
+        select(AiPlan).where(AiPlan.id == plan_id, AiPlan.tenant_id == principal.tenant_id,
+                             AiPlan.deleted_at.is_(None)))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    uid, uname = actor_of(principal)
+    from ai.stepup import issue_challenge
+
+    grant = await issue_challenge(session, tenant_id=principal.tenant_id, target_type="plan",
+                                  target_id=str(plan_id), created_by=uname)
+    await session.commit()
+    return {"code": "OK", "data": grant}
 
 
 @router.post("/plans/{plan_id}/accept")
@@ -217,6 +241,20 @@ async def accept_plan_route(plan_id: int, body: PlanDecideBody,
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
     uid, uname = actor_of(principal)
+    # EV8 逐笔授权：flag 开启时确认请求必须携带该 Plan 绑定的一次性授权码（原子 consume，
+    # 过期/已消费/绑定不符 → 423）。凭据不可转移、防重放；与会话级 MFA step-up（require_step_up）
+    # 分层互补——前者防凭据重放，后者保证确认人是本人。
+    if await is_flag_on(principal.tenant_id, "ff_stepup_grant"):
+        from ai.stepup import StepupError, consume_grant
+
+        if not body.stepup_code:
+            raise HTTPException(status_code=423, detail={"code": "STEPUP.REQUIRED",
+                                                         "errors": ["请先调用 authorize-challenge 获取逐笔授权码"]})
+        try:
+            await consume_grant(session, tenant_id=principal.tenant_id, target_type="plan",
+                                target_id=str(plan_id), code=body.stepup_code, consumed_by=uname)
+        except StepupError as exc:
+            raise HTTPException(status_code=423, detail={"code": exc.code, "errors": [str(exc)]}) from exc
     member_cnt = await _tenant_member_count(session, principal.tenant_id)
     try:
         await accept_plan(session, row, uid, uname, principal, single_admin=member_cnt <= 1,
