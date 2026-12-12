@@ -15,13 +15,14 @@
 
 *本机演示种子数据实拍：登录 → 工作台 → 商机看板 → AI 数字员工（12s / 900px）*
 
-## 三条入口
+## 四条入口
 
 | 想做的事 | 怎么开始 |
 |---|---|
 | **3 分钟跑通业务闭环** | `bash deploy/demo.sh`（compose）或 `BASE=http://127.0.0.1:8000/api/v1 bash deploy/demo.sh`（本机原生） |
 | **5 分钟读懂架构** | 文档站 [施工图](https://lilq.github.io/novacrm/build/BUILD_ARCHITECTURE/) · [技术架构](https://lilq.github.io/novacrm/design/TECH_DESIGN/) |
 | **10 分钟验证工程质量** | `make gate`（静态机检 + deps-check + 红线评测 + 680+ 单测，fail-closed） |
+| **5 分钟复现性能门禁** | `make perf-run SCENARIO=b0-baseline STAGE=crm`（k6 压测 + 四级判定落盘 `var/perf/<run_id>/`）→ `make perf-gate`（GATE-P 判决件：指纹→数据档→Goodput） |
 
 ## 项目亮点
 
@@ -31,14 +32,16 @@
 | 测试 | **680+** 用例（单元 / RLS 双租户集成 / 红线评测 / flag 生效 API 级 / E2E），fail-closed |
 | 设计文档 | **14 份约 170 万字**（design）+ 14 份评审归档，15 轮评审（问题清单 N1–N192） |
 | AI 评测 | 红线对抗集 + Skill golden set + judge 校准，G1–G4 阻断发布；**paired replay 严格增益门**（EV1）兜住候选发布 |
-| 迭代管理 | I0–I8 波次交付，每步可演示闭环，需求↔实现双向追溯 |
+| 性能测试 | **k6 场景工厂 + 四级业务判定门禁 GATE-P**（6 场景 × 5 业务流，33 文件）；真模型实测 **TTFT p95=1.24s @ Qwen4-35B-A3B**、rag-gate **Recall@8=1.0**、golden 抽取准确率 **0.98** |
+| 迭代管理 | I0–I8 波次交付 + **P-0…P-4 性能独立轨道**，每步可演示闭环，需求↔实现双向追溯 |
 
-**区别于「套壳 Demo」的六点**：
+**区别于「套壳 Demo」的七点**：
 
 - **模型提议、代码决定、证据留痕**——LLM 只出建议/草稿，状态、权限、幂等、审批由确定性代码执行
 - **权限四源交集 + 两闸**——执行人 ∩ Agent 能力 ∩ Skill 白名单 ∩ 全局禁列，再经密级/污点两闸**只向下压**
 - **确定性规则不依赖 AI**——公海回收、阶段联动、到期预警走规则引擎，不耗配额，AI 挂了业务照跑
 - **三层观测**——业务记账 · Langfuse trace · OTel，`trace_id` 三处同值
+- **性能以业务判定为准（Goodput 门禁）**——压测不数 HTTP 200，数「业务真的做对了」：四级判定（请求成功 ∧ 流程完成 ∧ 业务完成 ∧ 结果合格）+ **Goodput 有效吞吐**，Python 与 k6 双侧同口径且有 parity 机检防漂移；「诚实的降级」算合格、「沉默的错误」判失败
 - **自进化闭环（不是自动改代码）**——失败证据聚类产草案、paired replay 判定严格增益、正文哈希钉扎贯穿评测/发布/装配、请求级分桶灰度 + 守卫状态机自动停投/扩量、改进闭环全程可审计；机器产草案、人批准、机器执行发布
 - **过程可回放（Run 事件流）**——append-only `ai_run_events` 是执行重建的唯一事实源：状态 = 事件折叠（`fold_events` 纯函数，live 与 replay 同一折叠不漂移）、恢复 = replay + 喂值（全项目单一恢复动词）、大产物走指针事件；与审计哈希链分工固定（哈希链管合规取证 / 事件流管执行重建 / outbox 管通知 / Langfuse 管模型观测）
 
@@ -54,6 +57,7 @@
 - **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发，竞对情报/招标公告订阅）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核；RSS 出网走标准库 XML 解析（DOCTYPE 剥离防 XXE，零新依赖）+ egress 白名单，出网管控在 Smokescreen 网络层、代码不旁路
 - **注入初筛（污点入口增强）**：中英注入模式零 token 确定性初筛，命中条目行级污点提至 3（对齐 run 级 TAINT_CAP）——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据；复核队列显式标注「注入嫌疑」
 - **对外只读 MCP Server**：租户自有 Claude/Cursor/IDE 直连检索知识库（`kb_search`/`kb_get`/`kb_stats`）——客户端两段闸的镜像治理：token 只存 sha256、scope 闭集、密级上限 L2 不返回 L3/L4、按 (tenant, client) 限速、逐调用留痕、主体禁用/离职即拒；最小面 + 开关默认关
+- **性能测试体系（GATE-P）**：**接口 200 ≠ 任务完成**——k6 场景工厂（基准/容量阶梯/长稳/流量突变/多轮/校准 × CRM 主线、Copilot 流式、KB 问答、AI 问数、投标链五业务流），四级业务判定 + Goodput 为门禁指标；**运行隔离证据链**（run_id 目录 + manifest + 判定逐笔 JSONL + 产物哈希，`verify-run.py` 三段式：版本指纹 → 数据档指纹防混轮 → 指标判定）；**合成性能数据档**（SEED=42 幂等 + expected_facts 黄金判定字段 + lead100…combined10k 物理档 + 影子租户隔离）；**双基线策略**（`mock-perf` 确定性 provider 把性能基线钉在代码版本上——时延/故障率可编程、不烧配额，生产结构性禁用；真实端点小档测推理层容量回填 `max_concurrency`）；**Agent 专项**（扇出并行度 / 级联降级声明正确率 / 长尾分支 P99 / 负载下 RAG 引用质量 / kill -9 恢复）；流式口径单一事实源（TTFT/TPOT 压测口径与 `llm_calls.first_token_ms` 运行时观测同源，空块不充当首字、缺失记 None 不填 0）
 
 ## 界面
 
@@ -75,7 +79,7 @@
 | 服务端 | Python 3.12 模块化单体：FastAPI + SQLAlchemy 2 (async) + Pydantic v2；Taskiq 三档 + APScheduler |
 | 数据 | PostgreSQL 16（pgvector + pg_jieba + pg_trgm）· Valkey · SeaweedFS（S3） |
 | AI | Pydantic AI v2 编排（`ff_runner_pydantic` 三态开关，平台默认开 + 租户可回退；G2 200 条真实样本达标）+ 自研 LLM Gateway；`ai/runlog` run 事件流（`ff_run_event_log` 三态灰度，append-only + 纯函数折叠 + 重放式恢复）；开发档 llama.cpp，生产档 vLLM；PaddleOCR / FunASR |
-| 观测/部署 | OpenTelemetry + Langfuse（自托管）+ Prometheus/Grafana/Loki/Alloy；Docker Compose 全栈（nginx/api/worker/scheduler/pg/valkey/s3/egress/langfuse） |
+| 观测/部署 | OpenTelemetry + Langfuse（自托管）+ Prometheus/Grafana/Loki/Alloy；**k6 场景工厂压测**（判据与判决分离：thresholds 只出信号，判决权在 `verify-run.py`）；Docker Compose 全栈（nginx/api/worker/scheduler/pg/valkey/s3/egress/langfuse） |
 
 选型唯一事实源是 [`TECH_DESIGN.md`](docs/design/TECH_DESIGN.md) §1——**依赖未登记即不可引入**，`check_manifest.py` 在 CI 阻断合并。
 
@@ -92,6 +96,7 @@ graph TB
     W -. "开发态：vite 代理 :8000" .-> API
     M -. "开发态：adb reverse :18080→:8000<br/>（iOS 模拟器直连 :8000）" .-> API
     EXT["外部 AI 客户端<br/>Claude / Cursor / IDE"] -.->|MCP 只读三工具<br/>Bearer client token| API
+    PERF["tools/perf · k6 场景工厂<br/>四级业务判定 + GATE-P 门禁"] -.->|b0/c1/s1/e1/e2 × 五业务流<br/>影子租户 + 数据档| API
     NG --> API["api · FastAPI 模块化单体<br/>/api/v1 + /ws + mcp-server（只读对外）"]
     API --> MOD["modules/<br/>CRM 业务模块 · 采集管道（RSS/注入初筛）<br/>渠道分发（webhook/飞书/TG）"]
     API --> RUL["rules/<br/>确定性规则引擎<br/>（禁止 import ai/）"]
@@ -106,7 +111,7 @@ graph TB
     GW --> C["模型端点（按迭代启用）<br/>云 LLM API · 生产 vLLM · 开发档 llama.cpp"]
 ```
 
-实线 = 部署态（nginx 统一入口）；虚线 = 开发态，双端直连 uvicorn `:8000`。模块边界与数值口径见 [`BUILD_ARCHITECTURE.md`](docs/build/BUILD_ARCHITECTURE.md)、[`BUILD_CONTRACTS.md`](docs/build/BUILD_CONTRACTS.md)。
+实线 = 部署态（nginx 统一入口）；虚线 = 开发态 / 旁路面（双端直连 uvicorn `:8000`；tools/perf 针对运行栈压测）。模块边界与数值口径见 [`BUILD_ARCHITECTURE.md`](docs/build/BUILD_ARCHITECTURE.md)、[`BUILD_CONTRACTS.md`](docs/build/BUILD_CONTRACTS.md)。
 
 ## 目录结构
 
@@ -114,10 +119,10 @@ graph TB
 apps/web · apps/mobile          # React 19 SPA · React Native（Android + iOS 双端原生工程）
 server/api|modules|rules        # FastAPI 路由（含对外只读 MCP 网关）· CRM 业务模块（采集/RSS/分发）· 确定性规则引擎（禁止 import ai/）
 server/ai|infra|worker          # agents/skills/tools/memory/evals/evolution/runlog · db/gateway/quota/lease/audit · Taskiq/scheduler
-server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本 · pytest（-m db 为 RLS 集成档）
-deploy/                         # compose / nginx / postgres / langfuse / observability / backup（egress 白名单）
+server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本 · pytest（-m db 为 RLS 集成档，-m perf 为性能专项档）
+deploy/                         # compose / nginx / postgres / langfuse / observability / backup / perf（数据档 manifest 与基线）/ perf compose override
 docs/                           # design（需求与架构）/ build（施工图）/ review（评审归档）
-tools/                          # E2E 测试 / 演示 MCP server
+tools/                          # E2E 测试 / 演示 MCP server / **perf（k6 场景工厂：lib+scenarios+stages+orchestrator）**
 ```
 
 ## 快速开始
@@ -145,9 +150,12 @@ pnpm install && pnpm --filter @nova/web dev        # 前端
 
 | 命令 | 范围 |
 |---|---|
-| `make gate` | 静态机检（架构/契约/清单/未定义名/双端导出对齐/文件大小与静默 except 棘轮/**fold 折叠纯函数**）+ deps-check + 红线评测 + 单测（含 flag 生效 API 级验证） |
-| `make gate-full` | gate + 治理列断言 + RLS 双租户 db 测试 + golden + E2E（需 compose 栈在跑） |
-| `make release-gate` | gate-full + 评测资产严格 lint + G1 门禁结论落库 |
+| `make gate` | 静态机检（架构/契约/清单/未定义名/双端导出对齐/文件大小与静默 except 棘轮/**fold 折叠纯函数**/**判定口径 parity**）+ deps-check + 红线评测 + 单测（含 flag 生效 API 级验证） |
+| `make gate-full` | gate + 治理列断言 + RLS 双租户 db 测试 + golden + E2E（需 compose 栈在跑；`NOVA_PERF_GATE=1` 追加性能门禁可选段） |
+| `make release-gate` | gate-full + 评测资产严格 lint + G1 门禁结论落库 + **perf-gate（性能证据强制：无 perf run 产物 = insufficient_evidence 阻断）** |
+| `make perf-run` | k6 场景工厂压测（`SCENARIO=b0-baseline\|c1-capacity\|s1-soak\|e1-spike\|e2-multiturn\|calib` × `STAGE=crm\|ai-copilot\|ai-kb\|ai-nl2sql\|bid`）——run_id 隔离落盘 `var/perf/<run_id>/`（manifest + 判定逐笔 JSONL + summary 双格式 + 产物哈希） |
+| `make perf-gate` | GATE-P 三段式判决（版本指纹 → 数据档指纹防混轮 → 四级判定率/Goodput/p95 vs 基线；语义复用 `GateDecision`，豁免走既有双人 waiver 通道） |
+| `make perf-nightly` | gate-full + selfcheck + 数据档重灌 + 压测 + 门禁判决 + Agent 专项（先观测后门禁） |
 
 CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代序泄漏进事件折叠类控制流）、web build 与 Playwright 视觉回归、workspace tests、安全扫描（gitleaks / Trivy / SBOM）；`ios-build.yml` 在 macos-latest 验证 iOS 构建与登录链路。全部命令与代码边界见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
@@ -157,21 +165,23 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 |---|---|
 | [`PRD.md`](docs/design/PRD.md) · [`TECH_DESIGN.md`](docs/design/TECH_DESIGN.md) | 功能全集与验收承诺 · 选型与表结构唯一事实源 |
 | [`AI_DESIGN.md`](docs/design/AI_DESIGN.md) + 五专项 | Skills / Tools·MCP / KB / Memory / Eval |
+| [`PERF_DESIGN.md`](docs/design/PERF_DESIGN.md) | **性能测试专项**：四级判定/Goodput 口径 · k6 场景工厂 · 数据档 · GATE-P 门禁 · Agent 专项 · 双基线策略（决策〔P1〕–〔P16〕） |
 | [`AI_SECURITY_DESIGN.md`](docs/design/AI_SECURITY_DESIGN.md) · [`OPS_DESIGN.md`](docs/design/OPS_DESIGN.md) | 安全基线 SG1–SG23 · 部署与运营 |
 | [`自进化机制迁移实施方案`](docs/review/NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md) | EV1–EV9 机制详述 / 实施记录 / 双端生效闭环（对标 self-evolving-agent-harness） |
 | [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（实现明细与迁移记录） |
 | [`Agent 内核机制迁移实施方案`](docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md) | run 事件流 / 恢复语义 / 部分结算 / 因果树 / 裁决门 M1–M10 详述与实施记录（对标 prodagent；ADR-056/057、契约 C-10） |
-| [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR |
+| [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR（§16 性能矩阵登记性能能力 ↔ 轨道） |
 
 在线阅读（含界面速览、门禁全表与文档索引）：[https://lilq.github.io/novacrm/](https://lilq.github.io/novacrm/)
 
 ## 项目状态与 Roadmap
 
-活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的五项工程化能力（成本预警 / RSS 订阅采集 / 注入初筛 / 对外只读 MCP Server / 渠道分发），并完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿）。后续波次：
+活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的五项工程化能力（成本预警 / RSS 订阅采集 / 注入初筛 / 对外只读 MCP Server / 渠道分发），完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿），并建成**性能测试体系 P-0…P-4**（四级判定 + Goodput 口径 / k6 场景工厂 / 合成数据档 / GATE-P 三段式门禁 / Agent 专项五件 / mock-perf 双基线；真模型 Qwen4-35B-A3B 全链路实测：rag-gate Recall@8=1.0、golden 抽取 0.98、流式首字 0.52s、nl2sql p95 2.4s、copilot TTFT p95 1.24s）。后续波次：
 
 - [ ] W2：run 事件流转正（影子对账连续 7 天偏差 0 → flag on）/ 预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
 - [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 全量（**只读子集已先行**：`kb_search`/`kb_get`/`kb_stats` 三工具 + client 签发吊销已落地，OAuth 2.1 全量与 crm.* scope 待全量）
 - [ ] 自进化 P3 深化：paired 评测接真实 golden 跑批报告、改进闭环看板扩展（采纳率趋势）
+- [ ] 性能轨道深化：c1 容量阶梯实测回填 `ai_model_endpoint.max_concurrency`（OPS §1.2 W1 基准口径的执行载体）/ s1 4h 长稳入 nightly / 性能基线两周出数后从宽容初值收紧 / agentic-rag 语料重灌后复跑
 - [ ] 行业包（垂直行业）阶段模板覆盖
 
 详见 [`BUILD_ITERATIONS.md`](docs/build/BUILD_ITERATIONS.md)。
