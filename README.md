@@ -119,8 +119,10 @@ graph TB
 ```text
 apps/web · apps/mobile          # React 19 SPA · React Native（Android + iOS 双端原生工程）
 server/api|modules|rules        # FastAPI 路由（含对外只读 MCP 网关）· CRM 业务模块（采集/RSS/分发）· 确定性规则引擎（禁止 import ai/）
-server/ai|infra|worker          # agents/skills/tools/memory/evals/evolution/runlog · db/gateway/quota/lease/audit · Taskiq/scheduler
-server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本 · pytest（-m db 为 RLS 集成档，-m perf 为性能专项档）
+server/ai                       # skills/tools/memory/evals · evolution/（演化 worker·drafts）· paired_replay · skill_rollout · improvement_runs · skill_hash · stepup
+server/infra                    # db · llm_gateway · lease.py（定时任务租约 + fencing token）· otel · audit 哈希链
+server/worker                   # Taskiq 三档 broker · rollout_tasks（灰度守卫）· evolution_tasks（演化草案）· scheduler
+server/migrations|scripts|tests # Alembic 迁移 · 种子/评测/门禁脚本（含 verify_evolution_chain.py 演练）· pytest（-m db 为 RLS 集成档，-m perf 为性能专项档）
 deploy/                         # compose / nginx / postgres / langfuse / observability / backup / perf（数据档 manifest 与基线）/ perf compose override
 docs/                           # design（需求与架构）/ build（施工图）/ review（评审归档）
 tools/                          # E2E 测试 / 演示 MCP server / **perf（k6 场景工厂：lib+scenarios+stages+orchestrator）**
