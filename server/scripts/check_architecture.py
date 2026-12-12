@@ -137,6 +137,35 @@ def check_file(path: Path) -> list[str]:
     return problems
 
 
+def check_fold_purity(path: Path) -> list[str]:
+    """断言 6（ADR-056/M3 验收机检）：`ai/runlog/fold.py` 是纯折叠——禁止 import 网关与业务模块。
+
+    live 提交与 replay 走同一折叠（单一变异咽喉）；折叠一旦 import 网关/业务代码，
+    重放就不再与 live 等价（「resume 是 (events, value) 的纯函数」被破坏）。
+    """
+    rel = path.relative_to(SERVER_ROOT)
+    if rel.as_posix() != "ai/runlog/fold.py":
+        return []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return []
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        module = None
+        if isinstance(node, ast.ImportFrom) and node.level == 0:
+            module = node.module or ""
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                module = alias.name
+        if module and (module.startswith("infra.") or module.startswith("modules.")
+                       or module in {"infra", "modules"}):
+            problems.append(
+                f"{rel}:{node.lineno} 纯折叠模块 import {module} —— fold_events 必须保持纯函数"
+                "（ADR-056：折叠 import 网关/业务模块 = replay 与 live 漂移）")
+    return problems
+
+
 def main() -> int:
     problems: list[str] = []
     scanned = 0
@@ -152,6 +181,7 @@ def main() -> int:
         scanned += 1
         problems += check_file(py)
         problems += check_model_exit(py)
+        problems += check_fold_purity(py)
 
     if problems:
         print(f"check_architecture: FAIL（{scanned} 文件，{len(problems)} 处违规）")

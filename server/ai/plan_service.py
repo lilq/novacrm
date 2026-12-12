@@ -442,6 +442,42 @@ def _field_versions_from_target(target: dict | None) -> dict:
     return dict(target or {})
 
 
+async def _run_trace_id(session: AsyncSession, run_id: int, tenant_id: int) -> str | None:
+    """B-G03 同值贯穿：Plan 事件复用来源 run 的 trace_id（从 agent_runs 行读）。"""
+    try:
+        row = (await session.execute(
+            select(AgentRun.trace_id).where(AgentRun.id == run_id,
+                                            AgentRun.tenant_id == tenant_id))).first()
+        return row[0] if row and row[0] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _runlog(session: AsyncSession, tenant_id: int, run_id: int | None) -> object | None:
+    """Plan 侧事件流构造（ADR-056）：run_id 缺失（系统派生 Plan）不落事件；失败按 off。"""
+    if run_id is None:
+        return None
+    try:
+        from api.routes.flags import is_flag_on
+        from ai.runlog.recorder import RunRecorder
+
+        async def _flag_checker(t, key):
+            return await is_flag_on(t, key)
+
+        probe = RunRecorder(tenant_id=tenant_id, run_id=int(run_id), trace_id="")
+        backend = await probe.resolve_backend_for(tenant_id, flag_reader=_flag_checker)
+        if backend == "off":
+            return None
+        from infra.otel import new_trace_id
+
+        trace_id = await _run_trace_id(session, int(run_id), tenant_id) or new_trace_id()
+        return RunRecorder(tenant_id=tenant_id, run_id=int(run_id), trace_id=trace_id,
+                           session=session, backend=backend,
+                           kill_switch_on=bool(await _flag_checker(tenant_id, "ff_kill_switch")))
+    except Exception:  # noqa: BLE001 —— 事件流是叠加不是依赖（shadow 语义本身不驱动行为）
+        return None
+
+
 async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, run_id: int | None,
                       on_behalf: int | None, op: str, target_type: str | None, target_id: str | None,
                       diff: dict, reason: str | None, proposed_by: int, proposed_name: str,
@@ -450,8 +486,15 @@ async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, r
     """创建 Plan（pending，expires_at=+24h）。op 必须在 16 项清单内（未知即拒，fail-closed）。"""
     if op not in PLAN_OPS:
         raise PlanError(f"op {op} 不在 AI_DESIGN §3.5 的 16 项清单内（未知即拒）")
+    # M9（ADR-057 / 方案 M9）：同对象同 op 的并发提案竞态窗口关闭——事务级 advisory lock
+    # 串行化「查旧 pending → supersede」与并发 INSERT，两个 run 同时提案不再出现双 pending。
+    if target_type and target_id:
+        await session.execute(sql_text(
+            "SELECT pg_advisory_xact_lock(hashtext(:k))"),
+            {"k": f"plan:{tenant_id}:{target_type}:{target_id}:{op}"})
     # B-W03 superseded：同对象同 op 的旧 pending Plan 被新提案替代（八态的 superseded 赋值路径；
     # 触发场景 = 触发器重评估/用户再次提问——旧提案过期不静默堆积）
+    runlog = await _runlog(session, tenant_id, run_id)
     if target_type and target_id:
         olds = (await session.execute(
             select(AiPlan).where(AiPlan.tenant_id == tenant_id, AiPlan.op == op,
@@ -460,6 +503,13 @@ async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, r
         for old_row in olds:
             old_row.status = "superseded"
             old_row.modifier_id, old_row.modifier_name = proposed_by, proposed_name
+            if runlog is not None:
+                from ai.runlog.events import KIND_PLAN_LIFECYCLE
+
+                await runlog.append(KIND_PLAN_LIFECYCLE, {
+                    "plan_id": str(old_row.id), "to": "superseded", "op": old_row.op,
+                    "target_type": old_row.target_type, "target_id": old_row.target_id,
+                })
     pid = new_id()
     row = AiPlan(
         id=pid, tenant_id=tenant_id, agent_id=agent_id, run_id=run_id, on_behalf=on_behalf,
@@ -475,6 +525,13 @@ async def create_plan(session: AsyncSession, *, tenant_id: int, agent_id: str, r
     await _audit(session, tenant_id, action="plan.create", actor_id=proposed_by,
                  actor_name=proposed_name, target_id=str(pid),
                  after={"op": op, "agent_id": agent_id, "diff": diff})
+    if runlog is not None:
+        from ai.runlog.events import KIND_PLAN_LIFECYCLE
+
+        await runlog.append(KIND_PLAN_LIFECYCLE, {
+            "plan_id": str(pid), "to": "pending", "op": op, "agent_id": agent_id,
+            "target_type": target_type, "target_id": str(target_id) if target_id else None,
+        })
     return {"plan_id": str(pid), "status": "pending", "expires_at": row.expires_at}
 
 
@@ -594,11 +651,23 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
         row.status = "stale"
         row.reason = ((row.reason or "") + f"；stale：{exc}")[:1000]
         await session.flush()
+        _rl = await _runlog(session, row.tenant_id, row.run_id)
+        if _rl is not None:
+            from ai.runlog.events import KIND_PLAN_LIFECYCLE
+
+            await _rl.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "stale",
+                                                   "op": row.op, "reason": str(exc)[:200]})
         raise
     except PlanBlocked as exc:
         row.status = "blocked"
         row.reason = ((row.reason or "") + f"；blocked：{exc}")[:1000]
         await session.flush()
+        _rl = await _runlog(session, row.tenant_id, row.run_id)
+        if _rl is not None:
+            from ai.runlog.events import KIND_PLAN_LIFECYCLE
+
+            await _rl.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "blocked",
+                                                   "op": row.op, "reason": str(exc)[:200]})
         raise
     row.status = "accepted"
     row.confirmed_by = confirmer_id
@@ -606,6 +675,18 @@ async def accept_plan(session: AsyncSession, row: AiPlan, confirmer_id: int, con
     await _audit(session, row.tenant_id, action="plan.accept", actor_id=confirmer_id,
                  actor_name=confirmer_name, target_id=str(row.id),
                  before={"status": "pending"}, after={"status": "accepted", "op": row.op})
+    # M4（ADR-057）：Plan 批准 = 挂起 run 的「喂值恢复」——落 RUN_RESUMED 事实后再执行。
+    # 重判（_recheck_preconditions/_check_field_stale）已在上方作为恢复期校验跑过，语义同构。
+    _rl = await _runlog(session, row.tenant_id, row.run_id)
+    if _rl is not None:
+        from ai.runlog.events import KIND_PLAN_LIFECYCLE, KIND_RUN_RESUMED
+
+        await _rl.append(KIND_RUN_RESUMED, {
+            "resumed_by": str(confirmer_id), "plan_id": str(row.id), "op": row.op,
+            "value_digest": hashlib.sha256(json.dumps(row.diff or {}, ensure_ascii=False,
+                                                      sort_keys=True, default=str).encode()).hexdigest()[:16],
+        })
+        await _rl.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "accepted", "op": row.op})
     return {"plan_id": str(row.id), "status": "accepted"}
 
 
@@ -621,6 +702,12 @@ async def reject_plan(session: AsyncSession, row: AiPlan, actor_id: int, actor_n
     await _audit(session, row.tenant_id, action="plan.reject", actor_id=actor_id,
                  actor_name=actor_name, target_id=str(row.id),
                  before={"status": "pending"}, after={"status": "rejected", "note": row.error})
+    _rl = await _runlog(session, row.tenant_id, row.run_id)
+    if _rl is not None:
+        from ai.runlog.events import KIND_PLAN_LIFECYCLE
+
+        await _rl.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "rejected",
+                                               "op": row.op, "note": (note or "")[:200]})
     return {"plan_id": str(row.id), "status": "rejected"}
 
 
@@ -635,6 +722,24 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
     """
     # 实际执行工具从 diff.tool_call 解析（不能用 OP_TOOL 反推：record.create 对应多个工具）
     tool_id = plan_tool_id(row)
+    # ADR-056：执行期事件（TOOL_CALLED/TOOL_RESULT）——工具面从「事后 JSON 摘要」变为过程事实
+    runlog = await _runlog(session, row.tenant_id, row.run_id)
+    _tool_span = None  # M6：非 LLM 步骤 span（B-G03 观测面延伸：run → 工具执行父子树）
+    if runlog is not None:
+        from ai.runlog.events import KIND_PLAN_LIFECYCLE, KIND_TOOL_CALLED, args_digest
+
+        await runlog.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "executing", "op": row.op})
+        await runlog.append(KIND_TOOL_CALLED, {"tool_id": tool_id, "op": row.op,
+                                               "args_digest": args_digest(row.diff or {})})
+        try:
+            from infra.otel import new_trace_id, start_detached_span
+
+            _tool_span = start_detached_span(f"nova.agent.tool {tool_id}",
+                                             runlog.trace_id or new_trace_id(),
+                                             {"nova.op": row.op, "plan_id": str(row.id),
+                                              "run_id": str(row.run_id)})
+        except Exception:  # noqa: BLE001 —— 观测是叠加不是依赖
+            _tool_span = None
     # agent cap 不注入：Plan 执行主体 = 确认人（accept 的 maker-checker 已把关）；
     # 「Agent 能力」源约束的是 Agent 的自动写（maybe_auto_apply / 触发器），非人工确认执行
     ctx = ToolCallContext(
@@ -732,6 +837,19 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
         await _audit(session, row.tenant_id, action="plan.execution_failed",
                      actor_id=principal.user_id, actor_name=principal.realname,
                      target_id=str(row.id), after={"op": row.op, "error": row.error})
+        if runlog is not None:
+            from ai.runlog.events import KIND_PLAN_LIFECYCLE, KIND_TOOL_RESULT
+
+            await runlog.append(KIND_TOOL_RESULT, {"tool_id": tool_id, "ok": False,
+                                                   "error": str(exc)[:200]})
+            await runlog.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id),
+                                                      "to": "execution_failed", "op": row.op})
+        if _tool_span is not None:
+            from infra.otel import mark_span_error
+
+            mark_span_error(_tool_span, exc)
+            _tool_span.end()
+        # 〔AI51〕重试语义：Plan 不复活——失败事实留痕后由新 Plan 承接（STATE_DELTA 提示重试上限）
         return {"plan_id": str(row.id), "status": "execution_failed", "error": str(exc)}
     row.status = "executed"
     row.executed_at = datetime.now(UTC)
@@ -742,6 +860,14 @@ async def execute_plan(session: AsyncSession, row: AiPlan, principal) -> dict:
                  actor_name=principal.realname, target_id=str(row.id),
                  after={"op": row.op, "tool_id": tool_id,
                         "result_keys": sorted(k for k in result.keys() if not k.startswith("_"))})
+    if runlog is not None:
+        from ai.runlog.events import KIND_PLAN_LIFECYCLE, KIND_TOOL_RESULT
+
+        await runlog.append(KIND_TOOL_RESULT, {"tool_id": tool_id, "ok": True,
+                                               "result_digest": sorted(k for k in result.keys() if not k.startswith("_"))})
+        await runlog.append(KIND_PLAN_LIFECYCLE, {"plan_id": str(row.id), "to": "executed", "op": row.op})
+    if _tool_span is not None:
+        _tool_span.end()
     return {"plan_id": str(row.id), "status": "executed", "result": result}
 
 

@@ -49,6 +49,7 @@ I0_FLAG_KEYS = [
     # 平台级默认开只能走 Alembic 数据迁移（本 API 对 scope=platform 一律 403），
     # 租户级显式回退/白名单在 canary 阶段通过本键操作。影子写入另由 ai_runner_shadow_pair 留痕。
     "ff_runner_pydantic",  # Pydantic AI runner：off | shadow | on（ADR-054）
+    "ff_run_event_log",  # run 事件流三态：off | shadow | on（ADR-056；on 门槛 = 影子对账 7 天偏差 0）
 ]
 
 

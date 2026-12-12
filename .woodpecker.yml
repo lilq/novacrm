@@ -33,14 +33,18 @@ steps:
       - python scripts/check_component_parity.py
 
   # 红线 runner + 单测（同一依赖集，避免重复安装重型依赖）
+  # ADR-056/M2：单测双种子跑两遍（PYTHONHASHSEED 1/42），防迭代序泄漏进事件折叠类控制流。
   unit-tests:
     image: python:3.12-slim
+    environment:
+      PYTHONHASHSEED: "1"
     commands:
       - cd server
       - pip install --quiet -r requirements.txt -r requirements-dev.txt
       - python scripts/run_redteam.py
       - pytest -m "not db" -q
       - pytest ai/evals -q   # 红线 pytest 套件（testpaths=tests 不会自动收集）
+      - PYTHONHASHSEED=42 pytest -m "not db" -q
 
   # LE-P1-1：Loop Engineering 六要素自动判定（每次 push；静态断言不依赖平台）
   loop-engineering:

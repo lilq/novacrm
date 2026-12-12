@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| 文档版本 | v0.1（第十八轮新建） |
-| 日期 | 2026-11-18 |
+| 文档版本 | v0.2（v0.1 → v0.2：新增 C-10 `RunView` 契约与 §3.10a 事件流契约，承接 ADR-056/057） |
+| 日期 | 2026-12-12 |
 | 定位 | 补 `docs/build/**` 缺失的一层：**开工前必须冻结的契约、开 AI 写之前必须满足的前置门槛、实施与验收要照抄的数值口径**。`BUILD_ARCHITECTURE.md` 回答"怎么装"，`BUILD_ITERATIONS.md` 回答"什么顺序"，本文回答"**什么必须先存在、数值是多少**"。 |
 | 由来 | 第十八轮评审（`BUILD_REVIEW_R18.md`）发现：前十七轮修复集中在表名/页面/角色/波次的**映射完整性**，但 design 侧声明为**硬前置**的治理原语与**全部量化契约**从未进入 build 文档；按现有施工图开工会在 I1 就违反 TOOLS 专项的前置条款，并导致运行期随机行为（无预算、无超时、无阈值）。 |
 | 数值口径 | 本文数值均为对 `docs/design/**` 的**摘录**并逐条标出处；与原文冲突时**以原文为准**，并回改本文（同 `BUILD_TRACEABILITY.md` 的冲突规则）。 |
@@ -25,6 +25,7 @@
 | C-06 | `labeling_waiver` / 标识三要素 | `producer_code`、`content_id`、`attr`；显式默认开、**租户不可自助关**、仅平台双人登记 + 期限 | PRD〔R83〕C1；SECURITY〔SG5〕；SKILLS〔S33〕 | 代码常量 + `sys_audit_log`（表 I8） | I8 |
 | C-07 | CAC manifest + `call_data_class` | 每 item：`zone`(或 v1 段)、`source`、`provenance`、`data_class`、`taint`、`hash`、`tokens`、`citation`；run 级：`nonce`、裁剪记录、`call_data_class` | AI_DESIGN §3.6；SKILLS §5；TECH〔D43〕；AI_DESIGN〔AI80〕 | `agent_runs.context` JSONB（表 I8） | I8 |
 | C-08 | 导出出口 `render()` / `convert()` | `render(kind,tenant_id,run_id,artifacts[],watermark=True) → {file_id,sha256,mime,labeling{explicit,waiver_id?,implicit{三要素}},converted,degraded_reason}`；`convert(in_file_id,out_mime,timeout=90s,cpu=1,mem=1GiB,fonts_required=[指纹])` | TECH〔T101〕/§1.2bis；REVIEW **N174（P0）** | 单一出口函数 + `doc-convert`（I6） | I5 起 |
+| C-10 | `RunView`（run 过程事实折叠视图） | `run_id`、`trace_id`、`tenant_id`、`status`(折叠态：running/suspended/completed/failed/retrying)、`intents[]`(classified/verified/rejected)、`proposals[]`(tool/args_digest/effect)、`tool_calls[]`(tool/ok/digest/latency)、`plans[]`(plan_id/from/to)、`delegations[]`(child_run_id/target_agent)、`artifacts[]`(uri/version/mime/size)、`eval_verdict`(ok/needs_human_reason/confidence)、`suspended_reason`、`started_at/ended_at` | ADR-056；prodagent 对标方案 §6（M3） | `ai_run_events`（append-only 事件表）+ `ai/runlog/fold.py::fold_events` 纯折叠 | 本批次（W2） |
 
 **C-09 两条 CI 脚本（I0 交付，非 I8）**
 
@@ -231,6 +232,18 @@
 
 **三档响应形态（跨端契约，APP 与 PC 共用）**：流式会话 `interactive` = `POST /ai/asks` + WS `ai.stream.delta`（**不用 HTTP 长连接承载 SSE**，〔T12 已定案〕）；同步短任务 `standard` = `POST /ai/runs` → **201**；异步长任务 `batch` = `POST /ai/runs` → **202 必须返回 run_id** + `POST /ai/runs/{id}/cancel`；断线恢复 `GET /ai/runs/{id}`，**按 run_id 续不重跑**；WS 订阅 `ws:{tenant_id}:{user_id}`，`event_id` 单调 + `last_event_id` 从 Valkey Stream（**保留 24h**）补发，事件 `card.pending`/`card.auto_applied`/`approval.todo`/`notification.new`/`lead.assigned`/`quota.warning`/`ai.run.status`/`ai.stream.delta`/`ai.tool.progress`/`ai.remediation.progress`/`kb.review.pending`。**APP 离线**：仅允许 **跟进记录、拜访签到、任务完成** 三类离线写，冲突返回 **409 `SYNC.CONFLICT`**；服务端 API **向后兼容 ≥2 个 APP 大版本**，`/api/v1/app/version` 强制升级，热更新**只用于 bug 修复与文案**。（出处：TECH §7/§8、OPS §8、PRD §6）
 
+### 3.10a Run 事件流契约（ADR-056，C-10 的数值与行为面）
+
+| 项 | 数值与口径 | 出处 | 落点 |
+|---|---|---|---|
+| 事件 kind 闭集 | v1 **15 种**（RUN_STARTED/COMPLETED/FAILED/INTERRUPTED/RESUMED、INTENT_CLASSIFIED/VERIFIED、PROPOSAL_CREATED、TOOL_CALLED/TOOL_RESULT、PLAN_LIFECYCLE、DELEGATION、ARTIFACT_WRITTEN、EVAL_VERDICT、STATE_DELTA），新增 kind 需契约主版本递增 | ADR-056 | `ai/runlog/events.py` |
+| 序列完整性 | `UNIQUE(run_id, seq)`，seq run 内单调递增；应用角色仅 INSERT/SELECT | ADR-056 | 迁移 + 权限 |
+| payload 边界 | 只存 digest（sha256 前 16 位）+ 小体量结构化字段；写入前 JSON-native 断言（禁 `default=str` 静默 repr 化，不合规即抛 `EventPayloadNotJsonNative`） | ADR-056；方案 M10 | `recorder.py` |
+| 灰度门槛 | `ff_run_event_log` off/shadow/on（默认 off）；on = 影子对账（`runlog_reconcile` 日作业）连续 **7 天** 偏差 = 0 | ADR-056；ADR-054 转正标准 | scheduler |
+| 热保留 | 热表 **90 天**，超期归档 jsonl 到 SeaweedFS，归档动作落 `sys_audit_log` | ADR-056 | scheduler 日作业 |
+| 恢复语义 | 全项目唯一恢复动词 `resume_run`；重试上限 **2 次** + 指数退避；重臂作业周期 **5min** | ADR-057 | `ai/runlog/resume.py` |
+| 折叠纯函数 | `fold_events` 不 import `infra.llm_gateway` / `modules.*`（AST 机检） | ADR-056 | `check_architecture.py` |
+
 ---
 
 ## 4. 每迭代门禁增项（并入 `BUILD_ITERATIONS.md` DoD 第 9 条）
@@ -252,4 +265,5 @@
 
 ## 5. 变更记录
 
+- v0.2（2026-12-12）——新增 **C-10 `RunView` 契约**（最小字段面：status/intents/proposals/tool_calls/plans/delegations/artifacts/eval_verdict 等，载体 `ai_run_events` append-only 事件表 + `fold_events` 纯折叠）与 **§3.10a Run 事件流契约**（kind 15 种闭集 / `UNIQUE(run_id,seq)` / payload digest 化 + JSON-native 断言 / 三态灰度转正门槛 7 天对账 / 热保留 90 天 / 恢复单一动词与重试 ≤2 / fold 纯函数 AST 机检）。承接 ADR-056/057（prodagent 对标机制迁移，方案见 `docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`）。
 - v0.1（2026-11-18）——第十八轮新建。内容分五层：①I0 契约冻结清单（TECH §1.4「契约冻结 W1」）；②AI 写操作分层前置门槛 GATE-0…3（用户拍板分层前移）；③量化契约表 10 组（Effect/装配/路由与流向/检索/评测/记忆/安全/时延容量成本/业务窗口/数据模型与 API 契约）；④每迭代门禁增项与可直接抄用的验收句；⑤迁移轨道 I0-M 的验收句。所有数值逐条标 design 出处，与 `BUILD_TRACEABILITY.md` §6/§9 的错位与矛盾登记互为引用。

@@ -244,6 +244,27 @@ async def run_copilot(
                           permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope,
                           realname=realname)
 
+    # ADR-056/M3：run 事件流（三态 ff_run_event_log；shadow 双写不驱动行为、失败只告警）。
+    # recorder 每 run 一个实例（run_id/trace_id 绑定，禁止跨 run 复用——同 ADR-054 GatewayModel 约定）。
+    from ai.runlog.events import KIND_INTENT_CLASSIFIED, KIND_INTENT_VERIFIED, KIND_PROPOSAL_CREATED, \
+        KIND_RUN_COMPLETED, KIND_RUN_FAILED, KIND_RUN_STARTED, args_digest
+    from ai.runlog.recorder import RUNLOG_FLAG, RunRecorder
+
+    _runlog_backend = "off"
+    _kill_on = False
+    try:
+        _runlog_backend = await RunRecorder(
+            tenant_id=tenant_id, run_id=run_id, trace_id=run_trace_id,
+        ).resolve_backend_for(tenant_id, flag_reader=_flag_checker)
+        # 止血快照（M7 checker 输入）：入口 check_kill_switch 已过，此处再取一次供事件级裁决
+        _kill_on = bool(await _flag_checker(tenant_id, "ff_kill_switch"))
+    except Exception as exc:  # noqa: BLE001 —— flag 读取失败按 off 处理（事件流是叠加不是依赖）
+        log.awarning("runlog backend resolve failed, keep off", error=str(exc))
+    runlog = RunRecorder(tenant_id=tenant_id, run_id=run_id, trace_id=run_trace_id,
+                         session=session, backend=_runlog_backend, kill_switch_on=_kill_on)
+    await runlog.append(KIND_RUN_STARTED,
+                        {"trigger": source_channel, "channel_strength": strength})
+
     # 步骤 2：可用工具目录（注册 ∩ rbac 权限交集——判定链步骤 2 拆分：白名单与 Effect 定级分离）
     catalog, allowed_ids = [], set()
     for spec in reg.list_specs():
@@ -301,6 +322,10 @@ async def run_copilot(
         classify_mode = "keyword_fallback"
         degraded = True
         intents = _keyword_classify(text, context)
+    await runlog.append(KIND_INTENT_CLASSIFIED, {
+        "classify_mode": classify_mode, "intent_count": len(intents),
+        "intents_digest": args_digest(intents), "clarify": bool(clarify),
+    })
 
     if classify_mode == "llm":
         problems = _verify_intents(intents, text, allowed_ids, context)
@@ -342,10 +367,19 @@ async def run_copilot(
                         creator_id=user_id, creator_name=realname or f"成员{user_id}",
                     ))
                     await session.flush()
+                    await runlog.append(KIND_RUN_FAILED, {
+                        "error_code": "M0.VERIFY_EXHAUSTED",
+                        "reject_reasons": problems[:5],
+                    })
                     return {"run_id": str(run_id), "status": "failed", "actions": [], "restricted": [],
                             "clarify": clarify or _human_guidance(problems), "reject_reasons": problems,
                             "classify_mode": classify_mode, "degraded": degraded}
 
+    await runlog.append(KIND_INTENT_VERIFIED, {
+        "verdict": "ok" if intents else ("clarify" if clarify else "empty"),
+        "rejected": len(problems) if classify_mode == "llm" else 0,
+        "intent_count": len(intents), "fallback": classify_mode == "keyword_fallback",
+    })
     if not intents and not clarify:
         clarify = "没看懂你想要的动作（建任务/写跟进/补全投标要素？），请补充说明。"
 
@@ -361,10 +395,12 @@ async def run_copilot(
         if it2 is None:
             clarify = clarify or f"意图「{(it.get('args') or {}).get('title') or it.get('tool_id') or '写操作'}」需要先定位具体对象（请在对应详情页发起，或补充对象信息）。"
             tool_calls_record.append({"tool_id": it.get("tool_id"), "verdict": "clarify", "reason": "无对象上下文，不瞎猜"})
+            await runlog.append(KIND_INTENT_VERIFIED, {"verdict": "clarify", "tool_id": it.get("tool_id"),
+                                                       "reason": "无对象上下文，不瞎猜"})
             continue
         aligned.append(it2)
     intents = aligned
-    from ai.plan_service import TOOL_OP, create_plan, maybe_auto_apply, record_observed
+    from ai.plan_service import TOOL_OP, PlanError, create_plan, maybe_auto_apply, record_observed
 
     ff_auto_write = False
     overlay: dict = {}
@@ -412,24 +448,31 @@ async def run_copilot(
         except (ToolNotFound, ToolError) as exc:
             restricted.append({"tool_id": it.get("tool_id"), "reason": f"{getattr(exc, 'code', 'TOOL.ERROR')}: {exc}"})
             tool_calls_record.append({"tool_id": it.get("tool_id"), "verdict": "rejected", "reason": str(exc)})
+            await runlog.append(KIND_INTENT_VERIFIED, {"verdict": "rejected", "tool_id": it.get("tool_id"),
+                                                       "reason": str(exc)[:200]})
             continue
         if not decision.allowed or decision.effect.value == "FORBIDDEN":
             restricted.append({"tool_id": spec.id, "reason": f"受限说明：{decision.reason}（不重试）"})
             tool_calls_record.append({"tool_id": spec.id, "verdict": "denied", "reason": decision.reason})
+            await runlog.append(KIND_INTENT_VERIFIED, {"verdict": "denied", "tool_id": spec.id,
+                                                       "reason": (decision.reason or "")[:200]})
             continue
         op = TOOL_OP.get(spec.id, "record.create")
         # G2-1 observe 影子：判定链已全跑（decide + validate），写意图无论走哪条路都留痕。
         # P1-10 收口：ff_observe_shadow 默认开（零副作用），显式关的租户跳过——GATE-2 数据源可按租户关
         from ai.plan_service import observe_shadow_enabled as _observe_on
 
-        if await _observe_on(session, tenant_id):
-            await record_observed(
-                session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
-                skill_version=skill_version, op=op, intended_effect=spec.effect.value,
-                effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
-                denied_reason=None, model=(llm_result.model if llm_result else None),
-                overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
-            )
+        try:
+            if await _observe_on(session, tenant_id):
+                await record_observed(
+                    session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, skill=SKILL_TAG,
+                    skill_version=skill_version, op=op, intended_effect=spec.effect.value,
+                    effect_decided=decision.effect.value, intended_tool=spec.id, args=it.get("args") or {},
+                    denied_reason=None, model=(llm_result.model if llm_result else None),
+                    overlay_key=f"{AGENT_ID}:{SKILL_TAG}",
+                )
+        except Exception as exc:  # noqa: BLE001 —— M5 部分结算：observe 影子失败不拖垮本意图提案
+            log.awarning("observe shadow record failed", tool_id=spec.id, error=str(exc))
         args = it.get("args") or {}
         # 目标对象当前值快照（字段级 stale 判定〔T21〕）
         current_values = {}
@@ -451,11 +494,20 @@ async def run_copilot(
             log.awarning("plan field snapshot failed", error=str(exc))
             current_values = {}
         # G2-4：低风险白名单 + ff_auto_write + overlay=L1 → 直接执行（auto_applied，可撤销）
-        auto = await maybe_auto_apply(
-            session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, on_behalf=None,
-            op=op, args=args, proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
-            ff_auto_write=ff_auto_write, overlay=overlay, ctx=ctx, tool_id=spec.id,
-        )
+        # M5（ADR-057）部分结算：单意图落库失败 = 该意图独立失败，不打断其他意图（波次屏障语义）
+        auto = None
+        try:
+            auto = await maybe_auto_apply(
+                session, tenant_id=tenant_id, run_id=run_id, agent_id=AGENT_ID, on_behalf=None,
+                op=op, args=args, proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
+                ff_auto_write=ff_auto_write, overlay=overlay, ctx=ctx, tool_id=spec.id,
+            )
+        except (PlanError, ToolError) as exc:  # M5：业务级失败独立结算（DB 意外异常冒泡保原子回滚）
+            restricted.append({"tool_id": spec.id, "reason": f"AUTO_APPLY.FAILED: {exc}"})
+            tool_calls_record.append({"tool_id": spec.id, "verdict": "failed", "reason": str(exc)[:200]})
+            await runlog.append(KIND_INTENT_VERIFIED, {"verdict": "failed", "tool_id": spec.id,
+                                                       "reason": str(exc)[:200], "stage": "auto_apply"})
+            continue
         if auto:
             actions.append({"action_id": auto["action_id"], "tool_id": spec.id,
                             "description": spec.description, "args": args,
@@ -464,25 +516,42 @@ async def run_copilot(
             tool_calls_record.append({"tool_id": spec.id, "verdict": "auto_applied",
                                       "effect_declared": spec.effect.value, "effect_decided": decision.effect.value,
                                       "args_hash": hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
+            await runlog.append(KIND_PROPOSAL_CREATED, {
+                "tool_id": spec.id, "outcome": "auto_applied", "effect": decision.effect.value,
+                "args_digest": args_digest(args), "action_id": str(auto["action_id"]),
+                "op": op, "target_type": obj_type, "target_id": str(obj_id or ""),
+            })
             continue
         # CONFIRM_WRITE → ai_plan（ADR-019 切换读写；I4 的 ai_action kind=copilot 行不再新增）
-        plan = await create_plan(
-            session, tenant_id=tenant_id, agent_id=AGENT_ID, run_id=run_id, on_behalf=None,
-            op=op,
-            target_type=obj_type or spec.id.split(".")[1],
-            target_id=str(obj_id or args.get("opp_id") or args.get("related", {}).get("obj_id") or "") or None,
-            diff={"tool_call": {"tool_id": spec.id, "args": args}},
-            reason=it.get("evidence"), proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
-            current_values=current_values, skill_version=skill_version,
-            model=(llm_result.model if llm_result else None),
-            taint=int(ctx.taint or 0),
-        )
+        try:
+            plan = await create_plan(
+                session, tenant_id=tenant_id, agent_id=AGENT_ID, run_id=run_id, on_behalf=None,
+                op=op,
+                target_type=obj_type or spec.id.split(".")[1],
+                target_id=str(obj_id or args.get("opp_id") or args.get("related", {}).get("obj_id") or "") or None,
+                diff={"tool_call": {"tool_id": spec.id, "args": args}},
+                reason=it.get("evidence"), proposed_by=user_id, proposed_name=realname or f"成员{user_id}",
+                current_values=current_values, skill_version=skill_version,
+                model=(llm_result.model if llm_result else None),
+                taint=int(ctx.taint or 0),
+            )
+        except (PlanError, ToolError) as exc:  # M5：业务级失败独立结算（DB 意外异常冒泡保原子回滚）
+            restricted.append({"tool_id": spec.id, "reason": f"PLAN.CREATE.FAILED: {exc}"})
+            tool_calls_record.append({"tool_id": spec.id, "verdict": "failed", "reason": str(exc)[:200]})
+            await runlog.append(KIND_INTENT_VERIFIED, {"verdict": "failed", "tool_id": spec.id,
+                                                       "reason": str(exc)[:200], "stage": "create_plan"})
+            continue
         actions.append({"action_id": plan["plan_id"], "tool_id": spec.id, "description": spec.description,
                         "args": args, "evidence": it.get("evidence"), "status": "proposed",
                         "effect": decision.effect.value, "ledger": "ai_plan"})
         tool_calls_record.append({"tool_id": spec.id, "verdict": "proposed",
                                   "effect_declared": spec.effect.value, "effect_decided": decision.effect.value,
                                   "args_hash": hashlib.sha256(json.dumps(args, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]})
+        await runlog.append(KIND_PROPOSAL_CREATED, {
+            "tool_id": spec.id, "outcome": "proposed", "effect": decision.effect.value,
+            "args_digest": args_digest(args), "plan_id": str(plan["plan_id"]),
+            "op": op, "target_type": obj_type, "target_id": str(obj_id or ""),
+        })
 
     # 记账（agent_runs + tool_calls——I8 前从 agent_runs+ai_action 可重建调用链，ITERATIONS §7）
     session.add(AgentRun(
@@ -497,6 +566,12 @@ async def run_copilot(
         degraded=degraded, tool_calls=tool_calls_record,
         creator_id=user_id, creator_name=realname or f"成员{user_id}",
     ))
+    await runlog.append(KIND_RUN_COMPLETED, {
+        "outcome": ("proposed" if actions else ("clarify" if clarify else "empty")),
+        "action_count": len(actions), "restricted_count": len(restricted),
+        "classify_mode": classify_mode, "degraded": degraded,
+        "args_digest": args_digest(tool_calls_record),
+    })
     if actions:
         session.add(DomainEvent(
             id=new_id(), tenant_id=tenant_id, event_type="ai.copilot.proposed",

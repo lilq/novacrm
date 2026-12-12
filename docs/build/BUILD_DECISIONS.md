@@ -948,3 +948,97 @@ README（技术栈表）与 `TECH_DESIGN.md §1.2` 对这些项标注“目标�
 
 - `check_page_parity: PASS`，输出「已登记缺口：0 屏 · 动作缺口 8 组」。
 - mobile `tsc --noEmit` 干净；`jest` 4 例通过；`AllFeatures` 入口覆盖新增屏。
+
+## ADR-056 · Run 过程事实源 `ai_run_events` 与观测四载体分工（2026-12-12 实施记录）
+
+**日期**：2026-12-12 ｜ **状态**：本批次实施（prodagent 对标机制迁移 M3/M10；方案见 `docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md`）
+
+### A. 决策
+
+1. **新建 `ai_run_events` append-only 事件表，作为 AI run 过程的唯一事实源**（方案 M3）：
+   - 列面：`id`（雪花）、`tenant_id`（FORCE RLS 同 `agent_runs` 口径）、`run_id`（→ `agent_runs.id`）、
+     `parent_run_id`（委派链 D-06 同源）、`seq`（run 内单调递增，`UNIQUE(run_id, seq)`）、`kind`（v1 固定 15 种枚举）、
+     `payload jsonb`、`trace_id`（B-G03 第四处同值）、`gmt_create_time`；
+   - 事件 kind v1 闭集：`RUN_STARTED / RUN_COMPLETED / RUN_FAILED / RUN_INTERRUPTED / RUN_RESUMED /
+     INTENT_CLASSIFIED / INTENT_VERIFIED / PROPOSAL_CREATED / TOOL_CALLED / TOOL_RESULT /
+     PLAN_LIFECYCLE / DELEGATION / ARTIFACT_WRITTEN / EVAL_VERDICT / STATE_DELTA`；
+   - payload 只存摘要（digest + 小体量结构化字段），大产物指针化（`ARTIFACT_WRITTEN`），密级正文不进事件；
+   - 应用 DB 角色只授 INSERT/SELECT（append-only 在权限层保证，与「只改状态不删数据」审计哲学一致）；
+     热表 90 天，超期归档 jsonl 到 SeaweedFS（归档动作落 `sys_audit_log`）。
+2. **写入唯一入口 `server/ai/runlog/recorder.py`（单一变异咽喉）**：事务内取 seq + JSON-native 断言（方案 M10，
+   对齐 prodagent `file_store.py:19`——禁 `default=str` 静默 repr 化）+ checker 链（方案 M7 裁决门，
+   checker 抛错 = 否决该事件，fail-closed）；折叠唯一入口 `runlog/fold.py::fold_events` **纯函数**
+   （不 import 网关 / `modules.*`，静态机检断言 import 面），live 提交与 replay 走同一折叠。
+3. **三态 flag `ff_run_event_log`（off/shadow/on，默认 off）**，复用 `ff_runner_pydantic` 的验证法（ADR-054 同构）：
+   shadow 双写不驱动行为、`agent_runs`/`ai_plan` 仍为唯一真相；on 的门槛 = 影子对账作业（`runlog_reconcile`
+   日作业）连续 7 天偏差 = 0；on 后摘要表状态列改为由折叠驱动更新，事件写入失败 = 该步动作不提交（fail-closed）。
+4. **观测四载体分工固定（本 ADR 的核心口径，后续文档统一引用）**：
+
+   | 关注点 | 载体 | 服务对象 |
+   |---|---|---|
+   | 合规取证（谁在何时改了哪条业务数据） | `sys_audit_log` 哈希链（B-G02） | 人工审计 / 监管 |
+   | 执行重建（run 为什么走到这一步） | `ai_run_events` | 机器：replay / 恢复 / 回放 / 归因 |
+   | 对外通知 / 触发 | `domain_events` outbox | 下游订阅者 |
+   | 模型观测（prompt / 成本 / 延迟） | `llm_calls` + Langfuse span | 排障 / 评测工作台 |
+
+5. **事件流不建第二套哈希链**：两链内容一旦重叠，漂移时无法仲裁谁是真相；`UNIQUE(run_id, seq)` +
+   权限级 append-only 已足够防篡改防重排；合规取证继续由哈希链独占。
+
+### B. 理由
+
+- 对标 prodagent（`src/kernel/eventlog.py`、`run.py:321` 单一咽喉、`replay.py:30` 纯重放）核验出的四个短板：
+  中断即丢（`agent_runs.status` 无过程事实）、无可重放决策流、多步编排难测、回放靠 DB 拼查询；
+  事件流是恢复语义（ADR-057）、因果树（M6）、确定性对账的共同前置。
+- 事件溯源的取舍是**混合式**（事实流 + 读模型），不搞纯 ES 全量重建——CRM 强关系型业务用关系模型承载，
+  事件流只补「行为可重放」一层，这是社区（Fowler Event Sourcing / Temporal durable execution）对
+  「ES 用于行为审计/重放/归因，不替代关系模型」的共识。
+
+### C. 参考
+
+`docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md` §6（M3）/§13（M10）；ADR-054（三态 flag 模式）；ADR-042（make gate 分级）；BUILD_CONTRACTS C-10（RunView 契约）；OPS §4.3（观测三层）；TECH 〔T3〕（RLS 口径）。
+
+### D. 验证（2026-12-12）
+
+- 单测：runlog 19 例（events/fold/trace/checks/recorder/artifacts/resume 全离线）+ db 集成 5 例（FORCE RLS、**权限级 append-only 实测**、落库→回读→折叠对账、跨租户隔离、`UNIQUE(run_id,seq)` 并发兜底）；
+- **db 用例抓到真缺陷并修复**：建表默认授权含 UPDATE/DELETE（`novacrm_app=arwd`）——`GRANT SELECT, INSERT` 只是叠加，append-only 是纸面声明；迁移改为 `REVOKE ALL` + `GRANT SELECT, INSERT`，升降级演练三连通过；
+- `check_schema_drift`：ai_run_events 缺列 = 0（迁移与 ORM 列面一致）；
+- 静态机检：新增断言 6（`check_fold_purity`——fold.py 禁 import infra/modules，replay 纯函数性进 CI）+ 既有五脚本全绿（326 文件）；
+- 接线面：copilot（RUN_STARTED/INTENT_CLASSIFIED/INTENT_VERIFIED/PROPOSAL_CREATED/RUN_FAILED/RUN_COMPLETED）、plan_service（PLAN_LIFECYCLE 全 8 态流转 + RUN_RESUMED 喂值 + TOOL_CALLED/TOOL_RESULT + M9 advisory lock）、delegation（DELEGATION + 子 run 事件流）；`ff_run_event_log` 三态（off 默认，shadow 形态全量回归绿）。
+
+## ADR-057 · 恢复语义统一为 resume = replay + 喂值（2026-12-12 实施记录）
+
+**日期**：2026-12-12 ｜ **状态**：本批次实施（prodagent 对标机制迁移 M4/M5）
+
+### A. 决策
+
+1. **全项目不得有第二套恢复动词**：Plan 批准、失败重试、崩溃重臂三条恢复路径统一走
+   `server/ai/runlog/resume.py::resume_run(run_id, value)`——重放事件流 → 校验（`_recheck_preconditions`
+   + 字段级 stale，既有的「喂值时重新校验」机制升级为任何恢复路径的唯一闸门）→ 落 `RUN_RESUMED` 事实 →
+   再提交执行。参照 prodagent `scheduler.py:173`（resume 是 (events, value) 的纯函数，崩溃恢复同入口，
+   在飞节点重臂 at-least-once）。
+2. **at-least-once 的安全网依赖既有幂等键**（GATE-1：`run_id+tool+args_hash` 24h 持久化），重臂重复执行
+   不产生重复副作用，不另建幂等；重试上限 2 次 + 指数退避，耗尽才终态（与网关「退避 ≤3 次」同节制度量）。
+3. **多意图提案改为波次屏障式部分结算**（方案 M5）：每意图独立结算落事实（`PROPOSAL_CREATED` /
+   `INTENT_VERIFIED(rejected)`），失败不打断后续，run 收尾 `EVAL_VERDICT` 携带部分成功清单——
+   对齐 prodagent `scheduler.py:281-286`「失败先停 Run，但已启动节点照样结算成事实」。
+4. **Plan 过期兜底**：scheduler 增加批量过期作业（现 `_lazy_expire` 读时判定保留为双保险），
+   兑现 `plan_service.py:482` 注释里「随 I7」的欠账。
+5. **恢复路径机检**：`check_architecture.py` 增 AST 断言——`ff_run_event_log=on` 形态下
+   `execute_plan` 仅可被 `resume.py` 与显式人审 API 调用（防绕过事件驱动恢复）。
+
+### B. 理由
+
+「中断恢复不健壮」的根源是三条恢复路径行为不一致（批准一条路、超时另一条、崩溃无人管）；
+单一恢复入口把「第二套恢复逻辑」这类结构性缺陷从源头消除。重臂价值集中在 `file_broker` 600s 级任务
+（招标解析、语音转写）：worker 被杀后 5min 内被发现并幂等重跑，用户无感。
+
+### C. 参考
+
+`docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md` §7（M4）/§8（M5）；ADR-037（Plan 账本与字段级 stale）；BUILD_CONTRACTS §3.1（重试 ≤3 / 幂等 24h）；§3.8 `interrupted_rate ≤0.5%`（本机制是该 SLI 的结构性保障）。
+
+### D. 验证（2026-12-12）
+
+- 恢复语义：resume_run（内存形态）5 例（replay 折叠挂起态 / 喂值重判回调 / 重判拒绝落 `RUN_RESUMED(refused=True)` / 终态拒绝）；Plan 过期兜底作业 + 悬挂 run 清扫作业注册进 scheduler（`runlog_jobs.register`，逐租户 tenant_session 口径）；
+- **〔AI51〕口径调和**：Plan 层保留「不复活本条，重试走新 Plan」既有定案——`execute_plan` 失败落 `RUN_FAILED`/`PLAN_LIFECYCLE(execution_failed)` 事实留痕（含重试提示），ADR-057 决策 2 的「失败重试」路径限定为 run 级长任务（worker/解析），不适用于 Plan 单据；
+- M9：create_plan 的 `pg_advisory_xact_lock(hashtext(tenant:target:op))` 关闭 superseded 竞态窗口；`detect_write_ambiguity`（同 run 同对象同工具双提案）进对账作业，命中即 `degraded` 留痕；
+- M5：copilot 多意图循环 per-intent 独立结算（`except (PlanError, ToolError)`——业务级失败独立结算，DB 意外异常冒泡保事务原子性），相关回归 47 例全绿。

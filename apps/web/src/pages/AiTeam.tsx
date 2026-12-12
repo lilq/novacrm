@@ -41,12 +41,45 @@ const ACTION_STATUS: Record<string, [string, string]> = {
 }
 interface Usage { day: string; calls: number; tokens_in: number; tokens_out: number }
 
+// ADR-056/M6：因果瀑布数据面（GET /ai/gov/runs/{id}/trace）
+interface TraceSpan { seq: number; kind: string; ts: string | null; duration_ms: number | null; run_id: number; payload: Record<string, unknown>; children: TraceSpan[] }
+interface TraceResp {
+  view: { status: string; resume_count: number; event_count: number; degraded: boolean; suspend_reason: string | null };
+  trace: { span_count: number; spans: TraceSpan[] };
+}
+
+const KIND_LABEL: Record<string, string> = {
+  RUN_STARTED: "运行开始", RUN_COMPLETED: "运行完成", RUN_FAILED: "运行失败",
+  RUN_INTERRUPTED: "挂起（等人）", RUN_RESUMED: "恢复执行", INTENT_CLASSIFIED: "意图分类",
+  INTENT_VERIFIED: "意图裁决", PROPOSAL_CREATED: "提案产出", TOOL_CALLED: "工具调用",
+  TOOL_RESULT: "工具结果", PLAN_LIFECYCLE: "Plan 流转", DELEGATION: "委派",
+  ARTIFACT_WRITTEN: "产物落盘", EVAL_VERDICT: "结果验收", STATE_DELTA: "状态变更",
+};
+
+function TraceSpanRow({ span, depth }: { span: TraceSpan; depth: number }) {
+  return (
+    <div className="flex items-center gap-2 py-0.5" style={{ paddingLeft: depth * 16 }}>
+      <span className="font-mono text-[10px] text-gray-400 w-8 text-right">{span.seq}</span>
+      <span className={`text-[11px] rounded px-1.5 py-0.5 ${span.kind === "RUN_FAILED" ? "bg-red-100 text-red-700" : span.kind === "RUN_COMPLETED" ? "bg-green-100 text-green-700" : span.kind === "RUN_RESUMED" || span.kind === "RUN_INTERRUPTED" ? "bg-amber-100 text-amber-700" : "bg-secondary text-muted-foreground"}`}>
+        {KIND_LABEL[span.kind] ?? span.kind}
+      </span>
+      <span className="font-mono text-[10px] text-gray-400 truncate max-w-[420px]" title={JSON.stringify(span.payload)}>
+        {Object.entries(span.payload).filter(([k]) => ["tool_id", "outcome", "to", "op", "verdict", "reason", "plan_id", "classify_mode", "resumed_by"].includes(k)).map(([k, v]) => `${k}=${v}`).join(" · ") || "-"}
+      </span>
+      {span.duration_ms != null && <span className="text-[10px] text-gray-400 whitespace-nowrap">+{span.duration_ms}ms</span>}
+      {span.children.map((c) => <TraceSpanRow key={`${span.seq}-${c.seq}`} span={c} depth={depth + 1} />)}
+    </div>
+  );
+}
+
+
 const STATUS_RUN: Record<number, string> = { 0: "运行中", 1: "成功", 2: "失败" };
 
 export default function AiTeam() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "usage">("agents");
   const [openRun, setOpenRun] = useState<string | null>(null);
+  const [traceRun, setTraceRun] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const agents = useQuery({ queryKey: ["ai-agents"], queryFn: () => api.get<Agent[]>("/ai/agents"), enabled: tab === "agents" });
@@ -55,6 +88,12 @@ export default function AiTeam() {
   const proposals = useQuery({ queryKey: ["gov-plans"], queryFn: () => api.get<PlansResp>("/ai/gov/plans"), enabled: tab === "proposals" });
   const legacyCards = useQuery({ queryKey: ["ai-actions"], queryFn: () => api.get<AiAction[]>("/ai/actions"), enabled: tab === "proposals" });
   const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => api.get<Usage[]>("/ai/usage"), enabled: tab === "usage" });
+  // ADR-056/M6：因果瀑布——ai_run_events 的 1:1 投影（404 = 无事件流，如实提示不伪造）
+  const trace = useQuery({
+    queryKey: ["ai-run-trace", traceRun],
+    queryFn: () => api.get<TraceResp>(`/ai/gov/runs/${traceRun}/trace`),
+    enabled: traceRun !== null,
+  });
 
   const decidePlan = useMutation({
     mutationFn: ({ id, action }: { id: string; action: string }) =>
@@ -176,6 +215,9 @@ export default function AiTeam() {
                         {openRun === r.id ? "收起" : "回放"}
                       </Button>
                     ) : null}
+                    <Button variant="link" className="text-xs" onClick={() => setTraceRun(traceRun === r.id ? null : r.id)}>
+                      {traceRun === r.id ? "收起瀑布" : "因果瀑布"}
+                    </Button>
                     {r.error && <div className="text-[10px] text-destructive mt-1 max-w-[220px] truncate" title={r.error}>{r.error}</div>}
                   </TableCell>
                 </TableRow>
@@ -198,6 +240,20 @@ export default function AiTeam() {
                     {tc.reason && <span className="text-destructive"> · {tc.reason}</span>}
                   </div>
                 ))}
+              </div>
+            );
+          })()}
+          {traceRun && (() => {
+            const t = trace.data?.data;
+            return (
+              <div className="border-t bg-secondary px-4 py-3 text-xs space-y-1">
+                <div className="text-muted-foreground font-medium">
+                  因果瀑布：{traceRun}（事件 {t?.trace.span_count ?? "-"} 条 · 折叠态 {t?.view.status ?? "-"} · 恢复 {t?.view.resume_count ?? 0} 次）
+                  {t?.view.suspend_reason ? ` · 挂起原因：${t.view.suspend_reason}` : ""}
+                </div>
+                {trace.isLoading && <div className="text-gray-400">加载事件流…</div>}
+                {trace.isError && <div className="text-amber-600">该 run 无事件流（ff_run_event_log off 期间产生；开启后新 run 可见）</div>}
+                {(t?.trace.spans ?? []).map((s) => <TraceSpanRow key={s.seq} span={s} depth={0} />)}
               </div>
             );
           })()}

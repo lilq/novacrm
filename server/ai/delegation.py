@@ -84,6 +84,36 @@ async def delegate(session: AsyncSession, *, tenant_id: int, user_id: int, realn
                                      "depth": card.depth}],
         creator_id=user_id, creator_name=realname,
     ))
+    # ADR-056/M3/M6：DELEGATION 事件 + 子 run 事件流（RUN_STARTED→RUN_COMPLETED）——
+    # 因果树（GET /ai/gov/runs/{id}/trace）靠这组事实把子 run 挂进父树，不再只靠 DB 拼查询。
+    try:
+        from ai.runlog.events import KIND_DELEGATION, KIND_RUN_COMPLETED, KIND_RUN_STARTED
+        from ai.runlog.recorder import RunRecorder
+
+        async def _flag_checker(t, key):
+            from api.routes.flags import is_flag_on
+
+            return await is_flag_on(t, key)
+
+        parent_rec = RunRecorder(tenant_id=tenant_id, run_id=int(card.parent_run_id),
+                                 trace_id=child_trace_id, session=session)
+        if await parent_rec.resolve_backend_for(tenant_id, flag_reader=_flag_checker) != "off":
+            parent_rec.backend = "shadow"  # v1 shadow：委派事实只写不驱动行为
+            await parent_rec.append(KIND_DELEGATION, {
+                "child_run_id": str(child_run_id), "target_agent": card.target_agent,
+                "skill_id": card.skill_id, "depth": card.depth,
+            })
+        child_rec = RunRecorder(tenant_id=tenant_id, run_id=int(child_run_id),
+                                trace_id=child_trace_id, session=session, backend="shadow",
+                                parent_run_id=int(card.parent_run_id) if card.parent_run_id else None)
+        await child_rec.append(KIND_RUN_STARTED, {"trigger": "delegate"})
+        await child_rec.append(KIND_RUN_COMPLETED, {
+            "outcome": "delegated", "model": result.model, "ok": bool(parsed)})
+    except Exception:  # noqa: BLE001 —— 事件流是叠加不是依赖（shadow 失败只告警）
+        from infra.log import get_logger
+
+        await get_logger("runlog").awarning("delegation event write failed",
+                                            child_run_id=str(child_run_id))
     return {"ok": True, "child_run_id": str(child_run_id), "agent_id": card.target_agent,
             "result": parsed, "model": result.model}
 

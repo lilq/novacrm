@@ -59,6 +59,32 @@ class AgentRun(Base, TenantMixin, AuditMixin):
     context: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # v1 合并 ai_run_context（I8 拆独立表）
 
 
+class AiRunEvent(Base, TenantMixin, AuditMixin):
+    """AI run 过程事件（ADR-056 / C-10 契约）：append-only，执行重建的唯一事实源。
+
+    四载体分工（ADR-056）：本表管「run 为什么走到这一步」（replay/恢复/回放/归因）；
+    合规取证仍由 sys_audit_log 哈希链独占——本表不建第二套哈希链，靠
+    UNIQUE(run_id, seq) + 应用角色仅 INSERT/SELECT 保证完整性与不可篡改。
+    payload 只存 digest 与小体量结构化字段（密级正文不进事件，M10 JSON-native 断言在写入入口）。
+    """
+
+    __tablename__ = "ai_run_events"
+    __table_args__ = (
+        # 序列完整性：seq run 内单调递增，并发写兜底
+        Index("uq_ai_run_events_run_seq", "run_id", "seq", unique=True),
+        Index("ix_ai_run_events_tenant_run", "tenant_id", "run_id", "seq"),
+        Index("ix_ai_run_events_trace", "trace_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    run_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # → agent_runs.id
+    parent_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # D-06 委派链同源
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)  # v1 闭集见 runlog/events.py
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # B-G03 第四处同值
+
+
 class AiAction(Base, TenantMixin, AuditMixin):
     """v1 AI 动作账本（ADR-006/019）：I0 空骨架；kind=plan 在 I5 迁入 ai_plan。
 

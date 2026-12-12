@@ -725,9 +725,11 @@ async def main() -> None:
     )
     from .rss_jobs import register as _register_rss  # P1-2：RSS 订阅源每日拉取（08:30）
     from .distribution_jobs import register as _register_distrib  # P2-5：周用量外推（周一 09:05）
+    from .runlog_jobs import register as _register_runlog  # ADR-056/057：事件流对账/归档/Plan 过期/悬挂清扫
 
     _register_rss(scheduler)
     _register_distrib(scheduler)
+    _register_runlog(scheduler)
     log.info("scheduler started", interval_min=RULES_INTERVAL_MIN, first_run_in_s=FIRST_RUN_DELAY_S,
              pending_jobs_interval_min=PENDING_JOBS_INTERVAL_MIN, recheck_interval_min=RECHECK_INTERVAL_MIN)
 

@@ -10,8 +10,16 @@ jobs:
   # 重包（torch/transformers/paddle/faster-whisper/rapidocr）均为函数内懒加载，
   # 纯内存单测不需要它们，CI 只装轻量核心段以保持分钟级反馈。
   server-gate:
-    name: server gate (static + unit)
+    name: server gate (static + unit, seed=${{ matrix.hashseed }})
     runs-on: ubuntu-latest
+    # ADR-056/M2：PYTHONHASHSEED 双种子跑同一 gate——防 set/dict 迭代序泄漏进
+    # 事件折叠类控制流（fold/replay 对「同样事件序列 → 同样结果」的确定性要求）。
+    strategy:
+      fail-fast: false
+      matrix:
+        hashseed: ["1", "42"]
+    env:
+      PYTHONHASHSEED: ${{ matrix.hashseed }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

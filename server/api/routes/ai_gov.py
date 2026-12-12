@@ -749,3 +749,38 @@ async def trajectory_route(days: int = Query(7, ge=1, le=90),
         select(AgentRun).where(*conds).order_by(AgentRun.gmt_create_time.desc()).limit(2000)
     )).scalars().all()
     return {"code": "OK", "data": _aggregate_trajectory(rows, days)}
+
+
+@router.get("/runs/{run_id}/trace")
+async def run_trace_route(run_id: int,
+                          session: AsyncSession = Depends(provide_session),
+                          principal: PrincipalContext = Depends(require_principal)):
+    """Run 因果树（ADR-056/M6）：`ai_run_events` 的 1:1 投影（零聚合丢失）+ 委派子 run 并入。
+
+    - run 不存在或属他租户 → 404（存在性不回显）；RLS 会话已保证租户隔离；
+    - 返回 = RunView 摘要（C-10 折叠）+ Span 树（含 DELEGATION 子 run 事件作为 children）；
+    - flag=off 期间无事件流的 run → 404 `RUNLOG.EMPTY`（如实：无事实可投影，不伪造）。
+    """
+    from ai.runlog.fold import fold_events
+    from ai.runlog.resume import load_events
+    from ai.runlog.trace import build_trace
+
+    row = (await session.execute(
+        select(AgentRun.id, AgentRun.trace_id, AgentRun.status, AgentRun.degraded)
+        .where(AgentRun.id == run_id, AgentRun.tenant_id == principal.tenant_id))).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    events = await load_events(session, run_id, principal.tenant_id)
+    if not events:
+        raise HTTPException(status_code=404, detail="RUNLOG.EMPTY：该 run 无事件流（ff_run_event_log off 期间产生）")
+    # 委派子 run 事件并入父树（D-06 链；子 run 同租户归属由 RLS 会话保证）
+    child_ids = [int(e.payload.get("child_run_id")) for e in events
+                 if e.kind == "DELEGATION" and e.payload.get("child_run_id")]
+    children: dict[int, list] = {}
+    for cid in set(child_ids):
+        children[cid] = await load_events(session, cid, principal.tenant_id)
+    view = fold_events(events)
+    tree = build_trace(events, children=children)
+    return {"code": "OK", "data": {"view": view.to_dict(), "trace": tree,
+                                   "summary": {"status": row.status, "degraded": row.degraded,
+                                               "trace_id": row.trace_id}}}
