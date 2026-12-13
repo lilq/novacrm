@@ -28,8 +28,8 @@
 
 | 维度 | 数据 |
 |---|---|
-| 代码规模 | **12.4 万行**（Python / TS / Kotlin，705 文件） |
-| 测试 | **680+** 用例（单元 / RLS 双租户集成 / 红线评测 / flag 生效 API 级 / E2E），fail-closed |
+| 代码规模 | **12.9 万行**（Python / TS / Kotlin，724 文件） |
+| 测试 | **845+** 用例（777 单元 + 68 RLS 双租户集成 + 红线评测 / flag 生效 API 级 / E2E），fail-closed |
 | 设计文档 | **14 份约 170 万字**（design）+ 14 份评审归档，15 轮评审（问题清单 N1–N192） |
 | AI 评测 | 红线对抗集 + Skill golden set + judge 校准，G1–G4 阻断发布；**paired replay 严格增益门**（EV1）兜住候选发布 |
 | 性能测试 | **k6 场景工厂 + 四级业务判定门禁 GATE-P**（6 场景 × 5 业务流，33 文件）；真模型实测 **TTFT p95=1.24s @ Qwen4-35B-A3B**、rag-gate **Recall@8=1.0**、golden 抽取准确率 **0.98** |
@@ -180,12 +180,14 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 
 ## 项目状态与 Roadmap
 
-活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的五项工程化能力（成本预警 / RSS 订阅采集 / 注入初筛 / 对外只读 MCP Server / 渠道分发），完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿），并建成**性能测试体系 P-0…P-4**（四级判定 + Goodput 口径 / k6 场景工厂 / 合成数据档 / GATE-P 三段式门禁 / Agent 专项五件 / mock-perf 双基线；真模型 Qwen4-35B-A3B 全链路实测：rag-gate Recall@8=1.0、golden 抽取 0.98、流式首字 0.52s、nl2sql p95 2.4s、copilot TTFT p95 1.24s）。后续波次：
+活跃开发中（180+ 提交）。I0–I8 主体已落地（AI 治理地基、双端 1:1、Agentic RAG、评测门禁 G1–G4、安全基线加固）；2026-12 补齐 iOS 双端原生工程、云端模拟器 E2E、CI 门禁加固，落地**自进化机制 EV1–EV9**（候选评测门 / 哈希钉扎发布 / 记忆修订链 / 分桶灰度守卫 / 改进闭环 / 演化 worker / 逐笔授权 / lease 续跑，双端生效闭环，业务连通演练 16/16），迁移 ai-knowledge-base 实战项目的五项工程化能力（成本预警 / RSS 订阅采集 / 注入初筛 / 对外只读 MCP Server / 渠道分发），完成 **prodagent 对标机制迁移 M1–M10**（`ai_run_events` 事件流与纯函数折叠 / 恢复语义单一动词 / 波次屏障式部分结算 / P42 因果瀑布双端 / 事件级裁决门 / 大产物指针事件 / 写歧义防线 / ScriptedLlm 确定性测试 / CI 双种子——ADR-056/057，`ff_run_event_log` shadow 形态全量回归绿），完成 **deepseek-harness 对标迁移 HM1–HM14**（会话层 append-only 与 fork 分支 / 并行委派 fanout 与子代理控制面 / 守卫管线五阶段化与顺序机检 / 请求快照与失败 attempt 留痕 / 流式中断定格 / 死循环守卫 / 生成式目录 verify 闸门 / 凭证引用模式 / 三通道投递 steer·inject / PTC 受限 DSL 编排 draft→approve→run / MCP 前缀消歧；run 事件流闭集 15→20，845+ 测试全绿，业务冒烟 chat→fork→steer 全链通），并建成**性能测试体系 P-0…P-4**（四级判定 + Goodput 口径 / k6 场景工厂 / 合成数据档 / GATE-P 三段式门禁 / Agent 专项五件 / mock-perf 双基线；真模型 Qwen4-35B-A3B 全链路实测：rag-gate Recall@8=1.0、golden 抽取 0.98、流式首字 0.52s、nl2sql p95 2.4s、copilot TTFT p95 1.24s）。后续波次：
 
 - [ ] W2：run 事件流转正（影子对账连续 7 天偏差 0 → flag on）/ 预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
 - [ ] W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 全量（**只读子集已先行**：`kb_search`/`kb_get`/`kb_stats` 三工具 + client 签发吊销已落地，OAuth 2.1 全量与 crm.* scope 待全量）
 - [ ] 自进化 P3 深化：paired 评测接真实 golden 跑批报告、改进闭环看板扩展（采纳率趋势）
 - [ ] 性能轨道深化：c1 容量阶梯实测回填 `ai_model_endpoint.max_concurrency`（OPS §1.2 W1 基准口径的执行载体）/ s1 4h 长稳入 nightly / 性能基线两周出数后从宽容初值收紧 / agentic-rag 语料重灌后复跑
+- [ ] W2：会话事件流转正（shadow diff 率 <1% ×7 天 → flag on）/ HM10 LLM 压缩经 G3 质量门后租户开放 / PTC 编排灰度
+- [ ] 双端 UI 接入：会话 fork 分支 / 长任务插话（steer）/ PTC 编排台 / 并行委派进度（API 面已就绪：OpenAPI 类型已重新生成，web/app 构建全绿）
 - [ ] 行业包（垂直行业）阶段模板覆盖
 
 详见 [`BUILD_ITERATIONS.md`](docs/build/BUILD_ITERATIONS.md)。

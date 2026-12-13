@@ -6,10 +6,26 @@
 
 ## [Unreleased]
 
+### Added（2026-12-13：deepseek-harness 对标迁移 HM1–HM14，`AI_HARNESS_MIGRATION_DESIGN.md`）
+
+- **会话层可回放（HM1）**：`ai_session_events` append-only 事件表（RLS + 权限级只插 + UNIQUE(session_id,seq)）、`SessionEventRecorder` 单一写入咽喉、历史 = `derive_messages` 纯函数派生、压缩 = 遮蔽不删除、**fork 前缀继承**（`POST /ai/sessions/{id}/fork`）；`ff_session_event_log` 三态灰度——copilot 会话从 Valkey 24h 滚动窗口升级为可审计/可分支/不过期
+- **并行委派与控制面（HM2）**：`delegate_batch` fanout（Valkey 并发槽 + 信号量双层闸、深度 ≤1 不变、失败不整批回滚）、`FANOUT_SETTLE` 波次结算事件（可由 runlog 重放）、`agent_list/agent_wait/agent_interrupt` 控制工具与 `/ai/delegate/batch`·`/interrupt` 路由
+- **守卫管线阶段化（HM3）**：`ToolRegistry.call` 拆 PRE/GUARD/APPROVAL/EXECUTE/POST 五阶段（行为与 v1 逐行等价，680+ 既有测试零改动）；GUARD 顺序机检基线（顺序即安全）；配置驱动 PRE/POST checker 注册表（内置 `business_hours_only`）
+- **留痕补强（HM4/5/6/9）**：runlog kind 闭集 15→20——死循环守卫（同参重复提醒/熔断）、失败 attempt 单独留痕（不进模型历史）、**请求快照 REQUEST_HEADER**（进模型即可重建，paired replay 装配一致性断言）、**流式中断定格**（`llm_calls.interrupted/delivered_chars`，断连不再零记账；连带修复 `_llm_span_stream` GeneratorExit 不向内层传播的缺陷）
+- **生成式目录（HM7）**：工具/事件/ff 开关三目录由代码真实枚举生成，`verify_catalog.py` 入 `make gate`（文档=代码，fail-closed）
+- **凭证引用模式（HM8）**：`sys_credential` 表（平台/租户双层 + RLS）+ `$ENV:`/`$REF:` 引用语法，每次 resolve 不缓存（轮换即时生效），check_contracts 拒绝配置明文凭证
+- **LLM 压缩可选（HM10）**：`ff_session_compact_summarize` 三态（默认 off）；shadow 双摘要并行 + 数字要点保留率对比指标；on 态 LLM 摘要失败回落确定性摘要
+- **三通道投递（HM11）**：steer（step 边界插话改变走向）/ inject（背景补充不唤醒）会话通道与 API；followup = 既有受理
+- **PTC 编排（HM12）**：JSON 步骤 DSL（白名单 op set/call/foreach/if/return）+ 沙箱解释器（无 eval/exec/IO、步骤/墙钟/深度三重预算）+ draft→approve→run 三段（`ff_workflow_ptc` 默认关），子调用全走 ToolRegistry 治理链
+- **MCP 前缀消歧（HM13）**：`mcp_{alias}_{tool}` 命名契约（alias 无下划线保证分隔点无歧义）与解析助手——多源挂载的规范依据（MCP 2026-07-28 聚合消歧）
+- **配套**：3 个 Alembic 迁移（llm_calls 加列 / sys_credential / ai_session_events）；OpenAPI 类型重新生成（291 路径，web/app 共享 `@nova/api-client` 双端生效）；web build + mobile tsc/jest 全绿；业务冒烟（chat→fork→steer→PTC 门禁→并发闸校验）经 nginx 真实栈全链通过
+
 ### Planned
 
 - W2：预签名 URL / DLP / 移动端加固 / SCA-SBOM / 判定器试点
 - W3：密钥轮换 / 恢复演练 / 记忆时序旁路 / 外部 MCP 接入
+- 会话事件流转正（HM1：shadow diff 率 <1% ×7 天 → flag on）/ HM10 LLM 压缩过 G3 质量门后租户开放 / PTC 灰度
+- 双端 UI 接入：会话 fork 分支 / 长任务插话 / PTC 编排台 / 并行委派进度（API 面与类型已就绪）
 - 行业包（垂直行业）阶段模板覆盖
 
 ### Added

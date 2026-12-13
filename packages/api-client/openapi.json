@@ -8243,6 +8243,548 @@
     }
    }
   },
+  "/api/v1/ai/sessions/{session_id}/steer": {
+   "post": {
+    "tags": [
+     "ai-sessions"
+    ],
+    "summary": "Session Steer",
+    "description": "HM11 steer：向运行中的多步任务投递插话（最近 step 边界生效，改变任务走向）。\n\n单轮流式答疑无 step 边界——排队消息在下一轮受理生效（诚实口径）。",
+    "operationId": "session_steer_api_v1_ai_sessions__session_id__steer_post",
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SessionChannelBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/sessions/{session_id}/inject": {
+   "post": {
+    "tags": [
+     "ai-sessions"
+    ],
+    "summary": "Session Inject",
+    "description": "HM11 inject：注入背景上下文（不唤醒、不触发执行，只进后续装配）。",
+    "operationId": "session_inject_api_v1_ai_sessions__session_id__inject_post",
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SessionChannelBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/sessions/{session_id}/events": {
+   "get": {
+    "tags": [
+     "ai-sessions"
+    ],
+    "summary": "Session Events",
+    "description": "本成员会话事件序列（append-only 事实面；跨租户/跨成员读 = 404，RLS 双保险）。",
+    "operationId": "session_events_api_v1_ai_sessions__session_id__events_get",
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/sessions/{session_id}/fork": {
+   "post": {
+    "tags": [
+     "ai-sessions"
+    ],
+    "summary": "Session Fork",
+    "description": "从 at_seq 前缀继承出新会话（fork）：原会话不变；子会话可独立续谈。",
+    "operationId": "session_fork_api_v1_ai_sessions__session_id__fork_post",
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SessionForkBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/workflow/drafts": {
+   "post": {
+    "tags": [
+     "workflow-ptc"
+    ],
+    "summary": "Create Draft",
+    "description": "提交编排脚本草稿：静态校验（fail-closed）→ 存 Valkey 待人工审核。",
+    "operationId": "create_draft_api_v1_ai_workflow_drafts_post",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkflowDraftBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/workflow/{draft_id}/approve": {
+   "post": {
+    "tags": [
+     "workflow-ptc"
+    ],
+    "summary": "Approve Draft",
+    "description": "人工审核通过（租户管理员——与 flags 设置页同款权限口径；maker = 管理员，非模型）。",
+    "operationId": "approve_draft_api_v1_ai_workflow__draft_id__approve_post",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Draft Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/workflow/{draft_id}/run": {
+   "post": {
+    "tags": [
+     "workflow-ptc"
+    ],
+    "summary": "Run Draft",
+    "description": "运行已审核脚本：ff_workflow_ptc（默认 off）门控；子调用全走 ToolRegistry 治理链。",
+    "operationId": "run_draft_api_v1_ai_workflow__draft_id__run_post",
+    "parameters": [
+     {
+      "name": "draft_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Draft Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/ai/gov/overlays": {
    "post": {
     "tags": [
@@ -22434,6 +22976,153 @@
     }
    }
   },
+  "/api/v1/ai/delegate/batch": {
+   "post": {
+    "tags": [
+     "delegation"
+    ],
+    "summary": "Run Delegate Batch",
+    "description": "并行 fanout 委派（HM2）：同构任务 × N（竞对调研/批量预审），深度 ≤1 不变。\n\n并发闸：租户 Valkey 槽（崩溃自回收）+ 进程内信号量；子任务失败不整批回滚\n（FANOUT_SETTLE 波次结算事件给 M0 验收兜底）。",
+    "operationId": "run_delegate_batch_api_v1_ai_delegate_batch_post",
+    "parameters": [
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DelegateBatchBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/ai/delegate/{child_run_id}/interrupt": {
+   "post": {
+    "tags": [
+     "delegation"
+    ],
+    "summary": "Interrupt Delegate",
+    "description": "中断委派子任务（HM2 控制面 HTTP 面；模型侧走 agent_interrupt 工具，同一实现）。",
+    "operationId": "interrupt_delegate_api_v1_ai_delegate__child_run_id__interrupt_post",
+    "parameters": [
+     {
+      "name": "child_run_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Child Run Id"
+      }
+     },
+     {
+      "name": "x-tenant-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Tenant-Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/ai/quality/report": {
    "get": {
     "tags": [
@@ -25873,6 +26562,49 @@
     ],
     "title": "CustomerCreate"
    },
+   "DelegateBatchBody": {
+    "properties": {
+     "parent_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Run Id"
+     },
+     "specs": {
+      "items": {
+       "$ref": "#/components/schemas/DelegateSpec"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Specs"
+     },
+     "concurrency": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 8.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Concurrency",
+      "description": "并发上限（缺省 4；租户 Valkey 槽另闸）"
+     }
+    },
+    "type": "object",
+    "required": [
+     "specs"
+    ],
+    "title": "DelegateBatchBody"
+   },
    "DelegateBody": {
     "properties": {
      "target_agent": {
@@ -25911,6 +26643,34 @@
      "task_text"
     ],
     "title": "DelegateBody"
+   },
+   "DelegateSpec": {
+    "properties": {
+     "target_agent": {
+      "type": "string",
+      "pattern": "^a[1-9]_[a-z]+$",
+      "title": "Target Agent"
+     },
+     "skill_id": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 3,
+      "title": "Skill Id"
+     },
+     "task_text": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 4,
+      "title": "Task Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target_agent",
+     "skill_id",
+     "task_text"
+    ],
+    "title": "DelegateSpec"
    },
    "DeptCreate": {
     "properties": {
@@ -28760,6 +29520,50 @@
     ],
     "title": "SemanticUpsert"
    },
+   "SessionChannelBody": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Text",
+      "description": "插话（steer）/ 背景补充（inject）"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "title": "SessionChannelBody"
+   },
+   "SessionForkBody": {
+    "properties": {
+     "at_seq": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "At Seq",
+      "description": "分叉点：继承源会话 [1..at_seq] 前缀"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title",
+      "description": "新会话标题（可选）"
+     }
+    },
+    "type": "object",
+    "required": [
+     "at_seq"
+    ],
+    "title": "SessionForkBody"
+   },
    "SkillOverlayBody": {
     "properties": {
      "skill_id": {
@@ -29815,6 +30619,33 @@
      "dsl"
     ],
     "title": "WorkflowBody"
+   },
+   "WorkflowDraftBody": {
+    "properties": {
+     "script": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Script",
+      "description": "JSON 步骤 DSL（白名单 op：set/call/foreach/if/return）"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "type": "object",
+    "required": [
+     "script"
+    ],
+    "title": "WorkflowDraftBody"
    },
    "api__routes__ai_gov__FeedbackBody": {
     "properties": {

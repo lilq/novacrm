@@ -1925,6 +1925,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/sessions/{session_id}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Session Steer
+         * @description HM11 steer：向运行中的多步任务投递插话（最近 step 边界生效，改变任务走向）。
+         *
+         *     单轮流式答疑无 step 边界——排队消息在下一轮受理生效（诚实口径）。
+         */
+        post: operations["session_steer_api_v1_ai_sessions__session_id__steer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/sessions/{session_id}/inject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Session Inject
+         * @description HM11 inject：注入背景上下文（不唤醒、不触发执行，只进后续装配）。
+         */
+        post: operations["session_inject_api_v1_ai_sessions__session_id__inject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/sessions/{session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session Events
+         * @description 本成员会话事件序列（append-only 事实面；跨租户/跨成员读 = 404，RLS 双保险）。
+         */
+        get: operations["session_events_api_v1_ai_sessions__session_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Session Fork
+         * @description 从 at_seq 前缀继承出新会话（fork）：原会话不变；子会话可独立续谈。
+         */
+        post: operations["session_fork_api_v1_ai_sessions__session_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/workflow/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Draft
+         * @description 提交编排脚本草稿：静态校验（fail-closed）→ 存 Valkey 待人工审核。
+         */
+        post: operations["create_draft_api_v1_ai_workflow_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/workflow/{draft_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Draft
+         * @description 人工审核通过（租户管理员——与 flags 设置页同款权限口径；maker = 管理员，非模型）。
+         */
+        post: operations["approve_draft_api_v1_ai_workflow__draft_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/workflow/{draft_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Draft
+         * @description 运行已审核脚本：ff_workflow_ptc（默认 off）门控；子调用全走 ToolRegistry 治理链。
+         */
+        post: operations["run_draft_api_v1_ai_workflow__draft_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/gov/overlays": {
         parameters: {
             query?: never;
@@ -5211,6 +5353,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/delegate/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Delegate Batch
+         * @description 并行 fanout 委派（HM2）：同构任务 × N（竞对调研/批量预审），深度 ≤1 不变。
+         *
+         *     并发闸：租户 Valkey 槽（崩溃自回收）+ 进程内信号量；子任务失败不整批回滚
+         *     （FANOUT_SETTLE 波次结算事件给 M0 验收兜底）。
+         */
+        post: operations["run_delegate_batch_api_v1_ai_delegate_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/delegate/{child_run_id}/interrupt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interrupt Delegate
+         * @description 中断委派子任务（HM2 控制面 HTTP 面；模型侧走 agent_interrupt 工具，同一实现）。
+         */
+        post: operations["interrupt_delegate_api_v1_ai_delegate__child_run_id__interrupt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/quality/report": {
         parameters: {
             query?: never;
@@ -5999,6 +6184,18 @@ export interface components {
             /** Enterprise Nature */
             enterprise_nature?: number | null;
         };
+        /** DelegateBatchBody */
+        DelegateBatchBody: {
+            /** Parent Run Id */
+            parent_run_id?: number | null;
+            /** Specs */
+            specs: components["schemas"]["DelegateSpec"][];
+            /**
+             * Concurrency
+             * @description 并发上限（缺省 4；租户 Valkey 槽另闸）
+             */
+            concurrency?: number | null;
+        };
         /** DelegateBody */
         DelegateBody: {
             /** Target Agent */
@@ -6009,6 +6206,15 @@ export interface components {
             task_text: string;
             /** Parent Run Id */
             parent_run_id?: number | null;
+        };
+        /** DelegateSpec */
+        DelegateSpec: {
+            /** Target Agent */
+            target_agent: string;
+            /** Skill Id */
+            skill_id: string;
+            /** Task Text */
+            task_text: string;
         };
         /** DeptCreate */
         DeptCreate: {
@@ -6870,6 +7076,27 @@ export interface components {
             /** Unit */
             unit?: string | null;
         };
+        /** SessionChannelBody */
+        SessionChannelBody: {
+            /**
+             * Text
+             * @description 插话（steer）/ 背景补充（inject）
+             */
+            text: string;
+        };
+        /** SessionForkBody */
+        SessionForkBody: {
+            /**
+             * At Seq
+             * @description 分叉点：继承源会话 [1..at_seq] 前缀
+             */
+            at_seq: number;
+            /**
+             * Title
+             * @description 新会话标题（可选）
+             */
+            title?: string | null;
+        };
         /** SkillOverlayBody */
         SkillOverlayBody: {
             /** Skill Id */
@@ -7167,6 +7394,18 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /** WorkflowDraftBody */
+        WorkflowDraftBody: {
+            /**
+             * Script
+             * @description JSON 步骤 DSL（白名单 op：set/call/foreach/if/return）
+             */
+            script: {
+                [key: string]: unknown;
+            };
+            /** Title */
+            title?: string | null;
         };
         /** FeedbackBody */
         api__routes__ai_gov__FeedbackBody: {
@@ -11110,6 +11349,258 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_steer_api_v1_ai_sessions__session_id__steer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-tenant-id"?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionChannelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_inject_api_v1_ai_sessions__session_id__inject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-tenant-id"?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionChannelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_events_api_v1_ai_sessions__session_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_fork_api_v1_ai_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionForkBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_draft_api_v1_ai_workflow_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-tenant-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowDraftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_draft_api_v1_ai_workflow__draft_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_draft_api_v1_ai_workflow__draft_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17669,6 +18160,76 @@ export interface operations {
             };
             path: {
                 parent_run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_delegate_batch_api_v1_ai_delegate_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegateBatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    interrupt_delegate_api_v1_ai_delegate__child_run_id__interrupt_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-tenant-id"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                child_run_id: number;
             };
             cookie?: never;
         };
