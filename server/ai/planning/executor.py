@@ -27,7 +27,7 @@ EXECUTOR_SYSTEM = (
 
 
 def _tool_specs(permissions: dict[str, list[str]], *, skill_catalog: bool = False,
-                ask_user_enabled: bool = True, mcp_resources: bool = False) -> list[dict]:
+                ask_user_enabled: bool = True, mcp_resources: bool = True) -> list[dict]:
     """执行 run 的工具清单（按 CC1/CC7/CC14 的 flag 收窄；默认全量 = 旧行为）。
 
     - `ff_skill_catalog=on`：deferred 工具不进首轮 schema，由 `tool.search` 按需激活；
