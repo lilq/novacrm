@@ -10,7 +10,7 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 from infra.db import get_session_factory, tenant_session  # noqa: E402
 from infra.snowflake import new_id  # noqa: E402
-from modules.identity.models import SysTenant  # noqa: E402
+from modules.identity.models import SysFeatureFlag, SysTenant  # noqa: E402
 from modules.identity.service import PrincipalContext  # noqa: E402
 
 SCOPE = "ai_flags"
@@ -62,6 +62,11 @@ async def test_managed_config_publish_and_maker_checker_rollback(db_ready, monke
     tid = await _mk_tenant(f"mcfg{_suffix()}")
     baseline = await _max_version(tid)
     try:
+        # CC19：托管配置按 ff_managed_config 门控（默认 off）——本用例验证开启后的完整链路
+        async with tenant_session(tid) as s:
+            s.add(SysFeatureFlag(id=new_id(), tenant_id=tid,
+                                 flag_key="ff_managed_config", enabled=True))
+            await s.commit()
         admin = PrincipalContext(user_id=10, sid="s-test", tenant_id=tid, membership_id=12,
                                  permissions={"*": ["*"]}, data_scope=3,
                                  roles=["tenant_admin"], caller_tokens=[], realname="admin")

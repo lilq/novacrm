@@ -8,6 +8,24 @@ from ai.runners.multi_step import MultiStepRunner
 from ai.runtime import AgentId, Budget, RunContext, SkillRef, TaskCard
 
 
+def test_executor_tool_list_respects_cc_flags():
+    """CC1/CC7/CC14：执行 run 工具清单按 flag 收窄（默认全量 = 旧行为）。"""
+    from ai.planning.executor import _tool_specs
+
+    from api import tool_handlers
+
+    tool_handlers.register_all()
+    full = {s["function"]["name"] for s in _tool_specs({"*": ["*"]})}
+    assert {"ask_user", "mcp.resource.read", "config.write", "tool.search"} <= full
+
+    narrowed = {s["function"]["name"] for s in _tool_specs(
+        {"*": ["*"]}, skill_catalog=True, ask_user_enabled=False, mcp_resources=False)}
+    assert "tool.search" in narrowed
+    assert "config.write" not in narrowed        # deferred：由 tool.search 按需激活
+    assert "ask_user" not in narrowed            # ff_ask_user=off
+    assert "mcp.resource.read" not in narrowed   # ff_mcp_resources=off
+
+
 def _plan(**over) -> dict:
     base = {
         "goal": "梳理华东区本周商机",
