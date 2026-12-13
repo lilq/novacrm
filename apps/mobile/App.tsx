@@ -12,6 +12,7 @@ import LeadDetailScreen from "./src/screens/LeadDetailScreen";
 import VisitSignScreen from "./src/screens/VisitSignScreen";
 import AiCaptureScreen from "./src/screens/AiCaptureScreen";
 import { LeadsScreen, Customer360Screen, TasksScreen, InboxScreen } from "./src/screens/SimpleScreens";
+import { CustomerDetailScreen } from "./src/screens/CustomerDetailScreen";
 import PoolScreen from "./src/screens/PoolScreen";
 import BoardScreen from "./src/screens/BoardScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
@@ -30,6 +31,7 @@ import { ContractsScreen, ReceivablesScreen, InvoicesScreen } from "./src/screen
 import { TargetTreeScreen, TargetBoardScreen, AssessmentsScreen } from "./src/screens/PerformanceScreens";
 import { ReportsScreen, MergeCustomersScreen, CollisionsScreen, LeadImportScreen } from "./src/screens/CollabScreens";
 import { AiTeamScreen, AiGovernanceScreen, AiConfigScreen, AiQualityScreen } from "./src/screens/AiTeamScreens";
+import { InsightGovernanceScreen } from "./src/screens/InsightGovernanceScreen";
 import { MemoryScreen } from "./src/screens/MemoryScreen";
 import {
   GroupHubScreen, GroupApprovalsScreen, GroupReportsScreen, GroupBrowseScreen, GroupTargetsScreen,
@@ -91,6 +93,7 @@ export default function App() {
             <>
               <RootStack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
               <RootStack.Screen name="LeadDetail" component={LeadDetailScreen} options={{ title: "线索详情" }} />
+              <RootStack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ title: "客户 360" }} />
               <RootStack.Screen name="AiCapture" component={AiCaptureScreen} options={{ title: "AI 录入" }} />
               <RootStack.Screen name="Board" component={BoardScreen} options={{ title: "商机看板" }} />
               <RootStack.Screen name="Settings" component={SettingsScreen} options={{ title: "设置" }} />
@@ -123,6 +126,7 @@ export default function App() {
               <RootStack.Screen name="AiGovernance" component={AiGovernanceScreen} options={{ title: "AI 治理台" }} />
               <RootStack.Screen name="AiConfig" component={AiConfigScreen} options={{ title: "AI 配置" }} />
               <RootStack.Screen name="AiQuality" component={AiQualityScreen} options={{ title: "AI 质量承诺" }} />
+              <RootStack.Screen name="InsightGovernance" component={InsightGovernanceScreen} options={{ title: "洞察治理" }} />
               <RootStack.Screen name="Memory" component={MemoryScreen} options={{ title: "我的记忆" }} />
               <RootStack.Screen name="Org" component={OrgScreen} options={{ title: "组织与角色" }} />
               <RootStack.Screen name="FieldsFlow" component={FieldsFlowScreen} options={{ title: "字段与流程" }} />

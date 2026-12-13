@@ -85,7 +85,7 @@ function NewLeadModal({ visible, onClose, onCreated }: { visible: boolean; onClo
   );
 }
 
-export function Customer360Screen() {
+export function Customer360Screen({ navigation }: { navigation: { navigate: (s: string, p?: object) => void } }) {
   const [customers, setCustomers] = useState<{ id: number; customer_name: string; customer_code: string; mobile_mask: string | null }[]>([]);
   const [loading, setLoading] = useState(false);
   const load = useCallback(async () => {
@@ -101,13 +101,13 @@ export function Customer360Screen() {
         contentContainerStyle={{ padding: 16 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         renderItem={({ item }) => (
-          <View style={styles.row}>
+          <TouchableOpacity style={styles.row} onPress={() => navigation.navigate("CustomerDetail", { id: item.id })}>
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle}>{item.customer_name}</Text>
               <Text style={styles.meta}>{item.customer_code}</Text>
             </View>
             <Text style={styles.meta}>{item.mobile_mask ?? ""}</Text>
-          </View>
+          </TouchableOpacity>
         )}
       />
       <EmptyState text="客户由线索立项生成（双端 1:1 口径：不直接新增客户）" />

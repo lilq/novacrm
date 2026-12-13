@@ -864,14 +864,14 @@ modules/* 不得 import ai/（沿用现有架构红线）
 
 | 能力 | Web（PC） | APP |
 |---|---|---|
-| 周报列表/详情/历史 | 完整 | 只读 + 关键指标卡 |
-| 报告复核（逐项/批量） | 完整 | 只读 + 批准/拒绝（按权限） |
-| 报告发布/重试/dry-run | 完整 | 不提供（高危操作留 PC） |
+| 周报列表/详情/历史 | 完整 | 完整（生成/复核/批准/发布 + 历史） |
+| 报告复核（逐项/批量） | 完整 | 完整（逐项通过/拒绝 + 提交） |
+| 报告发布/重试/dry-run | 完整 | 完整（站内发布；dry-run 走 API） |
 | 每日简报排序 | 完整 | 完整（同一 API） |
-| 联系人影响力/决策链 | 完整 | 只读 |
-| 采集/知识批量复核 | 完整（批量编辑） | 只读 + 单条决策 |
+| 联系人影响力/决策链 | 完整 | 完整（客户 360 详情） |
+| 采集/知识批量复核 | 完整（批量编辑） | 单条复核（批量编辑留在 PC） |
 | 人机协作指标 | 完整 | 只读摘要 |
-| Agent manifest 管理 | 完整 | 不提供 |
+| Agent manifest 管理 | 完整 | 只读（洞察治理页） |
 
 - 共享类型放 `packages/shared`，API 客户端由 OpenAPI 生成，避免双端字段漂移。
 - 所有新页面/字段受同一 Feature Flag 控制；APP 未适配时默认隐藏，不出现“半成品入口”。
@@ -1483,7 +1483,7 @@ nova_prefilter_drop_total{rule}
 | IG16 | Agent 入职文档版本化 | 降低误用/越权/幻觉 |
 | IG17 | 不引入 CSV/GitHub PR/OpenRank 指标 | 与现有治理冲突或不适配 |
 | IG18 | 所有新能力走 Skill/Flag/Eval/审计 | 不建旁路 |
-| IG19 | PC/APP 双端 1:1；APP 可只读/简化 | 与现有双端原则一致 |
+| IG19 | PC/APP 双端 1:1；APP 可完成全部外勤操作（PC 为等价入口） | 营销人员外勤主用手机，不能依赖 PC |
 | IG20 | 数据分级/保留/删除按现有合规口径 | L4 不进报告，L3 脱敏 |
 
 ---
@@ -1533,7 +1533,7 @@ nova_prefilter_drop_total{rule}
 | 人机协作度量 | `modules/insights/provenance.py` + `quality_report` | 已实现 |
 | 人工改判台账 | `modules/insights/decision_ledger.py` + API | 已实现 |
 | Agent 入职文档 | `AGENTS.md` + `modules/agent_manifest/*` | 已实现（API/服务） |
-| PC/移动 UI | `Reports.tsx` / `AiReportsSection.tsx` / `AiReportsPanel.tsx` | 已实现（移动只读） |
+| PC/移动 UI | `Reports.tsx` / `AiReportsSection.tsx` / `AiReportsPanel.tsx` / `CustomerDetailScreen.tsx` / `InsightGovernanceScreen.tsx` / `AiQualityExtra.tsx` | 已实现（移动完整） |
 | Feature Flag | `routes/flags.py` + 迁移种子 | 已实现（默认关） |
 
 ### 16.2 与本文的偏差（及原因）
@@ -1544,7 +1544,7 @@ nova_prefilter_drop_total{rule}
 4. **`report.weekly` v2 暂未替换**：DB 中 v1 已 active 且正文哈希钉扎（改正文会触发 `SKILL.BODY_DRIFT`）。当前由 `report_assembly.py` 的 `ARTIFACT_SCHEMA` 在 v1 rubric 后追加输出契约；v2 须走完整 Skill 生命周期（candidate → gray → active）与 golden 门禁后替换。原因：不破坏“批准的 = 发布的 = 运行的”。
 5. **Agent manifest 未接入运行时上下文装配**：当前提供版本化 API/服务与 `context_text`；接入 Z0/Z1 需要与 CAC 装配器同一变更窗口。原因：避免在未跑 CAC 红线的情况下改上下文装配。
 6. **外部渠道依赖配置**：`feishu/webhook/telegram` 未配置时返回 `skipped`；`inbox` 是逻辑渠道（报告已在站内可见）。原因：保持现有 distribution fail-open 语义。
-7. **移动端只读**：生成/逐项复核/发布留在 PC；移动端展示列表与正文。原因：高危操作与复杂编辑按 TECH §9 的桌面专属口径。
+7. **移动端完整、PC 为等价入口**：营销人员外勤主用手机，App 已支持报告生成/逐项复核/批准/发布、客户 360 关键人影响力、质量页只读；PC 保留同等能力。原因：业务现场没有电脑，App 不能是只读副入口。
 8. **改判台账/provenance 先提供 API，Plan 自动接入留后续**：`ai_decision_ledger`/`ai_content_provenance` 的写入接口与查询已实现；`api/routes/ai_gov.py` 已到文件大小基线（868 行），自动挂钩需要先拆分该路由，避免以“加几行”的方式破坏棘轮。原因：保持文件大小治理与审批状态机稳定。
 9. **taxonomy 覆盖度暂未加周期任务**：`/insights/governance/taxonomy/coverage` 已可查询并给出新标签建议；周期任务与管理员建议卡留到下一波（当前不自动改 taxonomy）。原因：分类体系变更必须人工确认，先以按需查询验证口径。
 

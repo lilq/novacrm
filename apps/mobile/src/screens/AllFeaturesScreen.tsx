@@ -30,6 +30,7 @@ const SECTIONS: Section[] = [
     { target: "AiGovernance", label: "AI 治理台", note: "P44 · 止血/AUTO_WRITE/overlay", ai: true },
     { target: "AiConfig", label: "AI 配置", note: "P50 · 开关/公海规则/保护字段", ai: true },
     { target: "AiQuality", label: "AI 质量承诺", note: "P46 · 可用率/采纳率/撤销率", ai: true },
+    { target: "InsightGovernance", label: "洞察治理", note: "改判台账/Agent 文档/分类覆盖/预筛", ai: true },
     { target: "Memory", label: "我的记忆", note: "AI 对我的了解 + 记忆管理", ai: true },
     { target: "AiEndpoints", label: "AI 服务商", note: "P52 · 端点登记/数据密级(只读)", ai: true },
     { target: "CollectionSources", label: "采集源管理", note: "P68 · manual/mcp/http_import(仅管理员)", ai: true },

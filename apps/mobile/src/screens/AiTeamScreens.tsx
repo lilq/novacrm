@@ -11,6 +11,7 @@ import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
 import { CostData, CostPanel, TrajectoryData, TrajectoryPanel } from "../components/aiui";
 import { colors, extraColors } from "../theme/tokens";
+import { AiQualityExtra } from "./AiQualityExtra";
 
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 
@@ -490,11 +491,7 @@ export function AiQualityScreen() {
               <Text style={S.meta}>自动执行 {r.automation.auto_applied} · 撤销 {r.automation.auto_undone} · 撤销率 {pct(r.automation.undo_rate)} · Plan 执行 {r.automation.plans_executed}</Text>
             ) : <Text style={S.meta}>样本不足——未出数</Text>}
           </View>
-          <View style={S.card}>
-            <Text style={S.cardTitle}>其他</Text>
-            <Text style={S.meta}>派生层能力 {r.derived_coverage?.kinds ?? 0} 种 · 成本单位 {r.cost_units}</Text>
-            {r.note ? <Text style={S.meta}>{r.note}</Text> : null}
-          </View>
+          <AiQualityExtra report={r} />
           <View style={S.card}>
             <Text style={S.cardTitle}>轨迹质量(V3-P0-4:评过程)</Text>
           </View>

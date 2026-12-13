@@ -58,7 +58,7 @@
 - **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发，竞对情报/招标公告订阅）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核；RSS 出网走标准库 XML 解析（DOCTYPE 剥离防 XXE，零新依赖）+ egress 白名单，出网管控在 Smokescreen 网络层、代码不旁路
 - **注入初筛（污点入口增强）**：中英注入模式零 token 确定性初筛，命中条目行级污点提至 3（对齐 run 级 TAINT_CAP）——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据；复核队列显式标注「注入嫌疑」
 - **对外只读 MCP Server**：租户自有 Claude/Cursor/IDE 直连检索知识库（`kb_search`/`kb_get`/`kb_stats`）——客户端两段闸的镜像治理：token 只存 sha256、scope 闭集、密级上限 L2 不返回 L3/L4、按 (tenant, client) 限速、逐调用留痕、主体禁用/离职即拒；最小面 + 开关默认关
-- **AI 洞察与报告治理**：报告制品化（事实包 sha / 版本 / 复核批次 / 发布台账）· 事实包质量契约（缺数据显式降级，不把缺失写成 0）· 证据键校验 · 可解释排序（score/components/reasons）· 分层预筛与 taxonomy 覆盖度 · 批量复核/部分批准 · 发布幂等与按渠道重试 · 联系人影响力/决策链 · 人机协作度量（改写率/复核负担）· 人工改判台账 · Agent 入职文档；**同一 API + 同一数据口径，PC 完整操作、APP 只读视图**
+- **AI 洞察与报告治理**：报告制品化（事实包 sha / 版本 / 复核批次 / 发布台账）· 事实包质量契约（缺数据显式降级，不把缺失写成 0）· 证据键校验 · 可解释排序（score/components/reasons）· 分层预筛与 taxonomy 覆盖度 · 批量复核/部分批准 · 发布幂等与按渠道重试 · 联系人影响力/决策链 · 人机协作度量（改写率/复核负担）· 人工改判台账 · Agent 入职文档；**同一 API + 同一数据口径，PC/App 同能力，App 为外勤主入口**
 - **性能测试体系（GATE-P）**：**接口 200 ≠ 任务完成**——k6 场景工厂（基准/容量阶梯/长稳/流量突变/多轮/校准 × CRM 主线、Copilot 流式、KB 问答、AI 问数、投标链五业务流），四级业务判定 + Goodput 为门禁指标；**运行隔离证据链**（run_id 目录 + manifest + 判定逐笔 JSONL + 产物哈希，`verify-run.py` 三段式：版本指纹 → 数据档指纹防混轮 → 指标判定）；**合成性能数据档**（SEED=42 幂等 + expected_facts 黄金判定字段 + lead100…combined10k 物理档 + 影子租户隔离）；**双基线策略**（`mock-perf` 确定性 provider 把性能基线钉在代码版本上——时延/故障率可编程、不烧配额，生产结构性禁用；真实端点小档测推理层容量回填 `max_concurrency`）；**Agent 专项**（扇出并行度 / 级联降级声明正确率 / 长尾分支 P99 / 负载下 RAG 引用质量 / kill -9 恢复）；流式口径单一事实源（TTFT/TPOT 压测口径与 `llm_calls.first_token_ms` 运行时观测同源，空块不充当首字、缺失记 None 不填 0）
 
 ## AI 洞察与报告治理
@@ -69,18 +69,18 @@
 
 | 能力 | 机制 | PC | APP |
 |---|---|---|---|
-| 报告制品化 | `ai_fact_bundle` + `ai_report` + revision + 发布尝试；事实包/正文双 sha；历史可查、可重生成 | 完整 | 只读列表/正文 |
-| 事实包质量契约 | 每个指标独立捕获失败 → `data_quality.missing_sources`；`evidence_key` 校验；LLM 不可用显式 `degraded` | 完整 | 只读 |
+| 报告制品化 | `ai_fact_bundle` + `ai_report` + revision + 发布尝试；事实包/正文双 sha；历史可查、可重生成 | 完整 | 完整（生成/复核/批准/发布） |
+| 事实包质量契约 | 每个指标独立捕获失败 → `data_quality.missing_sources`；`evidence_key` 校验；LLM 不可用显式 `degraded` | 完整 | 完整（正文/降级展示） |
 | 可解释排序 | `RankScore`：urgency/value/stage_fit/relationship/novelty + 趋势/新颖度 + reasons；`ff_ranking_v2` 三态 | 完整 | 完整（同一 API） |
-| 分层预筛/taxonomy | 强/弱/负向规则先筛，模型后判；taxonomy 多标签 + 覆盖度/新标签建议（管理员确认才生效） | API（管理台待接入） | — |
-| 批量复核 | 稳定 `item_key` + 部分批准 + 幂等 commit + `REVIEW.STALE` 乐观校验 | 完整（报告复核） | —（PC 复核） |
-| 发布治理 | `approved` 才可外发；内容哈希幂等键；`sent` 至多一条；失败按渠道重试；`dry_run` | 完整 | — |
-| 联系人影响力 | 互动/决策角色/商机参与/最近度/层级 → 分数、分项、理由、排名、份额、决策链缺口 | 完整（客户 360） | —（移动暂无客户详情） |
-| 人机协作度量 | `ai_content_provenance`：AI 参与率、一次采纳率、改写率、编辑距离、复核负担 | 完整 | —（PC 看板） |
-| 人工改判台账 | `ai_decision_ledger`：AI 值/人工值/理由/caveat/过期时间；供 EV6/EV7 读取 | API | API |
-| Agent 入职文档 | 仓库 `AGENTS.md` + 租户 `tenant_agent_manifest`（业务词典/字段语义/禁区/样例，版本化审批） | API/管理 | API |
+| 分层预筛/taxonomy | 强/弱/负向规则先筛，模型后判；taxonomy 多标签 + 覆盖度/新标签建议（管理员确认才生效） | API（管理台待接入） | 只读/试算（洞察治理） |
+| 批量复核 | 稳定 `item_key` + 部分批准 + 幂等 commit + `REVIEW.STALE` 乐观校验 | 完整（报告复核） | 完整（报告复核） |
+| 发布治理 | `approved` 才可外发；内容哈希幂等键；`sent` 至多一条；失败按渠道重试；`dry_run` | 完整 | 完整（站内发布） |
+| 联系人影响力 | 互动/决策角色/商机参与/最近度/层级 → 分数、分项、理由、排名、份额、决策链缺口 | 完整（客户 360） | 完整（客户 360） |
+| 人机协作度量 | `ai_content_provenance`：AI 参与率、一次采纳率、改写率、编辑距离、复核负担 | 完整 | 只读（质量页） |
+| 人工改判台账 | `ai_decision_ledger`：AI 值/人工值/理由/caveat/过期时间；供 EV6/EV7 读取 | API | 只读（洞察治理） |
+| Agent 入职文档 | 仓库 `AGENTS.md` + 租户 `tenant_agent_manifest`（业务词典/字段语义/禁区/样例，版本化审批） | API/管理 | 只读（洞察治理） |
 
-**双端同步口径**：两端调用同一组 `/api/v1/insight-reports`、`/api/v1/reviews/batches`、`/api/v1/insights/governance/*` 接口；PC 承载生成、逐项复核、批准、发布，APP 承载报告列表/正文只读。页面不新增路由（P35 报表中心内嵌页签），由 `check_page_parity.py` 与 `check_component_parity.py` 机检双端可达性。
+**双端同步口径**：两端调用同一组 `/api/v1/insight-reports`、`/api/v1/reviews/batches`、`/api/v1/insights/governance/*` 接口；**App 可完成生成、逐项复核、批准/退回、多渠道路由与站内发布、客户 360 关键人查看、质量只读、洞察治理（改判台账/Agent 文档/分类覆盖/预筛试算）**，PC 为等价入口。营销人员在外跑业务时无需电脑即可完成全流程。页面不新增路由（P35 报表中心内嵌页签 + 客户详情/洞察治理栈屏），由 `check_page_parity.py` 与 `check_component_parity.py` 机检双端可达性。
 
 **验证**：`make gate`（738 passed / 3 skipped）· `make web-check`（tsc + 17 vitest + build）· `make mobile-bundle` · `schema-check`（105 表缺列 0）· 新增 16 项单元 + 2 项 DB 集成用例（报告全链路、MCP token 轮换）。
 

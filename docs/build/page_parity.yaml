@@ -117,7 +117,7 @@ pages:
     note: mobile Tab 直落客户 360，列表形态简化
   - web_route: /customers/:id
     web_component: Customer360
-    mobile_screens: [Customers]
+    mobile_screens: [Customers, CustomerDetail]
     domain: 线索客户
     parity: full
     discovery: nested
@@ -455,3 +455,10 @@ pages:
     parity: embedded
     discovery: embedded
     note: ⌘K 全局命令面板，键盘形态在 APP 不适用
+  - web_route: null
+    web_component: InsightGovernance
+    mobile_screens: [InsightGovernance]
+    domain: AI
+    parity: full
+    discovery: all_features
+    note: 移动端洞察治理页（改判台账/Agent 文档/分类覆盖/预筛）；PC 走 API/管理面
