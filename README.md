@@ -35,7 +35,7 @@
 | AI 洞察治理 | 报告制品化（事实包 sha / 版本 / 复核 / 发布台账）· 事实包质量契约 · 可解释排序 · 批量复核 · 发布幂等 · 客户 360 关键人 · 人机协作 · 改判台账；**11 张新表 + 16 单元 + 2 DB 集成**，App 全流程可达 |
 | 性能测试 | **k6 场景工厂 + 四级业务判定门禁 GATE-P**（6 场景 × 5 业务流，33 文件）；真模型实测 **TTFT p95=1.24s @ Qwen4-35B-A3B**、rag-gate **Recall@8=1.0**、golden 抽取准确率 **0.98** |
 | 迭代管理 | I0–I8 波次交付 + **P-0…P-4 性能独立轨道**，每步可演示闭环，需求↔实现双向追溯 |
-| 运行时补强 | **CC1–CC20** 四组：上下文工程 / 交互调度 / 生态治理 / 团队记忆；同一 API、同一治理判定，PC/App 1:1 |
+| 运行时补强 | 四组能力：上下文工程 / 计划交互 / 生态治理 / 团队记忆；同一 API、同一治理判定，PC/App 1:1 |
 | 业务链路验证 | 活栈 E2E：主干 **30/30** · Copilot 提案→确认 **26/26**（step-up on/off）· I5 **31/31** · I6 **57/58** · I7 **170/181** · 阶段闸门 **13/13** |
 
 **区别于「套壳 Demo」的八点**：
@@ -55,10 +55,10 @@
 - **自治矩阵**：低风险写操作自动执行（事后卡片 + 可撤销），中高风险走 Plan 人确认，全程审计
 - **统一知识底座**：五类知识源，混合检索（pgvector + pg_jieba + 权限过滤）+ 重排 + 出处引用
 - **集团多租户**：集团 → 子公司 → 事业部、跨租户集团审批、撞单仲裁；只改状态不删数据（审计哈希链）
-- **自进化机制（EV1–EV9）**：paired replay 候选评测门 · 发布/装配哈希强校验 · 记忆乐观锁与修订链（CAS 防双 active）· 记忆「只供对照、现状以实测为准」消费协议 · 请求级分桶灰度（`gray_tenants ∩ bps` 双闸）+ 自动守卫 · 改进闭环证据链 · 半自动 Skill 演化 worker · 高危操作逐笔授权（challenge → 一次性码 → 原子消费）· 定时任务 lease/fencing
-- **生态治理与团队记忆（CC12–CC20）**：声明式技能包（HMAC 签名/安装/回滚/准入）· 6 类生命周期 Hook（fail-closed）· MCP resources/prompts + per-agent 授权 · 端点预设/测速/路由预览/配置快照 · Agent 任务板（SKIP LOCKED/租约/fencing/重试/触发器入板）· 技能自创建（成功轨迹 → 草案 → 审核 → 导出）· 记忆自动抽取门控 + 后台固化 · 托管配置签名/回滚（step-up + 第二确认人）· run 级草稿工作区/TTL/提升
 - **Run 编排内核机制**：`ai_run_events` append-only 事件流（23 种事实闭集 + 单一写入咽喉）· 会话层可回放与 fork（`ai_session_events` 同构事实源 + 前缀继承分支）· 并行委派 fanout + 控制工具（agent_list/wait/interrupt）· 请求快照（REQUEST_HEADER：进模型即可重建）· 失败 attempt 单独留痕 · 流式中断定格（成本告知面=真实交付）· 守卫管线五阶段（PRE 策略链/GUARD 顺序机检/APPROVAL fail-closed/EXECUTE/POST）· 死循环提醒守卫 · 三通道投递（followup/steer/inject）· 凭证引用模式（$ENV:/$REF: 零明文）· 生成式目录（文档=代码，CI 验新鲜度）· 波次屏障式部分结算（多意图失败不整批回滚）· 事件级裁决门（止血/密级 checker 抛错即否决，fail-closed）· 同对象写歧义显式失败（advisory lock 关竞态）· Plan 批准即「喂值恢复」（恢复期重判止血/权限/字段级 stale）· P42 因果瀑布双端可展开（run → 工具/验收/委派子树 1:1 投影）
-- **上下文工程与交互调度（CC1–CC11）**：工具渐进披露（L1 目录 + `tool.search` + deferred 激活）· 工具结果三层治理（4k 预览/落盘/TTL）· 压缩 + 重注入 + 熔断（数字/引用保留 ≥0.95）· 统一 CAC 装配（Z0–Z8 + 随机 nonce + L4 丢弃 + 稳定前缀）· 只读工具并发调度 · 任务计划（只读探索 → 批准 → 执行，写仍逐笔转提案）· run 内提问（挂起/回答续跑/超时降级）· 拒绝原因与计数熔断 · 会话索引/搜索/标题 · 双端 ToolCard · 词级 diff 与 hunk 采纳
+- **上下文工程与交互调度**：工具渐进披露（L1 目录 + `tool.search` + deferred 激活）· 工具结果三层治理（4k 预览/落盘/TTL）· 压缩 + 重注入 + 熔断（数字/引用保留 ≥0.95）· 统一 CAC 装配（Z0–Z8 + 随机 nonce + L4 丢弃 + 稳定前缀）· 只读工具并发调度 · 任务计划（只读探索 → 批准 → 执行，写仍逐笔转提案）· run 内提问（挂起/回答续跑/超时降级）· 拒绝原因与计数熔断 · 会话索引/搜索/标题 · 双端 ToolCard · 词级 diff 与 hunk 采纳
+- **自进化机制（EV1–EV9）**：paired replay 候选评测门 · 发布/装配哈希强校验 · 记忆乐观锁与修订链（CAS 防双 active）· 记忆「只供对照、现状以实测为准」消费协议 · 请求级分桶灰度（`gray_tenants ∩ bps` 双闸）+ 自动守卫 · 改进闭环证据链 · 半自动 Skill 演化 worker · 高危操作逐笔授权（challenge → 一次性码 → 原子消费）· 定时任务 lease/fencing
+- **生态治理与团队记忆**：声明式技能包（HMAC 签名/安装/回滚/准入）· 6 类生命周期 Hook（fail-closed）· MCP resources/prompts + per-agent 授权 · 端点预设/测速/路由预览/配置快照 · Agent 任务板（SKIP LOCKED/租约/fencing/重试/触发器入板）· 技能自创建（成功轨迹 → 草案 → 审核 → 导出）· 记忆自动抽取门控 + 后台固化 · 托管配置签名/回滚（step-up + 第二确认人）· run 级草稿工作区/TTL/提升
 - **成本闸三层与外部触达**：调用前预估拒新（`check_budget`）→ 调用后折算记账（`llm_calls` 事实源 + Valkey 实时口径 + 5 分钟对账）→ 越线预警（80%/95% 两档站内信 + 审计，当月每档一条防告警风暴；预警是成本告知面而非安全闸，fail-open 不影响记账与调用）；周用量摘要与预警经 webhook（HMAC 签名）/飞书/Telegram 外推，渠道未配置自动跳过、单渠道失败不传染
 - **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发，竞对情报/招标公告订阅）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核；RSS 出网走标准库 XML 解析（DOCTYPE 剥离防 XXE，零新依赖）+ egress 白名单，出网管控在 Smokescreen 网络层、代码不旁路
 - **注入初筛（污点入口增强）**：中英注入模式零 token 确定性初筛，命中条目行级污点提至 3（对齐 run 级 TAINT_CAP）——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据；复核队列显式标注「注入嫌疑」
@@ -120,6 +120,8 @@ graph TB
 
 实线 = 部署态（nginx 统一入口）；虚线 = 开发态 / 旁路面（双端直连 uvicorn `:8000`；tools/perf 针对运行栈压测）。模块边界与数值口径见 [`BUILD_ARCHITECTURE.md`](docs/build/BUILD_ARCHITECTURE.md)、[`BUILD_CONTRACTS.md`](docs/build/BUILD_CONTRACTS.md)。
 
+**AI Agent 在业务主线中的作用**：业务主线是「线索 → 立项（商机）→ 投标 → 合同 → 回款 → 复盘」。M0 主 Agent 负责意图识别、任务分解、调度与验收；9 个子 Agent 按岗位分工——线索侧做采集、去重、初筛与要素补全，客户/商机侧做画像、阶段推进与风险提示，投标侧做招标解析、资质核验、标书草稿与分册 diff，合同/回款侧做条款与逾期预警，复盘侧把结果沉淀为知识、技能与记忆。所有 Agent 遵守同一条边界：**只读探索可直接执行；写入一律先生成计划或 Plan 提案，经人确认后由确定性代码执行**；每一步留 run 事件、工具调用与审计证据，失败可回放、可撤销、可追责。
+
 **AI 洞察与报告治理的架构位置**：报告制品/复核/发布是确定性模块（`server/modules/report`、`server/modules/review`），排序/预筛/分类在 `server/modules/insights|collection|semantic`，联系人影响力在 `server/modules/crm/influence.py`；LLM 只在组装层（`api/report_assembly.py`、`worker/report_tasks.py`）经 Skill Registry 与自研 Gateway 调用。数据链为 `ai_fact_bundle → ai_report → revision → publish_attempt`，正文与事实包解耦；缺数据显式降级，不把缺失写成 0。
 
 **双端口径**：客户端共享 `@nova/shared`，两端调用同一组 `/api/v1/insight-reports`、`/api/v1/reviews/batches`、`/api/v1/insights/governance/*` 接口。P35 报表中心内嵌「AI 经营周报」页签（App 可生成/逐项复核/批准/退回/多渠道路由/发布/重生成），客户 360 详情与洞察治理为 App 栈屏；PC 为等价入口。页面矩阵由 `check_page_parity.py` 与 `check_component_parity.py` 机检。
@@ -174,7 +176,7 @@ pnpm install && pnpm --filter @nova/web dev        # 前端
 | `make perf-gate` | GATE-P 三段式判决（版本指纹 → 数据档指纹防混轮 → 四级判定率/Goodput/p95 vs 基线；语义复用 `GateDecision`，豁免走既有双人 waiver 通道） |
 | `make perf-nightly` | gate-full + selfcheck + 数据档重灌 + 压测 + 门禁判决 + Agent 专项（先观测后门禁） |
 
-AI 洞察治理与 CC1–CC20 已并入上述门禁：报告事实包/证据键单测、报告全链路 DB 集成、MCP token 轮换 DB 集成、CC6/CC7/CC16/CC17/CC19 DB 集成；`schema-check` 覆盖 116 张表（缺列 0）；`make web-check`（tsc + 17 vitest + build）、`make mobile-bundle` 与 mobile jest 9 passed 覆盖双端。当前 `make gate` 819 passed / 3 skipped / 87 deselected、`make db-tests` 87 passed。
+AI 洞察治理与运行时补强已并入上述门禁：报告事实包/证据键单测、报告全链路 DB 集成、MCP token 轮换 DB 集成、计划/提问/任务板/技能草案/托管配置 DB 集成；`schema-check` 覆盖 116 张表（缺列 0）；`make web-check`（tsc + 17 vitest + build）、`make mobile-bundle` 与 mobile jest 9 passed 覆盖双端。当前 `make gate` 819 passed / 3 skipped / 87 deselected、`make db-tests` 87 passed。
 
 双端一致性由 `check_component_parity`（aiui 导出集合 1:1）与 `check_page_parity`（62 行矩阵 / 58 路由 / 58 栈屏 + 7 Tab，登记缺口 0）在 `make gate` 内 fail-closed。App 覆盖计划确认/问答、会话搜索与 fork、ToolCard/DiffView、技能包安装/回滚/卸载、任务认领/重试、技能草案审核/导出、端点运营（预设/预览/导出/测速/快照）、MCP per-agent 授权、托管配置版本查看、记忆批量确认；MFA step-up 类动作（配置发布/回滚）保留 PC 二次确认。
 
@@ -193,7 +195,7 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 | [`AI_INSIGHT_GOVERNANCE_DESIGN.md`](docs/design/AI_INSIGHT_GOVERNANCE_DESIGN.md) | AI 洞察与报告治理：报告制品化/事实包质量/可解释排序/预筛与 taxonomy/批量复核/发布治理/客户 360 关键人/人机协作/改判台账/Agent 入职文档（含实现状态与偏差） |
 | [`自进化机制迁移实施方案`](docs/review/NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md) | EV1–EV9 机制详述 / 实施记录 / 双端生效闭环（对标 self-evolving-agent-harness） |
 | [`对标 deepseek-harness 补强实施方案`](docs/design/AI_HARNESS_MIGRATION_DESIGN.md) | HM1–HM14：会话可回放与 fork / 并行委派 / 守卫管线阶段化 / 请求快照 / 生成式目录 / 凭证引用 / PTC 编排（对标 deepseek-ai/deepseek-harness） |
-| [`参考开源 AI Agent 补强实施方案`](docs/design/AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md) | CC1–CC20：渐进披露 / 工具结果治理 / 上下文压缩 / 统一 CAC / 计划模式 / AskUser / 会话产品化 / 技能包市场 / Hook / MCP / 任务板 / 技能自创建 / 记忆固化（含改动原因、业务流程适配、验收与回滚） |
+| [`参考开源 AI Agent 补强实施方案`](docs/design/AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md) | 渐进披露 / 工具结果治理 / 上下文压缩 / 统一 CAC / 计划模式 / run 内提问 / 会话产品化 / 技能包市场 / Hook / MCP / 任务板 / 技能自创建 / 记忆固化（含改动原因、业务流程适配、验收与回滚） |
 | [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（实现明细与迁移记录） |
 | [`Agent 内核机制迁移实施方案`](docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md) | run 事件流 / 恢复语义 / 部分结算 / 因果树 / 裁决门 M1–M10 详述与实施记录（对标 prodagent；ADR-056/057、契约 C-10） |
 | [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR（§16 性能矩阵登记性能能力 ↔ 轨道） |
