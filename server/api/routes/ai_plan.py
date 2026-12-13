@@ -164,7 +164,8 @@ async def execute_plan_run(run_id: int, session: AsyncSession = Depends(provide_
         out = await execute_approved_plan(
             session, tenant_id=principal.tenant_id, execute_run_id=run_id,
             user_id=principal.user_id, realname=principal.realname,
-            permissions=principal.permissions, resume=True)
+            permissions=principal.permissions, data_scope=principal.data_scope,
+            resume=True)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail={"code": "PLAN.EXECUTE_FAILED",
                                                      "message": str(exc)}) from exc

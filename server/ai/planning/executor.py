@@ -26,11 +26,24 @@ EXECUTOR_SYSTEM = (
 )
 
 
-def _tool_specs(permissions: dict[str, list[str]]) -> list[dict]:
+def _tool_specs(permissions: dict[str, list[str]], *, skill_catalog: bool = False,
+                ask_user_enabled: bool = True, mcp_resources: bool = False) -> list[dict]:
+    """执行 run 的工具清单（按 CC1/CC7/CC14 的 flag 收窄；默认全量 = 旧行为）。
+
+    - `ff_skill_catalog=on`：deferred 工具不进首轮 schema，由 `tool.search` 按需激活；
+    - `ff_ask_user=off`：不暴露 `ask_user`（模型只能结束并说明需补充信息）；
+    - `ff_mcp_resources=off`：不暴露 MCP resources/prompts（回 `mcp.call` 试点面）。
+    """
     reg = get_registry()
     out = []
     for s in reg.list_specs():
         if not s["handler_bound"]:
+            continue
+        if skill_catalog and s.get("deferred"):
+            continue
+        if not ask_user_enabled and s["id"] == "ask_user":
+            continue
+        if not mcp_resources and s["id"] in ("mcp.resource.read", "mcp.prompt.get"):
             continue
         from ai.policy.rbac import has as rbac_has
 
@@ -43,9 +56,33 @@ def _tool_specs(permissions: dict[str, list[str]]) -> list[dict]:
     return out
 
 
+async def _flag_on(tenant_id: int, key: str) -> bool:
+    try:
+        from api.routes.flags import is_flag_on
+
+        return await is_flag_on(tenant_id, key)
+    except Exception:  # noqa: BLE001 —— 开关读取失败按 off（不改变既有行为）
+        return False
+
+
+async def _flag_mode(tenant_id: int, key: str) -> str:
+    """三态归一：on/shadow/off；读取失败按 off（fail-closed 到保守侧）。"""
+    try:
+        from api.routes.flags import is_flag_value
+
+        raw = await is_flag_value(tenant_id, key)
+    except Exception:  # noqa: BLE001
+        return "off"
+    if raw is True:
+        return "on"
+    text = str(raw).strip().lower() if raw is not None else ""
+    return text if text in ("on", "shadow", "off") else "off"
+
+
 async def execute_approved_plan(session, *, tenant_id: int, execute_run_id: int,
                                 user_id: int, realname: str,
                                 permissions: dict[str, list[str]],
+                                data_scope: int = 1,
                                 llm_call=None, resume: bool = False) -> dict:
     """执行已批准计划的执行 run；返回执行摘要与提案列表。
 
@@ -112,7 +149,7 @@ async def execute_approved_plan(session, *, tenant_id: int, execute_run_id: int,
                                            "note": "写操作已生成 Plan，等待人工确认"}}
         tc = ToolCallContext(run_id=execute_run_id, tenant_id=tenant_id, user_id=user_id,
                              permissions=permissions, agent_id="a3_project",
-                             realname=realname)
+                             data_scope=data_scope, realname=realname)
         out = await reg.call(tc, name, args)
         return {"ok": True, "result": out}
 
@@ -141,11 +178,23 @@ async def execute_approved_plan(session, *, tenant_id: int, execute_run_id: int,
         if hr.decision == "deny":
             raise ValueError(f"run 被 Hook 拒绝：{hr.reason}")
     await _event(KIND_RUN_STARTED, {"plan_run_id": str(plan_run_id), "resume": resume})
-    runner = MultiStepRunner("a3_project", system_prompt=EXECUTOR_SYSTEM,
-                             tools_spec=_tool_specs(permissions), execute_tool=exec_tool,
-                             required_fields=["summary"], max_turns=6, llm_call=llm_call,
-                             runlog=recorder,
-                             initial_ask_count=len(ctx_data.get("answers") or []))
+    # CC1/CC2/CC3/CC5/CC7/CC8/CC14：行为变化经 ff_* 三态解析（off/未读 = 历史行为）
+    catalog_mode = await _flag_mode(tenant_id, "ff_skill_catalog")
+    parallel_mode = await _flag_mode(tenant_id, "ff_tool_parallel")
+    compact_mode = await _flag_mode(tenant_id, "ff_context_compact")
+    governor_mode = await _flag_mode(tenant_id, "ff_tool_result_governor")
+    denial_on = await _flag_on(tenant_id, "ff_denial_budget")
+    ask_on = await _flag_on(tenant_id, "ff_ask_user")
+    mcp_mode = await _flag_mode(tenant_id, "ff_mcp_resources")
+    runner = MultiStepRunner(
+        "a3_project", system_prompt=EXECUTOR_SYSTEM,
+        tools_spec=_tool_specs(permissions, skill_catalog=catalog_mode == "on",
+                               ask_user_enabled=ask_on, mcp_resources=mcp_mode == "on"),
+        execute_tool=exec_tool, required_fields=["summary"], max_turns=6, llm_call=llm_call,
+        runlog=recorder, parallel_mode=parallel_mode,
+        context_compact=compact_mode == "on", result_governor=governor_mode == "on",
+        denial_budget=denial_on, ask_user_enabled=ask_on,
+        initial_ask_count=len(ctx_data.get("answers") or []))
     result = await runner.run(SkillRef(skill_id="task.execute"), ctx)
 
     row.tokens_in, row.tokens_out = result.tokens_in, result.tokens_out

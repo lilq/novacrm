@@ -19,7 +19,7 @@ TRISTATE_FLAGS = {"ff_runner_pydantic", "ff_run_event_log", "ff_session_event_lo
                   "ff_session_compact_summarize", "ff_workflow_ptc",
                   "ff_skill_catalog", "ff_tool_result_governor", "ff_session_index",
                   "ff_context_compact", "ff_tool_parallel", "ff_plan_mode", "ff_ask_user",
-                  "ff_cac_assembler"}
+                  "ff_mcp_resources", "ff_cac_assembler"}
 
 
 def _load_tool_specs() -> list[dict]:

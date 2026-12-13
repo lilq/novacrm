@@ -23,6 +23,8 @@ from typing import Awaitable, Callable
 
 from ai.runtime import AgentResult, RunContext, SkillRef, compute_confidence
 from ai.questions import ASK_LIMIT, asked_payload, limit_payload, parse_question
+from ai.runners.guards import (ask_disabled_payload, denial_break_at, denial_payload,
+                                denial_remind_at, tool_result_ttl)
 from ai.runlog.events import KIND_QUESTION_ASKED
 from ai.tools.scheduler import ScheduledCall, build_batches, execute_batch
 from ai.tools.spec import ToolPermDenied
@@ -33,38 +35,7 @@ ToolExecutor = Callable[[str, dict], Awaitable[object]]
 # HM4 阈值（环境可覆盖；租户 overlay 只收窄不放宽——与 overlay「只降不升」〔D17〕同向）
 LOOP_REMIND_AT_DEFAULT = 3
 LOOP_BREAK_AT_DEFAULT = 5
-TOOL_RESULT_TTL_DEFAULT = 6
-DENIAL_REMIND_AT_DEFAULT = 3
-DENIAL_BREAK_AT_DEFAULT = 8
 CLEARED_TOOL_RESULT = "[Old tool result content cleared]"
-
-
-def _denial_remind_at() -> int:
-    try:
-        return max(1, int(os.environ.get("NOVA_DENIAL_REMIND", "") or DENIAL_REMIND_AT_DEFAULT))
-    except ValueError:
-        return DENIAL_REMIND_AT_DEFAULT
-
-
-def _denial_break_at() -> int:
-    try:
-        return max(_denial_remind_at(), int(os.environ.get("NOVA_DENIAL_BREAK", "") or DENIAL_BREAK_AT_DEFAULT))
-    except ValueError:
-        return DENIAL_BREAK_AT_DEFAULT
-
-
-def _denial_payload(exc: ToolPermDenied) -> dict:
-    code = getattr(exc, "reason_code", None) or exc.code
-    hint = getattr(exc, "hint", "") or ""
-    return {"error": str(exc)[:200], "code": code, "hint": hint,
-            "denied": True}
-
-
-def _tool_result_ttl() -> int:
-    try:
-        return max(1, int(os.environ.get("NOVA_TOOL_RESULT_TTL_TURNS", "") or TOOL_RESULT_TTL_DEFAULT))
-    except ValueError:
-        return TOOL_RESULT_TTL_DEFAULT
 
 
 def _clear_old_tool_results(messages: list[dict], turns_by_id: dict[str, int],
@@ -139,6 +110,9 @@ class MultiStepRunner:
         is_parallel_safe: Callable[[str], bool] | None = None,
         initial_messages: list[dict] | None = None,
         initial_ask_count: int = 0,
+        result_governor: bool | None = None,
+        denial_budget: bool | None = None,
+        ask_user_enabled: bool | None = None,
     ) -> None:
         self.agent_id = agent_id
         self._system = system_prompt if callable(system_prompt) else (lambda _s: system_prompt)
@@ -163,6 +137,10 @@ class MultiStepRunner:
         # CC7：恢复时注入历史消息（答案作为下一条 user 消息由调用方追加）
         self._initial_messages = list(initial_messages) if initial_messages else None
         self._initial_ask_count = max(0, int(initial_ask_count))
+        # CC2/CC8/CC7 运行期开关：生产调用点按 ff_* 解析后显式传入；未传时保持历史行为
+        self._result_governor = True if result_governor is None else bool(result_governor)
+        self._denial_budget = True if denial_budget is None else bool(denial_budget)
+        self._ask_user_enabled = True if ask_user_enabled is None else bool(ask_user_enabled)
 
     @staticmethod
     def _registry_parallel_safe(name: str) -> bool:
@@ -272,7 +250,7 @@ class MultiStepRunner:
                 except Exception:  # noqa: BLE001
                     pass
             # CC2：旧工具结果按 TTL 清理，避免长会话被历史结果挤占预算
-            _clear_old_tool_results(messages, tool_turns, turns, _tool_result_ttl())
+            _clear_old_tool_results(messages, tool_turns, turns, tool_result_ttl())
             # CC3：超预算时压缩较早对话，并重注入当前工具清单（不压缩 tool 配对）
             if self._compact:
                 from ai.context.compactor import compact_messages, rehydrate_block
@@ -342,6 +320,15 @@ class MultiStepRunner:
                     pending_tool_ids.discard(cid)
                     tool_turns[cid] = turns
                     continue
+                if name == "ask_user" and not self._ask_user_enabled:
+                    # CC7：ff_ask_user=off 时不暴露提问通道（确定性拒绝，模型继续或上报）
+                    tool_trace.append({"tool": name, "args": args, "ok": False,
+                                       "digest": "", "skipped": "ask_disabled"})
+                    messages.append({"role": "tool", "tool_call_id": cid,
+                                     "content": json.dumps(ask_disabled_payload(), ensure_ascii=False)})
+                    pending_tool_ids.discard(cid)
+                    tool_turns[cid] = turns
+                    continue
                 if name == "ask_user" and ask_counts >= ASK_LIMIT:
                     # CC7：限额是确定性闸（不执行工具、不挂起），模型据此继续或上报
                     tool_trace.append({"tool": name, "args": args, "ok": False,
@@ -368,14 +355,15 @@ class MultiStepRunner:
                 name, args = sc.name, sc.args
                 if oc.denied:
                     ok = False
-                    denial_total += 1
-                    denial_counts[name] = denial_counts.get(name, 0) + 1
+                    if self._denial_budget:
+                        denial_total += 1
+                        denial_counts[name] = denial_counts.get(name, 0) + 1
                     if isinstance(oc.exception, ToolPermDenied):
-                        result = _denial_payload(oc.exception)
+                        result = denial_payload(oc.exception)
                     else:
                         result = {"error": oc.error, "code": oc.code,
                                   "hint": oc.hint, "denied": True}
-                    if denial_total >= _denial_break_at():
+                    if self._denial_budget and denial_total >= denial_break_at():
                         denial_broken = True
                         denial_tool = name
                 elif oc.aborted:
@@ -395,12 +383,16 @@ class MultiStepRunner:
                 # 不放宽权限——后续调用仍逐次走 ToolRegistry.call 的四源判定。
                 if name == "tool.search" and isinstance(result, dict):
                     self._activate_tools(result.get("matches"))
-                # CC2：大结果落盘，上下文只留摘要 + file_ref；tool_call_id 配对保持不变
-                from ai.runners.result_governor import govern
+                # CC2：大结果落盘，上下文只留摘要 + file_ref；tool_call_id 配对保持不变。
+                # ff_tool_result_governor=off 时回历史口径（4k 截断），指针字段只在开启时出现。
+                if self._result_governor:
+                    from ai.runners.result_governor import govern
 
-                governed = await asyncio.to_thread(
-                    govern, name, result, tenant_id=ctx.tenant_id,
-                    run_id=int(ctx.run_id or 0))
+                    governed = await asyncio.to_thread(
+                        govern, name, result, tenant_id=ctx.tenant_id,
+                        run_id=int(ctx.run_id or 0))
+                else:
+                    governed = result
                 messages.append({"role": "tool", "tool_call_id": sc.call_id,
                                  "content": json.dumps(governed, ensure_ascii=False, default=str)[:4000]})
                 pending_tool_ids.discard(sc.call_id)
@@ -423,8 +415,8 @@ class MultiStepRunner:
                 if sc.dup_count >= _loop_remind_at():
                     # HM4：确定性提醒注入（零 token，模板文本；不采信模型自述）
                     messages.append({"role": "system", "content": _loop_reminder_text(name, sc.dup_count)})
-                if isinstance(result, dict) and result.get("denied") \
-                        and denial_counts.get(name, 0) >= _denial_remind_at():
+                if self._denial_budget and isinstance(result, dict) and result.get("denied") \
+                        and denial_counts.get(name, 0) >= denial_remind_at():
                     # CC8：拒绝原因回传 + 确定性提醒（零 token）；提示模型换方式而不是重试
                     messages.append({"role": "system", "content": (
                         f"[permission-denied] 工具 {name} 已被治理策略拒绝 "

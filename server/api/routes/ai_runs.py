@@ -132,7 +132,8 @@ async def answer_question(run_id: int, body: AnswerBody,
             out = await execute_approved_plan(
                 session, tenant_id=principal.tenant_id, execute_run_id=int(row.id),
                 user_id=principal.user_id, realname=principal.realname,
-                permissions=principal.permissions, resume=True)
+                permissions=principal.permissions, data_scope=principal.data_scope,
+                resume=True)
             await session.commit()
             continued = {"ok": out["ok"], "suspended": bool(out.get("suspended")),
                          "summary": out.get("summary") or ""}

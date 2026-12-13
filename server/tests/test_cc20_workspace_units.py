@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from ai.runlog.artifacts import store_artifact
 from infra import workspace
 from infra.workspace import pointer_is_workspace, workspace_prefix
 
@@ -12,6 +13,38 @@ def test_workspace_prefix_contains_tenant_and_run():
     assert workspace_prefix(7, 99) == "workspace/7/99/"
     assert pointer_is_workspace("workspace/7/99/a.md", 7, 99) is True
     assert pointer_is_workspace("workspace/8/99/a.md", 7, 99) is False
+
+
+def test_store_artifact_workspace_prefix_and_version_chain():
+    class _Ev:
+        def __init__(self, kind: str, payload: dict) -> None:
+            self.kind, self.payload = kind, payload
+
+    class _Rec:
+        backend = "on"
+        tenant_id = 7
+        run_id = 99
+        _session = None
+
+        def __init__(self) -> None:
+            self.events: list[_Ev] = []
+            self._sink = self
+
+        async def append(self, kind: str, payload: dict) -> None:
+            self.events.append(_Ev(kind, payload))
+
+    async def store(name: str, content: bytes, mime: str) -> str:
+        return f"local:{name}"
+
+    rec = _Rec()
+    p1 = asyncio.run(store_artifact(rec, name="a.md", content=b"v1", mime="text/markdown",
+                                    store=store, workspace=True))
+    p2 = asyncio.run(store_artifact(rec, name="a.md", content=b"v2", mime="text/markdown",
+                                    store=store, workspace=True))
+    assert p1["name"] == "workspace/7/99/a.md" and p1["workspace"] is True
+    assert p1["uri"] == "local:workspace/7/99/a.md"
+    assert p1["version"] == 1 and p2["version"] == 2
+    assert [e.kind for e in rec.events] == ["ARTIFACT_WRITTEN", "ARTIFACT_WRITTEN"]
 
 
 def test_promote_copies_into_published_namespace(monkeypatch):

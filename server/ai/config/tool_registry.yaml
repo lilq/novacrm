@@ -624,6 +624,7 @@ tools:
     audit: {record_effect_decided: true}
   - id: collision.apply
     description: 发起跨租户撞单申请（集团域；仲裁归人 F）
+    deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
     effect_policy: {}
@@ -690,6 +691,7 @@ tools:
     audit: {record_effect_decided: true}
   - id: config.write
     description: 写租户 AI 开关（config.write 域；平台级键不可写）
+    deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
     effect_policy: {}
@@ -712,6 +714,7 @@ tools:
     audit: {record_effect_decided: true}
   - id: mail.draft
     description: 起草邮件/消息（发送一律人工，〔R50〕）——handler 随 B-W03
+    deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
     effect_policy: {}
@@ -1034,6 +1037,7 @@ tools:
     audit: {record_effect_decided: true}
   - id: agent_wait
     description: 等待指定委派子任务落终态（轮询；最长 30s，超时返回当前态不阻塞 run）
+    deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: READ
     effect_source: code
     effect_policy: {}
@@ -1061,6 +1065,7 @@ tools:
     audit: {record_effect_decided: true}
   - id: agent_interrupt
     description: 中断指定委派子任务（CONFIRM_WRITE：走 Plan 人确认——ADR-005 红线，模型不得自动中断；HTTP 面同样落审计）
+    deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
     effect_policy: {}

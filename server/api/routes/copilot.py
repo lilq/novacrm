@@ -74,8 +74,13 @@ async def run_copilot_safe(session: AsyncSession, principal: PrincipalContext, b
 async def list_tools(principal: PrincipalContext = Depends(require_principal)):
     """工具注册表透明面（P41 名册/审计用）：ToolSpec 视图 + 本人权限交集标注。"""
     from ai.policy.rbac import has as rbac_has
+    from .flags import is_flag_on
 
     specs = get_registry().list_specs()
+    # CC10：ff_tool_ui_contract=off 时不返回展示元数据（前端回旧硬编码组件）
+    if not await is_flag_on(principal.tenant_id, "ff_tool_ui_contract"):
+        for s in specs:
+            s["ui"] = {}
     for s in specs:
         s["available_to_me"] = bool(s["handler_bound"]) and rbac_has(principal.permissions, s["required_permission"])
     return {"code": "OK", "data": specs}

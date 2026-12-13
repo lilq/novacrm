@@ -30,6 +30,15 @@ def _require_admin(principal: PrincipalContext) -> None:
                                                      "message": "仅租户管理员可操作端点/托管配置"})
 
 
+async def _require_flag(tenant_id: int, key: str) -> None:
+    """CC15/CC19 开关：off 时端点运营/托管配置不可用（行为与其它 AI 能力一致）。"""
+    from modules.identity.service import is_flag_on
+
+    if not await is_flag_on(tenant_id, key):
+        raise HTTPException(status_code=403, detail={
+            "code": "AI.DISABLED", "message": f"AI 能力未开启（{key}）"})
+
+
 class ScopeBody(BaseModel):
     payload: dict = Field(description="配置对象（禁止代码/脚本 URL，≤64KB）")
 
@@ -42,6 +51,7 @@ class RollbackBody(BaseModel):
 
 @router.get("/endpoint-presets")
 async def endpoint_presets(principal: PrincipalContext = Depends(require_principal)):
+    await _require_flag(principal.tenant_id, "ff_endpoint_ops")
     return {"code": "OK", "data": {"presets": list_presets()}}
 
 
@@ -53,6 +63,7 @@ async def export_endpoints(session: AsyncSession = Depends(provide_session),
     from ai.endpoint_models import AiModelEndpoint
 
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_endpoint_ops")
     rows = (await session.execute(select(AiModelEndpoint))).scalars().all()
     payload = [{
         "endpoint_id": r.endpoint_id, "kind": r.kind, "provider": r.provider,
@@ -73,6 +84,7 @@ async def route_preview(route_key: str, serving: str | None = None,
     from ai.routes_registry import RouteError, resolve_candidates
 
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_endpoint_ops")
     try:
         candidates = resolve_candidates(route_key, serving=serving, call_data_class=data_class)
     except (RouteError, EndpointConfigError) as exc:
@@ -91,6 +103,7 @@ async def route_preview(route_key: str, serving: str | None = None,
 async def endpoint_speed_test(endpoint_id: str,
                               principal: PrincipalContext = Depends(require_principal)):
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_endpoint_ops")
     from infra.endpoint_probe import speed_test
 
     return {"code": "OK", "data": await speed_test(endpoint_id,
@@ -101,6 +114,7 @@ async def endpoint_speed_test(endpoint_id: str,
 async def snapshot_endpoint_config(session: AsyncSession = Depends(provide_session),
                                    principal: PrincipalContext = Depends(require_principal)):
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_endpoint_ops")
     from ai.endpoint_models import AiModelEndpoint
 
     rows = (await session.execute(select(AiModelEndpoint))).scalars().all()
@@ -125,6 +139,7 @@ async def snapshot_endpoint_config(session: AsyncSession = Depends(provide_sessi
 async def managed_config(scope: str, session: AsyncSession = Depends(provide_session),
                          principal: PrincipalContext = Depends(require_principal)):
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_managed_config")
     if scope not in SCOPES:
         raise HTTPException(status_code=404, detail={"code": "CONFIG.SCOPE_UNKNOWN"})
     try:
@@ -142,6 +157,7 @@ async def publish_config(scope: str, body: ScopeBody,
                          principal: PrincipalContext = Depends(require_principal),
                          _step_up: None = Depends(require_step_up)):
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_managed_config")
     if scope not in SCOPES:
         raise HTTPException(status_code=404, detail={"code": "CONFIG.SCOPE_UNKNOWN"})
     try:
@@ -165,6 +181,7 @@ async def rollback_config(scope: str, body: RollbackBody,
                           principal: PrincipalContext = Depends(require_principal),
                           _step_up: None = Depends(require_step_up)):
     _require_admin(principal)
+    await _require_flag(principal.tenant_id, "ff_managed_config")
     if scope not in SCOPES:
         raise HTTPException(status_code=404, detail={"code": "CONFIG.SCOPE_UNKNOWN"})
     if not body.approved_by or int(body.approved_by) == int(principal.user_id):

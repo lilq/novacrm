@@ -33,18 +33,28 @@ async def _existing_versions(recorder, name: str) -> list[int]:
 
 
 async def store_artifact(recorder, *, name: str, content: bytes, mime: str,
-                         store: StoreFn) -> dict | None:
+                         store: StoreFn, workspace: bool = False,
+                         tenant_id: int | None = None,
+                         run_id: int | None = None) -> dict | None:
     """落盘 + 指针事件。返回指针（off 态返回 None——事件流关闭时不落盘不记录）。
 
     版本 = 同名现存最大 + 1（严格递增）；content 的 sha256 前 16 位作为 digest 一并留痕。
+    CC20：`workspace=true` 时 name 加 `workspace/{tenant_id}/{run_id}/` 前缀（草稿隔离，
+    进对象存储的工作区命名空间；发布提升走 `infra.workspace.promote`）。
     """
     if recorder.backend == "off":
         return None
-    versions = await _existing_versions(recorder, name)
+    effective_name = name
+    if workspace:
+        tid = int(tenant_id if tenant_id is not None else getattr(recorder, "tenant_id", 0) or 0)
+        rid = int(run_id if run_id is not None else getattr(recorder, "run_id", 0) or 0)
+        effective_name = f"workspace/{tid}/{rid}/{name.lstrip('/')}"
+    versions = await _existing_versions(recorder, effective_name)
     version = (versions[-1] if versions else 0) + 1
-    storage_key = await store(name, content, mime)
-    pointer = {"name": name, "version": version, "uri": storage_key, "mime": mime,
-               "size": len(content), "digest": args_digest(content.hex())}
+    storage_key = await store(effective_name, content, mime)
+    pointer = {"name": effective_name, "version": version, "uri": storage_key, "mime": mime,
+               "size": len(content), "digest": args_digest(content.hex()),
+               "workspace": bool(workspace)}
     await recorder.append(KIND_ARTIFACT_WRITTEN, pointer)
     return pointer
 

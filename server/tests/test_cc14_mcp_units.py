@@ -57,6 +57,12 @@ def test_scope_missing_is_denied_before_network():
 
 def test_resource_handler_maps_denial(monkeypatch):
     from api import tool_handlers_meta
+    import modules.identity.service as svc
+
+    async def flag_on(_t, _key):
+        return True
+
+    monkeypatch.setattr(svc, "is_flag_on", flag_on)
 
     async def boom(*a, **k):
         raise McpError("未授权")
@@ -68,9 +74,28 @@ def test_resource_handler_maps_denial(monkeypatch):
     assert ei.value.reason_code == "MCP.DENIED"
 
 
-def test_prompt_handler_rejects_bad_args():
+def test_mcp_resources_flag_off_denies_before_network(monkeypatch):
     from api import tool_handlers_meta
+    import modules.identity.service as svc
 
+    async def flag_off(_t, _key):
+        return False
+
+    monkeypatch.setattr(svc, "is_flag_on", flag_off)
+    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"*": ["*"]})
+    with pytest.raises(ToolPermDenied) as ei:
+        asyncio.run(tool_handlers_meta.mcp_resource_read(ctx, {"server_id": 1, "uri": "x://y"}))
+    assert ei.value.reason_code == "MCP.DISABLED"
+
+
+def test_prompt_handler_rejects_bad_args(monkeypatch):
+    from api import tool_handlers_meta
+    import modules.identity.service as svc
+
+    async def flag_on(_t, _key):
+        return True
+
+    monkeypatch.setattr(svc, "is_flag_on", flag_on)
     ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1)
     with pytest.raises(ToolBadArgs):
         asyncio.run(tool_handlers_meta.mcp_prompt_get(ctx, {"server_id": "x", "name": "p"}))

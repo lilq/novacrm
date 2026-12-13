@@ -202,7 +202,12 @@ async def ask_user(ctx: ToolCallContext, args: dict) -> dict:
 async def mcp_resource_read(ctx: ToolCallContext, args: dict) -> dict:
     """CC14 MCP resource 读取（只读；两段闸 + per-agent 授权 + 结果 taint）。"""
     from infra.mcp_client import McpError, read_resource
+    from modules.identity.service import is_flag_on
 
+    if not await is_flag_on(ctx.tenant_id, "ff_mcp_resources"):
+        raise ToolPermDenied("MCP resources 未启用（ff_mcp_resources）",
+                             reason_code="MCP.DISABLED",
+                             hint="请管理员开启 ff_mcp_resources，或改用 mcp.call 试点面")
     try:
         server_id = int(args.get("server_id"))
     except (TypeError, ValueError) as exc:
@@ -224,7 +229,12 @@ async def mcp_resource_read(ctx: ToolCallContext, args: dict) -> dict:
 async def mcp_prompt_get(ctx: ToolCallContext, args: dict) -> dict:
     """CC14 MCP prompt 模板获取（只读；只透传参数，不执行模板）。"""
     from infra.mcp_client import McpError, get_prompt
+    from modules.identity.service import is_flag_on
 
+    if not await is_flag_on(ctx.tenant_id, "ff_mcp_resources"):
+        raise ToolPermDenied("MCP prompts 未启用（ff_mcp_resources）",
+                             reason_code="MCP.DISABLED",
+                             hint="请管理员开启 ff_mcp_resources，或改用 mcp.call 试点面")
     try:
         server_id = int(args.get("server_id"))
     except (TypeError, ValueError) as exc:

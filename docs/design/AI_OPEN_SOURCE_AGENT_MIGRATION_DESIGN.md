@@ -1836,31 +1836,31 @@ CC13 ─→ CC14
 
 | 编号 | 后端/契约 | 测试 | 双端 UI | 说明 |
 |---|---|---|---|---|
-| CC1 | ✅ catalog/search/skill.load/deferred | ✅ 单测 | 工具透明面已有 | `tool.search` 命中后激活，权限不放松 |
-| CC2 | ✅ result_governor/artifact.get/TTL | ✅ 单测 | 工具卡展示摘要 | 大结果落盘 + file_ref |
+| CC1 | ✅ catalog/search/skill.load/deferred | ✅ 单测 | 工具透明面已有 | `tool.search` 命中后激活，权限不放松；长尾工具（config.write/mail.draft/collision.apply/agent_wait/agent_interrupt）标 `deferred`，`ff_skill_catalog=on` 时执行 run 首轮不注入 |
+| CC2 | ✅ result_governor/artifact.get/TTL | ✅ 单测 | 工具卡展示摘要 | 大结果落盘 + file_ref；`ff_tool_result_governor=off` 回 4k 截断（指针字段仅在开启时出现） |
 | CC3 | ✅ compactor + 重注入 + 熔断 | ✅ 单测（数字/引用保留 ≥0.95） | — | 失败 3 次停止重试；摘要尾部保留关键数字/引用清单 |
 | CC4 | ✅ assembler（Z0–Z8/nonce/L4/预算） | ✅ 单测 + 契约机检 | — | chat.assistant / router.classify / 计划 run 均经 `assemble_or_shadow`；shadow 只写 manifest 不改 prompt，on 装配失败拒跑 |
-| CC5 | ✅ scheduler + `ff_tool_parallel` | ✅ 单测 | — | 只读并发、写独占、有序回填、兄弟中止 |
+| CC5 | ✅ scheduler + `ff_tool_parallel` | ✅ 单测 | — | 只读并发、写独占、有序回填、兄弟中止；执行 run 按 flag 解析注入 `parallel_mode`（off/shadow/on） |
 | CC6 | ✅ ai_task_plan 表/服务/API | ✅ 单测 + db | ✅ PlanCard/TodoList（PC/App） | 批准创建执行 run（parent_run_id） |
-| CC7 | ✅ ask_user 工具/事件/答案 API | ✅ 单测 + db（suspend→answer→续跑→timeout） | ✅ QuestionCard（PC/App） | 挂起落 `context.pending_question`；回答注入目标续跑；超时 degraded 并关闭计划 |
-| CC8 | ✅ 拒绝原因/计数熔断 | ✅ 单测 | 运行详情展示原因 | `ff_denial_budget` |
+| CC7 | ✅ ask_user 工具/事件/答案 API | ✅ 单测 + db（suspend→answer→续跑→timeout） | ✅ QuestionCard（PC/App） | 挂起落 `context.pending_question`；回答注入目标续跑；超时 degraded 并关闭计划；`ff_ask_user=off` 时不暴露工具（ASK.DISABLED） |
+| CC8 | ✅ 拒绝原因/计数熔断 | ✅ 单测 | 运行详情展示原因 | `ff_denial_budget=off` 关闭计数与提醒；执行 run 按 flag 注入 |
 | CC9 | ✅ ai_session_index/列表/搜索/标题 | ✅ 单测 + db | ✅ 历史侧栏 + 恢复/fork（PC/App） | 索引是事件表投影，可重建 |
 | CC10 | ✅ ToolSpec.ui/build_tool_component | ✅ 单测 | ✅ ToolCard（PC/App） | 未知工具兜底、HTML 键拒绝 |
 | CC11 | ✅ 词级 diff/apply/provenance | ✅ 单测 | ✅ DiffView（PC/App 投标分册） | hunk 采纳/拒绝，重构逐字一致 |
 | CC12 | ✅ manifest/签名/安装/回滚/准入 | ✅ 单测 | ✅ 生态面板市场（PC 安装/回滚/卸载；App 安装） | 声明式包、无代码、HMAC 验签 |
 | CC13 | ✅ Hook 注册表/管线/租户配置 API | ✅ 单测 | ✅ 生态面板启停（PC）；App 只读 | 6 事件、fail-closed、post_checkers 补齐 |
-| CC14 | ✅ MCP resources/prompts/per-agent | ✅ 单测 | ✅ Settings per-agent 授权面 | 两段闸 + scope + agent grant |
-| CC15 | ✅ 预设/测速/导出/路由预览/配置快照 | ✅ 单测 | ✅ 端点运营面板 | YAML 应用仍走发布流程（配置即代码） |
+| CC14 | ✅ MCP resources/prompts/per-agent | ✅ 单测 | ✅ Settings per-agent 授权面 | 两段闸 + scope + agent grant；`ff_mcp_resources=off` 时 resource/prompt 工具返回 `MCP.DISABLED`（回 mcp.call 试点面） |
+| CC15 | ✅ 预设/测速/导出/路由预览/配置快照 | ✅ 单测 | ✅ 端点运营面板 | YAML 应用仍走发布流程（配置即代码）；`ff_endpoint_ops=off` 时运营端点 403 `AI.DISABLED` |
 | CC16 | ✅ ai_agent_task 表/board/API/retry/触发器入板 | ✅ 单测 + db（并发认领/重试/入板消费） | ✅ 任务板 Tab（认领/回收/重试）；App 只读+认领 | SKIP LOCKED + 租约 + fencing + 事件折叠 + 租约回收；`ff_agent_task_board=on` 时触发事件先入板再派发（run_id 回填） |
 | CC17 | ✅ miner + 落库（intent=create/trace_run_id） | ✅ 单测 + db（含审核/导出） | ✅ 运行记录「存为技能」+ 治理台审核 | 发布仍走 PR/G1/EV1/gray |
 | CC18 | ✅ 信号门控/候选合并/固化门控 | ✅ 单测 | ✅ 待确认页批量确认 | 固化作业按 24h+5 会话门控，只重建摘要不改写记忆 |
-| CC19 | ✅ managed_config/签名/回滚/API | ✅ 单测 | ✅ 治理台配置版本面板 | publish/rollback 需 step-up；rollback 双人确认；演练记录见 `docs/build/ALERT_DRILL_RECORD.md` |
-| CC20 | ✅ workspace 前缀/草稿/提升/TTL/API | ✅ 单测 | ✅ 生态面板草稿来源（PC/App） | 提升复制 + 审计；TTL 14 天只清工作区 |
+| CC19 | ✅ managed_config/签名/回滚/API | ✅ 单测 | ✅ 治理台配置版本面板 | `ff_managed_config=off` 时查询/发布/回滚 403；publish/rollback 需 step-up；rollback 双人确认；演练记录见 `docs/build/ALERT_DRILL_RECORD.md` |
+| CC20 | ✅ workspace 前缀/草稿/提升/TTL/API | ✅ 单测 | ✅ 生态面板草稿来源（PC/App） | `store_artifact(workspace=True)` 落 `workspace/{tenant}/{run}/` 前缀；提升复制 + 审计；TTL 14 天只清工作区 |
 
 > 说明：CC15 的 YAML 应用仍由 Git 发布流程执行（DB 只做签名快照/回滚建议），这是「配置即代码」的刻意取舍，
 > 不是未实现项；CC17 golden 期望值需人工补全（质量门要求），草案落库/审核/导出已闭环。
 >
-> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（819 passed / 3 skipped / 87 deselected，含静态机检）、
+> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（821 passed / 3 skipped / 87 deselected，含静态机检）、
 > `make db-tests` PASS（87 passed，含 CC6/CC7/CC16/CC17/CC19 与 Plan 确认审计锁回归）、
 > `make web-check` PASS（tsc + 17 vitest + build）、`make mobile-bundle` PASS、
 > `schema-check` PASS（116 表缺列 0）、`verify_catalog` PASS。
@@ -1884,6 +1884,10 @@ CC13 ─→ CC14
   对齐 2026-11-28 低风险本人验收与 EV8 逐笔授权契约；§11.3 验证边界补精确计数与 E2E 结果。
 - v1.3（2026-12-13）：文档去标识化——统一表述为「参考开源 AI Agent 实践」，移除具体产品名、
   来源路径与私有实现细节；文件重命名为 `AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`，全部引用同步。
+- v1.4（2026-12-13）：代码对齐复核——补 `ff_mcp_resources` 注册并在 off 时拒绝 resource/prompt 工具；
+  CC15 flag 名统一为 `ff_endpoint_ops` 且运营端点按 flag 门控；CC19 查询/发布/回滚按 `ff_managed_config` 门控；
+  执行 run 接线 `ff_skill_catalog/ff_context_compact/ff_tool_parallel/ff_tool_result_governor/ff_denial_budget/ff_ask_user`
+  （off 回历史行为），长尾工具标 `deferred`；`store_artifact` 支持 `workspace` 前缀；计划执行补 `data_scope` 透传。
 - 后续修订规则：任何新增 CC 项必须先补 §0.4 覆盖矩阵与 §8.1 不变式检查；任何放宽权限的提案一律拒绝，只允许收窄。
 
 ---

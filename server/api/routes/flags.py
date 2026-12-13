@@ -92,7 +92,7 @@ TRISTATE_FLAG_KEYS = {"ff_runner_pydantic", "ff_run_event_log",
                       "ff_report_artifact", "ff_ranking_v2", "ff_prefilter",
                       "ff_skill_catalog", "ff_tool_result_governor", "ff_session_index",
                       "ff_context_compact", "ff_tool_parallel", "ff_plan_mode", "ff_ask_user",
-                      "ff_cac_assembler"}
+                      "ff_mcp_resources", "ff_cac_assembler"}
 
 
 async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:
