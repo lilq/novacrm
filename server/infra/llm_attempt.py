@@ -53,9 +53,13 @@ def payload_digest(obj: Any) -> str:
 def request_header_payload(*, route_key, endpoint_id, tools, skill_version, agent_id,
                            max_tokens, temperature, response_json=False,
                            state_truncated=None, call_data_class=None,
-                           candidates=None, streaming=False) -> dict:
-    """HM6 请求快照 payload（装配指纹，正文与用户数据不落）。"""
-    return {
+                           candidates=None, streaming=False, request_meta=None) -> dict:
+    """HM6 请求快照 payload（装配指纹，正文与用户数据不落）。
+
+    request_meta（CC5）：调用方补充的装配元数据（如 scheduler_mode / parallel_group_sizes），
+    只允许追加、不允许覆盖已有观测字段（防止调用方伪造 route/tool 指纹）。
+    """
+    payload = {
         "event": "request_header",
         "route_key": route_key, "endpoint_id": endpoint_id,
         "tool_schema_set_hash": payload_digest(tools),
@@ -66,6 +70,9 @@ def request_header_payload(*, route_key, endpoint_id, tools, skill_version, agen
         "streaming": bool(streaming),
         "candidates": candidates,
     }
+    for key, value in dict(request_meta or {}).items():
+        payload.setdefault(str(key), value)
+    return payload
 
 
 def attempt_payload(**fields) -> dict:

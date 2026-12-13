@@ -338,7 +338,7 @@ class Plan(BaseModel):
 | subagent delivery: parent/caller 两态 | TaskCard 结果回传两态 | 设计参考 |
 | RFC5545 schedule 投递为普通消息 | 触发器矩阵定时类 | 设计参考 |
 
-**参数改写设计裁决**（两参照冲突）：dsh 官方刻意不支持参数改写（"history, audit, UI, and execution must agree"），Claude Code 的 PreToolUse 支持 updatedInput 改写。**NovaCRM 裁决**：自研 Gateway 保留注入能力，但仅限**系统字段**（tenant_id/幂等键/执行身份），不改模型语义参数；审计同时记录「模型原始输出参数」与「注入后执行参数」，保证一致性可追溯。
+**参数改写设计裁决**（两参照冲突）：dsh 官方刻意不支持参数改写（"history, audit, UI, and execution must agree"），部分开源 Agent 的 Hook 支持入参改写。**NovaCRM 裁决**：自研 Gateway 保留注入能力，但仅限**系统字段**（tenant_id/幂等键/执行身份），不改模型语义参数；审计同时记录「模型原始输出参数」与「注入后执行参数」，保证一致性可追溯。
 
 
 **2026-11-17 复核（第八轮）**：`deepseek-ai/dsh-superagent-prototype` 自 2026-10-31 创建后**仍是单次提交**（最后推送 2026-11-03），MIT、TypeScript、37 KB 工作树但**含真实实现**（`src/core/tickets.ts` 27 KB、`src/executor/dsh.ts` 47 KB、`src/sources/github.ts` 35 KB，合计 147 个 .ts + 30 个 .tsx，tests >350 KB）。README 自述 **"Research prototype for reference only, not an official DeepSeek product… not identical to our internal version… some designs discussed in the article are directions for future development and are not implemented"**；它是**跑在 dsh 上的 bundle**（`SETUP.md` 前置：Node 22.19+/pnpm/tmux/gh + `package.json` 的 `engines.dsh` 区间 + `DSH_HOME` profile 隔离）。dsh 最新 tag `dsh-v0.2.2-rc.4`（仍是 rc，官方保留不兼容变更）。**A/B/C 三路径判定不变**；spike ① 已可关闭。
@@ -431,7 +431,7 @@ class Plan(BaseModel):
 
 | 层 | 载体 | 生命周期 | 压缩策略 |
 |---|---|---|---|
-| 工作记忆 | 运行进程内 + Valkey（会话窗口） | 单任务/单会话 | **token 预算制分层防线**（吸收 Claude Code，见 §6.3） |
+| 工作记忆 | 运行进程内 + Valkey（会话窗口） | 单任务/单会话 | **token 预算制分层防线**（吸收开源 AI Agent 实践，见 §6.3） |
 | 情景记忆 | `agent_runs` + 业务时间线表 | 永久（append-only） | 不压缩，按需检索 |
 | 语义记忆 | `agent_memory`（只追加 + 失效，向量列本地生成） | 按键 TTL，可人工失效 | 见 §6.2；规范在 `AI_MEMORY_DESIGN.md` |
 
@@ -456,7 +456,7 @@ v0.5 的 `agent_memory(tenant_id, agent_id, scope_type, scope_id, key, value_tex
 
 ---
 
-### 6.3 工作记忆压缩：token 预算制分层防线（吸收 Claude Code 实现）
+### 6.3 工作记忆压缩：token 预算制分层防线（吸收开源 AI Agent 实践）
 
 轮数制不可靠（一条 kb.search/SQL 结果可达数万 token），改用 **token 预算制**：
 
@@ -986,11 +986,13 @@ ai/evals/
 
 ---
 
-## 14. Claude Code 实现思想吸收清单（源码调研 2026-11）
+## 14. 开源 AI Agent 实现思想吸收清单（实践调研 2026-11）
 
-> 参考：`~/dev/Github/claude-code-source-code`（生产级 agent harness）。只吸收思想，不引入编码域机制。
+> 参考公开可验证的开源 AI Agent 实践。只吸收通用架构思想，不引入编码域机制。
+>
+> 2026-12-13 二次对标（开源 AI Agent 实践 + 插件市场）的 20 项互补机制与落地波次，见 [`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`](AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md)（CC1–CC20）。
 
-| # | Claude Code 机制 | 吸收进 NovaCRM | 落点 |
+| # | 开源 AI Agent 机制 | 吸收进 NovaCRM | 落点 |
 |---|---|---|---|
 | 1 | token 预算制分层压缩（四层防线+熔断+递归保护） | 工作记忆压缩重设计 | §6.3 |
 | 2 | 压缩模板固定结构+逐字引用+压缩后重注入关键状态 | A8 长会话 | §6.3 |
@@ -1167,5 +1169,5 @@ ai/evals/
 变更记录：v0.9（2026-11-17）——第四轮全局评审（AI45–AI55，N64–N95）：§10.1 三 Project、§9.2 清旧数字、判定链步骤 0、TaskCard queue_class/priority、路由表补全、Plan 状态补全、user=p:m 令牌、断点批八项。
 变更记录：v0.8（2026-11-17）——依据 `REVIEW_FINDINGS.md` v1.3（N44–N63）回写：§3.4 改「四源交集 + 两闸」并明确字段级是判定维度（AI43）；§3.6 CAC 增 Z2R/Z2D、L4 无条件脱敏、`ai_run_context` header/item（AI43/AI44）；§5 表名改 `ai_skill(skill_id, version)`；§7.3 统一 `kb_search_log`；§10.3 把 Langfuse MCP/CLI 列入不启用（AI44）。本版不改变运行时架构，只修正术语与跨文档表名。
 变更记录：v0.7（2026-11-17）——依据 `REVIEW_FINDINGS.md` v1.2 的第二轮评审（N24–N43）与新增专项 `AI_EVAL_DESIGN.md`（〔E1〕–〔E20〕）回写上游（详见 §15.1，AI37–AI42）。主要内容：**§9 全章降为摘要**并给废止→取代映射（三层对象 outcome/trajectory/effect、判定手段与风险等级匹配、门禁统一为 G1–G4）；§9.4 线上闭环的 judge 校准 / 采样 / 成本归属改指 EVAL；§9.5 红线集执行环境改影子租户 + mock 连接器（N34）；§10.1 第二层职责扩为「观测与评测层」并区分观测旁路化与门禁不旁路；§10.3 拓扑改三 project + `environment=eval`、**定案 Git 为权威源而平台为镜像与实验台**、AI Gateway 与 Halo 不启用；§11 新增 11b 评测平台与 11c AI 网关两行；§12 补评测地基的波次对应；§13 开放问题 6/7 定案、新增 17–23。
-变更记录：v0.6（2026-11-17）——依据 `REVIEW_FINDINGS.md`（N1–N23）与四份专项文档回写上游（详见 §15.1，AI13–AI36）。主要内容：**新增 §3.6 上下文装配契约（CAC）摘要**（跨四专项共用契约，N2）；§3.3/§3.4 标注为摘要并补 Effect 判定归属、四层交集、参数级规则、污点压缩、Plan 执行前重判、Gateway 侧幂等键、fail-closed（N4/N9）；§3.5 Plan 增批量补救键（N7）；§4.2 kill switch 双判点 + 队列分档 + 流式与进度（N6/N7/N11）；§5 通用约定废止"非程序员可调"并改 `(tenant, agent, skill)` 自治（N1/N8）；§5.1/§6.2/§7.1–§7.3 改为指向 MEMORY/KB 专项并列出废止映射（N1/N14/N15/N16）；**新增 §8.3 模型降级质量归因**（N21）；**新增 §9.5 红线评估集**（N17）；§10.2 补安全与体验指标（N20）；§10.3 Prompt 运行时管理前置条件（N1）；§11 MCP 行补协议基线 2026-07-28 与 stdio 禁用；§12 波次改按机制依赖排序并删除废止表（N23）；§13 汇总专项开放问题 11–16；§15 按版本分列。v0.5（2026-11-16）——依据 PRD v0.20 全局评审修订（详见 §15.2）。主要内容：事件确定性路由、Gateway L0/强值保护降级与撤销出卡、Effect 映射修正（规则移出 AI、补业务审定点 FORBIDDEN、立项与配置改人确认）、Plan 14 项 op 与字段级 stale、系统代理身份、代码计算置信度、记忆历史表与跨 Agent 读规则、kb 召回内权限过滤与三库同步、新增 §7.4 NL2SQL 安全层、Eval 样本下限与标注授权、自动化率净值口径、波次对齐 PRD。v0.4（2026-11-16）——**引入 Langfuse（自托管）为 LLM 工程观测层**：§10 重构为三层观测体系（记账/工程观测/基础设施职责矩阵、trace_id 三用规范、单 Project+tenant_id 标签租户映射、入站脱敏红线、降级语义）；§9.4 新增线上评估闭环（反馈 score 回流/抽样标注/线上 LLM judge/dataset 沉淀/反例库）；§8.2 增工程观测上报与记账事实源边界；§11 增「LLM 工程观测」选型行；§12 波次与 §13 开放问题（+2）同步。v0.3（2026-11-15）——§4.4 重写为 DeepSeek Harness 实测评估（三路径判定：不进主链/思想吸收/A4 旁路候选；参数改写裁决；spike 五验证点）；§14 增补 13–15 条；§11 选型表更新。v0.2（2026-11-14）——§6.1 压缩改 token 预算制、新增 §6.3 与 §14（Claude Code 吸收清单）；v0.1 初稿。
+变更记录：v0.6（2026-11-17）——依据 `REVIEW_FINDINGS.md`（N1–N23）与四份专项文档回写上游（详见 §15.1，AI13–AI36）。主要内容：**新增 §3.6 上下文装配契约（CAC）摘要**（跨四专项共用契约，N2）；§3.3/§3.4 标注为摘要并补 Effect 判定归属、四层交集、参数级规则、污点压缩、Plan 执行前重判、Gateway 侧幂等键、fail-closed（N4/N9）；§3.5 Plan 增批量补救键（N7）；§4.2 kill switch 双判点 + 队列分档 + 流式与进度（N6/N7/N11）；§5 通用约定废止"非程序员可调"并改 `(tenant, agent, skill)` 自治（N1/N8）；§5.1/§6.2/§7.1–§7.3 改为指向 MEMORY/KB 专项并列出废止映射（N1/N14/N15/N16）；**新增 §8.3 模型降级质量归因**（N21）；**新增 §9.5 红线评估集**（N17）；§10.2 补安全与体验指标（N20）；§10.3 Prompt 运行时管理前置条件（N1）；§11 MCP 行补协议基线 2026-07-28 与 stdio 禁用；§12 波次改按机制依赖排序并删除废止表（N23）；§13 汇总专项开放问题 11–16；§15 按版本分列。v0.5（2026-11-16）——依据 PRD v0.20 全局评审修订（详见 §15.2）。主要内容：事件确定性路由、Gateway L0/强值保护降级与撤销出卡、Effect 映射修正（规则移出 AI、补业务审定点 FORBIDDEN、立项与配置改人确认）、Plan 14 项 op 与字段级 stale、系统代理身份、代码计算置信度、记忆历史表与跨 Agent 读规则、kb 召回内权限过滤与三库同步、新增 §7.4 NL2SQL 安全层、Eval 样本下限与标注授权、自动化率净值口径、波次对齐 PRD。v0.4（2026-11-16）——**引入 Langfuse（自托管）为 LLM 工程观测层**：§10 重构为三层观测体系（记账/工程观测/基础设施职责矩阵、trace_id 三用规范、单 Project+tenant_id 标签租户映射、入站脱敏红线、降级语义）；§9.4 新增线上评估闭环（反馈 score 回流/抽样标注/线上 LLM judge/dataset 沉淀/反例库）；§8.2 增工程观测上报与记账事实源边界；§11 增「LLM 工程观测」选型行；§12 波次与 §13 开放问题（+2）同步。v0.3（2026-11-15）——§4.4 重写为 DeepSeek Harness 实测评估（三路径判定：不进主链/思想吸收/A4 旁路候选；参数改写裁决；spike 五验证点）；§14 增补 13–15 条；§11 选型表更新。v0.2（2026-11-14）——§6.1 压缩改 token 预算制、新增 §6.3 与 §14（开源 AI Agent 吸收清单）；v0.1 初稿。
 

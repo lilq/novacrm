@@ -1,5 +1,8 @@
 # NovaCRM 企业级 Agent 评测专项设计（AI_EVAL_DESIGN）
 
+> 2026-12-13 对标补强：压缩保留率、计划模式零写、任务板并发、技能包/技能自创建门禁见
+> [`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`](AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md)（CC3/CC6/CC12/CC16/CC17）。
+
 | | |
 |---|---|
 | 文档版本 | v0.13（v0.12 → v0.13 见〔E58〕，依据 `REVIEW_FINDINGS.md` v1.15 的 N189/N192：开发档与生产档的评测证据边界）（历史：v0.11 E50–E53；v0.12 E54–E57） |

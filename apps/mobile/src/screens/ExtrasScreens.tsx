@@ -11,6 +11,7 @@ import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
 import { session } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
+import { AiEndpointOpsPanel } from "./AiOpsPanels";
 
 const fmtDay = (s: string | null) => (s ? s.slice(0, 10) : "");
 
@@ -314,6 +315,7 @@ export function AiEndpointsScreen() {
       ))}
       {rows && !rows.length && <EmptyState text="登记表为空" />}
       {!rows && !error && <EmptyState text="加载中…" />}
+      <AiEndpointOpsPanel />
       <Text style={S.meta}>登记载体 = ai/config/model_endpoints*.yaml(机检权威);新增端点走配置评审(模型侧变更 = 发布事件)。数据密级四档与调用白名单在 ToolSpec(AI_SECURITY §5.3):L4 无条件脱敏、禁入 prompt。</Text>
     </ScrollView>
   );

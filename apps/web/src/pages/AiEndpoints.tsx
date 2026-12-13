@@ -4,6 +4,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { Badge, CARD, PageHead, TD, TH } from "./i7ui";
+import { AiEndpointOpsPanel } from "@/components/AiEndpointOpsPanel";
 
 interface Endpoint {
   endpoint_id: string; kind: string; provider: string; ctx_window: number; out_max?: number | null;
@@ -52,6 +53,7 @@ export default function AiEndpoints() {
         {eps.isSuccess && !eps.data.data.endpoints.length && <div className="p-8 text-sm text-gray-400 text-center">登记表为空</div>}
         {eps.isError && <div className="p-6 text-sm text-destructive">端点登记面仅租户管理员可见。</div>}
       </div>
+      <AiEndpointOpsPanel />
       <div className={`${CARD} p-4 text-sm`}>
         <div className="font-medium mb-2">登记载体说明</div>
         <div className="text-muted-foreground">

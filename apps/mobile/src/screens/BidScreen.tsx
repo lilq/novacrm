@@ -5,6 +5,7 @@ import React, { useCallback, useState } from "react";
 import { Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { EmptyState } from "../components/ui";
+import { BidDiffPanel } from "../components/BidDiffPanel";
 import { apiGet, apiPost, ApiError } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
 
@@ -233,6 +234,10 @@ export default function BidScreen() {
                   </View>
                 ))}
                 {!detail.sections[String(secTab)]?.length && <Text style={styles.meta}>{SECTION_NAMES[secTab]}暂无内容（PC 端制作）</Text>}
+                {(detail.sections[String(secTab)] ?? []).length >= 2 && (
+                  <BidDiffPanel oldText={(detail.sections[String(secTab)] ?? [])[1].content}
+                    newText={(detail.sections[String(secTab)] ?? [])[0].content} />
+                )}
               </View>
             )}
 

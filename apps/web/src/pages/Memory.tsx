@@ -6,7 +6,7 @@ import { Button, Input, NativeSelect } from "@/components/ui";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
-import { Badge, BTN, CARD, INPUT, Notice, PageHead, errMsg, useMsg } from "./i7ui";
+import { Badge, BTN, BTN_PLAIN, CARD, INPUT, Notice, PageHead, errMsg, useMsg } from "./i7ui";
 import { MEM_KEY_LABELS, MemoryTable, type MemKey, type MemRow } from "./MemoryPanel";
 import { RelationEdge, RelationTimeline } from "./aiui";
 
@@ -134,6 +134,17 @@ export default function Memory() {
   const rows = list.data?.data ?? [];
   const mine = rows.filter((r) => r.scope_type === 4 && (r.status === 0 || r.status === 1));
   const pending = rows.filter((r) => r.status === 0).length;
+  const confirmAll = async () => {
+    const targets = rows.filter((r) => r.status === 0);
+    if (!targets.length) return;
+    if (!window.confirm(`确认 ${targets.length} 条自动抽取的待审记忆？确认后作为参考事实生效。`)) return;
+    let ok = 0;
+    for (const r of targets) {
+      try { await api.post(`/ai/memory/${r.id}/confirm`, {}); ok += 1; } catch { /* 单条失败不阻断批量 */ }
+    }
+    m.ok(`已确认 ${ok}/${targets.length} 条`);
+    refresh();
+  };
   return (
     <div className="space-y-4">
       <PageHead page="记忆" title="我的记忆" desc="记忆是历史记录的参考信息，与业务数据冲突时以业务数据为准；不参与任何授权判断。锚定到具体客户/项目的记忆在对应详情页的「AI 记住的」面板里管理。" />
@@ -171,6 +182,9 @@ export default function Memory() {
           <option value="">全部类型</option>
           {(keys.data?.data ?? []).map((k) => <option key={k.mem_key} value={k.mem_key}>{MEM_KEY_LABELS[k.mem_key] ?? k.mem_key}</option>)}
         </NativeSelect>
+        {pending > 0 && (
+          <Button className={BTN_PLAIN} onClick={() => void confirmAll()}>批量确认待审（{pending}）</Button>
+        )}
       </div>
       {list.isError && <Notice msg={{ kind: "err", text: errMsg(list.error, "记忆加载失败") }} />}
       <div className={`${CARD} overflow-hidden`}>

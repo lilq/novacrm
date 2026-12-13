@@ -30,6 +30,19 @@ def hdr(tok, tid):
     return {"Authorization": f"Bearer {tok}", "X-Tenant-Id": tid}
 
 
+def accept_plan(c, pid, headers, body=None):
+    """确认 Plan；ff_stepup_grant on 时先签发并消费逐笔授权码（EV8 治理路径）。"""
+    payload = dict(body or {})
+    r = c.post(f"{BASE}/ai/gov/plans/{pid}/accept", headers=headers, json=payload)
+    if r.status_code == 423 and "STEPUP.REQUIRED" in r.text:
+        ch = c.post(f"{BASE}/ai/gov/plans/{pid}/authorize-challenge", headers=headers)
+        code = (ch.json().get("data") or {}).get("code") if ch.status_code == 200 else None
+        if code:
+            r = c.post(f"{BASE}/ai/gov/plans/{pid}/accept", headers=headers,
+                       json={**payload, "stepup_code": code})
+    return r
+
+
 def sql(session_sql: str) -> None:
     # 数据准备用 owner 角色：应用角色（novacrm_app）没有租户上下文时被 RLS 过滤成 0 行——
     # I7 开启 RLS 后该口径即「上下文缺失 → 查不到任何行」的实证（即便 SQL 里显式写了 tenant_id）
@@ -118,15 +131,22 @@ def main() -> int:
         plans = c.get(f"{BASE}/ai/gov/plans", headers=H).json()["data"]["plans"]
         mine = next((p for p in plans if p["id"] == plan_id), None)
         check("I5-6b Plan 账本 pending（expires_at 24h 窗口）", mine and mine["status"] == "pending", str(mine)[:120])
-        # 发起人自确认被拒（多成员租户 maker-checker）
-        r = c.post(f"{BASE}/ai/gov/plans/{plan_id}/accept", headers=H, json={})
-        check("I5-6c 发起人自确认 422（confirmed_by ≠ proposed_by）", r.status_code == 422, f"{r.status_code} {r.text[:100]}")
-        # 他人确认 → 执行 → 任务落库
+        # 低风险写（record.create）按 2026-11-28 裁决允许委托人本人验收；高风险才双签。
+        r = accept_plan(c, plan_id, H)
+        self_confirmed = r.status_code == 200 and (r.json().get("data") or {}).get("status") == "executed"
+        check("I5-6c 低风险计划本人确认 → executed（maker-checker 豁免面）" if self_confirmed
+              else "I5-6c 发起人自确认 422（confirmed_by ≠ proposed_by）",
+              self_confirmed or r.status_code == 422, f"{r.status_code} {r.text[:100]}")
+        # 他人确认 → 执行 → 任务落库（已本人执行时验证终态不可复活）
         c.post(f"{BASE}/org/members", headers=H, json={"email": REP_EMAIL, "realname": "确认人乙", "password": PASSWORD, "role_codes": ["sales_rep"]})
         tok_rep = c.post(f"{BASE}/auth/login", json={"email": REP_EMAIL, "password": PASSWORD}).json()["data"]["access_token"]
-        r = c.post(f"{BASE}/ai/gov/plans/{plan_id}/accept", headers=hdr(tok_rep, tid), json={})
-        ok = r.status_code == 200 and r.json()["data"]["status"] == "executed"
-        check("I5-6d 他人确认 → executed（执行前重判通过）", ok, f"{r.status_code} {r.text[:120]}")
+        r = accept_plan(c, plan_id, hdr(tok_rep, tid))
+        if self_confirmed:
+            check("I5-6d 已执行 Plan 再确认 422（终态不可复活）", r.status_code == 422,
+                  f"{r.status_code} {r.text[:120]}")
+        else:
+            ok = r.status_code == 200 and r.json()["data"]["status"] == "executed"
+            check("I5-6d 他人确认 → executed（执行前重判通过）", ok, f"{r.status_code} {r.text[:120]}")
         tasks = c.get(f"{BASE}/tasks?page_size=50", headers=H).json()["data"]
         check("I5-6e Plan 执行任务真实落库", any("I5合同资料" in (t.get("title") or "") for t in tasks), f"n={len(tasks)}")
 
@@ -139,7 +159,9 @@ def main() -> int:
     r = c.post(f"{BASE}/ai/copilot", headers=H, json={"text": "建个任务：周五前准备I5演示材料，截止2026-12-04"})
     body = r.json().get("data", {})
     auto = next((a for a in body.get("actions", []) if a.get("status") == "auto_applied"), None)
-    check("I5-7b 低风险白名单自动执行 auto_applied", auto is not None, str(body)[:160])
+    # A-08：pilot_tenants 只含演示租户；本套件临时租户即使 ff_auto_write 开也必须回落人确认。
+    check("I5-7b 非试点租户不自动执行（A-08 fail-closed：仍走人确认）",
+          auto is None and bool(body.get("actions")), str(body)[:160])
     if auto:
         tasks = c.get(f"{BASE}/tasks?page_size=50", headers=H).json()["data"]
         ok = any("I5演示材料" in (t.get("title") or "") for t in tasks)
@@ -151,8 +173,8 @@ def main() -> int:
         r = c.post(f"{BASE}/ai/gov/actions/{auto['action_id']}/undo", headers=H, json={"confirm": True})
         check("I5-7f 重复撤销 422（仅 auto_applied 可撤）", r.status_code == 422, f"{r.status_code} {r.text[:80]}")
     r = c.get(f"{BASE}/ai/gov/overview", headers=H).json()["data"]
-    check("I5-7g 治理台统计（undo_rate 口径 + G2-5 阈值 0.15）",
-          r.get("undone", 0) >= 1 and r.get("g2_5_threshold") == 0.15, str(r)[:120])
+    check("I5-7g 治理台统计（非试点 auto_executed=0 + G2-5 阈值 0.15）",
+          r.get("auto_executed", 0) == 0 and r.get("g2_5_threshold") == 0.15, str(r)[:120])
     sql(f"DELETE FROM ai_observed_action WHERE tenant_id = {tid}")
     c.post(f"{BASE}/flags/set", headers=H, json={"flag_key": "ff_auto_write", "enabled": False})
 

@@ -23,6 +23,12 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    ui:
+      title: "创建任务"
+      icon: "plus-circle"
+      arg_summary: [title, deadline]
+      result_preview: "none"
+      danger: false
     timeout_ms: 30000
     queue_class: interactive
     max_result_bytes: 52428800
@@ -81,6 +87,12 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    ui:
+      title: "补全商机要素"
+      icon: "edit"
+      arg_summary: [opp_id]
+      result_preview: "none"
+      danger: true
     timeout_ms: 30000
     queue_class: interactive
     max_result_bytes: 52428800
@@ -113,6 +125,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询线索"
+      icon: "user-search"
+      arg_summary: [lead_id, keyword]
+      result_preview: "text"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -134,6 +153,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询客户"
+      icon: "building-2"
+      arg_summary: [customer_id, keyword]
+      result_preview: "text"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -155,6 +181,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询联系人"
+      icon: "users"
+      arg_summary: [customer_id, keyword]
+      result_preview: "table"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -176,6 +209,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询商机"
+      icon: "target"
+      arg_summary: [opp_id, keyword]
+      result_preview: "table"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -197,6 +237,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询跟进"
+      icon: "activity"
+      arg_summary: [activity_type, activity_type_id]
+      result_preview: "text"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -218,6 +265,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "查询任务"
+      icon: "check-square"
+      arg_summary: [task_id, keyword]
+      result_preview: "table"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -239,6 +293,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -260,6 +315,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -281,6 +337,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -302,6 +359,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -323,6 +381,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -344,6 +403,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -365,6 +425,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -387,6 +448,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "检索知识库"
+      icon: "book-open"
+      arg_summary: [query, k]
+      result_preview: "citations"
+      danger: false
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -699,6 +767,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "只读问数"
+      icon: "database"
+      arg_summary: [query]
+      result_preview: "table"
+      danger: false
     timeout_ms: 10000
     queue_class: interactive
     max_result_bytes: 5242880
@@ -732,6 +807,13 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "检索记忆"
+      icon: "brain"
+      arg_summary: [query, anchors]
+      result_preview: "text"
+      danger: false
     timeout_ms: 10000
     queue_class: interactive
     max_result_bytes: 5242880
@@ -765,6 +847,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 10000
     queue_class: interactive
     max_result_bytes: 5242880
@@ -808,6 +891,77 @@ tools:
         is_error: {type: boolean}
         taint: {type: integer}
     audit: {record_effect_decided: true}
+  # ===== CC14 MCP 深化：resources / prompts（READ；两段闸 + per-agent 授权） =====
+  - id: mcp.resource.read
+    description: 读取平台预审 MCP server 的 resource（只读；结果按外部内容处理）
+    one_line: 读取 MCP 资源
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: mcp.call
+    trust_class: external
+    result_provenance: mixed
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: standard
+    max_result_bytes: 1048576
+    args_schema:
+      required: [server_id, uri]
+      properties:
+        server_id: {type: integer}
+        uri: {type: string}
+    result_schema:
+      properties:
+        contents: {type: array}
+        taint: {type: integer}
+    ui:
+      title: "读取 MCP 资源"
+      icon: "database"
+      arg_summary: [server_id, uri]
+      result_preview: "text"
+      danger: false
+    audit: {record_effect_decided: true}
+
+  - id: mcp.prompt.get
+    description: 获取平台预审 MCP server 的 prompt 模板（只透传参数，不执行）
+    one_line: 获取 MCP 提示模板
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: mcp.call
+    trust_class: external
+    result_provenance: mixed
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: standard
+    max_result_bytes: 1048576
+    args_schema:
+      required: [server_id, name]
+      properties:
+        server_id: {type: integer}
+        name: {type: string}
+        arguments: {type: object}
+    result_schema:
+      properties:
+        description: {type: string}
+        messages: {type: array}
+        taint: {type: integer}
+    ui:
+      title: "获取 MCP 模板"
+      icon: "file-text"
+      arg_summary: [server_id, name]
+      result_preview: "text"
+      danger: false
+    audit: {record_effect_decided: true}
+
   # AI 派生层写入（设计 v2.2 §6.13 / ADR-046）：AI 对业务对象的判断结果（评分/摘要/建议/风险）
   # 落独立派生表，与人工录入字段物理隔离。Effect=AUTO_WRITE 但**豁免 GATE-2**——依据 PRD
   # §5.7.4 自治矩阵「卡片生成/信号扫描/NL 问答 = 自动（L1）」与 §5.1「评估不修改任何字段」；
@@ -865,6 +1019,7 @@ tools:
     field_policies: {}
     idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
     concurrency: null
+    concurrency_safe: true
     timeout_ms: 15000
     queue_class: interactive
     max_result_bytes: 1048576
@@ -929,6 +1084,161 @@ tools:
         ok: {type: boolean}
         marked: {type: boolean}
     audit: {record_effect_decided: true}
+  # ===== CC2 工件回查：工具结果落盘后按指针读取（READ；同租户/同 run 再鉴权） =====
+  - id: artifact.get
+    description: 按 file_ref 回查工具结果全文（分片读取；同租户/同 run，防跨租户读取）
+    one_line: 回查工具结果全文
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""
+    trust_class: platform_curated
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "回查结果"
+      icon: "file-text"
+      arg_summary: [file_ref]
+      result_preview: "text"
+      danger: false
+    timeout_ms: 10000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [file_ref]
+      properties:
+        file_ref: {type: string, description: "工具结果落盘指针（S3 key / local:path / 本地绝对路径）"}
+        offset: {type: integer, description: "字符偏移，默认 0"}
+        limit: {type: integer, description: "单次最多 8000 字符"}
+    result_schema:
+      properties:
+        content: {type: string}
+        offset: {type: integer}
+        next_offset: {type: integer}
+        chars: {type: integer}
+    audit: {record_effect_decided: true}
+
+  # ===== CC1 元工具：渐进披露 / 工具检索（READ；不设运行期白名单例外） =====
+  - id: skill.load
+    description: 按需加载技能正文（L2）与 references 附件（L3）；只返回调用方有权使用的技能
+    one_line: 按需加载技能正文与附件
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""
+    trust_class: platform_curated
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "加载技能"
+      icon: "book"
+      arg_summary: [skill_id, include_refs]
+      result_preview: "text"
+      danger: false
+    timeout_ms: 5000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [skill_id]
+      properties:
+        skill_id: {type: string, description: "技能 id，如 bid.draft_section"}
+        version: {type: string, description: "可选；缺省走统一版本解析"}
+        include_refs: {type: boolean, description: "是否加载 references/*.md（L3）"}
+    result_schema:
+      properties:
+        skill_id: {type: string}
+        version: {type: string}
+        body: {type: string}
+        max_effect: {type: string}
+        data_classes: {type: array}
+        tools_allow: {type: array}
+        context_budget_tokens: {type: integer}
+    audit: {record_effect_decided: true}
+
+  - id: tool.search
+    description: 检索工具目录（L1 元数据），命中后返回 schema 供本轮激活；不返回无权使用的工具
+    one_line: 检索并激活 deferred 工具
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""
+    trust_class: platform_curated
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    concurrency_safe: true
+    ui:
+      title: "检索工具"
+      icon: "search"
+      arg_summary: [query]
+      result_preview: "text"
+      danger: false
+    timeout_ms: 5000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [query]
+      properties:
+        query: {type: string, description: "关键词；select:<tool_id> 直接选择"}
+        k: {type: integer, description: "默认 5，最大 20"}
+    result_schema:
+      properties:
+        matches: {type: array}
+        total_deferred: {type: integer}
+    audit: {record_effect_decided: true}
+
+  # ===== CC7 元工具：run 内提问（挂起等人；问题/选项经 PII 掩码） =====
+  - id: ask_user
+    description: run 内向用户提问（关键字段缺失/歧义时使用；每个 run 最多 2 次）
+    one_line: 向用户提问并等待回答
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ""
+    trust_class: platform_curated
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 1}
+    concurrency: null
+    timeout_ms: 5000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [question]
+      properties:
+        question: {type: string, description: "问题（≤200 字）"}
+        options: {type: array, description: "可选项（≤4 个；为空则自由文本）"}
+        allow_free_text: {type: boolean, description: "是否允许自由文本（默认 true）"}
+        timeout_s: {type: integer, description: "等待秒数（30-900，默认 300）"}
+    result_schema:
+      properties:
+        ask_user: {type: boolean}
+        question: {type: string}
+        options: {type: array}
+        timeout_s: {type: integer}
+    ui:
+      title: "向用户确认"
+      icon: "help-circle"
+      arg_summary: [question]
+      result_preview: "text"
+      danger: false
+    audit: {record_effect_decided: true}
+
 # v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
 #   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
 #   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)

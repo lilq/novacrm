@@ -96,7 +96,7 @@ dsh 领先 NovaCRM 的**四块互补区**（本文全部迁移项的来源）：
 - 阈值二（≥5 次）：终止当前 step（fail-closed），runlog 落 `LOOP_BREAK` 事件（§2.2 闭集扩容一并登记），`agent_runs.degrade` 标注，复用现有 degraded 透传链路。
 - 两个阈值进 `ai/config/tool_registry.yaml` 同一节（默认 3/5），租户 overlay 可收窄不可放宽（对齐 overlay"只降不升"〔D17〕）。
 
-**为什么改**。① 每次死循环直接烧租户配额，成本闸三层拦不住"合法调用 × 8 turn"的浪费；② dsh 与 Claude Code 均以守卫形式解决，是社区共识做法；③ 实现是纯确定性代码（计数+模板注入），零新增依赖，与"确定性规则不进 AI 层"原则完全同向。
+**为什么改**。① 每次死循环直接烧租户配额，成本闸三层拦不住"合法调用 × 8 turn"的浪费；② dsh 与主流开源 Agent 均以守卫形式解决，是社区共识做法；③ 实现是纯确定性代码（计数+模板注入），零新增依赖，与"确定性规则不进 AI 层"原则完全同向。
 
 **业务适配**。A4 情报 Agent 检索竞对信息、A7 数据分析师跑报表是最高频触发场景；提醒模板要求模型"换参数或上报"，与其说防错，不如说把"检索不到"引导为"降级上报"，正好接上现有 grounding 验收的兜底路径（`copilot.py` 打回一次→关键词兜底）。
 
@@ -216,7 +216,7 @@ dsh 领先 NovaCRM 的**四块互补区**（本文全部迁移项的来源）：
 1. **补齐"过程可回放"卖点在会话维度的断档**：README 把 append-only 事件流列为核心卖点，但 copilot 会话本身不可回放，这在评审与客户尽调时是明显矛盾点；HM1 用 runlog 已验证过的同一套哲学（append-only + 纯函数折叠 + 单一写入咽喉）补齐，边际成本最低。
 2. **24h 丢失是真实业务痛点**：CRM 销售-客户对话周期以天计，Valkey 过期=每次隔天续谈从零开始，直接影响"AI 数字员工有记忆"的体验承诺。
 3. **fork 是 CRM 高频场景**：同一客户多方案并行推演（报价 A/B、条款变体）、投诉处理演练，都需要"从第 N 轮分叉"；dsh 的前缀继承方案（不复制快照、重放重建）实现最简且天然合规（审计链完整）。
-4. **社区共识**：Event Sourcing/CQRS（append-only + 投影）、LangGraph checkpoint（状态可回溯）、Claude Code `/rewind`（会话分支）——三家独立收敛到"会话=可重放日志"，此形态没有争议。
+4. **社区共识**：Event Sourcing/CQRS（append-only + 投影）、LangGraph checkpoint（状态可回溯）、主流开源 Agent 的会话回溯（会话分支）——三家独立收敛到"会话=可重放日志"，此形态没有争议。
 
 **业务适配**。fork 服务于投标（A5：同一标书多方案分支）、销售跟单（隔天续谈不丢上下文）；summary 遮蔽服务于长谈判周期（合同谈判常 20+ 轮）；`data_class` 留存策略服务集团租户的合规差异化。
 
@@ -392,7 +392,7 @@ HM9 ⊂ HM1 交付前可先落 runlog 侧
 |---|---|---|
 | Anthropic《Building effective agents》（2024-12）：工作流 vs 自主 agent 的分界、简单组合优先 | HM12、HM2 | 编排脚本仅用于批量同构任务；委派保持单层结构不引入任意深度图 |
 | Anthropic《Effective context engineering for AI agents》：compaction、结构化笔记、sub-agent 上下文隔离 | HM1、HM10、HM3 | 压缩=可审计事件；子代理结果只回传结论卡（既有 DelegateCard）不共享全文上下文 |
-| Claude Code `/compact`、`/rewind`（会话压缩与分支） | HM1、HM9 | fork 前缀继承、中断前缀定格——用户可见行为形态对齐主流编码 agent |
+| 主流开源 Agent 的会话压缩与回溯能力 | HM1、HM9 | fork 前缀继承、中断前缀定格——用户可见行为形态对齐主流编码 agent |
 | LangGraph checkpoint / time-travel：append-only 状态 + 任意点恢复 | HM1 | 派生函数纯化 + seq 寻址 fork，等效 time-travel 且更利于审计 |
 | Event Sourcing / CQRS（经典 DDD）：append-only + 投影 + 快照 | HM1、HM7 | 事件表为事实源、fold/派生为投影、目录生成物为投影文档 |
 | OpenAI Agents SDK handoffs、A2A 协议 message 模型：代理间显式消息 | HM2、HM11 | 控制工具（interrupt/wait/list）与看板事件，不走共享内存协作 |

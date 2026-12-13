@@ -39,7 +39,13 @@
 | `memory.search` | READ | READ | — | business_record | 10000 | interactive |
 | `memory.search_scope` | READ | READ | — | business_record | 10000 | interactive |
 | `mcp.call` | READ | CONFIRM_WRITE | mcp.call | external | 30000 | standard |
+| `mcp.resource.read` | READ | READ | mcp.call | external | 30000 | standard |
+| `mcp.prompt.get` | READ | READ | mcp.call | external | 30000 | standard |
 | `ai.derived.write` | AUTO_WRITE | AUTO_WRITE | — | derived_record | 10000 | interactive |
 | `agent_list` | READ | READ | ai.run.read | business_record | 15000 | interactive |
 | `agent_wait` | READ | READ | ai.run.read | business_record | 30000 | interactive |
 | `agent_interrupt` | CONFIRM_WRITE | CONFIRM_WRITE | ai.write | business_record | 30000 | interactive |
+| `artifact.get` | READ | READ | — | platform_curated | 10000 | interactive |
+| `skill.load` | READ | READ | — | platform_curated | 5000 | interactive |
+| `tool.search` | READ | READ | — | platform_curated | 5000 | interactive |
+| `ask_user` | READ | READ | — | platform_curated | 5000 | interactive |

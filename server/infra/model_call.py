@@ -67,6 +67,12 @@ async def call_model(
     """统一调用入口；返回对象与 `LlmResult` 字段兼容（额外多出 `ok/citations/confidence`）。"""
     from infra import llm_gateway
 
+    endpoint_id = kwargs.pop("endpoint_id", None)
+    if endpoint_id:  # 运维探测/评测显式端点：仍经网关治理（密钥/密级/熔断/记账）
+        return await llm_gateway.chat_completion(
+            tenant_id=tenant_id, endpoint_id=endpoint_id, agent_id=agent_id,
+            system=system, user_content=user_content, **kwargs)
+
     # routes/tools 类调用（流式、原生工具）不迁 runner：能力未接，迁了就是自欺
     if messages is not None or tools is not None or tool_choice is not None:
         return await llm_gateway.chat_completion(

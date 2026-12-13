@@ -201,6 +201,19 @@ async def publish_report(report_id: int, body: PublishBody, session: AsyncSessio
     revision = await report_service.get_revision(session, principal.tenant_id, report.current_revision_id)
     if revision is None:
         raise HTTPException(status_code=422, detail={"code": "REPORT.NO_REVISION"})
+    # CC13 REPORT_PUBLISH Hook：密级/敏感词/渠道白名单（deny 即拒绝外发，可读原因）
+    from .flags import is_flag_on
+
+    if await is_flag_on(principal.tenant_id, "ff_lifecycle_hooks"):
+        from ai.hooks import run_hooks
+
+        hr = await run_hooks("REPORT_PUBLISH", None, {
+            "report_id": str(report.id), "title": report.title,
+            "content": revision.content_md,
+            "channel": (body.channels or [""])[0]})
+        if hr.decision == "deny":
+            raise HTTPException(status_code=403, detail={
+                "code": "HOOK.DENY", "message": hr.reason, "hook": hr.hook})
     try:
         out = await publish_service.publish_report(
             session, principal.tenant_id, report, revision, channels=body.channels,

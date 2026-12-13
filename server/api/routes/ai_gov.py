@@ -241,12 +241,10 @@ async def accept_plan_route(plan_id: int, body: PlanDecideBody,
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
     uid, uname = actor_of(principal)
-    # EV8 逐笔授权：flag 开启时确认请求必须携带该 Plan 绑定的一次性授权码（原子 consume，
-    # 过期/已消费/绑定不符 → 423）。凭据不可转移、防重放；与会话级 MFA step-up（require_step_up）
-    # 分层互补——前者防凭据重放，后者保证确认人是本人。
+    # EV8 逐笔授权：flag 开启时确认请求须携带该 Plan 绑定的一次性授权码（原子 consume，
+    # 过期/已消费/绑定不符 → 423）；与会话级 MFA step-up 分层互补。
     if await is_flag_on(principal.tenant_id, "ff_stepup_grant"):
         from ai.stepup import StepupError, consume_grant
-
         if not body.stepup_code:
             raise HTTPException(status_code=423, detail={"code": "STEPUP.REQUIRED",
                                                          "errors": ["请先调用 authorize-challenge 获取逐笔授权码"]})
@@ -262,6 +260,8 @@ async def accept_plan_route(plan_id: int, body: PlanDecideBody,
         if row.status == "modified":
             await session.commit()  # modified 不再自动执行——人以修改后版本重新决定
             return {"code": "OK", "data": {"plan_id": str(row.id), "status": "modified"}}
+        # 确认先提交再执行：accept 持有审计链 advisory lock，工具处理器独立事务写审计会自锁超时。
+        await session.commit()
         result = await execute_plan(session, row, principal)
     except PlanError as exc:
         await session.commit()

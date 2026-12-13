@@ -30,7 +30,7 @@ ALLOWED_FRONTMATTER = {
     "skill_id", "version", "domain", "agents", "tools_allow", "max_effect",
     "autonomy_default", "execution_mode", "queue_class", "data_classes",
     "context_budget_tokens", "acceptance", "description", "author", "approved_by",
-    "overlay_schema_version",
+    "overlay_schema_version", "when_to_use",
 }
 ALLOWED_AUTONOMY = {"L0", "L1"}
 ALLOWED_EXECUTION = {"normal", "observe"}
@@ -82,6 +82,7 @@ class SkillSpec:
     acceptance: dict = field(default_factory=dict)
     prompt_hash: str = ""
     overlay_schema_version: int = 1  # 租户 overlay 兼容版本（SKILLS §4〔S16〕）
+    when_to_use: str = ""            # CC1 L1 目录：何时使用（≤250 字）
 
     @property
     def max_data_class(self) -> int:
@@ -177,6 +178,9 @@ def lint_skill(path: Path) -> SkillSpec:
     approved_by = str(fm.get("approved_by") or "").strip() or None
     if approved_by and approved_by == author:
         raise SkillLintError(f"{path.name}: approved_by 不得等于 author（maker-checker，SKILLS §6.2）")
+    when_to_use = str(fm.get("when_to_use") or "").strip()
+    if len(when_to_use) > 250:
+        raise SkillLintError(f"{path.name}: when_to_use 超过 250 字（CC1 L1 预算）")
 
     body = m.group(2)
     _check_body(body, path)
@@ -203,6 +207,7 @@ def lint_skill(path: Path) -> SkillSpec:
         acceptance=dict(fm.get("acceptance", {})), path=str(path),
         prompt_hash=hashlib.sha256(body.strip().encode()).hexdigest()[:16],
         overlay_schema_version=ov_schema,
+        when_to_use=when_to_use,
     )
 
 
@@ -235,6 +240,58 @@ def get_skill(skill_id: str, version: str | None = None) -> SkillSpec:
             raise SkillLintError(f"未注册 Skill: {key}")
         return skills[key]
     return skills[f"{skill_id}@{resolve_version(skill_id)}"]
+
+
+def load_catalog() -> list[dict]:
+    """CC1 L1 技能目录：每个 skill 只取最高版本，返回元数据（不含正文）。
+
+    预算：单条 ≤60 token（description + when_to_use 截断），供 M0/装配器常驻；
+    正文与 references 由 `skill.load` 按需加载（L2/L3）。
+    """
+    best: dict[str, SkillSpec] = {}
+    for spec in load_skills().values():
+        cur = best.get(spec.skill_id)
+        if cur is None or _version_num(spec.version) > _version_num(cur.version):
+            best[spec.skill_id] = spec
+    out = []
+    for spec in sorted(best.values(), key=lambda x: (x.domain, x.skill_id)):
+        out.append({
+            "skill_id": spec.skill_id,
+            "version": spec.version,
+            "domain": spec.domain,
+            "description": spec.description[:160],
+            "when_to_use": spec.when_to_use[:250],
+            "max_effect": spec.max_effect,
+            "data_classes": list(spec.data_classes),
+            "context_budget_tokens": int(spec.context_budget_tokens),
+            "tokens_estimate": min(60, int(len(f"{spec.description}{spec.when_to_use}") * 0.6)),
+        })
+    return out
+
+
+def load_references(spec: SkillSpec, *, max_files: int = 8,
+                    max_chars: int = 20000) -> list[dict]:
+    """CC1 L3：读取技能同目录 `references/*.md`（只读、有界）。
+
+    路径约束：只允许读取 SKILL.md 同目录下的 references，防目录穿越；
+    返回内容总长 ≤ max_chars，文件数 ≤ max_files。
+    """
+    refs: list[dict] = []
+    try:
+        base = Path(spec.path).resolve().parent
+        ref_dir = (base / "references").resolve()
+        if not ref_dir.is_dir() or not str(ref_dir).startswith(str(base)):
+            return refs
+        used = 0
+        for p in sorted(ref_dir.glob("*.md"))[:max_files]:
+            text = p.read_text(encoding="utf-8")
+            if used + len(text) > max_chars:
+                break
+            refs.append({"name": p.name, "content": text})
+            used += len(text)
+    except OSError:
+        return []
+    return refs
 
 
 def get_skill_prompt(skill_id: str, version: str | None = None) -> tuple[str, str]:

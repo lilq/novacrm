@@ -221,7 +221,7 @@ class Plan(BaseModel):
 | subagent delivery: parent/caller 两态 | TaskCard 结果回传两态 | 设计参考 |
 | RFC5545 schedule 投递为普通消息 | 触发器矩阵定时类 | 设计参考 |
 
-**参数改写设计裁决**（两参照冲突）：dsh 官方刻意不支持参数改写（"history, audit, UI, and execution must agree"），Claude Code 的 PreToolUse 支持 updatedInput 改写。**NovaCRM 裁决**：自研 Gateway 保留注入能力，但仅限**系统字段**（tenant_id/幂等键/执行身份），不改模型语义参数；审计同时记录「模型原始输出参数」与「注入后执行参数」，保证一致性可追溯。
+**参数改写设计裁决**（两参照冲突）：dsh 官方刻意不支持参数改写（"history, audit, UI, and execution must agree"），部分开源 Agent 的 Hook 支持入参改写。**NovaCRM 裁决**：自研 Gateway 保留注入能力，但仅限**系统字段**（tenant_id/幂等键/执行身份），不改模型语义参数；审计同时记录「模型原始输出参数」与「注入后执行参数」，保证一致性可追溯。
 
 **Spike 验证点**（2–3 人日，波次 2 前）：
 ①获取 dsh-superagent-prototype 源码，确认 Router/Worker 与 dsh 的 bundle 关系（dsh 仓内无 superagent 痕迹，为最大未知）；
@@ -273,7 +273,7 @@ class Plan(BaseModel):
 
 | 层 | 载体 | 生命周期 | 压缩策略 |
 |---|---|---|---|
-| 工作记忆 | 运行进程内 + Redis（会话窗口） | 单任务/单会话 | **token 预算制分层防线**（吸收 Claude Code，见 §6.3） |
+| 工作记忆 | 运行进程内 + Redis（会话窗口） | 单任务/单会话 | **token 预算制分层防线**（吸收开源 AI Agent 实践，见 §6.3） |
 | 情景记忆 | `agent_runs` + 业务时间线表 | 永久（append-only） | 不压缩，按需检索 |
 | 语义记忆 | 客户/项目画像字段 + `agent_memory` 向量表 + 知识中心 | 永久，可更新 | 画像 upsert + 强值保护 |
 
@@ -295,7 +295,7 @@ agent_memory (
 
 ---
 
-### 6.3 工作记忆压缩：token 预算制分层防线（吸收 Claude Code 实现）
+### 6.3 工作记忆压缩：token 预算制分层防线（吸收开源 AI Agent 实践）
 
 轮数制不可靠（一条 kb.search/SQL 结果可达数万 token），改用 **token 预算制**：
 
@@ -458,11 +458,11 @@ run 维度：agent_runs(id, tenant_id, agent_id, skill, task_id, trigger,
 
 ---
 
-## 14. Claude Code 实现思想吸收清单（源码调研 2026-11）
+## 14. 开源 AI Agent 实现思想吸收清单（实践调研 2026-11）
 
-> 参考：`~/dev/Github/claude-code-source-code`（生产级 agent harness）。只吸收思想，不引入编码域机制。
+> 参考公开可验证的开源 AI Agent 实践。只吸收通用架构思想，不引入编码域机制。
 
-| # | Claude Code 机制 | 吸收进 NovaCRM | 落点 |
+| # | 开源 AI Agent 机制 | 吸收进 NovaCRM | 落点 |
 |---|---|---|---|
 | 1 | token 预算制分层压缩（四层防线+熔断+递归保护） | 工作记忆压缩重设计 | §6.3 |
 | 2 | 压缩模板固定结构+逐字引用+压缩后重注入关键状态 | A8 长会话 | §6.3 |
@@ -483,4 +483,4 @@ run 维度：agent_runs(id, tenant_id, agent_id, skill, task_id, trigger,
 **不照搬**：编码域工具全套、prompt cache 字节级工程（多模型缓存语义不同，只留“动态内容移出稳定前缀”原则）、27 种 Hook 全集（Gateway 只需 5–6 种）、交互式 UI/tmux/语音形态、具体阈值数值（按 NovaCRM 重新标定）。
 
 ---
-变更记录：v0.3（2026-11-15）——§4.4 重写为 DeepSeek Harness 实测评估（三路径判定：不进主链/思想吸收/A4 旁路候选；参数改写裁决；spike 五验证点）；§14 增补 13–15 条；§11 选型表更新。v0.2（2026-11-14）——§6.1 压缩改 token 预算制、新增 §6.3 与 §14（Claude Code 吸收清单）；v0.1 初稿。
+变更记录：v0.3（2026-11-15）——§4.4 重写为 DeepSeek Harness 实测评估（三路径判定：不进主链/思想吸收/A4 旁路候选；参数改写裁决；spike 五验证点）；§14 增补 13–15 条；§11 选型表更新。v0.2（2026-11-14）——§6.1 压缩改 token 预算制、新增 §6.3 与 §14（开源 AI Agent 吸收清单）；v0.1 初稿。

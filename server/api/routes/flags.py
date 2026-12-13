@@ -64,12 +64,34 @@ I0_FLAG_KEYS = [
     "ff_collab_metrics",  # 人机协作度量（默认关）
     "ff_decision_ledger",  # 人工改判台账（默认关）
     "ff_agent_manifest",  # 租户 Agent 入职文档（默认关）
+    "ff_skill_catalog",  # CC1 渐进披露/工具检索三态（off|shadow|on）
+    "ff_tool_result_governor",  # CC2 工具结果治理三态（4k 预览/落盘/TTL）
+    "ff_session_index",  # CC9 会话索引/搜索/标题三态
+    "ff_context_compact",  # CC3 运行期压缩三态
+    "ff_tool_parallel",  # CC5 只读工具并发调度三态（off 串行 / shadow 只算分组 / on 并发）
+    "ff_denial_budget",  # CC8 拒设计数提醒与熔断（off 关闭计数）
+    "ff_plan_mode",  # CC6 任务计划模式（只读探索 → 计划 → 批量批准）
+    "ff_ask_user",  # CC7 run 内提问（ask_user 工具与问答卡）
+    "ff_tool_ui_contract",  # CC10 工具 UI 呈现契约（双端 ToolCard）
+    "ff_lifecycle_hooks",  # CC13 生命周期 Hook（PRE/POST_TOOL、计划、报告发布）
+    "ff_cac_assembler",  # CC4 统一上下文装配（off|shadow|on）
+    "ff_word_diff",  # CC11 草稿逐词 diff 与 hunk 采纳
+    "ff_skill_packages",  # CC12 声明式技能包（市场/安装/准入）
+    "ff_endpoint_governance",  # CC15 端点预设/测速/配置快照
+    "ff_managed_config",  # CC19 托管配置签名快照与回滚
+    "ff_agent_task_board",  # CC16 Agent 任务板（主动认领/租约）
+    "ff_skillify",  # CC17 从成功 run 沉淀技能草案
+    "ff_memory_autoconsolidate",  # CC18 记忆自动抽取/后台固化
+    "ff_draft_workspace",  # CC20 run 级草稿工作区隔离
 ]
 
 # 三态开关闭集（off/shadow/on 校验用；ff_runner_* 前缀 + 会话域三态键 + 洞察治理三态键）
 TRISTATE_FLAG_KEYS = {"ff_runner_pydantic", "ff_run_event_log",
                       "ff_session_event_log", "ff_session_compact_summarize",
-                      "ff_report_artifact", "ff_ranking_v2", "ff_prefilter"}
+                      "ff_report_artifact", "ff_ranking_v2", "ff_prefilter",
+                      "ff_skill_catalog", "ff_tool_result_governor", "ff_session_index",
+                      "ff_context_compact", "ff_tool_parallel", "ff_plan_mode", "ff_ask_user",
+                      "ff_cac_assembler"}
 
 
 async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:
@@ -96,6 +118,13 @@ async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]
 async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     """开关查询（实现 I6 起下沉到身份域；此处保留同名再导出——全仓 `from .flags import is_flag_on` 不变）。"""
     return await _is_flag_on(tenant_id, flag_key)
+
+
+async def is_flag_value(tenant_id: int | None, flag_key: str) -> bool | str | None:
+    """三态开关原始值（ai/ 不得 import modules，经本组装层再导出；CC4 装配器模式判定用）。"""
+    from modules.identity.service import is_flag_value as _is_flag_value
+
+    return await _is_flag_value(tenant_id, flag_key)
 
 
 @router.get("")

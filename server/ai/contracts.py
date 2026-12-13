@@ -272,6 +272,44 @@ def _validate_tool_entry(t: dict) -> None:
     if not isinstance(t["audit"], dict):
         raise ContractError(f"tool_registry.yaml: {tid} audit 必须是对象")
 
+    # CC1 渐进披露/工具检索：一行摘要、deferred、检索提示词
+    one_line = t.get("one_line", "")
+    if not isinstance(one_line, str) or len(one_line) > 200:
+        raise ContractError(f"tool_registry.yaml: {tid} one_line 必须是不超过 200 字的字符串")
+    deferred = t.get("deferred", False)
+    if not isinstance(deferred, bool):
+        raise ContractError(f"tool_registry.yaml: {tid} deferred 必须是布尔值")
+    hints = t.get("search_hints") or []
+    if not isinstance(hints, list) or not all(isinstance(x, str) and x for x in hints):
+        raise ContractError(f"tool_registry.yaml: {tid} search_hints 必须是字符串列表")
+
+    # CC5 工具执行调度：只读工具才允许声明并发安全（写工具必须串行/独占）
+    concurrency_safe = t.get("concurrency_safe", False)
+    if not isinstance(concurrency_safe, bool):
+        raise ContractError(f"tool_registry.yaml: {tid} concurrency_safe 必须是布尔值")
+    if concurrency_safe and t["effect"] in ("AUTO_WRITE", "CONFIRM_WRITE"):
+        raise ContractError(
+            f"tool_registry.yaml: {tid} 写工具不得声明 concurrency_safe=true（写必须独占）")
+
+    # CC10 工具 UI 呈现契约：仅允许声明式元数据，禁止 HTML/脚本
+    ui = t.get("ui") or {}
+    if not isinstance(ui, dict):
+        raise ContractError(f"tool_registry.yaml: {tid} ui 必须是对象")
+    unknown_ui = set(ui) - {"title", "icon", "arg_summary", "result_preview", "danger"}
+    if unknown_ui:
+        raise ContractError(f"tool_registry.yaml: {tid} ui 未知键 {sorted(unknown_ui)}")
+    if "title" in ui and (not isinstance(ui["title"], str) or len(ui["title"]) > 60):
+        raise ContractError(f"tool_registry.yaml: {tid} ui.title 必须是不超过 60 字的字符串")
+    if "arg_summary" in ui and (not isinstance(ui["arg_summary"], list)
+                                or not all(isinstance(x, str) and x for x in ui["arg_summary"])):
+        raise ContractError(f"tool_registry.yaml: {tid} ui.arg_summary 必须是字符串列表")
+    if "result_preview" in ui and ui["result_preview"] not in (
+            "table", "text", "citations", "diff", "none"):
+        raise ContractError(
+            f"tool_registry.yaml: {tid} ui.result_preview 必须是 table|text|citations|diff|none")
+    if "danger" in ui and not isinstance(ui["danger"], bool):
+        raise ContractError(f"tool_registry.yaml: {tid} ui.danger 必须是布尔值")
+
     # HM3 守卫管线：pre/post checker 必须已在 ai/tools/checkers.py 登记（fail-closed：
     # 配置引用未注册 checker = 启动即拒，不允许「写了但运行期被静默忽略」）
     for field_name, getter in (("pre_checkers", "get_pre_checker"),
@@ -307,6 +345,7 @@ def load_tool_registry() -> list[dict]:
         "idempotency", "concurrency", "timeout_ms", "queue_class", "max_result_bytes",
         "args_schema", "result_schema", "audit",
         "pre_checkers", "post_checkers",  # HM3 守卫管线：配置驱动 PRE/POST checker
+        "one_line", "deferred", "search_hints", "concurrency_safe", "ui",  # CC1/CC5/CC10
     }
     out = []
     seen: set[str] = set()

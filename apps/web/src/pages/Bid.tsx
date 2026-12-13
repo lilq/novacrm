@@ -6,9 +6,9 @@ import { Button, Input, NativeSelect, Table, TableBody, TableCell, TableHead, Ta
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AiBadge, CitationChips, DegradedNotice } from "./aiui";
+import { BidDiffPanel } from "@/components/BidDiffPanel";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
-
 interface Assignee { user_id: string; name?: string | null; lead?: boolean }
 interface SectionVer { id: string; version: number; status: number; content: string; citations: { field: string; evidence: string }[] | null; creator_name?: string | null; time: string }
 interface QuoteRow { id: string; amount: number; version: number; status: number; reviewer_name?: string | null; reviewed_at?: string | null; note?: string | null; creator_name?: string | null }
@@ -33,7 +33,6 @@ interface PipelineResult {
   risk_list: { item: string; severity: string }[];
   rewritten: boolean;
 }
-
 const ST: Record<number, [string, string]> = {
   0: ["待受理", "bg-secondary text-muted-foreground"], 1: ["制作中", "bg-blue-100 text-blue-700"],
   2: ["审定中", "bg-amber-100 text-amber-700"], 3: ["已同步", "bg-green-100 text-green-700"],
@@ -395,6 +394,7 @@ export default function Bid() {
                   <span className="text-gray-400">负责人保存即审定；投标人员保存为草稿</span>
                 </div>
                 <Textarea className="w-full border rounded p-2 text-xs h-40" placeholder="分册内容…" value={secDraft} onChange={(e) => setSecDraft(e.target.value)} />
+                <BidDiffPanel oldText={secOldText} newText={secDraft} onApply={setSecDraft} />
                 {d.can_edit && (
                   <Button disabled={secDraft.trim().length < 2 || act.isPending}
                     onClick={() => act.mutate({ path: `requests/${d.id}/sections`, body: { section_type: secType, content: secDraft } })}

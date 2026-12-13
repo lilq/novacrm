@@ -47,6 +47,28 @@ def _valkey():
     return _registry_mod.get_valkey()
 
 
+async def _run_hooks(ctx: "ToolCallContext", event: str, payload: dict):
+    """CC13：Hook 总开关在 ctx（生产由 ff_lifecycle_hooks 解析）；异常不外抛。"""
+    if not getattr(ctx, "hooks_enabled", False):
+        return None
+    try:
+        from ai.hooks import run_hooks
+
+        return await run_hooks(event, ctx, payload,
+                               overrides=getattr(ctx, "hook_config", None))
+    except Exception as exc:  # noqa: BLE001 —— Hook 是叠加面，失败按调用点策略处理
+        from ai.tools.registry import log
+
+        await log.awarning("hook run failed", event=event, error=str(exc))
+        return None
+
+
+async def _failure_hooks(ctx: "ToolCallContext", tool_id: str, exc: BaseException) -> None:
+    await _run_hooks(ctx, "POST_TOOL_FAILURE",
+                     {"tool_id": tool_id, "error": str(exc)[:200],
+                      "error_code": getattr(exc, "code", type(exc).__name__)})
+
+
 async def stage_pre(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str, args: dict,
                     st: _CallState) -> None:
     """Stage 1 PRE（可重排、可插拔策略链）：入口拒绝面。"""
@@ -70,7 +92,9 @@ async def stage_pre(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str, a
         await reg._audit_call(ctx, tool_id, spec, tool_id, "denied",
                               args=args, declared=spec.effect.value, decided="FORBIDDEN")
         raise ToolPermDenied(
-            f"{tool_id} 不在 skill tools_allow 内（SKILL.TOOL_NOT_ALLOWED；不重试）")
+            f"{tool_id} 不在 skill tools_allow 内（SKILL.TOOL_NOT_ALLOWED；不重试）",
+            reason_code="SKILL.TOOL_NOT_ALLOWED",
+            hint="该工具不在当前技能白名单；请改用允许的工具，或结束并如实上报")
     # HM3：租户/场景 PRE checker（配置驱动；deny 即拒并留审计，异常显式包装不静默放行）
     for name in (spec.pre_checkers or []):
         from ai.tools import checkers as _checkers
@@ -87,6 +111,38 @@ async def stage_pre(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str, a
             raise
         except Exception as exc:  # noqa: BLE001 —— checker 自身故障 = 显式失败而非放行
             raise ToolUpstream(f"pre checker {name} 执行失败：{exc}") from exc
+    # CC13 PRE_TOOL：可 deny / 改入参；改后的参数仍需走 GUARD 归一与校验
+    hr = await _run_hooks(ctx, "PRE_TOOL", {
+        "tool_id": tool_id, "effect": spec.effect.value, "args": st.args or args})
+    if hr is not None:
+        if hr.decision == "deny":
+            await reg._audit_call(ctx, tool_id, spec, tool_id, "denied",
+                                  args=args, declared=spec.effect.value, decided="FORBIDDEN",
+                                  error_code=f"HOOK:{hr.hook or 'unknown'}")
+            raise ToolPermDenied(
+                f"{tool_id} 被生命周期 Hook 拒绝：{hr.reason}",
+                reason_code="HOOK.DENY", hint=hr.reason or "请调整入参或联系管理员")
+        if hr.updated_input:
+            st.args = {**(st.args or args), **hr.updated_input}
+
+
+def _denial_hint(reason: str) -> str:
+    """CC8：把判定原因翻译成模型可执行的一句话（不泄露策略内部细节）。"""
+    if reason == "GLOBAL_FORBIDDEN":
+        return "该操作属全局禁列，任何角色都不能执行；请改用其他方式或结束并上报"
+    if reason == "SKILL_CAP":
+        return "该操作超出当前技能允许的 Effect；请生成建议/Plan，而不是直接执行"
+    if reason == "AGENT_CAP":
+        return "该操作超出当前 Agent 能力上限；请转交有权限的 Agent 或人工处理"
+    if reason == "OVERLAY_CAP":
+        return "租户策略收窄了该操作；请按租户允许的范围操作或联系管理员"
+    if reason == "DATA_CLASS":
+        return "目标数据密级超出当前模型档；请改用允许的模型/脱敏数据，或人工处理"
+    if reason == "TAINT_CAP":
+        return "当前内容含外部污点，不能自动写；请生成 Plan 由人确认"
+    if reason == "PERM_DENIED":
+        return "当前成员缺少该操作权限；请走审批/授权流程或联系管理员"
+    return "该操作被治理策略拒绝；请不要用相同参数重试，改用允许的方式或结束并上报"
 
 
 async def stage_guard(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str, args: dict,
@@ -98,10 +154,13 @@ async def stage_guard(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str,
         await reg._audit_call(ctx, tool_id, spec, tool_id, "denied",
                               args=args, declared=spec.effect.value,
                               decided=decision.effect.value, error_code=decision.reason)
-        raise ToolPermDenied(f"{tool_id} 被拒：{decision.reason}（不重试；这是治理的正确行为）")
+        raise ToolPermDenied(
+            f"{tool_id} 被拒：{decision.reason}（不重试；这是治理的正确行为）",
+            reason_code=decision.reason,
+            hint=_denial_hint(decision.reason))
     st.decision = decision
     try:
-        st.args = reg._normalize_args(spec, args)
+        st.args = reg._normalize_args(spec, st.args or args)
         reg._validate_args(spec, st.args)
     except ToolBadArgs as exc:
         await reg._audit_call(ctx, tool_id, spec, tool_id, "bad_args",
@@ -187,6 +246,7 @@ async def stage_execute(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: st
             result = await asyncio.wait_for(spec.handler(ctx, args), timeout=spec.timeout_ms / 1000)
         except asyncio.TimeoutError as exc:
             reg._count_failure(ctx, tool_id)
+            await _failure_hooks(ctx, tool_id, ToolTimeout(f"工具 {tool_id} 超时"))
             await reg._audit_call(ctx, tool_id, spec, tool_id, "timeout",
                                   args=args, declared=spec.effect.value,
                                   decided=decision.effect.value, error_code=ToolTimeout.code,
@@ -206,6 +266,7 @@ async def stage_execute(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: st
             raise  # 调用方构造错误，不计入工具故障
         except ToolError as exc:
             reg._count_failure(ctx, tool_id)
+            await _failure_hooks(ctx, tool_id, exc)
             await reg._audit_call(ctx, tool_id, spec, tool_id, "upstream_error",
                                   args=args, declared=spec.effect.value,
                                   decided=decision.effect.value, error_code=exc.code,
@@ -213,6 +274,7 @@ async def stage_execute(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: st
             raise
         except Exception as exc:
             reg._count_failure(ctx, tool_id)
+            await _failure_hooks(ctx, tool_id, exc)
             await reg._audit_call(ctx, tool_id, spec, tool_id, "upstream_error",
                                   args=args, declared=spec.effect.value,
                                   decided=decision.effect.value, error_code=ToolUpstream.code,
@@ -244,6 +306,26 @@ async def stage_post(reg: "ToolRegistry", ctx: "ToolCallContext", tool_id: str,
     # READ 字段治理（D4）：hidden/masked/aggregate_only 在结果出口统一执行
     result = reg._apply_field_policies(spec, result)
     result = reg._spill_large_result(ctx, spec, result)
+    # CC13 POST 链：post_checkers（此前声明未执行）+ POST_TOOL Hook（只标记/补上下文，不回滚写）
+    for name in (spec.post_checkers or []):
+        from ai.tools import checkers as _checkers
+
+        fn = _checkers.get_post_checker(name)
+        if fn is None:
+            result = {**result, "post_checker_error": f"未注册: {name}"}
+            continue
+        try:
+            await fn(ctx, spec, args)
+        except Exception as exc:  # noqa: BLE001 —— 后置检查失败显式标记，不静默放行
+            await _failure_hooks(ctx, tool_id, exc)
+            result = {**result, "post_checker_error": f"{name}: {str(exc)[:120]}"}
+    hr = await _run_hooks(ctx, "POST_TOOL", {
+        "tool_id": tool_id, "effect": spec.effect.value, "result": result})
+    if hr is not None:
+        if hr.additional_context:
+            result = {**result, "hook_context": hr.additional_context[:500]}
+        if hr.decision == "deny":
+            result = {**result, "hook_denied": True, "hook_reason": hr.reason[:200]}
     if st.idem_key:
         try:
             await reg._idem_complete(ctx, st.idem_key, result)

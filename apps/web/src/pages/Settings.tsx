@@ -115,10 +115,55 @@ function McpCard() {
             )}
           </div>
           <div className="text-xs text-gray-400 mt-1">scopes：{s.scope.join("/") || "—"} · 工具：{s.allowed_tools.join("/") || "—"}</div>
+          {data?.admin && <McpAgentGrant serverId={s.id} scopes={s.scope} />}
         </div>
       ))}
       {!(data?.items ?? []).length && <div className="text-xs text-gray-400">暂无已预审的 MCP server</div>}
       {msg && <div className="text-xs text-muted-foreground">{msg}</div>}
+    </div>
+  );
+}
+
+
+/** CC14：MCP per-agent 授权（Agent 只能调用被授权的 server/scope）。 */
+function McpAgentGrant({ serverId, scopes }: { serverId: number; scopes: string[] }) {
+  const qc = useQueryClient();
+  const [agent, setAgent] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const grants = useQuery({
+    queryKey: ["mcp-agent-grants", serverId],
+    queryFn: () => api.get<{ grants: { agent_id: string; scopes: string[]; active: boolean }[] }>(`/mcp/servers/${serverId}/agent-grants`),
+    retry: false,
+  });
+  const grant = useMutation({
+    mutationFn: () => api.post(`/mcp/servers/${serverId}/agent-grants`, {
+      agent_id: agent.trim(), scopes: scopes.length ? scopes : ["tools"],
+    }),
+    onSuccess: () => { setAgent(""); setErr(null); void qc.invalidateQueries({ queryKey: ["mcp-agent-grants", serverId] }); },
+    onError: (e) => setErr(e instanceof ApiError ? e.message : "授权失败"),
+  });
+  const revoke = useMutation({
+    mutationFn: (a: string) => api.del(`/mcp/servers/${serverId}/agent-grants/${a}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["mcp-agent-grants", serverId] }),
+    onError: (e) => setErr(e instanceof ApiError ? e.message : "撤销失败"),
+  });
+  return (
+    <div className="mt-1 border-t pt-1 space-y-1">
+      <div className="text-xs text-gray-400">Agent 授权（per-agent，缺失即拒绝）</div>
+      <div className="flex gap-1 items-center">
+        <Input className="border rounded px-2 py-0.5 text-xs" placeholder="agent_id" value={agent}
+          onChange={(e) => setAgent(e.target.value)} />
+        <Button className="border rounded px-2 py-0.5 text-xs" disabled={!agent.trim() || grant.isPending}
+          onClick={() => grant.mutate()}>授予</Button>
+      </div>
+      {(grants.data?.data.grants ?? []).map((g) => (
+        <div key={g.agent_id} className="flex items-center gap-2 text-xs">
+          <span className="font-mono">{g.agent_id}</span>
+          <span className="text-gray-400">{g.scopes.join("/")} · {g.active ? "有效" : "已撤销"}</span>
+          {g.active && <Button variant="link" className="text-xs ml-auto" onClick={() => revoke.mutate(g.agent_id)}>撤销</Button>}
+        </div>
+      ))}
+      {err && <div className="text-xs text-destructive">{err}</div>}
     </div>
   );
 }

@@ -425,7 +425,7 @@ async def chat_completion(
     state_truncated: bool | None = None,
     call_data_class: int | None = None,
     trace_id: str | None = None,
-    kind: str | None = None,
+    kind: str | None = None, request_meta: dict | None = None,
 ) -> LlmResult:
     """统一 chat 出口：路由/端点解析 → 校验 → 调用 → llm_calls 记账。
 
@@ -504,7 +504,7 @@ async def chat_completion(
         skill_version=skill_version, agent_id=agent_id, max_tokens=max_tokens,
         temperature=temperature, response_json=response_json,
         state_truncated=state_truncated, call_data_class=dc,
-        candidates=[c.get("endpoint_id") for c in candidates]))
+        candidates=[c.get("endpoint_id") for c in candidates], request_meta=request_meta))
 
     failures: list[str] = []
     for ep in candidates:

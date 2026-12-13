@@ -90,7 +90,7 @@ NovaCRM 已经具备较强的 AI 治理内核：
 | agent 协作度量 | bot/agent 标记、AI 署名变更、review 负担、patch lineage | 有采纳/撤销，无改写率/复核时长 | **迁移**：provenance 侧表 + 人机协作指标 | P2 |
 | editorial decision ledger | `EDITORIAL_ADD` 记录人工策展决策 + reason + caveat | 改判只在审计日志 | **迁移**：`ai_decision_ledger`，接入 EV6/EV7 | P2 |
 | skills-lock.json | source/sourceType/skillPath/computedHash | `skill_hash.py` 已做正文哈希 | **条件迁移**：仅引入外部 Skill 时补来源锁 | P2 |
-| AGENTS.md / CLAUDE.md | 给 Agent 的“入职文档” | 仓库无 `AGENTS.md` | **迁移**：仓库级 `AGENTS.md` + 租户级 agent manifest | P2 |
+| AGENTS.md / 项目级 Agent 说明文件 | 给 Agent 的“入职文档” | 仓库无 `AGENTS.md` | **迁移**：仓库级 `AGENTS.md` + 租户级 agent manifest | P2 |
 | CSV 作为事实源 | CSV 覆盖写 | PG 事务/RLS/审计 | **不迁移** | — |
 | GitHub PR 作为审批面 | PR checklist | Plan/Inbox/审计 | **不迁移** | — |
 | OpenRank 指标本身 | 开源贡献图指标 | CRM 无对应图 | **不迁移**：只借排序思想 | — |

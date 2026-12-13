@@ -61,12 +61,18 @@ async def test_fact_pack_task_payload_normalisation(db_ready):
 @pytest.mark.asyncio
 async def test_fact_pack_lead_includes_duplicate_candidates(db_ready):
     """A1「评估与去重建议」：同一招标编号/相似项目名必须进入 duplicate_candidates（模型判断、人执行）。"""
+    from sqlalchemy import text
+
     from infra.db import tenant_session
     from infra.snowflake import new_id
     from modules.crm.models import CrmLead
 
     tid = 935003
     first_id, second_id = new_id(), new_id()
+    async with tenant_session(tid) as s:
+        # 固定租户跨轮复用：先清旧行，否则候选列表被历史数据占满（测试确定性）
+        await s.execute(text("DELETE FROM crm_lead WHERE tenant_id = :t"), {"t": tid})
+        await s.commit()
     async with tenant_session(tid) as s:
         s.add(CrmLead(id=first_id, tenant_id=tid, lead_unique_code=f"L{first_id}",
                       project_name="滨江幕墙改造工程", tender_code="ZB-2026-001",

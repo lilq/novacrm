@@ -9,10 +9,10 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-nati
 import { useFocusEffect } from "@react-navigation/native";
 import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
-import { CostData, CostPanel, TrajectoryData, TrajectoryPanel } from "../components/aiui";
+import { CostData, CostPanel, TrajectoryData, TrajectoryPanel, VerdictToolCard } from "../components/aiui";
+import { AiTeamPlanPanel } from "./AiTeamPlanPanel";
 import { colors, extraColors } from "../theme/tokens";
 import { AiQualityExtra } from "./AiQualityExtra";
-
 const fmtTime = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "-");
 
 function useErr() {
@@ -63,7 +63,7 @@ const RUN_STATUS: Record<number, [string, string, string]> = {
 };
 
 export function AiTeamScreen() {
-  const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "usage">("agents");
+  const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "plans" | "usage">("agents");
   const [agents, setAgents] = useState<AgentSpec[]>([]);
   const [tools, setTools] = useState<ToolSpec[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
@@ -118,7 +118,7 @@ export function AiTeamScreen() {
     <View style={{ flex: 1 }}>
       {e.msg && <Text style={[S.notice, { color: e.msg.ok ? extraColors.success : colors.destructive }]}>{e.msg.text}</Text>}
       <View style={S.tabRowWrap}>
-        {([["agents", "数字员工"], ["tools", "工具"], ["runs", "运行记录"], ["proposals", "提案/撤销"], ["usage", "用量"]] as const).map(([k, label]) => (
+        {([["agents", "数字员工"], ["tools", "工具"], ["runs", "运行记录"], ["proposals", "提案/撤销"], ["plans", "计划/问答"], ["usage", "用量"]] as const).map(([k, label]) => (
           <TouchableOpacity key={k} style={[S.chip, tab === k && S.chipActive]} onPress={() => setTab(k)}>
             <Text style={{ fontSize: 12, color: tab === k ? extraColors.white : extraColors.foregroundSoft }}>{label}</Text>
           </TouchableOpacity>
@@ -166,7 +166,9 @@ export function AiTeamScreen() {
                 {openRun === r.id && (
                   <View style={S.detailBox}>
                     {r.error ? <Text style={S.meta}>错误:{r.error}</Text> : null}
-                    {(r.tool_calls ?? []).map((t, i) => <Text key={i} style={S.meta}>{t.tool_id} · {t.verdict}</Text>)}
+                    {(r.tool_calls ?? []).map((t, i) => (
+                      <VerdictToolCard key={i} toolId={t.tool_id} verdict={t.verdict} />
+                    ))}
                   </View>
                 )}
               </>
@@ -224,6 +226,7 @@ export function AiTeamScreen() {
             {!plans.plans.length && !plans.auto_actions.length && <EmptyState text="暂无提案" />}
           </>
         )}
+        {tab === "plans" && <AiTeamPlanPanel />}
         {tab === "usage" && (
           <>
             {usage.map((u) => (

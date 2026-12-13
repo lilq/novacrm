@@ -7,7 +7,7 @@
 | 上游文档 | `PRD.md` v0.35、`AI_DESIGN.md` v0.20 |
 | 同级专项 | `AI_SKILLS_DESIGN.md`、`AI_TOOLS_MCP_DESIGN.md`、`AI_KB_DESIGN.md`、`AI_MEMORY_DESIGN.md`、`AI_EVAL_DESIGN.md`；问题清单 `REVIEW_FINDINGS.md` |
 | 表结构参照 | hxss-crm（`wk-crm-document/wk_crm_single库sql脚本/wk.sql` 197 表 + 各自研服务 mapper XML/DDL；调研报告见开发资料）。〔T16〕**只参照业务语义与字段含义，DDL 按本文约定重写**，不照搬基线开源 CRM 的类型、删除语义与状态码 |
-| Agent 实现思想参照 | `~/dev/Github/claude-code-source-code`（吸收清单见 `AI_DESIGN.md` §14） |
+| Agent 实现思想参照 | 公开可验证的开源 AI Agent 实践（吸收清单见 `AI_DESIGN.md` §14） |
 | 修订标注 | 〔Tn〕= 本文评审修订项（v0.3 为 T1–T28，v0.4 新增 T29–T40，v0.5 新增 T41–T44，v0.6 新增 T45–T49，v0.7 新增 T50–T59，v0.8 新增 T60–T72，**v0.9 新增 T73–T75**），完整清单与原因见 §12.1；〔Rn〕= PRD 附录 B、〔Nn〕= REVIEW_FINDINGS、〔S/D/K/MM/En〕= 五份专项决策 |
 | **v0.4 阅读指引** | §6 的 AI 域 DDL 是**表结构唯一事实源**；五份专项文档里的 DDL 片段是同一规格的分块呈现。自 v0.6 起，专项文档不再复制可执行 `CREATE TABLE`，只保留字段契约与语义；**冲突时以本文 §6 的列定义 + 专项的语义说明合并为准，任何新增列必须回写本文**。§2 新增「AI 治理列规范」，所有含 AI 可读数据的表都要带这些列。 |
 
@@ -775,6 +775,22 @@ approval_log(tenant_id, instance_id, action, actor, actor_type, detail, created_
 | **ai_remediation_batch** | id, tenant_id, trigger_ref(kill_switch/quarantine/incident), key jsonb(`{agent, skill_version, model, time_from/to, tenant}`), matched_runs int, planned_actions jsonb(dry_run 预览), status(dry_run/approved/executing/done/rolled_back), approved_by(≠ created_by), executed_at, tenant_notified_at —— 〔T33〕理由（N7）：v0.3 的事后处置只有单条 undo（72h 窗口）。窗口一过，被投毒的写入没有任何批量收敛手段 |
 
 > 〔T76〕**Mem0 影子 schema `ai_mem0` 不纳入迁移**：它由 `mem0ai` 在独立 schema 内自建表，属于可丢弃投影（MEMORY §4.10〔MM36〕）。本表（§6）不列其内部列；部署与迁移只保证：①独立 DB role `ai_mem0_rw` 仅对该 schema 有 DML；②`ai_mem0.*` 表由迁移后置脚本注入 `tenant_id` 生成列 + FORCE RLS（策略读 `payload->>'tenant_id'`）；③`DROP SCHEMA ai_mem0 CASCADE` + 重建 CLI 是唯一回退路径。原因（N124）：TECH 声明自己是表结构唯一事实源，却不提影子 schema 的存在，实现方会把它当“未登记的主表”或反向要求它进 Alembic——两者都会把可丢弃投影升级成第二账本。
+
+### 6.x CC1–CC20 新增表与迁移索引（2026-12-13，`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`）
+
+| 表 | 语义 | 迁移 |
+|---|---|---|
+| `ai_task_plan` / `ai_task_plan_step` | CC6 任务计划（只读探索产出；批准后创建执行 run）与步骤 Todo 投影 | `dd2b3c4d5e6f` |
+| `ai_session_index` | CC9 会话列表/搜索/标题投影（`ai_session_events` 的只读投影，可全量重建） | `cc1a2b3c4d5e` |
+| `ai_hook_config` | CC13 租户 Hook 启用覆盖（只启用平台已注册函数） | `ee3c4d5e6f70` |
+| `ai_package` / `ai_package_version` / `ai_package_install` | CC12 声明式技能包（manifest/HMAC 签名/版本/安装） | `ff4d5e6f7081` |
+| `ai_mcp_agent_grant` | CC14 MCP per-agent 授权（缺失即拒绝） | `aa5e6f708192` |
+| `ai_managed_config` | CC19 托管配置签名快照（scope/version/payload/signature/etag/active） | `bb6f708192a3` |
+| `ai_agent_task` / `ai_agent_task_event` | CC16 Agent 任务板（幂等入队/租约/fencing/失败重投/独立事件账本） | `cc6e708192a3` |
+| `ai_skill_draft`（扩列） | CC17 来源字段 `source_kind` / `trace_run_id`（intent=create） | `dd7f809203b4` |
+| `ai_session_events`（索引修正） | 唯一键补 `tenant_id`：跨租户同名 `session_id` 不再互撞 | `ee8a91b3c5d7` |
+
+约定：新增表一律 FORCE RLS + 应用角色仅授必要 DML（不授 DELETE 的表见各自迁移）；所有迁移在 `migrations/env.py` 导入 ORM 以纳入元数据校验；`ai_skill_draft` 由 `ai/evolution/drafts.py` 注册。
 
 各表约定：
 - 〔T18〕**撤销（PRD §5.7.1，〔R28〕）**：L1 自动执行时，在同一事务内写入：

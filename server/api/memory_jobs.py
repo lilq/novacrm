@@ -40,10 +40,19 @@ async def add_extract_event(session: AsyncSession, *, tenant_id: int, user_id: i
     """在调用方事务内落 `memory.extract_requested` 事件；返回是否落库（去重/门槛不过 → False）。"""
     if not text or not anchors or not memory_eligible_text(text):
         return False
-    from modules.identity.service import is_flag_on
+    from modules.identity.service import is_flag_on, is_flag_value
 
     if not await is_flag_on(tenant_id, "ff_memory"):
         return False
+    # CC18：自动抽取只在「决策/偏好/纠正/承诺」信号出现时触发（flag off 保持旧行为）
+    try:
+        if await is_flag_value(tenant_id, "ff_memory_autoconsolidate") in ("on", True):
+            from ai.context.memory_extract import should_extract
+
+            if not should_extract(text):
+                return False
+    except Exception:  # noqa: BLE001 —— 开关读取失败按旧行为（不阻断记忆链路）
+        pass
     try:  # 同一段文本 24h 内只抽取一次（聊天重试/双端同时发送不重复计费）
         if not await get_valkey().set(_dedupe_key(tenant_id, user_id, text), "1", ex=AUTO_DEDUPE_TTL_S, nx=True):
             return False

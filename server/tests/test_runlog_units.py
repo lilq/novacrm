@@ -37,7 +37,7 @@ def _recorder(log: InMemoryRunLog, *, backend: str = "shadow", **kw) -> RunRecor
 # ── events（M10 / kind 闭集）───────────────────────────────────────────────
 
 def test_event_kind_closed_set():
-    assert len(EVENT_KINDS) == 20  # v2 闭集：v1 15 种 + HM2/HM4/HM5/HM6/HM9 扩容 5 种
+    assert len(EVENT_KINDS) == 23  # v3 闭集：v2 20 种 + CC6/CC7 交互面 3 种（PLAN_STEP/QUESTION_*）
     with pytest.raises(ValueError):
         _ev(1, "NOT_A_KIND")
 

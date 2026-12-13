@@ -23,7 +23,8 @@ MOBILE_AIUI = REPO / "apps" / "mobile" / "src" / "components" / "aiui.tsx"
 # 双端组件清单（§7.10 约定集合；mobile 的 CitationList ≡ web 的 CitationChips）
 COMPONENTS = ["AiBadge", "DegradedNotice", "UndoCard", "CitationChips", "SourcePanel",
               "TrajectoryPanel", "AgenticTrace", "AiEvidencePanel", "AiUiRenderer",
-              "RelationTimeline", "MetricLineage", "CostPanel"]
+              "RelationTimeline", "MetricLineage", "CostPanel",
+              "ToolCard", "PlanCard", "QuestionCard", "DiffView"]
 NAME_ALIAS = {"CitationChips": "CitationList"}  # web 名 → mobile 名
 WEB_PAGES = sorted((REPO / "apps" / "web" / "src").rglob("*.tsx"))
 MOBILE_SCREENS = sorted((REPO / "apps" / "mobile" / "src").rglob("*.tsx"))
@@ -31,7 +32,14 @@ MOBILE_SCREENS = sorted((REPO / "apps" / "mobile" / "src").rglob("*.tsx"))
 
 def _exports(path: Path) -> set[str]:
     src = path.read_text(encoding="utf-8")
-    return set(re.findall(r"export\s+(?:function|const)\s+(\w+)", src))
+    names = set(re.findall(r"export\s+(?:function|const)\s+(\w+)", src))
+    # 拆分后的组件经 `export { A, B } from "./x"` 再导出：契约集合按实际导出名统计
+    for block in re.findall(r"export\s*\{([^}]*)\}\s*from", src):
+        for part in block.split(","):
+            name = part.strip().split(" as ")[-1].strip()
+            if name:
+                names.add(name)
+    return names
 
 
 def _usage_count(name: str, files: list[Path], self_file: Path) -> int:
@@ -83,9 +91,10 @@ def main() -> int:
         if m not in mob_ex:
             problems.append(f"mobile aiui 缺组件 {m}（双端 1:1 破——C-R10 出口不成立）")
 
-    # 导出集合一致性（除别名外不允许一端多出/缺失）
+    # 导出集合一致性（除别名外不允许一端多出/缺失）——只比较契约集合内的组件，
+    # 辅助组件（如 TodoList 由 PlanCard 内部消费）不参与集合比较。
     web_norm = {NAME_ALIAS.get(x, x) for x in web_ex if x in COMPONENTS}
-    mob_norm = set(mob_ex)
+    mob_norm = {x for x in mob_ex if x in COMPONENTS or x in NAME_ALIAS.values()}
     if web_norm != mob_norm:
         problems.append(f"双端导出集合不一致：web={sorted(web_norm)} mobile={sorted(mob_norm)}"
                         "（§7.10：契约集合必须 1:1）")

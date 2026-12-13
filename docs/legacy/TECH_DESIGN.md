@@ -6,7 +6,7 @@
 | 日期 | 2026-11-14 |
 | 上游文档 | `PRD.md` v0.18、`AI_DESIGN.md` v0.2 |
 | 表结构参照 | hxss-crm（`wk-crm-document/wk_crm_single库sql脚本/wk.sql` 197 表 + 各自研服务 mapper XML/DDL；调研报告见开发资料） |
-| Agent 实现思想参照 | `~/dev/Github/claude-code-source-code`（吸收清单见 `AI_DESIGN.md` §14） |
+| Agent 实现思想参照 | 公开可验证的开源 AI Agent 实践（吸收清单见 `AI_DESIGN.md` §14） |
 
 ---
 

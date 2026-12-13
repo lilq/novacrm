@@ -122,6 +122,16 @@ class SessionEventRecorder:
         ev.seq = int(seq) if seq is not None else await self._next_seq()
         try:
             await self._write_db(ev)
+            # CC9：索引是投影，失败只告警——事件表仍是唯一事实源
+            try:
+                from ai.session.index import project_event
+
+                await project_event(ev, session=self._session)
+            except Exception as exc:  # noqa: BLE001
+                from infra.log import get_logger
+
+                await get_logger("sessionlog").awarning(
+                    "session index projection failed", kind=kind, error=str(exc))
             return ev
         except Exception as exc:
             self.write_failures += 1

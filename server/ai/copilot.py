@@ -1,5 +1,4 @@
 """I4 m0_copilot：自由文本 → 意图路由 → 工具提案（全部 CONFIRM_WRITE，M0 不持写工具）。
-
 口径（PRD §5.7.7 / AI_DESIGN §4.2 / ITERATIONS §7「M0 结果验收」）：
 - M0 不直接写业务数据：写意图 → ai_action(kind=copilot, status=proposed) 提案卡，人确认后
   由确定性 handler 执行（复用 I1 capture 已定型的「提案-确认」闭环）
@@ -12,7 +11,6 @@
 - 委派深度 ≤1：本模块产出的提案确认走确定性 handler，不再回到 M0（origin=agent 重路由随 I5 Plan）
 - 记账：agent_runs(agent_id=m0_copilot, skill=router.classify, tool_calls JSON) + outbox 事件
 """
-
 from __future__ import annotations
 
 import asyncio
@@ -23,13 +21,13 @@ import re
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.ledger import AgentRun
-from ai.copilot_prompt import _keyword_classify, _parse_json, _tool_skill_caps, system_prompt
+from ai.copilot_prompt import (_grounded, _human_guidance, _keyword_classify, _parse_json,
+                               _tool_skill_caps, system_prompt)
 from ai.policy.rbac import has as rbac_has
 from ai.tools.registry import ToolCallContext, ToolError, ToolNotFound, get_registry
 from infra.llm_gateway import LlmUnavailable, chat_completion
 from infra.log import get_logger
 from infra.snowflake import new_id
-
 log = get_logger("copilot")
 
 AGENT_ID = "m0_copilot"
@@ -45,44 +43,36 @@ async def _llm_classify(*, tenant_id: int, run_id: int, text: str, context: dict
                         require_serving: str | None = None, trace_id: str | None = None,
                         skill_version: str = SKILL_VERSION):
     user = f"用户输入：\n{text}\n\n页面上下文（可能为空）：{json.dumps(context or {}, ensure_ascii=False)}"
+    system = system_prompt(catalog)
     if retry_note:
         user += f"\n\n上一轮输出验收不合格：{retry_note}\n请修正后重新输出（仍只允许 JSON）。"
-    return await chat_completion(
-        tenant_id=tenant_id, route_key=ROUTE_KEY,
-        system=system_prompt(catalog), user_content=user,
-        temperature=0.1, max_tokens=1200, response_json=True,
-        agent_id=AGENT_ID, skill_version=skill_version, run_id=run_id,
-        require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
-        state_truncated=False,  # 〔MM45〕判定类调用：输入与页面上下文不裁剪（超预算走 G1-5 拒跑）
-        trace_id=trace_id,  # B-G03 三处同值：run 层生成 → agent_runs/llm_calls/OTel 同值
-    )
+    # CC4：分类 run 同样经 CAC 装配（on=分区 prompt；shadow=只写 manifest）
+    from ai.context.chat_prompt import assemble_or_shadow, write_manifest_async
+
+    base = system if not retry_note else f"{system}\n\n验收修正要求：{retry_note}"
+    from ai.routes_registry import ctx_window_for
+
+    cac_system, cac_manifest = await assemble_or_shadow(
+        tenant_id=tenant_id, run_id=str(run_id), base_system=base, page_context=context,
+        budget_tokens=int(ctx_window_for(ROUTE_KEY) * 0.6))
+    if cac_system:
+        system = cac_system
+        user = f"用户输入：\n{text}"
+    try:
+        return await chat_completion(
+            tenant_id=tenant_id, route_key=ROUTE_KEY,
+            system=system, user_content=user,
+            temperature=0.1, max_tokens=1200, response_json=True,
+            agent_id=AGENT_ID, skill_version=skill_version, run_id=run_id,
+            require_serving=require_serving,  # 〔D44〕local_only：仅本地租户只走 serving=local
+            state_truncated=False,  # 〔MM45〕判定类调用：输入与页面上下文不裁剪（超预算走 G1-5 拒跑）
+            trace_id=trace_id,  # B-G03 三处同值：run 层生成 → agent_runs/llm_calls/OTel 同值
+        )
+    finally:
+        await write_manifest_async(tenant_id, int(run_id), cac_manifest)
 
 
 # ---------------- 结果验收（M0 验收职责，ITERATIONS §7） ----------------
-
-def _grounded(sval: str, text: str, ctx_values: set[str]) -> bool:
-    """单值接地判定（title/content 提炼型字段）：实体级校验。
-
-    防幻觉的本质是「不得引入原文没有的实体」：
-    - 红线：含数字的段（金额/日期/编号）必须逐字来自原文/上下文——编造数字是 grounding 要拦的核心；
-    - 中文按 2 字步进切段（re.findall 非重叠，天然与中文双字词对齐），命中比例 ≥0.6 视为合理提炼
-      （LLM 重排/省略连接词的标题逐字比对会全部误杀——PC 实测「帮 X 项目建任务」被打回标 failed）；
-    - 逐字在原文/上下文仍是最优先。"""
-    if sval in text or sval in ctx_values:
-        return True
-    segs = re.findall(r"[0-9A-Za-z][0-9A-Za-z:.\-T ]*|[\u4e00-\u9fff]{2}", sval)
-    if not segs:
-        return sval[:2] in text
-    num_segs = [g for g in segs if re.search(r"\d", g)]
-    for g in num_segs:  # 数字/日期段：任一编造即不接地
-        if g.strip() not in text and g.strip() not in ctx_values:
-            return False
-    cjk = [g for g in segs if not re.search(r"\d", g)]
-    if not cjk:
-        return True
-    hits = sum(1 for g in cjk if g in text)
-    return hits / len(cjk) >= 0.6
-
 
 def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], context: dict | None) -> list[str]:
     """citations 非空 + 逐字回指 + grounding 抽查（涉金额 100%；其余每 5 取 1）。返回不合格原因清单。"""
@@ -114,21 +104,6 @@ def _verify_intents(intents: list[dict], text: str, allowed_ids: set[str], conte
                     continue
                 problems.append(f"intent#{i} args.{k} 未在原文/上下文中接地（grounding 抽查失败）")
     return problems
-
-
-def _human_guidance(problems: list[str]) -> str:
-    """验收失败的行动指引（人类可读）：reject_reasons 是技术明细（审计口径），
-    用户需要的是「为什么不行 + 我该补充什么」。按问题类型映射，不逐字翻译黑话。"""
-    joined = "；".join(problems)
-    if "grounding" in joined and any(k in joined for k in ("memo", "content", "remark")):
-        return ("AI 需要具体的跟进内容才能记录——你现在的描述里只有对象与时间，没有写明这次跟进做了什么。"
-                "请补充内容（如：客户关注什么、达成了什么、下一步是什么）后重试。")
-    if "citations" in joined or "回指" in joined:
-        return ("AI 给出的依据与你的原文不符（可能拼凑了原文没有的内容），已被验收拦截。"
-                "请更具体地描述——写明对象、动作与内容，AI 将按你的原文提取。")
-    if "grounding" in joined:
-        return ("AI 提案里有原文/上下文中没有的取值，已被验收拦截。请补充或修正相关描述后重试。")
-    return "产出未通过验收：请更具体地描述你的意图（对象 + 动作 + 内容）后重试。"
 
 
 def _align_ctx_args(it: dict, context: dict | None) -> dict | None:
@@ -243,6 +218,8 @@ async def run_copilot(
     ctx = ToolCallContext(run_id=run_id, tenant_id=tenant_id, user_id=user_id,
                           permissions=permissions, caller_tokens=caller_tokens, data_scope=data_scope,
                           realname=realname)
+    from ai.hooks.runtime import attach_hooks
+    await attach_hooks(ctx, tenant_id=tenant_id, session=session, flag_reader=_flag_checker)
 
     # ADR-056/M3：run 事件流（三态 ff_run_event_log；shadow 双写不驱动行为、失败只告警）。
     # recorder 每 run 一个实例（run_id/trace_id 绑定，禁止跨 run 复用——同 ADR-054 GatewayModel 约定）。
@@ -280,6 +257,7 @@ async def run_copilot(
         if not rbac_has(permissions, spec["required_permission"]):
             continue
         catalog.append({"tool_id": spec["id"], "description": spec["description"],
+                        "one_line": spec.get("one_line") or "",
                         "args_schema": (reg.get(spec["id"]).args_schema or {})})
         allowed_ids.add(spec["id"])
     if not catalog:
@@ -692,6 +670,8 @@ async def stream_chat_reply(
     # 流式模型输出 [n]，不触发答案层 LLM——首字 SLA 不被拖慢）。无命中/无权限/失败 = 纯答疑
     kb_citations: list[dict] = []
     memory_items: list[dict] = []
+    kb_block = ""
+    memory_block = ""
     system_prompt = _CHAT_SYSTEM
     try:
         from ai.tools.registry import ToolCallContext, get_registry
@@ -712,9 +692,10 @@ async def stream_chat_reply(
                               f"{(_h.get('quote') or '')[:700]}")
                 kb_citations.append({"n": _i, "chunk_id": _h.get("chunk_id"),
                                      "title": _h.get("title"), "space_key": _h.get("space_key")})
-            system_prompt += (
+            kb_block = (
                 "\n\n可引用的知识片段（作答时以 [n] 标注引用编号；片段不足以支撑的部分明确说明）：\n"
                 + "\n\n".join(_parts))
+            system_prompt += kb_block
     except Exception as exc:  # 检索降级（含 kb.read 权限缺失）：答疑继续，来源面板无引用  # noqa: BLE001
         await log.awarning("chat.assistant kb rag degraded", error=str(exc))
 
@@ -738,14 +719,26 @@ async def stream_chat_reply(
             memory_items = list((_mout or {}).get("items") or [])
             _block = _memory_prompt(memory_items)
             if _block:
+                memory_block = _block
                 system_prompt += _block
         except Exception as exc:  # 记忆降级不影响答疑（失败即纯 KB/纯模型作答）  # noqa: BLE001
             await log.awarning("chat.assistant memory retrieval degraded", error=str(exc))
 
-    _user_content = f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}"
-    if history:
-        _user_content = ("对话历史（仅作上下文参考；与当前问题冲突时以当前问题为准）：\n"
-                         f"{history}\n\n{_user_content}")
+    # CC4：CAC 统一装配（off=legacy；shadow=只写 manifest；on=使用分区 prompt）
+    from ai.context.chat_prompt import assemble_or_shadow, write_manifest_async
+
+    cac_system, cac_manifest = await assemble_or_shadow(
+        tenant_id=tenant_id, run_id=str(run_id), base_system=_CHAT_SYSTEM,
+        kb_block=kb_block, memory_block=memory_block, page_context=context,
+        history=history, budget_tokens=budget)
+    if cac_system:
+        system_prompt = cac_system
+    _user_content = f"用户问题：\n{text}"
+    if not cac_system:
+        _user_content += f"\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}"
+        if history:
+            _user_content = ("对话历史（仅作上下文参考；与当前问题冲突时以当前问题为准）：\n"
+                             f"{history}\n\n{_user_content}")
     try:
         async for ev in stream_chat_completion(
             tenant_id=tenant_id, route_key="chat.assistant",
@@ -802,3 +795,5 @@ async def stream_chat_reply(
                 await session.commit()
         except Exception as exc:  # 记账失败不影响已送达的流（失败告警日志）  # noqa: BLE001
             await log.aerror("chat.assistant run 记账失败", error=str(exc))
+        # CC4：manifest 是证据面（模型看到了什么）；写失败只告警，不影响已送达回答
+        await write_manifest_async(tenant_id, int(run_id), cac_manifest)

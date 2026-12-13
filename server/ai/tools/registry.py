@@ -33,6 +33,7 @@ from uuid import uuid4
 from ai.contracts import EFFECT_ORDER, load_tool_registry
 from ai.policy.kernel import Decision, Effect, declare_effect
 from ai.policy.rbac import has as rbac_has
+from ai.tools.catalog import spec_extras
 from ai.tools.spec import (CONSECUTIVE_FAIL_LIMIT, IDEM_TTL_SECONDS, MAX_RESULT_CHARS,
                            MAX_RESULT_SUMMARY_CHARS, WRITE_EFFECTS, _HIDDEN, ToolBadArgs,
                            ToolBlacklisted, ToolBusy, ToolError, ToolNotFound, ToolPermDenied,
@@ -69,6 +70,9 @@ class ToolCallContext:
     fail_counts: dict[str, int] = field(default_factory=dict)
     blacklisted: set[str] = field(default_factory=set)
     realname: str = ""  # handler 落 creator_name 用真实姓名（缺名兜底「成员{ID}」）
+    # CC13 生命周期 Hook：调用方按 ff_lifecycle_hooks 解析后置 True；hook_config = 租户启用覆盖
+    hooks_enabled: bool = False
+    hook_config: dict = field(default_factory=dict)
 
 
 def _agent_capability(agent_id: str) -> Effect | None:
@@ -139,6 +143,9 @@ class ToolRegistry:
                 max_effect_cap=cap,
                 field_policies=entry.get("field_policies") or {},
                 concurrency=entry.get("concurrency") or None,
+                pre_checkers=list(entry.get("pre_checkers") or []),
+                post_checkers=list(entry.get("post_checkers") or []),
+                **spec_extras(entry),
             )
             self._tools[spec.id] = spec
         self._loaded = True
@@ -157,18 +164,11 @@ class ToolRegistry:
         return spec
 
     def list_specs(self) -> list[dict]:
-        self.load()
-        return [
-            {"id": t.id, "description": t.description, "effect": t.effect.value,
-             "effect_source": t.effect_source, "required_permission": t.required_permission,
-             "trust_class": t.trust_class, "result_provenance": t.result_provenance,
-             "timeout_ms": t.timeout_ms, "queue_class": t.queue_class,
-             "max_effect_cap": t.max_effect_cap.value if t.max_effect_cap else None,
-             "idempotency": t.idempotency, "args_schema": t.args_schema,
-             "field_policies": t.field_policies, "concurrency": t.concurrency,
-             "protected_fields": t.protected_fields, "handler_bound": t.handler is not None}
-            for t in self._tools.values()
-        ]
+        from ai.tools.catalog import list_specs
+
+        return list_specs(self)
+
+    # ------------------------------------------------------------- 目录 / 检索（CC1）
 
     # ------------------------------------------------------------- 判定 + 执行
 

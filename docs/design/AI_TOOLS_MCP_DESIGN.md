@@ -1,5 +1,8 @@
 # NovaCRM 工具与 MCP 专项实现方案（AI_TOOLS_MCP_DESIGN）
 
+> 2026-12-13 对标补强：工具结果治理、只读并发调度、拒绝原因、生命周期 Hook、MCP resources/prompts/per-agent 授权见
+> [`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`](AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md)（CC2/CC5/CC8/CC13/CC14）。
+
 | | |
 |---|---|
 | 文档版本 | v0.11（v0.10 → v0.11 见 §14 的〔D46〕–〔D48〕，依据 `REVIEW_FINDINGS.md` v1.14 的 N174–N188）（历史：v0.8 D40；v0.9 D41；v0.10 D42–D45） |
@@ -37,7 +40,7 @@
 
 ## 1. 企业级工具层与个人级的差异（D1）
 
-| 维度 | 个人 / 编码 agent（Claude Code、Cursor、通用 MCP host） | NovaCRM 企业级 | 本文 |
+| 维度 | 个人 / 编码 agent（开源 Agent、Cursor、通用 MCP host） | NovaCRM 企业级 | 本文 |
 |---|---|---|---|
 | 谁定义 Effect | 服务端自声明（`readOnlyHint` 等）或宿主猜测 | **平台侧映射表定义**，服务端注解仅作参考。MCP 规范原文：clients MUST consider tool annotations to be untrusted unless they come from trusted servers | §3.2 §7.3 |
 | 权限来源 | 用户全部权限＝工具权限 | 四源交集：执行人（含字段级）∩ Agent 能力 ∩ Skill 白名单 ∩ 全局禁列，再经密级/污点两闸下压 | §4.2 |
@@ -664,7 +667,7 @@ R6  提示：R3 触发的降级要在卡片上写明「因为本次依据含外�
 
 ## 12. 对外 CRM MCP Server（P2 规格，本轮只定治理不实现）
 
-给客户的 agent（Claude/Cursor/自研）调用 NovaCRM。风险形态与「外部接入我们」镜像，但**确认动作发生在客户侧 UI**，我们的 Plan 协议必须能跨越这个边界。
+给客户的 agent（Cursor/自研等）调用 NovaCRM。风险形态与「外部接入我们」镜像，但**确认动作发生在客户侧 UI**，我们的 Plan 协议必须能跨越这个边界。
 
 | 项 | 规格 |
 |---|---|

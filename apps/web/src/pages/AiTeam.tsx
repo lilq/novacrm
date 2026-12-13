@@ -5,6 +5,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
+import { ToolCard } from "./aiui";
+import { AiPlanPanel } from "./AiPlanPanel";
+import { AiEcosystemPanel } from "@/components/AiEcosystemPanel";
 
 interface Agent { id: string; name: string; status: string; skills?: string[]; tools?: string[]; endpoint?: string }
 interface ToolSpec { id: string; description: string; effect: string; timeout_ms: number; required_permission: string; available_to_me: boolean }
@@ -77,7 +80,7 @@ const STATUS_RUN: Record<number, string> = { 0: "运行中", 1: "成功", 2: "�
 
 export default function AiTeam() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "usage">("agents");
+  const [tab, setTab] = useState<"agents" | "tools" | "runs" | "proposals" | "plans" | "ecosystem" | "usage">("agents");
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [traceRun, setTraceRun] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -94,7 +97,6 @@ export default function AiTeam() {
     queryFn: () => api.get<TraceResp>(`/ai/gov/runs/${traceRun}/trace`),
     enabled: traceRun !== null,
   });
-
   const decidePlan = useMutation({
     mutationFn: ({ id, action }: { id: string; action: string }) =>
       api.post<{ status: string }>(`/ai/gov/plans/${id}/${action}`, { note: null }),
@@ -121,7 +123,7 @@ export default function AiTeam() {
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">AI 团队（数字员工）</h2>
       <div className="flex gap-2 flex-wrap">
-        {[["agents", "数字员工名册（P41）"], ["tools", "工具透明面"], ["runs", "运行记录（P42）"], ["proposals", "提案记录（P43）"], ["usage", "AI 用量（P45）"]].map(([k, label]) => (
+        {[["agents", "数字员工名册（P41）"], ["tools", "工具透明面"], ["runs", "运行记录（P42）"], ["proposals", "提案记录（P43）"], ["plans", "计划与问答"], ["ecosystem", "生态与运维"], ["usage", "AI 用量（P45）"]].map(([k, label]) => (
           <Button key={k} onClick={() => setTab(k as typeof tab)} className={`px-3 py-1.5 text-sm rounded ${tab === k ? "bg-primary text-white" : "bg-background border"}`}>{label}</Button>
         ))}
       </div>
@@ -218,6 +220,7 @@ export default function AiTeam() {
                     <Button variant="link" className="text-xs" onClick={() => setTraceRun(traceRun === r.id ? null : r.id)}>
                       {traceRun === r.id ? "收起瀑布" : "因果瀑布"}
                     </Button>
+                    <Button variant="link" className="text-xs" onClick={() => { void api.post<{ skill_id: string }>("/ai/skills/mine", { run_id: r.id }).then((x) => setMsg(`技能草案：${x.data.skill_id}（待人工审核）`)).catch((e) => setMsg(e instanceof ApiError ? e.message : "技能草案生成失败")); }}>存为技能</Button>
                     {r.error && <div className="text-[10px] text-destructive mt-1 max-w-[220px] truncate" title={r.error}>{r.error}</div>}
                   </TableCell>
                 </TableRow>
@@ -231,15 +234,20 @@ export default function AiTeam() {
               <div className="border-t bg-secondary px-4 py-3 text-xs space-y-1">
                 <div className="text-muted-foreground font-medium">运行回放：{r.id}（queue={r.queue_class} · turns={r.turns} · endpoint={r.endpoint_id ?? "-"}）</div>
                 {r.error && <div className="text-destructive">失败原因：{r.error}</div>}
-                {(r.tool_calls ?? []).map((tc, i) => (
-                  <div key={i} className="bg-background rounded border px-2 py-1.5 font-mono">
-                    {tc.tool_id} · 判定={tc.verdict}
-                    {tc.effect_declared && ` · effect_declared=${tc.effect_declared}`}
-                    {tc.effect_decided && ` · effect_decided=${tc.effect_decided}`}
-                    {tc.args_hash && ` · args_hash=${tc.args_hash}`}
-                    {tc.reason && <span className="text-destructive"> · {tc.reason}</span>}
-                  </div>
-                ))}
+                {(r.tool_calls ?? []).map((tc, i) => {
+                  const phase: "denied" | "error" | "result" =
+                    ["rejected", "denied"].includes(tc.verdict) ? "denied"
+                      : tc.verdict === "failed" ? "error" : "result";
+                  return (
+                    <ToolCard key={i} data={{
+                      tool_id: tc.tool_id, title: tc.tool_id, phase, args: [],
+                      preview: { kind: "text", text: `判定=${tc.verdict}${tc.effect_decided ? ` · effect=${tc.effect_decided}` : ""}` },
+                      danger: phase === "denied",
+                      error_code: phase === "result" ? null : (tc.reason ? "TOOL.DENIED" : null),
+                      hint: tc.reason ?? null,
+                    }} />
+                  );
+                })}
               </div>
             );
           })()}
@@ -330,6 +338,10 @@ export default function AiTeam() {
           )}
         </div>
       )}
+
+      {tab === "plans" && <AiPlanPanel />}
+
+      {tab === "ecosystem" && <AiEcosystemPanel />}
 
       {tab === "usage" && (
         <div className="bg-background rounded-lg shadow overflow-hidden">

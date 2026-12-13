@@ -16,6 +16,7 @@ from datetime import datetime
 
 from sqlalchemy import (BigInteger, Boolean, Date, DateTime, Float, Index, Integer, JSON,
                         SmallInteger, String, Text)
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from infra.db import AuditMixin, Base, TenantMixin, utcnow
@@ -98,7 +99,8 @@ class AiSessionEvent(Base, TenantMixin, AuditMixin):
 
     __tablename__ = "ai_session_events"
     __table_args__ = (
-        Index("uq_ai_session_events_session_seq", "session_id", "seq", unique=True),
+        # 唯一键必须含 tenant_id：session_id 是调用方给的短标识，跨租户可同名（2026-12-13 修复）
+        Index("uq_ai_session_events_session_seq", "tenant_id", "session_id", "seq", unique=True),
         Index("ix_ai_session_events_tenant_session",
               "tenant_id", "membership_id", "session_id", "seq"),
     )
@@ -111,6 +113,32 @@ class AiSessionEvent(Base, TenantMixin, AuditMixin):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)  # 行级密级（留存策略输入）
     trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+
+
+class AiSessionIndex(Base, TenantMixin, AuditMixin):
+    """CC9 会话索引（`ai_session_events` 的只读投影，不是第二套账本）。
+
+    - 列表/搜索/标题只读本表；事件表仍是唯一事实源，可随时全量重建；
+    - 写入由 SessionEventRecorder 在 append 后 best-effort 投影（失败只告警）；
+    - 租户/成员双键 + RLS：会话默认只对本人可见，管理员审计面另走事件表。
+    """
+
+    __tablename__ = "ai_session_index"
+    __table_args__ = (
+        Index("uq_ai_session_index_member_session", "tenant_id", "membership_id", "session_id",
+              unique=True),
+        Index("ix_ai_session_index_list", "tenant_id", "membership_id", "last_message_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    membership_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tsv: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
 
 
 class AiAction(Base, TenantMixin, AuditMixin):
@@ -446,3 +474,10 @@ class AiRunnerShadowPair(Base):
     verdict: Mapped[str] = mapped_column(String(16), nullable=False)  # equal/better/worse/both_failed
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
                                                      default=utcnow)
+
+# CC6 任务计划表在独立模块定义（控制本文件体积棘轮）；此处 re-export 保证 Alembic
+# `import ai.ledger` 时元数据完成注册，且既有 `from ai.ledger import AiTaskPlan` 仍可用。
+from ai.task_plan_models import AiTaskPlan, AiTaskPlanStep  # noqa: E402,F401
+from ai.hooks.models import AiHookConfig  # noqa: E402,F401  （CC13：租户 Hook 配置表注册）
+from ai.packages.models import AiPackage, AiPackageInstall, AiPackageVersion  # noqa: E402,F401
+from ai.team.models import AiAgentTask, AiAgentTaskEvent  # noqa: E402,F401  （CC16 任务板）

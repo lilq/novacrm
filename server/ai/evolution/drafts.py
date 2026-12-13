@@ -48,7 +48,11 @@ class AiSkillDraft(Base, TenantMixin, AuditMixin):
     base_body_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     proposed_body_md: Mapped[str] = mapped_column(Text, nullable=False)
     rationale: Mapped[str] = mapped_column(Text, nullable=False)      # 改动理由（LLM 产出，供人复核）
-    intent: Mapped[str] = mapped_column(String(16), nullable=False)   # fix / optimize（EV1 判据分级）
+    intent: Mapped[str] = mapped_column(String(16), nullable=False)   # fix / optimize / create（CC17）
+    # CC17：草案来源（trace=成功轨迹沉淀的新技能；failure=失败证据驱动的修订）
+    source_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="failure",
+                                             server_default="failure")
+    trace_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     source_refs: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # {eval_gate_ids, run_ids}——溯源强制
     evidence_summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 失败证据聚类摘要
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
@@ -58,7 +62,8 @@ class AiSkillDraft(Base, TenantMixin, AuditMixin):
     improvement_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # → EV6 闭环
 
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-INTENTS = ("fix", "optimize")
+INTENTS = ("fix", "optimize", "create")
+SOURCE_KINDS = ("failure", "trace")
 DRAFT_STATUSES = ("draft", "submitted", "approved", "rejected", "superseded")
 EVIDENCE_WINDOW_DAYS = 14
 MAX_RUN_REFS = 20

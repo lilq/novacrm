@@ -83,8 +83,13 @@ async def _record_fingerprint_event(tenant_id: int, server_id: int) -> None:
         await log.aerror("mcp drift security_event write failed", server=server_id, error=str(exc))
 
 
-async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int) -> dict:
-    """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。"""
+async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int,
+                          *, agent_id: str | None = None,
+                          need_scope: str | None = None) -> dict:
+    """两段闸查询：预审 approved ∧ 租户授权有效；任一不满足 → McpError（未授权调用 = 0）。
+
+    CC14：need_scope（tools/resources/prompts）与 per-agent 授权在这里一并 fail-closed。
+    """
     row = (await session.execute(text(
         "SELECT s.id, s.name, s.endpoint_url, s.transport, s.fingerprint_sha256, s.scope, "
         "s.allowed_tools, s.status, s.quarantine_reason "
@@ -93,30 +98,38 @@ async def _granted_server(session: AsyncSession, tenant_id: int, server_id: int)
         "AND s.status = 'approved' LIMIT 1"),
         {"sid": server_id, "t": tenant_id})).mappings().first()
     if row is None:
-        # 越权与不存在不可区分口径之外：这里是授权闸——明确报未授权（管理员视角需要可诊断）
         raise McpError(f"MCP server {server_id} 未授权或未过平台预审（两段式闸：预审 approved + 租户授权）")
+    if need_scope and need_scope not in set(row.get("scope") or []):
+        raise McpError(f"MCP server {server_id} 预审 scope 未包含 {need_scope}（当前 {row.get('scope')}）")
+    if agent_id:
+        grant = (await session.execute(text(
+            "SELECT scopes FROM ai_mcp_agent_grant WHERE tenant_id = :t AND agent_id = :a "
+            "AND server_id = :sid AND revoked_at IS NULL LIMIT 1"),
+            {"t": tenant_id, "a": agent_id, "sid": server_id})).mappings().first()
+        if grant is None:
+            raise McpError(f"Agent {agent_id} 未获 server {server_id} 授权（per-agent grant 缺失）")
+        if need_scope and need_scope not in set(grant.get("scopes") or []):
+            raise McpError(f"Agent {agent_id} 的授权 scope 不含 {need_scope}")
     return dict(row)
 
 
 async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
-                    tool_name: str, arguments: dict, timeout_s: float = 30.0) -> dict:
+                    tool_name: str, arguments: dict, timeout_s: float = 30.0,
+                    agent_id: str | None = None) -> dict:
     """受治理的 MCP 工具调用：两段闸 → 指纹复核（漂移即隔离并拒） → Streamable HTTP 调用。
 
     C-W02 适配 mcp 2.3.0：句柄为 2 元组（旧版 3 元组的第三位已并入）、timeout 参数移除——
     整体调用以 asyncio.wait_for 兜底（依赖漂移属〔E50〕模型/依赖侧变更面，G1 用例锁回归）。"""
-    srv = await _granted_server(session, tenant_id, server_id)
+    srv = await _granted_server(session, tenant_id, server_id, agent_id=agent_id,
+                                need_scope="tools")
     if srv["transport"] != "streamable_http":
         raise McpError(f"仅 streamable_http 合法（〔D33〕禁 stdio；发现 {srv['transport']}）")
-    # 平台预审声明的能力面必须包含 tools；只授权 resources/prompts 的 server 不得被当工具源调用
-    if "tools" not in set(srv.get("scope") or []):
-        raise McpError(f"MCP server {server_id} 预审 scope 未包含 tools（当前 {srv.get('scope')}），拒绝工具调用")
     # 逐工具 allowlist（fail-closed）：空 = 平台尚未逐工具预审，任何工具都不得调用
     allowed_tools = set(srv.get("allowed_tools") or [])
     if not allowed_tools:
         raise McpError(f"MCP server {server_id} 未登记 allowed_tools（平台须逐工具预审；空 = 全拒）")
     if tool_name not in allowed_tools:
         raise McpError(f"工具 {tool_name} 不在 server {server_id} 的预审 allowlist（{sorted(allowed_tools)}）")
-
     from mcp.client.streamable_http import streamable_http_client
     from mcp import ClientSession
 
@@ -161,6 +174,67 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
                 "is_error": bool(getattr(result, "is_error", False))}
 
     import asyncio
+
+    return await asyncio.wait_for(_once(), timeout=timeout_s)
+
+
+# ── CC14 resources / prompts（只读；与 call_tool 同一两段闸 + per-agent 授权）────
+
+async def read_resource(session: AsyncSession, *, tenant_id: int, server_id: int, uri: str,
+                        timeout_s: float = 30.0, agent_id: str | None = None) -> dict:
+    """读取 MCP resource：scope 必须含 resources；结果按外部内容处理（调用方抬 taint）。"""
+    srv = await _granted_server(session, tenant_id, server_id, agent_id=agent_id,
+                                need_scope="resources")
+    if srv["transport"] != "streamable_http":
+        raise McpError(f"仅 streamable_http 合法（〔D33〕；发现 {srv['transport']}）")
+    import asyncio
+
+    import httpx as _httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def _once() -> dict:
+        client = _httpx.AsyncClient(trust_env=False, timeout=timeout_s)
+        streams = streamable_http_client(srv["endpoint_url"], http_client=client)
+        async with streams as handles:
+            async with ClientSession(handles[0], handles[1]) as cs:
+                await cs.initialize()
+                res = await cs.read_resource(uri)
+        contents = []
+        for c in res.contents:
+            contents.append({"uri": str(getattr(c, "uri", uri)),
+                             "mime_type": getattr(c, "mimeType", None),
+                             "text": getattr(c, "text", None) or getattr(c, "blob", None)})
+        return {"contents": contents, "taint": 1}
+
+    return await asyncio.wait_for(_once(), timeout=timeout_s)
+
+
+async def get_prompt(session: AsyncSession, *, tenant_id: int, server_id: int, name: str,
+                     arguments: dict | None = None, timeout_s: float = 30.0,
+                     agent_id: str | None = None) -> dict:
+    """获取 MCP prompt 模板：scope 必须含 prompts；参数只做透传（不执行）。"""
+    srv = await _granted_server(session, tenant_id, server_id, agent_id=agent_id,
+                                need_scope="prompts")
+    if srv["transport"] != "streamable_http":
+        raise McpError(f"仅 streamable_http 合法（〔D33〕；发现 {srv['transport']}）")
+    import asyncio
+
+    import httpx as _httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def _once() -> dict:
+        client = _httpx.AsyncClient(trust_env=False, timeout=timeout_s)
+        streams = streamable_http_client(srv["endpoint_url"], http_client=client)
+        async with streams as handles:
+            async with ClientSession(handles[0], handles[1]) as cs:
+                await cs.initialize()
+                res = await cs.get_prompt(name, arguments or {})
+        return {"description": res.description, "messages": [{
+            "role": getattr(m, "role", None),
+            "content": getattr(getattr(m, "content", None), "text", None) or str(m.content),
+        } for m in res.messages], "taint": 1}
 
     return await asyncio.wait_for(_once(), timeout=timeout_s)
 
@@ -211,4 +285,5 @@ def split_prefixed_tool_name(name: str) -> tuple[str, str] | None:
 __all__ = [  # noqa: F822 —— 追加导出（既有 __all__ 若存在则由下方守护）
     "MCP_TOOL_PREFIX", "MCP_ALIAS_MAX", "is_valid_alias",
     "prefixed_tool_name", "split_prefixed_tool_name",
+    "call_tool", "read_resource", "get_prompt", "McpError", "fingerprint",
 ]

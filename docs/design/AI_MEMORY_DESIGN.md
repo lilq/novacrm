@@ -34,7 +34,7 @@
 
 ## 1. 企业级记忆与个人记忆的差异
 
-| 维度 | 个人 agent（ChatGPT memory / Claude Code / mem0 默认用法） | NovaCRM 企业级 |
+| 维度 | 个人 agent（ChatGPT memory / mem0 默认用法） | NovaCRM 企业级 |
 |---|---|---|
 | 记忆归属 | 归用户本人 | **业务对象记忆归租户**（是公司资产，随客户移交）；个人偏好归成员关系 |
 | 权限 | 本人可见 | 跟随锚定对象的当前数据权限：调岗或移交后立即读不到 |
@@ -57,8 +57,8 @@
 | LangMem / LangGraph Store | MIT | 运行时模板化命名空间 `("memories","{user_id}")` | — |
 | Vertex AI Memory Bank | 托管服务 | 「先生成、再合并」两阶段，单条 TTL，修订历史 | — |
 | A-MEM / MemOS | MIT / Apache-2.0 | MemCube 自带来源与版本元数据 | A-MEM 用 LLM 改写旧记忆（破坏溯源） |
-| [Anthropic memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) | — | 官方要求：写入前剥离敏感信息、限制大小、过期清理 | 文件目录式存储 |
-| [Claude Code memory](https://code.claude.com/docs/en/memory) | — | 层级组织 | **前提纠正**：各层 CLAUDE.md 只是顺序拼接，并不强制「上层不可覆盖」；真正的强制在 managed settings 的 `permissions.deny` 与 hooks。所以**不能把提示词分层当权限用**〔MM10〕 |
+| Anthropic memory tool 实践 | — | 官方要求：写入前剥离敏感信息、限制大小、过期清理 | 文件目录式存储 |
+| 开源 Agent memory 实践 | — | 层级组织 | **前提纠正**：各层项目级说明文件只是顺序拼接，并不强制「上层不可覆盖」；真正的强制在 managed settings 的 `permissions.deny` 与 hooks。所以**不能把提示词分层当权限用**〔MM10〕 |
 | [WorkOS：RAG 权限模型 3](https://workos.com/blog/rag-access-control-document-permissions) | — | 对稳定的父对象授权，内容打父对象 ID；权限判定失败返回空，不退回服务账号 | — |
 | [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)（ASI06 记忆与上下文投毒）、[MINJA](https://arxiv.org/abs/2503.03704)、[AgentPoison](https://arxiv.org/abs/2407.12784)、[arXiv 2606.04329](https://arxiv.org/abs/2606.04329) | — | MINJA 仅靠查询交互就能注入记忆；记忆写入越激进越容易被利用，常规提示注入防御覆盖不到 → 外部来源只产生待审记忆、按 run 批量回滚 | — |
 | [LongMemEval](https://arxiv.org/abs/2410.10813) | — | 五项能力（抽取、多会话推理、时间推理、知识更新、拒答）改写为 CRM 场景评测集 | 直接用公开分数做选型 |

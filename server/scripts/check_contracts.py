@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -297,6 +298,55 @@ def main() -> int:
     except Exception as exc:
         problems.append(f"model_routes registry: {exc}")
 
+    # CC4 CAC 机检（AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN §2.4）：
+    # ①装配器契约（manifest 必含字段 / L4 丢弃 / nonce 不进内容）；②prompt 构造走装配器；
+    # ③装配器不 import modules（内核边界）。
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        assembler_path = SERVER / "ai" / "context" / "assembler.py"
+        chat_path = SERVER / "ai" / "context" / "chat_prompt.py"
+        if not assembler_path.exists():
+            problems.append("CC4: ai/context/assembler.py 缺失（统一装配器是注入边界的唯一入口）")
+        if not chat_path.exists():
+            problems.append("CC4: ai/context/chat_prompt.py 缺失（chat 路径未接入装配器）")
+        if assembler_path.exists():
+            src = assembler_path.read_text(encoding="utf-8")
+            if re.search(r"(?m)^\s*(?:from|import)\s+modules[.\s]", src):
+                problems.append("CC4: assembler 不得 import modules（ai 内核边界）")
+            for token in ("write_manifest", "_new_nonce", "L4_DATA_CLASS", "prefix_sha"):
+                if token not in src:
+                    problems.append(f"CC4: assembler 缺少 {token}（契约字段/机检入口）")
+        copilot_src = (SERVER / "ai" / "copilot.py").read_text(encoding="utf-8")
+        if "assemble_or_shadow" not in copilot_src and "build_chat_assembly" not in copilot_src:
+            problems.append("CC4: ai/copilot.py 的 chat 路径未接入 CAC 装配器")
+        orch_src = (SERVER / "ai" / "planning" / "orchestrator.py").read_text(encoding="utf-8")
+        if "assemble" not in orch_src:
+            problems.append("CC4: 计划 run 未接入 CAC 装配器")
+        from ai.context.assembler import CacItem, assemble as cac_assemble
+
+        built = cac_assemble([CacItem("Z1", "platform", "sys", data_class=0)],
+                             skill_id="contract.check", run_id="0")
+        for key in ("nonce", "items", "dropped", "l4_masked", "prefix_sha", "budget"):
+            if key not in built.manifest:
+                problems.append(f"CC4: manifest 缺字段 {key}")
+        item = (built.manifest.get("items") or [{}])[0]
+        for key in ("zone", "source", "data_class", "tokens"):
+            if key not in item:
+                problems.append(f"CC4: manifest.items 缺字段 {key}")
+        if built.manifest.get("nonce"):
+            # nonce 只允许出现在分区边界（每 item 一 BEGIN 一 END），不得混入正文
+            nonce = built.manifest["nonce"]
+            blocks = len(built.manifest.get("items") or [])
+            if built.system.count(nonce) != 2 * blocks:
+                problems.append("CC4: nonce 出现在装配内容中（可伪造边界）")
+        masked = cac_assemble([CacItem("Z4", "kb", "L4-SECRET", data_class=4)],
+                              skill_id="contract.check")
+        if masked.manifest.get("l4_masked") != 1 or "L4-SECRET" in masked.system:
+            problems.append("CC4: L4 未在入区前丢弃（manifest/prompt 泄漏）")
+    except Exception as exc:
+        problems.append(f"CC4 CAC 机检: {exc}")
+
     # A-04 验收：生产代码不得直连端点常量（只允许经路由键；网关与注册表内的参数名除外）
     banned = []
     for py in SERVER.rglob("*.py"):
@@ -320,7 +370,8 @@ def main() -> int:
             "INTENT_CLASSIFIED", "INTENT_VERIFIED", "PROPOSAL_CREATED", "TOOL_CALLED",
             "TOOL_RESULT", "PLAN_LIFECYCLE", "DELEGATION", "ARTIFACT_WRITTEN", "EVAL_VERDICT",
             "STATE_DELTA", "LLM_ATTEMPT", "REQUEST_HEADER", "STREAM_INTERRUPTED",
-            "LOOP_BREAK", "FANOUT_SETTLE",
+            "LOOP_BREAK", "FANOUT_SETTLE", "PLAN_STEP", "QUESTION_ASKED",
+            "QUESTION_ANSWERED",
         }
         unexpected = sorted(set(EVENT_KINDS) - _KIND_BASELINE)
         missing = sorted(_KIND_BASELINE - set(EVENT_KINDS))

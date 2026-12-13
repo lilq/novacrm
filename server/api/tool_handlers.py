@@ -20,11 +20,11 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from sqlalchemy import and_, or_, select, true
-
 from ai.tools.registry import (
     ToolBadArgs, ToolCallContext, ToolPermDenied, ToolUpstream, get_registry,
 )
 from .tool_handlers_agent import HANDLERS_AGENT  # HM2 子代理控制面
+from .tool_handlers_meta import HANDLERS_META  # CC1/CC2 元工具
 from infra.db import tenant_session
 from infra.log import get_logger
 from modules.approval.models import ApprovalInstance, ApprovalTask
@@ -862,5 +862,5 @@ HANDLERS.update({
     "config.write": _config_write,
     "mail.draft": _mail_draft,
     "report.submit": _report_submit,
-    "ai.derived.write": _ai_derived_write,  # §6.13 派生层（AUTO_WRITE 豁免 GATE-2，见 tool_registry 注释）
+    "ai.derived.write": _ai_derived_write, **HANDLERS_META,  # §6.13 派生层（AUTO_WRITE 豁免 GATE-2）
 })

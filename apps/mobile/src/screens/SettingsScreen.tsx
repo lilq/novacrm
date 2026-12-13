@@ -6,6 +6,7 @@ import { ScrollView, View, Text, TextInput, StyleSheet, TouchableOpacity, Refres
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { api, apiGet, apiPost } from "../api/client";
 import { colors, extraColors } from "../theme/tokens";
+import { AiMcpAgentGrantsPanel } from "./AiOpsPanels";
 
 interface FlagsResp { [key: string]: { tenant_id: number | null; enabled: boolean }[] }
 
@@ -184,6 +185,7 @@ export default function SettingsScreen() {
             </View>
           ))}
           {!mcpServers.length && <Text style={styles.meta}>暂无已预审的 MCP server</Text>}
+          {mcpAdmin && mcpServers.length > 0 && <AiMcpAgentGrantsPanel servers={mcpServers} />}
         </View>
       )}
       <TouchableOpacity style={styles.createBtn} onPress={() => nav.navigate("Security")}>

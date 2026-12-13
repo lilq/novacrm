@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+### Added（2026-12-13：参考开源 AI Agent 的 CC1–CC20 补强，`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`）
+
+- **上下文工程**：`ai/tools/catalog.py`（L1 目录 + 确定性检索 + deferred 激活）、`ai/runners/result_governor.py`（4k 预览/大结果落盘/`artifact.get` 回查）、`ai/context/compactor.py`（超预算压缩 + 重注入 + 3 次失败熔断）、`ai/context/assembler.py`（Z0–Z8 分区、随机 nonce、L4 丢弃、稳定前缀 `prefix_sha`、`ai_run_context` manifest）
+- **交互与调度**：`ai/tools/scheduler.py`（只读并发、写独占、有序回填、兄弟中止）、`ai/planning/`（任务计划 schema/落库/批准创建执行 run，表 `ai_task_plan`/`ai_task_plan_step`，迁移 `dd2b3c4d5e6f`）、`ai/questions.py`（run 内提问、每 run ≤2、超时降级；迁移/事件 `QUESTION_ASKED/ANSWERED`）、`ai/ui_protocol.py::build_tool_component`（双端 ToolCard 契约）
+- **会话与拒绝**：`ai_session_index` 投影（迁移 `cc1a2b3c4d5e`）、列表/搜索/标题 API；拒绝原因 `reason_code/hint` + 拒设计数熔断（`ff_denial_budget`）
+- **扩展生态**：`ai/hooks/`（6 类生命周期 Hook、fail-closed、`ai_hook_config` 迁移 `ee3c4d5e6f70`）、`ai/packages/`（声明式技能包 manifest/HMAC 签名/安装/回滚/准入，三表迁移 `ff4d5e6f7081`）、`infra/mcp_client.py`（resources/prompts + per-agent grant，迁移 `aa5e6f708192`）、`ai/endpoint_presets.py` + `infra/endpoint_probe.py`（预设/测速/配置快照）
+- **团队与记忆**：`ai/team/board.py`（SKIP LOCKED 认领、租约、fencing、失败重试、人工重试、事件折叠、触发器入板消费与 run 回填，迁移 `cc6e708192a3`）、`ai/skillify/miner.py` + `ai/skillify/service.py`（成功轨迹→技能草案落库：`intent=create`/`source_kind=trace`/`trace_run_id`，≥3 golden、相似度合并建议，迁移 `dd7f809203b4`）、`ai/context/memory_extract.py`（决策/偏好/纠正/承诺信号门控、候选 proposed、固化门控）+ `scheduler/memory_consolidate_jobs.py`（24h+5 会话门控的摘要固化作业）
+- **运维与工作区**：`infra/managed_config.py`（HMAC 签名快照/ETag/版本/回滚，迁移 `bb6f708192a3`；发布/回滚 step-up，回滚要求第二确认人）、`infra/workspace.py`（`workspace/{tenant}/{run}/` 草稿隔离、发布提升、14 天 TTL 清理与审计）+ `scheduler/workspace_jobs.py`
+- **双端 UI**：`ToolCard` / `PlanCard` / `TodoList` / `QuestionCard` / `DiffView` 共享组件（PC `aiui.tsx` + App `aiui.tsx`，1:1 机检）；AiTeam「计划与问答」「生态与运维」页签（技能包/Hook/任务板/草案/工作区）；治理台技能草案审核与托管配置版本面板；AiEndpoints 预设/测速/导出/路由预览；Settings MCP per-agent 授权；App 会话恢复/fork 与任务板认领
+- **门禁联动**：run 事件闭集 20→23、新增 flag 全部登记、生成式目录重算、`check_component_parity` 支持拆分组件再导出；`check_contracts` 新增 CC4 CAC 契约断言（manifest 字段/L4/nonce 不进正文/prompt 路径接入）；`.py/.js/.sh` 包内容与 L4 入 prompt 均被机检/单测拦截
+- **验证**：新增 CC1–CC20 单元用例与 CC6/CC7/CC16/CC17/CC19 DB 集成用例（含 CC7 suspend→answer→续跑→timeout 全链路）；`make gate` PASS（819 passed / 3 skipped）、`make db-tests` PASS（87 passed）、`make web-check` PASS（tsc + 17 vitest + build）、`make mobile-bundle` / `schema-check`（116 表缺列 0）/ `verify_catalog` PASS；活栈业务链 E2E：主干 30/30、Copilot 提案→确认 26/26（step-up on/off 各一遍）、I5 计划/审批 31/31、I6 投标链 57/58（唯一失败为 ASR 未单独同意）、I7 RLS/集团 170/181（失败项为 LLM 离线/分区环境）——详见设计文档 §11.3 与 §11.4
+- **修复（活栈验证发现）**：Plan 确认与工具执行曾同事务——确认写审计时持有租户审计链 advisory lock，工具处理器用独立事务写审计会自锁到 statement timeout（任务已建、Plan 记 `execution_failed`）。现确认先提交再执行，并补 DB 回归用例 `test_accept_commits_before_executing_tool`；Copilot/I5 E2E 对齐「低风险本人验收」与 EV8 逐笔授权契约
+
 ### Added（2026-12-13：AI 洞察与报告治理，`AI_INSIGHT_GOVERNANCE_DESIGN.md`）
 
 - **报告制品化（P0）**：`ai_fact_bundle` / `ai_report` / `ai_report_revision` / `ai_report_publish_attempt` / `ai_report_render_metric`（迁移 `ia1b2c3d4e5f`）——周报从“覆盖写 `ai_derived`”升级为版本化制品：事实包 sha、正文 sha、生成方式、降级原因、复核批次、发布尝试全部可追溯；新增 `/api/v1/insight-reports` 生成/列表/详情/版本/复核/批准/发布/重生成接口

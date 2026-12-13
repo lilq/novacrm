@@ -23,6 +23,7 @@ import modules.review.models  # noqa: E402,F401  # 批量复核
 import modules.insights.governance_models  # noqa: E402,F401  # provenance / 改判台账
 import modules.agent_manifest.models  # noqa: E402,F401  # 租户 Agent 入职文档
 import ai.ledger  # noqa: E402,F401  # AI 记账表（2026-11-22 从 modules/ai_support 迁入 ai/ 域）
+import ai.evolution.drafts  # noqa: E402,F401  # EV7/CC17 技能草案（ai_skill_draft）
 import infra.outbox  # noqa: E402,F401  # 事务性 outbox domain_events
 import rules.models  # noqa: E402,F401  # rule_job_log
 

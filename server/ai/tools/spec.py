@@ -34,6 +34,12 @@ class ToolNotFound(ToolError):
 class ToolPermDenied(ToolError):
     code = "TOOL.PERM_DENIED"  # 不重试（TOOLS §8.3）；产受限说明
 
+    def __init__(self, msg: str, *, reason_code: str | None = None,
+                 hint: str | None = None) -> None:
+        super().__init__(msg)
+        self.reason_code = reason_code
+        self.hint = hint
+
 
 class ToolBlacklisted(ToolError):
     code = "TOOL.BLACKLISTED"
@@ -81,6 +87,14 @@ class ToolSpec:
     # contracts fail-closed 校验；空 = 行为与 v1 完全一致）
     pre_checkers: list[str] = field(default_factory=list)
     post_checkers: list[str] = field(default_factory=list)
+    # CC1 渐进披露/工具检索：一行摘要、是否延迟到按需检索、检索提示词
+    one_line: str = ""
+    deferred: bool = False
+    search_hints: list[str] = field(default_factory=list)
+    # CC5 工具执行调度：只读且可并行安全（写工具必须 False）
+    concurrency_safe: bool = False
+    # CC10 工具 UI 呈现契约：title/icon/arg_summary/result_preview/danger
+    ui: dict = field(default_factory=dict)
 
 
 __all__ = [

@@ -62,7 +62,9 @@ async def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     model_mods = sorted(
         p.relative_to(repo).with_suffix("").as_posix().replace("/", ".")
-        for p in list(repo.glob("modules/*/models.py")) + [repo / "ai" / "ledger.py", repo / "infra" / "outbox.py"]
+        for p in list(repo.glob("modules/*/models.py")) + [repo / "ai" / "ledger.py",
+                                                          repo / "infra" / "outbox.py",
+                                                          repo / "ai" / "evolution" / "drafts.py"]
     )
     for mod in model_mods:
         importlib.import_module(mod)

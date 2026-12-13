@@ -7,6 +7,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { fmtTime } from "@/i18n";
 import { UndoCard } from "./aiui";
+import { AiSkillDraftsPanel } from "@/components/AiSkillDraftsPanel";
+import { AiManagedConfigPanel } from "@/components/AiManagedConfigPanel";
 
 // 撤销窗口截止展示（后端 72h 可配 24h–7d 裁决为准——前端按 +72h 估显示值）
 const undoDeadline = (time: string) => {
@@ -187,6 +189,9 @@ export default function AiGovernance() {
           <div className="text-xs text-gray-400">tokens {((ov?.usage.tokens_in ?? 0) / 1000).toFixed(0)}k in · {((ov?.usage.tokens_out ?? 0) / 1000).toFixed(0)}k out</div>
         </div>
       </div>
+
+      <AiSkillDraftsPanel />
+      <AiManagedConfigPanel />
 
       <div className="bg-background rounded-lg shadow overflow-hidden">
         <div className="px-4 py-2.5 text-sm font-medium text-muted-foreground border-b">Plan 确认记录（P43 提案记录 · ADR-019 单轨 ai_plan）</div>

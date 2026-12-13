@@ -1,5 +1,9 @@
 # NovaCRM Skill 专项实现方案（AI_SKILLS_DESIGN）
 
+> 2026-12-13 对标补强：渐进披露、CAC 装配器、计划模式、技能包、技能自创建见
+> [`AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md`](AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN.md)（CC1/CC4/CC6/CC12/CC17）；
+> 本文 §5 的分区/预算语义由 `ai/context/assembler.py` 实现并机检。
+
 | | |
 |---|---|
 | 文档版本 | v0.9（v0.8 → v0.9 见〔S37〕〔S38〕，依据 `REVIEW_FINDINGS.md` v1.14 的 N174–N188）（历史：v0.6 S32/S33；v0.7 S34；v0.8 S35/S36） |
@@ -36,7 +40,7 @@
 
 ## 1. 企业级 Skill 与个人级 Skill 的差异（S1）
 
-Agent Skills 规范（Anthropic 主导，[agentskills.io](https://agentskills.io/specification)）与 Claude Code / ChatGPT 的用法都建立在**单用户、本机、用户即管理员**的前提上。逐条对照：
+Agent Skills 规范（Anthropic 主导，[agentskills.io](https://agentskills.io/specification)）与主流个人级 AI Agent 的用法都建立在**单用户、本机、用户即管理员**的前提上。逐条对照：
 
 | 维度 | 个人 / 编码场景 | NovaCRM 企业场景 | 本文对应 |
 |---|---|---|---|
@@ -46,7 +50,7 @@ Agent Skills 规范（Anthropic 主导，[agentskills.io](https://agentskills.io
 | 生效范围 | 当前项目 / 当前用户 | `(tenant, agent, skill, version)` 四元组，且同一租户内可按角色/部门灰度 | §6 |
 | 版本与回滚 | 覆盖文件即可 | 版本不可变、需留痕、可隔离（quarantine）、需能与线上事故关联回滚 | §6 |
 | 质量保障 | 用着不顺再改 | 每版本绑定 Eval 报告；红线集（越权/注入）必须 = 0 才能发版 | §9 |
-| 冲突与优先级 | 各层 `CLAUDE.md` **只是顺序拼接**，规范并不强制「上层不可覆盖」；真正的强制在 managed settings 的 `permissions.deny` 与 hooks | 所以：分区顺序 ≠ 权限；平台基线由代码强制，不靠提示词分层 | §5.4 |
+| 冲突与优先级 | 各层项目级 Agent 说明文件**只是顺序拼接**，规范并不强制「上层不可覆盖」；真正的强制在 managed settings 的 `permissions.deny` 与 hooks | 所以：分区顺序 ≠ 权限；平台基线由代码强制，不靠提示词分层 | §5.4 |
 | 审计 | 无 | 谁改的、改了什么、哪个 run 用了哪个版本、输出去了哪里，全部可查 | §6.4 |
 | 上下文成本 | 用户自己的额度 | 计入租户配额，且直接影响 P95 延迟 → 必须有 token 预算 | §5.5 |
 
@@ -62,7 +66,7 @@ Agent Skills 规范（Anthropic 主导，[agentskills.io](https://agentskills.io
 | 项目 / 资料 | 许可 / 形态 | 借鉴 | 不照搬 |
 |---|---|---|---|
 | [Agent Skills 规范](https://agentskills.io/specification) | 开放规范 | `SKILL.md` + YAML frontmatter 的资产形态；**三级渐进披露**（元数据 → 正文 → 附件按需读）；正文建议 < 500 行 | `allowed-tools` 作为可选/Experimental 提示——我们要它可强制执行〔S7〕；文件夹即安装的信任模型 |
-| [Claude Code memory / skills](https://code.claude.com/docs/en/memory) | 产品文档 | 层级组织（企业 → 项目 → 个人）；`@` 引用外部文件 | 「上层不可被下层覆盖」并非规范保证，而是实现约定 → 不能把提示词分层当权限用〔S5〕，与 MEMORY〔MM10〕同源结论 |
+| 开源 Agent memory / skills 实践 | 公开实现 | 层级组织（企业 → 项目 → 个人）；`@` 引用外部文件 | 「上层不可被下层覆盖」并非规范保证，而是实现约定 → 不能把提示词分层当权限用〔S5〕，与 MEMORY〔MM10〕同源结论 |
 | [Anthropic 上下文工程实践](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-applications) | 工程文章 | 「找到最小高信号 token 集合」而非越长越好；工具描述与示例即提示 | 无治理与多租户维度 |
 | [MCP prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts) | 协议 | 服务端提供参数化模板、宿主可见可审 | 由 Server 提供指令 → 外部可控指令，企业场景禁用（指令只能来自我们的资产库） |
 | Microsoft Semantic Kernel / LangChain hub | 开源 | 插件与技能的注册表形态、类型化参数 | 把提示与代码耦合在同一运行时 → 违背 AI_DESIGN §11 框架可替换红线 |
@@ -238,7 +242,7 @@ notes: 只写「怎么做」，不写「能碰什么数据」——后者由 too
 | 记忆/知识内容 vs Skill 指令 | 内容不能改指令 | Z0 + 污点（且记忆不参与授权，MM10） |
 | 两个技能同时命中且互斥 | M0 选择唯一主技能，其余以「参考资料」进 Z5 | M0 调度协议（AI_DESIGN §4） |
 
-> 与 MEMORY〔MM10〕、Claude Code 实测结论一致：**提示词分层不构成强制**。上表中除「Z0 提示重申」外，每一条都有对应的确定性校验点。
+> 与 MEMORY〔MM10〕、开源 Agent 实测结论一致：**提示词分层不构成强制**。上表中除「Z0 提示重申」外，每一条都有对应的确定性校验点。
 
 ### 5.5 token 预算
 
@@ -482,7 +486,7 @@ locale:               [zh-CN, en]
 | S2 | Skill 内禁止可执行代码；确定性逻辑归 `rules/` 与 tool handler | 多租户同进程 = 任意代码执行入口；PRD 原则 12 | AI_DESIGN §5 |
 | S3 | frontmatter + 三级渐进披露 + `context_budget_tokens` | 控 token 与 P95；借开放规范 | AI_DESIGN §3.2 |
 | S4 | Z7 成员输入按数据处理（不可提升 Effect） | 内部人威胁模型 | PRD §3.4 |
-| S5 | 分区顺序 ≠ 权限；每条冲突裁决都有确定性校验点 | Claude Code 实测：分层只是拼接；提示词非安全边界 | AI_DESIGN §3.4 |
+| S5 | 分区顺序 ≠ 权限；每条冲突裁决都有确定性校验点 | 开源 Agent 实测：分层只是拼接；提示词非安全边界 | AI_DESIGN §3.4 |
 | S6 | 版本不可变 + 状态机 + 发版门禁（含红线 =0）+ 历史永久保留 | 事故归因与合规举证；可回滚 | AI_DESIGN §9 §10.3 |
 | S7 | `allowed-tools` 由 Gateway 强制执行（非提示） | 规范中该字段是 Experimental 提示 | AI_DESIGN §3.3/§3.4 |
 | S8 | 自治等级挂 `(tenant, agent, skill)`，只能 ≤ 平台上限 | 现有租户全局 L0/L1 不可运营（N8） | AI_DESIGN §3.1 |

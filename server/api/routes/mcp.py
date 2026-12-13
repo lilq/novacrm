@@ -1,6 +1,8 @@
 """MCP 连接管理与 OAuth/Consent/健康（V3-P1-7）。"""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
@@ -102,6 +104,66 @@ async def oauth_start(server_id: int, body: OAuthStartBody,
 class OAuthCallbackBody(BaseModel):
     state: str = Field(min_length=8, max_length=128)
     code: str | None = Field(default=None, max_length=2048)
+
+
+@router.get("/servers/{server_id}/agent-grants")
+async def list_agent_grants(server_id: int, session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """CC14 per-agent 授权列表（Agent 只能调用被授权的 server/scope）。"""
+    await _require_admin(session, principal)
+    rows = (await session.execute(sql_text(
+        "SELECT agent_id, scopes, revoked_at, gmt_create_time FROM ai_mcp_agent_grant "
+        "WHERE tenant_id = :t AND server_id = :s ORDER BY agent_id"),
+        {"t": principal.tenant_id, "s": server_id})).mappings().all()
+    return {"code": "OK", "data": {"grants": [{
+        "agent_id": r["agent_id"], "scopes": list(r["scopes"] or []),
+        "active": r["revoked_at"] is None,
+        "time": r["gmt_create_time"].isoformat() if r["gmt_create_time"] else None,
+    } for r in rows]}}
+
+
+class AgentGrantBody(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64)
+    scopes: list[str] = Field(min_length=1, max_length=3)
+
+
+@router.post("/servers/{server_id}/agent-grants")
+async def upsert_agent_grant(server_id: int, body: AgentGrantBody,
+                             session: AsyncSession = Depends(provide_session),
+                             principal: PrincipalContext = Depends(require_principal)):
+    await _require_admin(session, principal)
+    scopes = sorted(set(body.scopes))
+    if not set(scopes).issubset({"tools", "resources", "prompts"}):
+        raise HTTPException(status_code=422, detail={"code": "MCP.SCOPE_INVALID",
+                                                     "message": "scopes 只允许 tools/resources/prompts"})
+    from infra.snowflake import new_id
+
+    await session.execute(sql_text(
+        "INSERT INTO ai_mcp_agent_grant (id, tenant_id, agent_id, server_id, scopes, granted_by) "
+        "VALUES (:id, :t, :a, :s, CAST(:scopes AS jsonb), :by) "
+        "ON CONFLICT (tenant_id, agent_id, server_id) DO UPDATE SET scopes = EXCLUDED.scopes, "
+        "revoked_at = NULL, granted_by = EXCLUDED.granted_by, gmt_modify_time = now()"),
+        {"id": new_id(), "t": principal.tenant_id, "a": body.agent_id, "s": server_id,
+         "scopes": json.dumps(scopes), "by": principal.user_id})
+    await session.commit()
+    return {"code": "OK", "data": {"server_id": server_id, "agent_id": body.agent_id,
+                                   "scopes": scopes, "active": True}}
+
+
+@router.delete("/servers/{server_id}/agent-grants/{agent_id}")
+async def revoke_agent_grant(server_id: int, agent_id: str,
+                             session: AsyncSession = Depends(provide_session),
+                             principal: PrincipalContext = Depends(require_principal)):
+    await _require_admin(session, principal)
+    res = await session.execute(sql_text(
+        "UPDATE ai_mcp_agent_grant SET revoked_at = now(), gmt_modify_time = now() "
+        "WHERE tenant_id = :t AND server_id = :s AND agent_id = :a AND revoked_at IS NULL"),
+        {"t": principal.tenant_id, "s": server_id, "a": agent_id})
+    await session.commit()
+    if not res.rowcount:
+        raise HTTPException(status_code=404, detail={"code": "MCP.GRANT_NOT_FOUND"})
+    return {"code": "OK", "data": {"server_id": server_id, "agent_id": agent_id,
+                                   "active": False}}
 
 
 @router.post("/oauth/callback")

@@ -10,9 +10,10 @@ from dataclasses import dataclass, field
 from ai.runlog.events import (
     KIND_ARTIFACT_WRITTEN, KIND_DELEGATION, KIND_EVAL_VERDICT, KIND_FANOUT_SETTLE,
     KIND_INTENT_CLASSIFIED, KIND_INTENT_VERIFIED, KIND_LLM_ATTEMPT, KIND_LOOP_BREAK,
-    KIND_PLAN_LIFECYCLE, KIND_PROPOSAL_CREATED, KIND_REQUEST_HEADER, KIND_RUN_COMPLETED,
-    KIND_RUN_FAILED, KIND_RUN_INTERRUPTED, KIND_RUN_RESUMED, KIND_RUN_STARTED,
-    KIND_STATE_DELTA, KIND_STREAM_INTERRUPTED, KIND_TOOL_CALLED, KIND_TOOL_RESULT, Event,
+    KIND_PLAN_LIFECYCLE, KIND_PROPOSAL_CREATED, KIND_QUESTION_ASKED, KIND_REQUEST_HEADER,
+    KIND_RUN_COMPLETED, KIND_RUN_FAILED, KIND_RUN_INTERRUPTED, KIND_RUN_RESUMED,
+    KIND_RUN_STARTED, KIND_STATE_DELTA, KIND_STREAM_INTERRUPTED, KIND_TOOL_CALLED,
+    KIND_TOOL_RESULT, Event,
 )
 
 # 折叠态（RunView.status）——与 agent_runs.status(0-5) 的映射在 reconcile 侧做
@@ -99,6 +100,10 @@ def fold_events(events: list[Event]) -> RunView:
             view.suspend_reason = None
             if p.get("retry"):
                 view.status = STATUS_RETRYING
+        elif ev.kind == KIND_QUESTION_ASKED:
+            # CC7：run 内提问 = 挂起（事件是事实源；回答后由 RUN_RESUMED 回到 running）
+            view.status = STATUS_SUSPENDED
+            view.suspend_reason = "question"
         elif ev.kind == KIND_RUN_COMPLETED:
             view.status = STATUS_COMPLETED
         elif ev.kind == KIND_RUN_FAILED:

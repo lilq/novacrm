@@ -6,7 +6,7 @@ from infra import llm_gateway
 from modules.identity.service import is_flag_on
 
 from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Registry（ai/ 不 import modules，G0-2 边界）
-from .routes import (ai_gov, ai_sessions, ai_skills, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
+from .routes import (ai_diff, ai_gov, ai_hooks, ai_ops_config, ai_packages, ai_plan, ai_runs, ai_sessions, ai_skills, ai_skillify, ai_tasks, ai_workspaces, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
                      fields_flow, pool, brief, kb, copilot, group, i7_business, nl2sql, memory, extract,
                      draft_message, collection, ops_ai, insights_ai, delegation, quality_report,
                      mcp, mcp_server_admin, workflows, ui, voice, internal_eval, security, workflow_ptc,
@@ -33,6 +33,15 @@ api_router.include_router(brief.router)
 api_router.include_router(kb.router)
 api_router.include_router(copilot.router)
 api_router.include_router(ai_sessions.router)  # HM1 会话透明面：事件回放 + fork 分支
+api_router.include_router(ai_plan.router)  # CC6 任务计划：只读计划 → 批准 → 执行 run
+api_router.include_router(ai_runs.router)  # CC7 run 内问答：问题卡 + 回答恢复
+api_router.include_router(ai_hooks.router)  # CC13 生命周期 Hook 配置（只启用已注册函数）
+api_router.include_router(ai_diff.router)  # CC11 草稿逐词 diff 与 hunk 采纳
+api_router.include_router(ai_packages.router)  # CC12 声明式技能包：市场/安装/回滚
+api_router.include_router(ai_ops_config.router)  # CC15/CC19 端点治理与托管配置
+api_router.include_router(ai_tasks.router)  # CC16 Agent 任务板（队列/认领/租约）
+api_router.include_router(ai_skillify.router)  # CC17 技能自创建（草案预览，发布走 PR）
+api_router.include_router(ai_workspaces.router)  # CC20 run 级草稿工作区（隔离/提升）
 api_router.include_router(workflow_ptc.router)  # HM12 PTC 编排：draft→approve→run（默认关）
 api_router.include_router(ai_gov.router)
 api_router.include_router(ai_skills.router)  # W3 Skill 生命周期/租户 overlay（平台运营 + 租户管理员）

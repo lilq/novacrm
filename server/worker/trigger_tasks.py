@@ -189,11 +189,11 @@ async def _run_trigger_task_inner(tenant_id: int, card: dict, span) -> dict:
         obj_type, obj_id = facts.get("obj_type", "unknown"), facts.get("obj_id", 0)
         span.set_attribute("novacrm.degraded", bool(degraded))
         span.set_attribute("novacrm.obj_type", str(obj_type))
-        # 运行记账（AI_DESIGN §10.1：每次 AI 运行入 agent_runs——触发通道此前只写派生层，
-        # run 级回放/成本归因/模型分层指标缺这一行）。
+        # 运行记账（AI_DESIGN §10.1：每次 AI 运行入 agent_runs，供回放/成本归因）
         from ai.ledger import AgentRun as _AgentRun
-
+        from ai.team.board import link_board_run
         run_id = new_id()
+        await link_board_run(session, tenant_id=tenant_id, card=card, run_id=run_id)
         session.add(_AgentRun(
             id=run_id, tenant_id=tenant_id, agent_id=agent_id, skill=skill_id,
             skill_version=skill_version, trace_id=meta.get("trace_id"),

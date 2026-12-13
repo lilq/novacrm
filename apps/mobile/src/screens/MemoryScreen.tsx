@@ -77,6 +77,16 @@ export function MemoryScreen() {
       void load();
     } catch (e2) { setMsg(e2 instanceof ApiError ? e2.message : "添加失败"); }
   };
+  const confirmPending = async () => {
+    const targets = rows.filter((r) => r.status === 0);
+    if (!targets.length) return;
+    let ok = 0;
+    for (const r of targets) {
+      try { await apiPost(`/ai/memory/${r.id}/confirm`, {}); ok += 1; } catch { /* 单条失败不阻断批量 */ }
+    }
+    setMsg(`已确认 ${ok}/${targets.length} 条待审记忆`);
+    void load();
+  };
   const act = async (row: MemRow, action: "confirm" | "pin" | "invalidate" | "forget") => {
     try {
       if (action === "confirm") await apiPost(`/ai/memory/${row.id}/confirm`, {});
@@ -175,6 +185,13 @@ export function MemoryScreen() {
           <TouchableOpacity style={[St.chip, statusFilter === "0" && St.chipActive]} onPress={() => setStatusFilter(statusFilter === "0" ? "" : "0")}>
             <Text style={{ fontSize: 11, color: statusFilter === "0" ? extraColors.white : extraColors.foregroundSoft }}>只看待确认</Text>
           </TouchableOpacity>
+          {rows.some((r) => r.status === 0) && (
+            <TouchableOpacity style={[St.chip, St.chipActive]} onPress={() => void confirmPending()}>
+              <Text style={{ fontSize: 11, color: extraColors.white }}>
+                批量确认待审（{rows.filter((r) => r.status === 0).length}）
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
         {rows.map((r) => {
           const st = STATUS[r.status] ?? ["未知", colors.secondary, colors.mutedForeground];

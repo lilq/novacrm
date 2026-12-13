@@ -122,4 +122,41 @@ def _parse_json(content: str) -> dict:
     return data
 
 
-__all__ = ["_EFFECT_ORDER", "_tool_skill_caps", "system_prompt", "_keyword_classify", "_parse_json"]
+def _grounded(sval: str, text: str, ctx_values: set[str]) -> bool:
+    """单值接地判定（title/content 提炼型字段）：实体级校验（从 copilot.py 拆出保持棘轮）。
+
+    防幻觉的本质是「不得引入原文没有的实体」：
+    - 红线：含数字的段（金额/日期/编号）必须逐字来自原文/上下文——编造数字是 grounding 要拦的核心；
+    - 中文按 2 字步进切段（re.findall 非重叠，天然与中文双字词对齐），命中比例 ≥0.6 视为合理提炼；
+    - 逐字在原文/上下文仍是最优先。"""
+    if sval in text or sval in ctx_values:
+        return True
+    segs = re.findall(r"[0-9A-Za-z][0-9A-Za-z:.\-T ]*|[\u4e00-\u9fff]{2}", sval)
+    if not segs:
+        return sval[:2] in text
+    for g in [g for g in segs if re.search(r"\d", g)]:  # 数字/日期段：任一编造即不接地
+        if g.strip() not in text and g.strip() not in ctx_values:
+            return False
+    cjk = [g for g in segs if not re.search(r"\d", g)]
+    if not cjk:
+        return True
+    return sum(1 for g in cjk if g in text) / len(cjk) >= 0.6
+
+
+def _human_guidance(problems: list[str]) -> str:
+    """验收失败的行动指引（人类可读）：reject_reasons 是技术明细（审计口径），
+    用户需要的是「为什么不行 + 我该补充什么」。按问题类型映射，不逐字翻译黑话。"""
+    joined = "；".join(problems)
+    if "grounding" in joined and any(k in joined for k in ("memo", "content", "remark")):
+        return ("AI 需要具体的跟进内容才能记录——你现在的描述里只有对象与时间，没有写明这次跟进做了什么。"
+                "请补充内容（如：客户关注什么、达成了什么、下一步是什么）后重试。")
+    if "citations" in joined or "回指" in joined:
+        return ("AI 给出的依据与你的原文不符（可能拼凑了原文没有的内容），已被验收拦截。"
+                "请更具体地描述——写明对象、动作与内容，AI 将按你的原文提取。")
+    if "grounding" in joined:
+        return "AI 提案里有原文/上下文中没有的取值，已被验收拦截。请补充或修正相关描述后重试。"
+    return "产出未通过验收：请更具体地描述你的意图（对象 + 动作 + 内容）后重试。"
+
+
+__all__ = ["_EFFECT_ORDER", "_tool_skill_caps", "system_prompt", "_keyword_classify", "_parse_json",
+           "_grounded", "_human_guidance"]

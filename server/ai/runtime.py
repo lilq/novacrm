@@ -116,12 +116,17 @@ class AgentResult(BaseModel):
     model: str | None = None
     tokens_in: int = 0
     tokens_out: int = 0
+    turns: int = 0
     trace_id: str | None = None
     endpoint_id: str | None = None
     latency_ms: int | None = None
     first_token_ms: int | None = None
     evidence_tier: str | None = None
     cost: float | None = None
+    # CC7：run 内提问挂起（suspended=True 时 pending_question 为问题卡数据；
+    # 调用方据此把 run 标 suspended 并落 AgentRun.context，答案 API 恢复）
+    suspended: bool = False
+    pending_question: dict | None = None
 
 
 def compute_confidence(*, required_fields: list[str], data: dict | None,

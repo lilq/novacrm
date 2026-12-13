@@ -1,0 +1,23 @@
+# CC13 生命周期 Hook 平台注册表（AI_OPEN_SOURCE_AGENT_MIGRATION_DESIGN §4.2）
+# 约束：name 必须在 ai/hooks/registry.py 注册；event 必须命中闭集；
+# 租户只能经 ai_hook_config 启用/禁用与传 params，不能新增代码。
+version: 1
+hooks:
+  - name: report.publish.compliance
+    event: REPORT_PUBLISH
+    enabled: true
+    timeout_ms: 200
+    params:
+      channels: [email, inapp, feishu, inbox]
+  - name: tool.write.intent_guard
+    event: PRE_TOOL
+    enabled: true
+    timeout_ms: 200
+  - name: plan.created.context
+    event: PLAN_CREATED
+    enabled: true
+    timeout_ms: 200
+  - name: tool.post.audit_context
+    event: POST_TOOL
+    enabled: true
+    timeout_ms: 200

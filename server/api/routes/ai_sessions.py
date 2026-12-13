@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.runlog.session_recorder import KIND_SESSION_FORK, SessionEventRecorder
@@ -34,6 +35,72 @@ class SessionForkBody(BaseModel):
 
 class SessionChannelBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000, description="插话（steer）/ 背景补充（inject）")
+
+
+class SessionTitleBody(BaseModel):
+    title: str = Field(min_length=1, max_length=128, description="会话标题")
+
+
+@router.get("")
+async def list_sessions(q: str | None = Query(default=None, max_length=100),
+                        limit: int = Query(default=20, ge=1, le=50),
+                        offset: int = Query(default=0, ge=0),
+                        session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """CC9 会话列表/搜索（只读 `ai_session_index` 投影；按成员隔离）。"""
+    from modules.identity.service import is_flag_on
+
+    if not await is_flag_on(principal.tenant_id, "ff_session_index"):
+        return {"code": "OK", "data": {"sessions": [], "enabled": False,
+                                       "note": "会话索引未开启（ff_session_index）"}}
+    keyword = (q or "").strip()
+    params = {"t": principal.tenant_id, "m": principal.membership_id,
+              "limit": limit, "offset": offset}
+    where = "tenant_id = :t AND membership_id = :m AND deleted_at IS NULL"
+    if keyword:
+        where += " AND (title ILIKE :like OR summary ILIKE :like)"
+        params["like"] = f"%{keyword}%"
+    rows = (await session.execute(text(
+        f"SELECT session_id, title, summary, status, last_message_at, last_seq "
+        f"FROM ai_session_index WHERE {where} "
+        f"ORDER BY last_message_at DESC NULLS LAST, session_id DESC "
+        f"LIMIT :limit OFFSET :offset"
+    ), params)).mappings().all()
+    return {"code": "OK", "data": {
+        "sessions": [{
+            "session_id": r["session_id"], "title": r["title"], "summary": r["summary"],
+            "status": r["status"],
+            "last_message_at": r["last_message_at"].isoformat() if r["last_message_at"] else None,
+            "last_seq": int(r["last_seq"] or 0),
+        } for r in rows],
+        "enabled": True,
+        "query": keyword,
+        "limit": limit, "offset": offset,
+    }}
+
+
+@router.post("/{session_id}/title")
+async def set_session_title(session_id: str, body: SessionTitleBody,
+                            session: AsyncSession = Depends(provide_session),
+                            principal: PrincipalContext = Depends(require_principal)):
+    """CC9 会话重命名：只改投影标题；事件表不变（标题不是事实源）。"""
+    from modules.identity.service import is_flag_on
+
+    if not await is_flag_on(principal.tenant_id, "ff_session_index"):
+        raise HTTPException(status_code=404, detail={"code": "SESSION.INDEX_DISABLED",
+                                                     "message": "会话索引未开启"})
+    res = await session.execute(text(
+        "UPDATE ai_session_index SET title = :title, "
+        "tsv = to_tsvector('simple', :title || ' ' || summary), "
+        "gmt_modify_time = now() "
+        "WHERE tenant_id = :t AND membership_id = :m AND session_id = :sid AND deleted_at IS NULL"
+    ), {"title": body.title.strip(), "t": principal.tenant_id,
+        "m": principal.membership_id, "sid": session_id})
+    if not res.rowcount:
+        raise HTTPException(status_code=404, detail={"code": "SESSION.NOT_FOUND",
+                                                     "message": "会话不存在或不属于当前成员"})
+    await session.commit()
+    return {"code": "OK", "data": {"session_id": session_id, "title": body.title.strip()}}
 
 
 @router.post("/{session_id}/steer", status_code=202)
@@ -78,6 +145,7 @@ async def session_events(session_id: str, session: AsyncSession = Depends(provid
     return {"code": "OK", "data": {
         "session_id": session_id,
         "event_count": len(events),
+        "last_seq": events[-1].seq,
         "visible_messages": len(view.messages),
         "summary": view.summary[:600],
         "events": [{"seq": e.seq, "kind": e.kind, "payload": e.payload,
