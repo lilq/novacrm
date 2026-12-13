@@ -72,15 +72,15 @@
 | 报告制品化 | `ai_fact_bundle` + `ai_report` + revision + 发布尝试；事实包/正文双 sha；历史可查、可重生成 | 完整 | 只读列表/正文 |
 | 事实包质量契约 | 每个指标独立捕获失败 → `data_quality.missing_sources`；`evidence_key` 校验；LLM 不可用显式 `degraded` | 完整 | 只读 |
 | 可解释排序 | `RankScore`：urgency/value/stage_fit/relationship/novelty + 趋势/新颖度 + reasons；`ff_ranking_v2` 三态 | 完整 | 完整（同一 API） |
-| 分层预筛/taxonomy | 强/弱/负向规则先筛，模型后判；taxonomy 多标签 + 覆盖度/新标签建议（管理员确认才生效） | 完整 | 只读 |
-| 批量复核 | 稳定 `item_key` + 部分批准 + 幂等 commit + `REVIEW.STALE` 乐观校验 | 完整 | 只读（单条决策） |
+| 分层预筛/taxonomy | 强/弱/负向规则先筛，模型后判；taxonomy 多标签 + 覆盖度/新标签建议（管理员确认才生效） | API（管理台待接入） | — |
+| 批量复核 | 稳定 `item_key` + 部分批准 + 幂等 commit + `REVIEW.STALE` 乐观校验 | 完整（报告复核） | —（PC 复核） |
 | 发布治理 | `approved` 才可外发；内容哈希幂等键；`sent` 至多一条；失败按渠道重试；`dry_run` | 完整 | — |
-| 联系人影响力 | 互动/决策角色/商机参与/最近度/层级 → 分数、分项、理由、排名、份额、决策链缺口 | 完整 | 只读（客户详情可用时） |
-| 人机协作度量 | `ai_content_provenance`：AI 参与率、一次采纳率、改写率、编辑距离、复核负担 | 完整 | 只读摘要 |
+| 联系人影响力 | 互动/决策角色/商机参与/最近度/层级 → 分数、分项、理由、排名、份额、决策链缺口 | 完整（客户 360） | —（移动暂无客户详情） |
+| 人机协作度量 | `ai_content_provenance`：AI 参与率、一次采纳率、改写率、编辑距离、复核负担 | 完整 | —（PC 看板） |
 | 人工改判台账 | `ai_decision_ledger`：AI 值/人工值/理由/caveat/过期时间；供 EV6/EV7 读取 | API | API |
 | Agent 入职文档 | 仓库 `AGENTS.md` + 租户 `tenant_agent_manifest`（业务词典/字段语义/禁区/样例，版本化审批） | API/管理 | API |
 
-**双端同步口径**：两端调用同一组 `/api/v1/insight-reports`、`/api/v1/reviews/batches`、`/api/v1/insights/governance/*` 接口；PC 承载生成、逐项复核、批准、发布，APP 承载列表/正文只读与单条决策。页面不新增路由（P35 报表中心内嵌页签），由 `check_page_parity.py` 与 `check_component_parity.py` 机检双端可达性。
+**双端同步口径**：两端调用同一组 `/api/v1/insight-reports`、`/api/v1/reviews/batches`、`/api/v1/insights/governance/*` 接口；PC 承载生成、逐项复核、批准、发布，APP 承载报告列表/正文只读。页面不新增路由（P35 报表中心内嵌页签），由 `check_page_parity.py` 与 `check_component_parity.py` 机检双端可达性。
 
 **验证**：`make gate`（738 passed / 3 skipped）· `make web-check`（tsc + 17 vitest + build）· `make mobile-bundle` · `schema-check`（105 表缺列 0）· 新增 16 项单元 + 2 项 DB 集成用例（报告全链路、MCP token 轮换）。
 

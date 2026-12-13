@@ -16,6 +16,13 @@ interface Report {
     plans_executed: number; sample: number; sample_sufficient: boolean;
   };
   derived_coverage: { kinds: number };
+  collaboration?: {
+    enabled?: boolean; total?: number; ai_generated?: number; human_edited?: number;
+    rewrite_rate?: number | null; first_pass_accept_rate?: number | null;
+    avg_edit_distance?: number | null;
+    provenance_coverage?: { objects_with_provenance: number; objects_total: number; rate: number | null };
+    note?: string;
+  } | null;
   redline?: {
     hits: number | null;
     status: "pass" | "fail" | "unavailable";
@@ -88,6 +95,10 @@ export default function AiQuality() {
   const rows: [string, string, string][] = [
     ["可用性（运行成功率）", pct(d?.availability.ok_rate), "SLA：interactive 首字 P95 ≤3s〔R55〕"],
     ["降级率", pct(d?.availability.degraded_rate), "降级显式标记（不静默——ADR-033）"],
+    ["AI 草稿一次采纳率", d?.collaboration?.enabled ? pct(d.collaboration.first_pass_accept_rate) : "未开启", "AI 生成后未改写直接采纳的占比（provenance）"],
+    ["AI 草稿改写率", d?.collaboration?.enabled ? pct(d.collaboration.rewrite_rate) : "未开启", "人工编辑过的 AI 草稿 / 全部 AI 草稿"],
+    ["AI 内容 provenance 覆盖率", d?.collaboration?.enabled && d.collaboration.provenance_coverage
+      ? pct(d.collaboration.provenance_coverage.rate) : "未开启", "有来源记录的业务对象 / 客户+线索+商机总数"],
     ["采纳率（👍 / 全部反馈）", pct(d?.adoption.adoption_rate), `反馈样本 ${d?.adoption.feedback_total ?? 0} 条`],
     ["推翻率（👎）", pct(d?.adoption.override_rate), "推翻样本进 Annotation Queue 复核"],
     ["撤销率（自动动作）", undoLabel, `门禁 ≤15%（GATE-2 G2-5）；曾自动执行 ${d?.automation.total_executed ?? 0} 次（撤销 ${d?.automation.auto_undone ?? 0}）/ Plan 已执行 ${d?.automation.plans_executed ?? 0} 次`],

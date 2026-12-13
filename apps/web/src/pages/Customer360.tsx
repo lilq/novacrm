@@ -71,6 +71,14 @@ interface Customer360Data {
   timeline: { id: number; category: string | null; content: string | null; time: string }[];
 }
 
+interface InfluenceContact {
+  contact_id: number; name: string; post: string | null; decision_role: number | null;
+  is_primary: boolean; score: number; components: Record<string, number>;
+  reasons: string[]; rank: number; share: number;
+}
+interface InfluenceData { contacts: InfluenceContact[]; gaps: string[]; version: string }
+const ROLE_LABEL: Record<number, string> = { 1: "决策者", 2: "影响者", 3: "使用者", 4: "把关者" };
+
 const END_TYPE_KEYS = ["", "won", "lost", "closed"];
 
 export default function Customer360() {
@@ -80,6 +88,12 @@ export default function Customer360() {
   const [follow, setFollow] = useState("");
   const { geo, locate } = useGeoLocation();
   const { data, isLoading } = useQuery({ queryKey: ["customer", id], queryFn: () => api.get<Customer360Data>(`/customers/${id}`) });
+  const influence = useQuery({
+    queryKey: ["customer-influence", id],
+    queryFn: () => api.get<InfluenceData>(`/insights/governance/customers/${id}/contacts/influence`),
+    retry: false,
+    enabled: !!id,
+  });
   const addFollow = useMutation({
     mutationFn: () => api.post("/activities", { lng: geo.lat && geo.lng ? geo.lng : null, lat: geo.lat && geo.lng ? geo.lat : null, location_text: geo.lat && geo.lng ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : null, activity_type: 2, activity_type_id: id, content: follow }),
     onSuccess: () => { setFollow(""); qc.invalidateQueries({ queryKey: ["customer", id] }); },
@@ -98,6 +112,7 @@ export default function Customer360() {
   });
   if (isLoading) return <div className="text-sm text-gray-400">{t("common.loading")}</div>;
   const d = data?.data;
+  const infl = influence.data?.data;
   if (!d) return <div className="text-sm text-gray-400">{t("common.notFound")}</div>;
 
   return (
@@ -141,6 +156,31 @@ export default function Customer360() {
           ))}
         </Card>
       </div>
+      {!!infl?.contacts?.length && (
+        <Card title="关键人影响力（AI 洞察）">
+          <div className="space-y-2">
+            {infl.contacts.map((c) => (
+              <div key={c.contact_id} className="flex items-start justify-between gap-3 py-1.5 border-b last:border-0 text-sm">
+                <div className="min-w-0">
+                  <div className="font-medium">
+                    #{c.rank} {c.name}
+                    {c.is_primary && <span className="text-primary text-xs ml-1">主联系人</span>}
+                    <span className="text-xs text-muted-foreground ml-2">{ROLE_LABEL[c.decision_role ?? 0] ?? "角色未知"}</span>
+                  </div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{c.reasons.join(" · ")}</div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="font-medium">{c.score.toFixed(2)}</div>
+                  <div className="text-xs text-muted-foreground">份额 {(c.share * 100).toFixed(0)}%</div>
+                </div>
+              </div>
+            ))}
+            {!!infl.gaps.length && (
+              <div className="text-xs text-amber-600">决策链缺口：{infl.gaps.join("、")}</div>
+            )}
+          </div>
+        </Card>
+      )}
       <Card title="跟进记录">
         <div className="flex gap-2 mb-3">
           <Input className="flex-1 border rounded px-3 py-2 text-sm" placeholder={t("leads.detail.followPlaceholder")} value={follow} onChange={(e) => setFollow(e.target.value)}
