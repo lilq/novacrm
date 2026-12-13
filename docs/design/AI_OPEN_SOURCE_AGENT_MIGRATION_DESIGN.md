@@ -1838,7 +1838,7 @@ CC13 ─→ CC14
 |---|---|---|---|---|
 | CC1 | ✅ catalog/search/skill.load/deferred | ✅ 单测 | 工具透明面已有 | `tool.search` 命中后激活，权限不放松；长尾工具（config.write/mail.draft/collision.apply/agent_wait/agent_interrupt）标 `deferred`，`ff_skill_catalog=on` 时执行 run 首轮不注入 |
 | CC2 | ✅ result_governor/artifact.get/TTL | ✅ 单测 | 工具卡展示摘要 | 大结果落盘 + file_ref；`ff_tool_result_governor=off` 回 4k 截断（指针字段仅在开启时出现） |
-| CC3 | ✅ compactor + 重注入 + 熔断 | ✅ 单测（数字/引用保留 ≥0.95） | — | 失败 3 次停止重试；摘要尾部保留关键数字/引用清单 |
+| CC3 | ✅ compactor + 重注入 + 防膨胀闸 | ✅ 单测（数字/引用保留 ≥0.95） | — | 确定性压缩无重试路径（单次纯函数）；LLM 摘要失败回落确定性摘要；`ff_context_compact=on` 才启用，off 保持旧行为 |
 | CC4 | ✅ assembler（Z0–Z8/nonce/L4/预算） | ✅ 单测 + 契约机检 | — | chat.assistant / router.classify / 计划 run 均经 `assemble_or_shadow`；shadow 只写 manifest 不改 prompt，on 装配失败拒跑 |
 | CC5 | ✅ scheduler + `ff_tool_parallel` | ✅ 单测 | — | 只读并发、写独占、有序回填、兄弟中止；执行 run 按 flag 解析注入 `parallel_mode`（off/shadow/on） |
 | CC6 | ✅ ai_task_plan 表/服务/API | ✅ 单测 + db | ✅ PlanCard/TodoList（PC/App） | 批准创建执行 run（parent_run_id） |
@@ -1860,7 +1860,7 @@ CC13 ─→ CC14
 > 说明：CC15 的 YAML 应用仍由 Git 发布流程执行（DB 只做签名快照/回滚建议），这是「配置即代码」的刻意取舍，
 > 不是未实现项；CC17 golden 期望值需人工补全（质量门要求），草案落库/审核/导出已闭环。
 >
-> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（821 passed / 3 skipped / 87 deselected，含静态机检）、
+> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（821 passed / 4 skipped / 87 deselected，含静态机检）、
 > `make db-tests` PASS（87 passed，含 CC6/CC7/CC16/CC17/CC19 与 Plan 确认审计锁回归）、
 > `make web-check` PASS（tsc + 17 vitest + build）、`make mobile-bundle` PASS、
 > `schema-check` PASS（116 表缺列 0）、`verify_catalog` PASS。

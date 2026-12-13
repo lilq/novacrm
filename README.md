@@ -176,7 +176,7 @@ pnpm install && pnpm --filter @nova/web dev        # 前端
 | `make perf-gate` | GATE-P 三段式判决（版本指纹 → 数据档指纹防混轮 → 四级判定率/Goodput/p95 vs 基线；语义复用 `GateDecision`，豁免走既有双人 waiver 通道） |
 | `make perf-nightly` | gate-full + selfcheck + 数据档重灌 + 压测 + 门禁判决 + Agent 专项（先观测后门禁） |
 
-AI 洞察治理与运行时补强已并入上述门禁：报告事实包/证据键单测、报告全链路 DB 集成、MCP token 轮换 DB 集成、计划/提问/任务板/技能草案/托管配置 DB 集成；`schema-check` 覆盖 116 张表（缺列 0）；`make web-check`（tsc + 17 vitest + build）、`make mobile-bundle` 与 mobile jest 9 passed 覆盖双端。当前 `make gate` 819 passed / 3 skipped / 87 deselected、`make db-tests` 87 passed。
+AI 洞察治理与运行时补强已并入上述门禁：报告事实包/证据键单测、报告全链路 DB 集成、MCP token 轮换 DB 集成、计划/提问/任务板/技能草案/托管配置 DB 集成；`schema-check` 覆盖 116 张表（缺列 0）；`make web-check`（tsc + 17 vitest + build）、`make mobile-bundle` 与 mobile jest 9 passed 覆盖双端。当前 `make gate` 821 passed / 4 skipped / 87 deselected、`make db-tests` 87 passed。
 
 双端一致性由 `check_component_parity`（aiui 导出集合 1:1）与 `check_page_parity`（62 行矩阵 / 58 路由 / 58 栈屏 + 7 Tab，登记缺口 0）在 `make gate` 内 fail-closed。App 覆盖计划确认/问答、会话搜索与 fork、ToolCard/DiffView、技能包安装/回滚/卸载、任务认领/重试、技能草案审核/导出、端点运营（预设/预览/导出/测速/快照）、MCP per-agent 授权、托管配置版本查看、记忆批量确认；MFA step-up 类动作（配置发布/回滚）保留 PC 二次确认。
 
