@@ -7,6 +7,7 @@ import { api } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
 import { useMe, isTenantAdmin } from "@/hooks/useMe";
 import { BTN_PLAIN, CARD, Notice, PageHead, PeriodPicker, TD, TH, downloadWithAuth, errMsg, money, useMsg } from "./i7ui";
+import AiReportsSection from "./AiReportsSection";
 
 interface Report { key: string; name: string }
 interface ReportData {
@@ -28,6 +29,7 @@ export default function Reports() {
   const { token, tenantId } = useAuthStore();
   const [key, setKey] = useState("funnel");
   const [period, setPeriod] = useState(String(new Date().getFullYear()));
+  const [mode, setMode] = useState<"builtin" | "ai">("builtin");
   const index = useQuery({ queryKey: ["reports"], queryFn: () => api.get<Report[]>("/reports") });
   const report = useQuery({
     queryKey: ["report", key, period],
@@ -55,9 +57,12 @@ export default function Reports() {
 
   return (
     <div className="space-y-4">
-      <PageHead page="P35" title="报表中心" desc="内置报表只统计你数据范围内的数据；目标达成见 P24 达成看板。需要自由提问请用 AI 问数。"
-        right={<><PeriodPicker value={period} onChange={setPeriod} /><Link to="/ask-data" className="text-sm text-primary underline">AI 问数</Link></>} />
+      <PageHead page="P35" title={mode === "ai" ? "AI 经营周报" : "报表中心"} desc={mode === "ai" ? "报告制品：事实包 + 版本 + 复核 + 发布台账；缺数据显式降级。" : "内置报表只统计你数据范围内的数据；目标达成见 P24 达成看板。需要自由提问请用 AI 问数。"}
+        right={<><Button className={BTN_PLAIN} onClick={() => setMode(mode === "ai" ? "builtin" : "ai")}>{mode === "ai" ? "返回内置报表" : "AI 经营周报"}</Button>{mode === "builtin" && <PeriodPicker value={period} onChange={setPeriod} />}<Link to="/ask-data" className="text-sm text-primary underline">AI 问数</Link></>} />
       <Notice msg={m.msg} />
+      {mode === "ai" ? (
+        <AiReportsSection canManage={!!me.data && isTenantAdmin(me.data)} />
+      ) : (
       <div className="flex gap-4 items-start">
         <div className={`${CARD} p-2 w-48 shrink-0 space-y-1`}>
           {(index.data?.data ?? []).map((r) => (
@@ -104,6 +109,7 @@ export default function Reports() {
           {!canExport && <div className="text-xs text-gray-400">导出 Excel 仅限租户管理员/销售经理。</div>}
         </div>
       </div>
+      )}
     </div>
   );
 }

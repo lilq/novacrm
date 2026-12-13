@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
 from modules.identity.models import SysMembershipRole, SysRole
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, is_flag_on
+from modules.insights import provenance as provenance_service
 
 from ..deps import require_principal
 from sqlalchemy import select as _select
@@ -88,6 +89,24 @@ async def quality_report(session: AsyncSession = Depends(provide_session),
         "sample_count": first_samples,
         "sufficient": first_samples >= 30,
     }
+    collaboration: dict
+    if await is_flag_on(t, "ff_collab_metrics"):
+        collaboration = await provenance_service.metrics(session, t, days=30)
+        collab_objects = int((await session.execute(_t(
+            "SELECT count(DISTINCT (obj_type, obj_id)) FROM ai_content_provenance "
+            "WHERE tenant_id = :t AND deleted_at IS NULL"), {"t": t})).scalar() or 0)
+        total_objects = int((await session.execute(_t(
+            "SELECT (SELECT count(*) FROM crm_lead WHERE tenant_id = :t AND deleted_at IS NULL) "
+            "     + (SELECT count(*) FROM crm_customer WHERE tenant_id = :t AND deleted_at IS NULL) "
+            "     + (SELECT count(*) FROM crm_opportunity WHERE tenant_id = :t AND deleted_at IS NULL)"),
+            {"t": t})).scalar() or 0)
+        collaboration["provenance_coverage"] = {
+            "objects_with_provenance": collab_objects,
+            "objects_total": total_objects,
+            "rate": round(collab_objects / total_objects, 4) if total_objects else None,
+        }
+    else:
+        collaboration = {"enabled": False, "note": "ff_collab_metrics 未开启"}
     return {"code": "OK", "data": {
         "period": "近30天",
         "availability": {"run_total": total_n, "ok_rate": _rate(ok_n, total_n),
@@ -103,6 +122,7 @@ async def quality_report(session: AsyncSession = Depends(provide_session),
                        "plans_executed": int(plans_executed or 0),
                        "sample": applied_n + undone_n,
                        "sample_sufficient": (applied_n + undone_n) > 0},
+        "collaboration": collaboration,
         "derived_coverage": {"kinds": int(derived or 0)},
         "redline": ({
             "hits": int(gate["redteam_hits"] or 0),

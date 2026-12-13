@@ -100,6 +100,15 @@ async def draft_message_api(body: DraftBody, session: AsyncSession = Depends(pro
                          tokens_out=out.get("usage", {}).get("tokens_out") or 0,
                          model=out.get("model"), endpoint_id=None, latency_ms=None, first_token_ms=None,
                          degraded=degraded, tool_calls=[], creator_id=uid, creator_name=uname))
+    if await is_flag_on(principal.tenant_id, "ff_collab_metrics"):
+        from modules.insights import provenance
+
+        await provenance.record(
+            session, principal.tenant_id, obj_type="ai_draft", obj_id=uid,
+            field_name=f"draft.{body.scene}.body", ai_generated=not degraded,
+            human_edited=False, after=out["body"][:2000], skill_id=SKILL_ID,
+            skill_version=spec.version if spec else "unknown", model=out.get("model"),
+            actor=(uid, uname))
     await session.commit()
     return {"code": "OK", "data": {"scene": body.scene, "subject": out["subject"], "body": out["body"],
                                    "references": out["references"], "degraded": degraded,

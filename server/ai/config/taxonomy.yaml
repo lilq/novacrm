@@ -1,0 +1,37 @@
+# 业务分类体系（AI_INSIGHT_GOVERNANCE_DESIGN §4.4）
+# 口径：多标签加权打分；版本写入 ai_derived.evidence / 报告 factpack。新增标签走管理员审批。
+version: "2026-12"
+threshold: 1.0
+nodes:
+  - id: industry.government
+    name: 政务
+    keywords: ["政务", "政府", "公共资源", "行政审批", "城市大脑", "数字政府"]
+    weight: 1.0
+  - id: industry.finance
+    name: 金融
+    keywords: ["银行", "保险", "证券", "金融", "风控", "征信"]
+    weight: 1.0
+  - id: industry.education
+    name: 教育
+    keywords: ["学校", "教育", "高校", "职教", "实训"]
+    weight: 1.0
+  - id: industry.healthcare
+    name: 医疗
+    keywords: ["医院", "医疗", "卫健", "医保", "健康"]
+    weight: 1.0
+  - id: industry.construction
+    name: 建筑
+    keywords: ["建筑", "幕墙", "工程", "施工", "总包", "设计院"]
+    weight: 1.0
+  - id: source.tender
+    name: 招标公告
+    keywords: ["招标", "采购", "询价", "竞争性磋商", "中标", "成交公告"]
+    weight: 1.0
+  - id: source.competitor
+    name: 竞对情报
+    keywords: ["竞品", "竞争对手", "市场份额", "产品发布"]
+    weight: 1.0
+  - id: source.policy
+    name: 政策法规
+    keywords: ["政策", "新规", "标准", "征求意见稿", "办法", "条例"]
+    weight: 1.0

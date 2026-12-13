@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### Added（2026-12-13：AI 洞察与报告治理，`AI_INSIGHT_GOVERNANCE_DESIGN.md`）
+
+- **报告制品化（P0）**：`ai_fact_bundle` / `ai_report` / `ai_report_revision` / `ai_report_publish_attempt` / `ai_report_render_metric`（迁移 `ia1b2c3d4e5f`）——周报从“覆盖写 `ai_derived`”升级为版本化制品：事实包 sha、正文 sha、生成方式、降级原因、复核批次、发布尝试全部可追溯；新增 `/api/v1/insight-reports` 生成/列表/详情/版本/复核/批准/发布/重生成接口
+- **事实包质量契约（P0）**：`modules/report/facts.py` 独立捕获每个指标查询失败 → `data_quality.missing_sources`；缺数据不伪装为 0；`renderer.py` 强制 claims/risks 带 `evidence_key`，未命中证据索引标 `unverified` 并在比例超阈值时整报告降级；LLM 不可用走确定性 fallback 且 `degraded=true`
+- **可解释排序（P0）**：`modules/insights/scoring.py`（多信号 + 趋势/新颖度 + components/reasons/version）接入 `GET /brief`；`ff_ranking_v2` 三态（off/shadow/on）——shadow 只附加分数不改顺序，on 才按价值排序
+- **分层预筛与 taxonomy（P1）**：`modules/collection/prefilter.py`（强/弱/负向 + 词边界 + drop/review/pass）在入池前生效；`modules/semantic/taxonomy.py` 多标签加权 + 覆盖度/新标签建议；配置 `ai/config/{prefilter,taxonomy}.yaml` 版本化
+- **批量复核（P1）**：`ai_review_batch` / `ai_review_item` + `/api/v1/reviews/batches`——稳定 `item_key`、部分批准、幂等 commit、`REVIEW.STALE` 乐观校验；报告复核批次复用同一协议
+- **发布治理（P1）**：报告须 `approved` 才可外发；`idempotency_key` + 部分唯一索引（sent 至多一条）+ attempt_no 重试审计 + `dry_run`；站内 `inbox` 为逻辑渠道，飞书/webhook/Telegram 复用 distribution（未配置即 skipped）
+- **MCP token 轮换（P2）**：`sys_oauth_client` 增 `previous_secret_hash/previous_expires_at`；`resolve_client` 支持 24h 宽限；新增 `/api/v1/mcp-server/clients/rotate`
+- **联系人影响力（P2）**：`modules/crm/influence.py`（互动/决策角色/商机参与/最近度/层级）输出分数、分项、理由、排名、份额与决策链缺口；`/insights/governance/customers/{id}/contacts/influence` 查询与刷新
+- **人机协作度量（P2）**：`ai_content_provenance` 侧表 + `modules/insights/provenance.py`（改写率/一次采纳率/平均编辑距离）；`/ai/quality/report` 增加 `collaboration` 与 provenance 覆盖率
+- **人工改判台账（P2）**：`ai_decision_ledger` + 记录/查询/高频改判聚合接口，供 EV6/EV7 读取
+- **Agent 入职文档（P2）**：仓库根 `AGENTS.md` + `tenant_agent_manifest` 版本化/审批/`context_text`；API 管理，CAC 装配接入留后续
+- **双端 UI**：P35 报表中心新增「AI 经营周报」页签（PC 可生成/逐项复核/批准/发布；移动只读列表与正文）；不新增路由，页面矩阵不变
+- **验证**：`make gate` PASS（738 passed / 3 skipped）、`make web-check` PASS（tsc + 17 vitest + build）、`make mobile-bundle` PASS、`schema-check` PASS（105 表缺列 0）；新增 16 项单元 + 2 项 DB 集成用例（报告全链路、MCP 轮换）
+- **附带修复**：`packages/shared/src/stepupFlow.ts` 循环依赖（vitest 下 `ERROR_CODES` undefined）、移动端 5 处裸色值、`generated.ts` 文件大小基线
+
 ### Added（2026-12-13：deepseek-harness 对标迁移 HM1–HM14，`AI_HARNESS_MIGRATION_DESIGN.md`）
 
 - **会话层可回放（HM1）**：`ai_session_events` append-only 事件表（RLS + 权限级只插 + UNIQUE(session_id,seq)）、`SessionEventRecorder` 单一写入咽喉、历史 = `derive_messages` 纯函数派生、压缩 = 遮蔽不删除、**fork 前缀继承**（`POST /ai/sessions/{id}/fork`）；`ff_session_event_log` 三态灰度——copilot 会话从 Valkey 24h 滚动窗口升级为可审计/可分支/不过期

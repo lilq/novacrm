@@ -1,0 +1,20 @@
+# 可解释排序权重（AI_INSIGHT_GOVERNANCE_DESIGN §4.3）
+# 口径：LLM 不打分；本文件只服务确定性 RankScore。权重变更走 PR + 离线 NDCG 评估。
+version: "2026-12"
+scenes:
+  brief:
+    weights: {urgency: 0.30, value: 0.25, stage_fit: 0.20, relationship: 0.15, novelty: 0.10}
+    half_life_days: 14
+    novelty_days: 30
+  collection_review:
+    weights: {source_trust: 0.30, completeness: 0.25, business_relevance: 0.20, timeliness: 0.15, novelty: 0.10}
+    half_life_days: 7
+    novelty_days: 14
+  kb_review:
+    weights: {source_trust: 0.25, freshness: 0.20, coverage_gap: 0.20, conflict_risk: 0.20, usage_demand: 0.15}
+    half_life_days: 30
+    novelty_days: 30
+  contact_influence:
+    weights: {interaction: 0.35, decision_role: 0.25, opportunity_involvement: 0.20, recency: 0.10, seniority: 0.10}
+    half_life_days: 30
+    novelty_days: 30

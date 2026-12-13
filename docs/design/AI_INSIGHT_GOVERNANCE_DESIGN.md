@@ -351,7 +351,7 @@ landscape 的 `landscape-repository-health.ts` 明确区分“查询失败”与
 #### 4.2.5 事实包落库与重生成
 
 - `ai_fact_bundle` 存完整 payload + `payload_sha`；报告 revision 引用 `fact_bundle_id`。
-- `POST /api/v1/reports/{id}/regenerate` 支持两种模式：
+- `POST /api/v1/insight-reports/{id}/regenerate` 支持两种模式：
   - `fact_bundle_id`：用历史事实包重生成（模型对比）；
   - `refresh=true`：重查事实（业务数据已变）。
 - 重生成产生新 revision，不覆盖旧 revision；报告主表 `current_revision_id` 更新。
@@ -1150,7 +1150,7 @@ CREATE UNIQUE INDEX uq_tenant_agent_manifest_version
 ### 8.1 报告
 
 ```http
-POST /api/v1/reports/weekly/generate
+POST /api/v1/insight-reports/weekly/generate
 X-Idempotency-Key: <uuid>
 Content-Type: application/json
 
@@ -1158,12 +1158,12 @@ Content-Type: application/json
 ```
 
 ```http
-GET /api/v1/reports/{report_id}
-GET /api/v1/reports/{report_id}/revisions
-GET /api/v1/reports/{report_id}/publish-attempts
-POST /api/v1/reports/{report_id}/regenerate
-POST /api/v1/reports/{report_id}/review
-POST /api/v1/reports/{report_id}/publish
+GET /api/v1/insight-reports/{report_id}
+GET /api/v1/insight-reports/{report_id}/revisions
+GET /api/v1/insight-reports/{report_id}/publish-attempts
+POST /api/v1/insight-reports/{report_id}/regenerate
+POST /api/v1/insight-reports/{report_id}/review
+POST /api/v1/insight-reports/{report_id}/publish
 ```
 
 复核：
@@ -1513,6 +1513,50 @@ nova_prefilter_drop_total{rule}
 - **OpenTelemetry**：trace 贯穿 factpack/generate/review/publish。
 - **OWASP Agentic Top 10**：工具滥用、记忆/上下文投毒、越权等红线。
 - **CNCF landscape2/OpenDigger**：可视化与生态度量思路；不作为产品依赖。
+
+---
+
+## 16. 实现状态与偏差（v0.2，2026-12-13）
+
+### 16.1 已落地
+
+| 能力 | 落点 | 状态 |
+|---|---|---|
+| 报告制品/版本/发布尝试/渲染指标 | `modules/report/{models,service,publish,renderer,facts}.py` + 迁移 `ia1b2c3d4e5f` | 已实现 |
+| 事实包质量契约/证据键/降级 | `facts.py` + `renderer.py` + `report_assembly.py` | 已实现 |
+| 可解释排序 | `modules/insights/scoring.py` + `routes/brief.py` | 已实现（默认 shadow/off） |
+| 分层预筛/taxonomy | `modules/collection/prefilter.py`、`modules/semantic/taxonomy.py` + 配置 | 已实现 |
+| 批量复核 | `modules/review/*` + `routes/reviews.py` | 已实现 |
+| 发布治理 | `modules/report/publish.py` + `distribution` | 已实现（inbox/外部渠道） |
+| 只读 MCP token 轮换 | `mcp_gateway.resolve_client` + `mcp_server_admin` rotate | 已实现 |
+| 联系人影响力 | `modules/crm/influence.py` + `insight_gov` API | 已实现（v1 确定性） |
+| 人机协作度量 | `modules/insights/provenance.py` + `quality_report` | 已实现 |
+| 人工改判台账 | `modules/insights/decision_ledger.py` + API | 已实现 |
+| Agent 入职文档 | `AGENTS.md` + `modules/agent_manifest/*` | 已实现（API/服务） |
+| PC/移动 UI | `Reports.tsx` / `AiReportsSection.tsx` / `AiReportsPanel.tsx` | 已实现（移动只读） |
+| Feature Flag | `routes/flags.py` + 迁移种子 | 已实现（默认关） |
+
+### 16.2 与本文的偏差（及原因）
+
+1. **API 前缀改为 `/api/v1/insight-reports`**：既有 P35 报表中心已占用 `GET /reports/{key}`；若沿用 `/reports` 会被路由遮蔽。原因：避免破坏既有报表接口。
+2. **`ai_report_revision` 用 `revision_no` 而不是 `version`**：`TenantMixin.version` 是乐观锁；复用会让两个语义冲突。原因：遵循 TECH §2 通用列约定。
+3. **新增 `ai_report_render_metric`**：记录渠道渲染字数/耗时/降级，不存正文。原因：渠道裁剪与 SLA 可观测。
+4. **`report.weekly` v2 暂未替换**：DB 中 v1 已 active 且正文哈希钉扎（改正文会触发 `SKILL.BODY_DRIFT`）。当前由 `report_assembly.py` 的 `ARTIFACT_SCHEMA` 在 v1 rubric 后追加输出契约；v2 须走完整 Skill 生命周期（candidate → gray → active）与 golden 门禁后替换。原因：不破坏“批准的 = 发布的 = 运行的”。
+5. **Agent manifest 未接入运行时上下文装配**：当前提供版本化 API/服务与 `context_text`；接入 Z0/Z1 需要与 CAC 装配器同一变更窗口。原因：避免在未跑 CAC 红线的情况下改上下文装配。
+6. **外部渠道依赖配置**：`feishu/webhook/telegram` 未配置时返回 `skipped`；`inbox` 是逻辑渠道（报告已在站内可见）。原因：保持现有 distribution fail-open 语义。
+7. **移动端只读**：生成/逐项复核/发布留在 PC；移动端展示列表与正文。原因：高危操作与复杂编辑按 TECH §9 的桌面专属口径。
+8. **改判台账/provenance 先提供 API，Plan 自动接入留后续**：`ai_decision_ledger`/`ai_content_provenance` 的写入接口与查询已实现；`api/routes/ai_gov.py` 已到文件大小基线（868 行），自动挂钩需要先拆分该路由，避免以“加几行”的方式破坏棘轮。原因：保持文件大小治理与审批状态机稳定。
+9. **taxonomy 覆盖度暂未加周期任务**：`/insights/governance/taxonomy/coverage` 已可查询并给出新标签建议；周期任务与管理员建议卡留到下一波（当前不自动改 taxonomy）。原因：分类体系变更必须人工确认，先以按需查询验证口径。
+
+### 16.3 验证记录
+
+- `make gate`：PASS（静态机检 + 738 项单测；fanout 限流窗口按环境预算 skip）。
+- `make web-check`：PASS（tsc + 17 项 vitest + vite build）。
+- `make mobile-bundle`：PASS（Metro 打包）。
+- `make schema-check`：PASS（105 张 ORM 表，缺列 0）。
+- 新增 `tests/test_insight_governance_units.py`（16 项）与 `tests/test_insight_governance_db.py`（2 项 DB：报告全链路、MCP 轮换）。
+- 真实数据验证：`build_weekly_factpack`、`build_influence`、报告服务 generate→review→approve→publish→幂等。
+- 附带修复：`packages/shared/src/stepupFlow.ts` 循环依赖（vitest 下 `ERROR_CODES` undefined）、移动端 5 处裸色值、`generated.ts` 文件大小基线。
 
 ---
 

@@ -248,7 +248,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
       {/* EV8 逐笔授权确认（一次性码，绑定当前 Plan，防转发/重放；后端 423 驱动，前端不读 flag） */}
       <Modal visible={stepup !== null} transparent animationType="fade" onRequestClose={() => setStepup(null)}>
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }}>
-          <View style={{ backgroundColor: "#fff", borderRadius: 12, padding: 16 }}>
+          <View style={{ backgroundColor: extraColors.white, borderRadius: 12, padding: 16 }}>
             <Text style={{ fontSize: 16, fontWeight: "600", marginBottom: 8 }}>逐笔授权确认</Text>
             <Text style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
               该操作需要逐笔授权。授权码绑定当前待办，一次性有效（10 分钟内），请抄写完成确认。
@@ -278,7 +278,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
                   setStepup(null);
                   await decide(s0.planId, true, "ai_plan", s0.typed.trim());
                 }}>
-                <Text style={{ color: "#fff" }}>确认并提交</Text>
+                <Text style={{ color: extraColors.white }}>确认并提交</Text>
               </TouchableOpacity>
             </View>
           </View>

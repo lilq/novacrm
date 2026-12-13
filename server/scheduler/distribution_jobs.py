@@ -83,3 +83,5 @@ def register(scheduler) -> None:  # noqa: ANN001 — APScheduler 实例（无公
         day_of_week="mon", hour=9, minute=5,
         max_instances=1, coalesce=True,
     )
+    from .report_jobs import register as _register_report  # AI_INSIGHT_GOVERNANCE：周报制品
+    _register_report(scheduler)

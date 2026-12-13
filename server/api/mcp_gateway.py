@@ -75,10 +75,15 @@ def _denied(code: str, status: int, message: str) -> JSONResponse:
 
 
 async def resolve_client(session, token: str) -> dict | None:
-    """token → client 台账行（sha256 查找；active 且未吊销才返回）。"""
+    """token → client 台账行（sha256 查找；active 且未吊销才返回）。
+
+    轮换宽限（AI_INSIGHT_GOVERNANCE_DESIGN §4.7）：新 token 生效后，旧 token 在
+    previous_expires_at 之前仍可解析；过期即失效，不保留长期旧凭证。
+    """
     row = (await session.execute(text(
         "SELECT id, client_id, subject_user_id, scopes, status, rate_limit_per_min, revoked_at "
-        "FROM sys_oauth_client WHERE client_secret_hash = :h"),
+        "FROM sys_oauth_client WHERE client_secret_hash = :h "
+        "   OR (previous_secret_hash = :h AND previous_expires_at > now())"),
         {"h": hash_token(token)})).mappings().first()
     if row is None or row["status"] != "active" or row["revoked_at"] is not None:
         return None

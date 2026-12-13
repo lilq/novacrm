@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.log import get_logger
 from infra.snowflake import new_id
+from modules.collection.prefilter import prefilter_item, should_drop, should_review
+from modules.identity.service import is_flag_value
 
 from .guard import screen_item
 
@@ -100,12 +102,20 @@ async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int,
     if kind_row is None:
         raise CollectionError("采集源不存在")
     new_n, review_n, flagged_n = 0, 0, 0
+    dropped_n = 0
+    prefilter_mode = await is_flag_value(tenant_id, "ff_prefilter")
     for it in items[:50]:  # 单次批量上限 50（防解析型 DoS 同口径）
         title = str(it.get("title") or "").strip()[:255]
         if not title:
             continue
         screened, inj_hits = screen_item({"title": title, "content": it.get("content")})
         taint = int(screened["taint"])
+        pf = prefilter_item(title, str(it.get("content") or ""))
+        if prefilter_mode == "on" and should_drop(pf):
+            dropped_n += 1
+            await log.awarning("collection item dropped by prefilter", tenant=tenant_id,
+                               source=source_id, rule=pf.get("rule_id"), title=title[:60])
+            continue
         if inj_hits:
             flagged_n += 1
             await log.awarning("collection item injection flagged", tenant=tenant_id,
@@ -114,6 +124,9 @@ async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int,
             "SELECT count(*) FROM collection_item WHERE tenant_id = :t AND source_id = :s "
             "AND title = :ti AND deleted_at IS NULL"), {"t": tenant_id, "s": source_id, "ti": title})).scalar()
         conf = compute_confidence(kind_row["kind"], it, duplicate=bool(dup))
+        # 预筛命中 review：强制进复核队列（不丢弃；shadow 只记录不生效）
+        if prefilter_mode == "on" and should_review(pf) and not dup:
+            conf = min(conf, CONF_THRESHOLD - 1)
         iid = new_id()
         await session.execute(text(
             "INSERT INTO collection_item (id, tenant_id, source_id, fetch_log_id, title, content, "
@@ -132,8 +145,8 @@ async def ingest_items(session: AsyncSession, tenant_id: int, person: tuple[int,
             review_n += 1
         else:
             new_n += 1
-    return {"items_new": new_n, "items_review": review_n, "injection_flagged": flagged_n,
-            "threshold": CONF_THRESHOLD}
+    return {"items_new": new_n, "items_review": review_n, "items_dropped": dropped_n,
+            "injection_flagged": flagged_n, "threshold": CONF_THRESHOLD}
 
 
 async def review_item(session: AsyncSession, tenant_id: int, person: tuple[int, str],

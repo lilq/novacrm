@@ -11,6 +11,7 @@ import { EmptyState } from "../components/ui";
 import { ApiError, apiGet, apiPost } from "../api/client";
 import { leadImportRowSchema } from "@nova/shared/schemas";
 import { colors, extraColors } from "../theme/tokens";
+import { AiReportsPanel } from "./AiReportsPanel";
 
 const money = (v: number | string | null | undefined) =>
   v == null || v === "" ? "-" : `${Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`;
@@ -49,6 +50,7 @@ export function ReportsScreen() {
   const [data, setData] = useState<ReportData | null>(null);
   const [period, setPeriod] = useState(String(new Date().getFullYear()));
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"builtin" | "ai">("builtin");
 
   const loadReport = useCallback(async (key: string, p: string) => {
     setError(null);
@@ -71,9 +73,21 @@ export function ReportsScreen() {
   return (
     <View style={{ flex: 1 }}>
       <View style={S.regBar}>
-        <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="周期(YYYY / YYYY-Qn / YYYY-MM)" value={period} onChangeText={setPeriod} />
-        <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => loadReport(current, period)}><Text style={{ color: extraColors.white, fontSize: 12 }}>查询</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.chip, mode === "builtin" && S.chipActive]} onPress={() => setMode("builtin")}>
+          <Text style={{ fontSize: 11, color: mode === "builtin" ? extraColors.white : extraColors.foregroundSoft }}>内置报表</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[S.chip, mode === "ai" && S.chipActive]} onPress={() => setMode("ai")}>
+          <Text style={{ fontSize: 11, color: mode === "ai" ? extraColors.white : extraColors.foregroundSoft }}>AI 周报</Text>
+        </TouchableOpacity>
+        {mode === "builtin" && (
+          <>
+            <TextInput style={[S.inlineInput, { flex: 1 }]} placeholder="周期(YYYY / YYYY-Qn / YYYY-MM)" value={period} onChangeText={setPeriod} />
+            <TouchableOpacity style={[S.btn, S.btnPrimary]} onPress={() => loadReport(current, period)}><Text style={{ color: extraColors.white, fontSize: 12 }}>查询</Text></TouchableOpacity>
+          </>
+        )}
       </View>
+      {mode === "ai" ? <AiReportsPanel /> : (
+      <>
       <View style={S.tabRowWrap}>
         {reports.map((r) => (
           <TouchableOpacity key={r.key} style={[S.chip, current === r.key && S.chipActive]} onPress={() => { setCurrent(r.key); loadReport(r.key, period); }}>
@@ -111,6 +125,8 @@ export function ReportsScreen() {
             </>
           )}
         </ScrollView>
+      )}
+      </>
       )}
     </View>
   );

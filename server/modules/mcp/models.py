@@ -50,6 +50,8 @@ class SysOauthClient(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     client_id: Mapped[str] = mapped_column(String(64), nullable=False)
     client_secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)  # sha256(token)
+    previous_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 轮换宽限
+    previous_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     subject_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # 绑定主体（权限=该用户）
     scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)  # 闭集 {"kb.read"}

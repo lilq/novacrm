@@ -516,7 +516,7 @@ export function AiQualityScreen() {
             {improvements == null ? <Text style={S.meta}>—</Text>
               : improvements.length === 0 ? <Text style={S.meta}>暂无改进闭环记录——Skill 修订走人工 PR 时不产生本记录</Text>
                 : improvements.map((it) => (
-                  <View key={it.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: "#f1f5f9" }}>
+                  <View key={it.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: extraColors.hairline }}>
                     <Text style={{ fontSize: 13, color: extraColors.foregroundSoft }}>
                       {it.skill_id ?? "—"}({IMPROVEMENT_STATUS[it.status] ?? it.status})
                       {"  "}{it.baseline_version ?? "—"} → {it.candidate_version ?? "—"}

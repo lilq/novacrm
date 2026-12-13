@@ -53,11 +53,23 @@ I0_FLAG_KEYS = [
     "ff_session_event_log",  # HM1 会话事件流三态：off | shadow | on（on 门槛 = shadow diff 率 <1% ×7 天）
     "ff_session_compact_summarize",  # HM10 LLM 压缩三态：off | shadow | on（默认 off；G3 摘要质量门后才可 on）
     "ff_workflow_ptc",  # HM12 PTC 编排（默认关：draft→approve→run 三段，子调用走 ToolRegistry 全治理）
+    # AI_INSIGHT_GOVERNANCE_DESIGN（洞察与报告治理）：全部默认关，按波次灰度
+    "ff_report_artifact",  # 报告制品：off 旧路径 / shadow 双写 / on 读新
+    "ff_ranking_v2",  # 可解释排序：off 旧顺序 / shadow 只记录 / on 生效
+    "ff_prefilter",  # 采集分层预筛：off / shadow 只记录 / on 生效
+    "ff_taxonomy_v2",  # 业务分类体系 v2（默认关）
+    "ff_batch_review",  # 批量复核清单（默认关）
+    "ff_report_publish",  # 报告外发治理（默认关）
+    "ff_contact_influence",  # 联系人影响力/决策链（默认关）
+    "ff_collab_metrics",  # 人机协作度量（默认关）
+    "ff_decision_ledger",  # 人工改判台账（默认关）
+    "ff_agent_manifest",  # 租户 Agent 入职文档（默认关）
 ]
 
-# 三态开关闭集（off/shadow/on 校验用；ff_runner_* 前缀 + 会话域三态键）
+# 三态开关闭集（off/shadow/on 校验用；ff_runner_* 前缀 + 会话域三态键 + 洞察治理三态键）
 TRISTATE_FLAG_KEYS = {"ff_runner_pydantic", "ff_run_event_log",
-                      "ff_session_event_log", "ff_session_compact_summarize"}
+                      "ff_session_event_log", "ff_session_compact_summarize",
+                      "ff_report_artifact", "ff_ranking_v2", "ff_prefilter"}
 
 
 async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:

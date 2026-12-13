@@ -31,3 +31,13 @@
 | `ff_session_event_log` | — | 是（off/shadow/on） |
 | `ff_session_compact_summarize` | — | 是（off/shadow/on） |
 | `ff_workflow_ptc` | — | 是（off/shadow/on） |
+| `ff_report_artifact` | — | 否（布尔） |
+| `ff_ranking_v2` | — | 否（布尔） |
+| `ff_prefilter` | — | 否（布尔） |
+| `ff_taxonomy_v2` | — | 否（布尔） |
+| `ff_batch_review` | — | 否（布尔） |
+| `ff_report_publish` | — | 否（布尔） |
+| `ff_contact_influence` | — | 否（布尔） |
+| `ff_collab_metrics` | — | 否（布尔） |
+| `ff_decision_ledger` | — | 否（布尔） |
+| `ff_agent_manifest` | — | 否（布尔） |

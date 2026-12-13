@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select as _select
@@ -109,6 +111,36 @@ async def list_clients(session: AsyncSession = Depends(provide_session),
 
 class RevokeBody(BaseModel):
     client_id: str
+
+
+@router.post("/clients/rotate")
+async def rotate_client(body: RevokeBody, session: AsyncSession = Depends(provide_session),
+                        principal: PrincipalContext = Depends(require_principal)):
+    """轮换 token：新 token 生效，旧 token 在 24h 宽限期内仍可用（避免客户端中断）。"""
+    if not await _tenant_admin(session, principal):
+        raise HTTPException(status_code=403, detail={"code": "AUTHZ.ROLE_REQUIRED",
+                                                     "message": "MCP client 管理仅租户管理员"})
+    uid, uname = actor_of(principal)
+    row = (await session.execute(_t(
+        "SELECT id, client_id, client_secret_hash, name, subject_user_id FROM sys_oauth_client "
+        "WHERE client_id = :c AND status = 'active' AND revoked_at IS NULL"),
+        {"c": body.client_id})).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "COMMON.NOT_FOUND"})
+    _, token = new_client_credential()
+    await session.execute(_t(
+        "UPDATE sys_oauth_client SET previous_secret_hash = client_secret_hash, "
+        "previous_expires_at = :exp, client_secret_hash = :h WHERE id = :id"),
+        {"exp": datetime.now(UTC) + timedelta(hours=24), "h": hash_token(token), "id": row["id"]})
+    await audit_write(session, principal.tenant_id, category="MCPGATEWAY", action="mcp_client.rotate",
+                      actor_id=uid, actor_name=uname, target_type="sys_oauth_client",
+                      target_id=body.client_id,
+                      before={"name": row["name"], "subject_user_id": str(row["subject_user_id"])},
+                      after={"grace_hours": 24})
+    await session.commit()
+    return {"code": "OK", "data": {"client_id": body.client_id, "token": token,
+                                   "previous_token_grace_hours": 24,
+                                   "note": "token 仅本次返回；旧 token 24h 后失效"}}
 
 
 @router.post("/clients/revoke")

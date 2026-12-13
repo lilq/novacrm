@@ -20,9 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from infra.db import provide_session
 from modules.crm.models import CrmActivity, CrmCustomer, CrmLead, CrmTask
+from modules.insights.scoring import apply_brief_scores
 from ..deps import require_principal
 from .flags import is_flag_on
-from modules.identity.service import PrincipalContext
+from modules.identity.service import PrincipalContext, is_flag_value
 
 router = APIRouter(prefix="/brief", tags=["brief"])
 
@@ -60,6 +61,7 @@ async def daily_brief(session: AsyncSession = Depends(provide_session), principa
             "type": "overdue_task", "obj_type": "task", "obj_id": t.id,
             "title": t.title, "reason": f"任务已逾期 {_days(now - t.deadline)} 天（期限 {t.deadline:%m-%d}）",
             "suggestion": "今天完成或改期，避免持续红牌",
+            "_features": {"days_overdue": _days(now - t.deadline)},
         })
 
     # 2. 线索超 3 天未跟进（待处理/跟进中）
@@ -82,6 +84,7 @@ async def daily_brief(session: AsyncSession = Depends(provide_session), principa
             "type": "lead_due", "obj_type": "lead", "obj_id": l.id,
             "title": l.project_name, "reason": f"{status_name}线索已 {_days(now - base)} 天未跟进",
             "suggestion": "电话回访并记录跟进（跟进后自动刷新跟进时间）",
+            "_features": {"days_since_touch": _days(now - base)},
         })
         if len(items) >= MAX_ITEMS:
             break
@@ -120,6 +123,7 @@ async def daily_brief(session: AsyncSession = Depends(provide_session), principa
             "title": obj_name_map[key],
             "reason": f"跟进承诺已到期（约定 {a.next_time:%m-%d %H:%M}）：{(a.content or '')[:40]}",
             "suggestion": "兑现或改期承诺，并记录本次沟通",
+            "_features": {"days_overdue": _days(now - a.next_time)},
         })
 
     # 4. 客户 30 天未联系
@@ -137,6 +141,7 @@ async def daily_brief(session: AsyncSession = Depends(provide_session), principa
             "type": "customer_stale", "obj_type": "customer", "obj_id": c.id,
             "title": c.customer_name, "reason": f"客户已 {max(1, _days(now - c.last_time))} 天未联系",
             "suggestion": "例行回访维护客情（公海规则 30 天无跟进入池，先跟进保持有）",
+            "_features": {"days_since_touch": max(1, _days(now - c.last_time))},
         })
 
     # 5. 公海领取提示（在池 >0 且未达在手 50 上限）
@@ -162,5 +167,9 @@ async def daily_brief(session: AsyncSession = Depends(provide_session), principa
             "suggestion": "到公海（P05）领取，保持线索储备",
         })
 
+    ranking = await is_flag_value(tid, "ff_ranking_v2")
+    if ranking in ("on", "shadow"):
+        items = apply_brief_scores(items, now=now, sort=(ranking == "on"))
     return {"code": "OK", "data": items[:MAX_ITEMS], "generated_at": now,
+            "ranking": ranking if ranking in ("on", "shadow") else "off",
             "note": "确定性规则聚合（原则 12），LLM 建议随 A3 简报技能叠加"}

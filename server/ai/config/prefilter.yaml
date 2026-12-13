@@ -1,0 +1,26 @@
+# 采集分层预筛（AI_INSIGHT_GOVERNANCE_DESIGN §4.4）
+# 边界：只决定排队/优先级/是否进入 LLM，不决定权限、不决定业务写入。
+version: "2026-12"
+default_action: review
+rules:
+  - id: tender
+    strong: ["招标", "采购", "投标", "询价", "竞争性磋商", "中标", "成交公告", "预算"]
+    weak: ["项目", "公告", "截止", "报名", "资格"]
+    negative: ["招聘", "培训", "广告", "招商加盟", "促销"]
+    min_strong: 1
+    min_total: 2
+    action: pass
+  - id: competitor
+    strong: ["竞品", "竞争对手", "市场份额", "产品发布", "战略合作"]
+    weak: ["融资", "合作", "渠道", "客户案例"]
+    negative: ["抽奖", "促销", "招聘"]
+    min_strong: 1
+    min_total: 2
+    action: review
+  - id: policy
+    strong: ["政策", "新规", "标准", "征求意见稿", "办法", "条例"]
+    weak: ["解读", "通知", "发布"]
+    negative: ["培训", "广告"]
+    min_strong: 1
+    min_total: 2
+    action: review

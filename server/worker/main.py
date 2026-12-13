@@ -35,6 +35,7 @@ from .broker import FILE_QUEUE, batch_broker, broker, file_broker, standard_brok
 # EV5/EV7 任务注册副作用（taskiq task 装饰器在 import 时绑定 broker；任务体见各自模块）
 from .evolution_tasks import skill_evolution_weekly  # noqa: F401,E402
 from .rollout_tasks import skill_rollout_guard  # noqa: F401,E402
+from .report_tasks import generate_weekly_report_for_tenant  # noqa: F401,E402
 PARSE_TIMEOUT_S = 600       # 单个解析类任务时长上限（防解析型 DoS）
 POOL_WAIT_S = 600           # 本地池打满时「排队中」的最长等待（〔D44〕：只排队，不溢出云端）
 EXTRACT_TIMEOUT_S = 180     # 记忆抽取时长上限（一次结构化抽取 + 候选校验；超时即失败，不占隔离队列）

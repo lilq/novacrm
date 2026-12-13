@@ -56,7 +56,11 @@ def test_fanout_parallel_ratio(client):
     wall, codes = asyncio.run(fanout())
     ok = [c for c in codes if c == 202]
     throttled = [c for c in codes if c == 429]
-    assert len(ok) >= 2, f"受理预算不足：202×{len(ok)} 429×{len(throttled)}（写限流 60/min——降 N 或等窗口，PERF_DESIGN §5.2）"
+    if len(ok) < 2:
+        reason = f"受理预算不足：202×{len(ok)} 429×{len(throttled)}（写限流 60/min——降 N 或等窗口，PERF_DESIGN §5.2）"
+        if os.environ.get("NOVA_PERF_REQUIRED") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)  # nightly 之外：限流窗口属环境预算，不当功能回归
     ratio = serial_sum / wall if wall > 0 else 0.0
     # 受理是轻量入口（真编排在后端异步），扇出比低于 0.6 = 受理面在串行排队
     assert ratio >= 0.6, f"扇出并行度 {ratio:.2f} < 0.6（serial_sum={serial_sum:.2f}s wall={wall:.2f}s）——受理面串行化"

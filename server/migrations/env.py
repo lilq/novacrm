@@ -17,6 +17,11 @@ from infra.db import Base  # noqa: E402
 import infra.credentials  # noqa: E402,F401  HM8 凭证存表 sys_credential
 import modules.identity.models  # noqa: E402,F401
 import modules.crm.models  # noqa: E402,F401
+import modules.crm.influence_models  # noqa: E402,F401  # 联系人影响力派生
+import modules.report.models  # noqa: E402,F401  # 报告制品/版本/发布尝试
+import modules.review.models  # noqa: E402,F401  # 批量复核
+import modules.insights.governance_models  # noqa: E402,F401  # provenance / 改判台账
+import modules.agent_manifest.models  # noqa: E402,F401  # 租户 Agent 入职文档
 import ai.ledger  # noqa: E402,F401  # AI 记账表（2026-11-22 从 modules/ai_support 迁入 ai/ 域）
 import infra.outbox  # noqa: E402,F401  # 事务性 outbox domain_events
 import rules.models  # noqa: E402,F401  # rule_job_log

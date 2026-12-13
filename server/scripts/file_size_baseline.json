@@ -21,7 +21,7 @@
   "modules/memory/service.py": 904,
   "modules/perf/service.py": 744,
   "modules/security/service.py": 501,
-  "packages/api-client/src/generated.ts": 18933,
+  "packages/api-client/src/generated.ts": 19494,
   "scheduler/main.py": 1138,
   "worker/trigger_tasks.py": 1050
 }
