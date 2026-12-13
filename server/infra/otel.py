@@ -240,11 +240,11 @@ def shutdown_otel() -> None:
     if provider is not None:
         try:
             provider.force_flush(timeout_millis=5000)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         try:
             provider.shutdown()
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
 
@@ -356,7 +356,7 @@ def span_trace_id(span) -> str | None:  # noqa: ANN001
         ctx = span.get_span_context()
         if ctx is not None and getattr(ctx, "trace_id", 0):
             return trace.format_trace_id(ctx.trace_id)
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return None
 
@@ -378,7 +378,7 @@ def mark_span_error(span, exc: BaseException) -> None:  # noqa: ANN001
         from opentelemetry.trace import Status, StatusCode
 
         span.set_status(Status(StatusCode.ERROR, str(exc)[:200]))
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
 

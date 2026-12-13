@@ -113,7 +113,7 @@ def main() -> int:
             from modules.trigger.engine import load_rules as _load_rules
 
             code_agent_uses |= {r["agent_id"] for r in _load_rules()}
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         # AGENT_ID / AUTHOR_AGENT 常量形式（copilot.py、memory/extract.py、nl2sql/catalog.py）
         for py in SERVER.rglob("*.py"):
@@ -307,6 +307,128 @@ def main() -> int:
             banned.append(rel)
     if banned:
         problems.append(f"模型端点字面量出现在业务代码（只允许引用路由键，A-04）：{sorted(banned)}")
+
+    # HM2/HM4/HM5/HM6/HM9（AI_HARNESS_MIGRATION_DESIGN §2）：runlog kind 闭集基线——
+    # 闭集扩容必须显式更新本基线（防止「顺手加 kind」绕过契约主版本递增）。
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.runlog.events import EVENT_KINDS
+
+        _KIND_BASELINE = {
+            "RUN_STARTED", "RUN_COMPLETED", "RUN_FAILED", "RUN_INTERRUPTED", "RUN_RESUMED",
+            "INTENT_CLASSIFIED", "INTENT_VERIFIED", "PROPOSAL_CREATED", "TOOL_CALLED",
+            "TOOL_RESULT", "PLAN_LIFECYCLE", "DELEGATION", "ARTIFACT_WRITTEN", "EVAL_VERDICT",
+            "STATE_DELTA", "LLM_ATTEMPT", "REQUEST_HEADER", "STREAM_INTERRUPTED",
+            "LOOP_BREAK", "FANOUT_SETTLE",
+        }
+        unexpected = sorted(set(EVENT_KINDS) - _KIND_BASELINE)
+        missing = sorted(_KIND_BASELINE - set(EVENT_KINDS))
+        if unexpected:
+            problems.append(f"runlog kind 闭集出现未登记基线的 kind（须契约主版本递增 + 更新基线）：{unexpected}")
+        if missing:
+            problems.append(f"runlog kind 闭集缺基线 kind（疑似误删）：{missing}")
+    except Exception as exc:
+        problems.append(f"runlog kind 闭集基线机检: {exc}")
+
+    # HM8 凭证引用模式：ai/config/*.yaml 的凭证字段禁止明文——只允许
+    # `$ENV:VAR` / `$REF:name` 引用或裸大写环境变量名（旧形态兼容）。
+    try:
+        import yaml as _yaml
+
+        _CRED_KEY_SUFFIXES = ("api_key", "secret", "token", "password")
+        for yml in sorted((SERVER / "ai" / "config").glob("*.yaml")):
+            data = _yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
+            stack = [("", data)]
+            while stack:
+                path, node = stack.pop()
+                if isinstance(node, dict):
+                    for k, v in node.items():
+                        stack.append((f"{path}.{k}" if path else str(k), v))
+                elif isinstance(node, list):
+                    for i, v in enumerate(node):
+                        stack.append((f"{path}[{i}]", v))
+                else:
+                    key = path.rsplit(".", 1)[-1].split("[")[0].lower()
+                    if key.endswith(_CRED_KEY_SUFFIXES) or key in ("apikey",):
+                        val = str(node)
+                        looks_ref = (val.startswith("$ENV:") or val.startswith("$REF:")
+                                     or (val.isupper() and val.replace("_", "").isalnum()))
+                        if val and not looks_ref:
+                            problems.append(
+                                f"凭证字段疑似明文（HM8：只允许 $ENV:/$REF: 引用或大写环境变量名）"
+                                f"{yml.name}:{path}")
+    except Exception as exc:
+        problems.append(f"凭证引用形态机检: {exc}")
+
+    # HM1 会话事件流：kind 闭集基线 + 单一写入咽喉（直接 INSERT/ORM 引用只允许 recorder 与模型定义）
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.runlog.session_recorder import SESSION_EVENT_KINDS
+
+        _SESSION_KIND_BASELINE = {
+            "SESSION_START", "USER_MESSAGE", "ASSISTANT_MESSAGE", "ASSISTANT_ATTEMPT",
+            "TOOL_CALL", "TOOL_RESULT", "SYSTEM_NOTE", "SESSION_SUMMARY",
+            "SESSION_END", "SESSION_FORK",
+        }
+        unexpected = sorted(set(SESSION_EVENT_KINDS) - _SESSION_KIND_BASELINE)
+        missing = sorted(_SESSION_KIND_BASELINE - set(SESSION_EVENT_KINDS))
+        if unexpected:
+            problems.append(f"会话事件 kind 闭集出现未登记基线的 kind（须更新基线）：{unexpected}")
+        if missing:
+            problems.append(f"会话事件 kind 闭集缺基线 kind（疑似误删）：{missing}")
+        bypass = []
+        for py in SERVER.rglob("*.py"):
+            rel = py.relative_to(SERVER).as_posix()
+            if rel.startswith(("tests/", "migrations/", "scripts/")):
+                continue
+            if rel in ("ai/runlog/session_recorder.py", "ai/ledger.py"):
+                continue
+            if "AiSessionEvent" in py.read_text(encoding="utf-8", errors="replace"):
+                bypass.append(rel)
+        if bypass:
+            problems.append(
+                f"AiSessionEvent 被咽喉之外引用（HM1 单一写入咽喉 = SessionEventRecorder）：{sorted(bypass)}")
+    except Exception as exc:
+        problems.append(f"会话事件闭集/咽喉机检: {exc}")
+
+    # HM3 守卫管线顺序基线：阶段步骤顺序受机检保护——「先放行后否决」类漏洞在 CI 阻断
+    try:
+        if str(SERVER) not in sys.path:
+            sys.path.insert(0, str(SERVER))
+        from ai.tools.registry import (
+            APPROVAL_PIPELINE_ORDER, EXECUTE_PIPELINE_ORDER, GUARD_PIPELINE_ORDER,
+            PIPELINE_STAGE_ORDER, POST_PIPELINE_ORDER, PRE_PIPELINE_ORDER,
+        )
+
+        _PIPELINE_BASELINE = {
+            "PIPELINE_STAGE_ORDER": ("pre", "guard", "approval", "execute", "post"),
+            "PRE_PIPELINE_ORDER": ("taint_snapshot", "registry_lookup", "run_blacklist",
+                                   "skill_tools_allow", "config_pre_checkers"),
+            "GUARD_PIPELINE_ORDER": ("decision_four_source", "args_normalize_validate",
+                                     "handler_bound"),
+            "APPROVAL_PIPELINE_ORDER": ("auto_write_gate", "idempotency_valkey_fast_path",
+                                        "idempotency_db_reserve"),
+            "EXECUTE_PIPELINE_ORDER": ("concurrency_lock", "timeout_guard", "exception_dispatch"),
+            "POST_PIPELINE_ORDER": ("taint_writeback", "field_policies", "spill_large_result",
+                                    "idempotency_complete", "audit_executed"),
+        }
+        actual = {
+            "PIPELINE_STAGE_ORDER": tuple(PIPELINE_STAGE_ORDER),
+            "PRE_PIPELINE_ORDER": tuple(PRE_PIPELINE_ORDER),
+            "GUARD_PIPELINE_ORDER": tuple(GUARD_PIPELINE_ORDER),
+            "APPROVAL_PIPELINE_ORDER": tuple(APPROVAL_PIPELINE_ORDER),
+            "EXECUTE_PIPELINE_ORDER": tuple(EXECUTE_PIPELINE_ORDER),
+            "POST_PIPELINE_ORDER": tuple(POST_PIPELINE_ORDER),
+        }
+        for key, expected in _PIPELINE_BASELINE.items():
+            if actual[key] != expected:
+                problems.append(
+                    f"守卫管线顺序变更：{key} 与基线不一致（顺序即安全，HM3——"
+                    f"基线 {expected}，实际 {actual[key]}；确认意图后更新 check_contracts 基线）")
+    except Exception as exc:
+        problems.append(f"守卫管线顺序基线机检: {exc}")
 
     if problems:
         print(f"check_contracts: FAIL（{len(problems)} 处）")

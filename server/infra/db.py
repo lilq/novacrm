@@ -104,19 +104,19 @@ def pool_stats() -> dict:
     out = {"size": 0, "checkedout": 0, "checkedin": 0, "overflow": 0}
     try:
         out["size"] = int(pool.size())
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     try:
         out["checkedout"] = int(pool.checkedout())
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     try:
         out["checkedin"] = int(pool.checkedin())
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     try:
         out["overflow"] = int(pool.overflow())
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return out
 

@@ -94,7 +94,7 @@ async def main() -> int:
                             applied.append(a.get("action_id") or "")
                         elif a.get("action_id") and (r.json().get("data") or {}).get("auto_applied"):
                             applied.append(a["action_id"])
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
 
         await asyncio.gather(*(auto_one(i) for i in range(args.auto)))

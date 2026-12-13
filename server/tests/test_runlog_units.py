@@ -10,12 +10,13 @@ import pytest
 
 from ai.runlog.checks import EventRejected, run_checkers
 from ai.runlog.events import (
-    KIND_ARTIFACT_WRITTEN, KIND_DELEGATION, KIND_EVAL_VERDICT, KIND_INTENT_CLASSIFIED,
-    KIND_PROPOSAL_CREATED, KIND_RUN_COMPLETED, KIND_RUN_FAILED, KIND_RUN_INTERRUPTED,
-    KIND_RUN_RESUMED, KIND_RUN_STARTED, KIND_STATE_DELTA, EVENT_KINDS, Event,
-    EventPayloadNotJsonNative, assert_json_native,
+    KIND_ARTIFACT_WRITTEN, KIND_DELEGATION, KIND_EVAL_VERDICT, KIND_FANOUT_SETTLE,
+    KIND_INTENT_CLASSIFIED, KIND_LLM_ATTEMPT, KIND_LOOP_BREAK, KIND_PROPOSAL_CREATED,
+    KIND_REQUEST_HEADER, KIND_RUN_COMPLETED, KIND_RUN_FAILED, KIND_RUN_INTERRUPTED,
+    KIND_RUN_RESUMED, KIND_RUN_STARTED, KIND_STATE_DELTA, KIND_STREAM_INTERRUPTED,
+    EVENT_KINDS, Event, EventPayloadNotJsonNative, assert_json_native,
 )
-from ai.runlog.fold import detect_write_ambiguity, fold_events
+from ai.runlog.fold import STATUS_COMPLETED, detect_write_ambiguity, fold_events
 from ai.runlog.recorder import InMemoryRunLog, RunRecorder
 from ai.runlog.trace import build_trace
 
@@ -36,9 +37,31 @@ def _recorder(log: InMemoryRunLog, *, backend: str = "shadow", **kw) -> RunRecor
 # ── events（M10 / kind 闭集）───────────────────────────────────────────────
 
 def test_event_kind_closed_set():
-    assert len(EVENT_KINDS) == 15
+    assert len(EVENT_KINDS) == 20  # v2 闭集：v1 15 种 + HM2/HM4/HM5/HM6/HM9 扩容 5 种
     with pytest.raises(ValueError):
         _ev(1, "NOT_A_KIND")
+
+
+def test_fold_v2_diagnostic_kinds():
+    """v2 诊断区（HM2/HM4/HM5/HM6/HM9）：只进 RunView 诊断字段，永不进模型历史面。"""
+    events = [
+        _ev(1, KIND_RUN_STARTED, {}),
+        _ev(2, KIND_REQUEST_HEADER, {"route_key": "router.classify", "tool_schema_set_hash": "abc"}),
+        _ev(3, KIND_LLM_ATTEMPT, {"outcome": "retryable_error", "error_class": "rate_limited"}),
+        _ev(4, KIND_LLM_ATTEMPT, {"outcome": "ok", "tokens_in": 10, "tokens_out": 5}),
+        _ev(5, KIND_LOOP_BREAK, {"tool": "kb.search", "dup_count": 5}),
+        _ev(6, KIND_STREAM_INTERRUPTED, {"delivered_chars": 120, "chunks": 8}),
+        _ev(7, KIND_FANOUT_SETTLE, {"fanout_id": "f1", "total": 3, "ok": 2, "failed": 1}),
+        _ev(8, KIND_RUN_COMPLETED, {}),
+    ]
+    view = fold_events(events)
+    assert len(view.request_headers) == 1 and view.request_headers[0]["route_key"] == "router.classify"
+    assert len(view.llm_attempts) == 2
+    assert len(view.loop_breaks) == 1 and view.loop_breaks[0]["tool"] == "kb.search"
+    assert len(view.stream_interrupts) == 1
+    assert len(view.fanouts) == 1 and view.fanouts[0]["failed"] == 1
+    assert view.degraded is True  # 任一失败/中断/熔断 → degraded（诚实口径）
+    assert view.status == STATUS_COMPLETED
 
 
 def test_json_native_rejects_silent_repr():

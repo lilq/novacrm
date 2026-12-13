@@ -243,7 +243,7 @@ async def run_capture(
     # 写失败同样降级（上面读已降级）：本条成功已成立，只损失 24h 内的重放去重。
     try:
         await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return out
 

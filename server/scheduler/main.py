@@ -327,7 +327,7 @@ async def memory_outbox_job() -> dict:
     if full:
         try:
             await get_valkey().set("memory:outbox:last_full_scan", str(time.time()), ex=900)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
     dispatched, failed = 0, 0
     for tid in tenants:
@@ -365,7 +365,7 @@ async def memory_outbox_job() -> dict:
             await session.commit()
             try:
                 await get_valkey().srem("memory:outbox:tenants", str(tid))
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
     if dispatched or failed:
         log.info("memory outbox dispatched", ok=dispatched, failed=failed)

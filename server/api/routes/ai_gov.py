@@ -524,7 +524,7 @@ async def global_search(q: str, limit: int = 10,
         for h in kb_out.get("hits") or []:
             out.append({"kind": "kb", "id": h.get("chunk_id"), "title": h.get("title"),
                         "quote": (h.get("quote") or "")[:80]})
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # KB 不可用 → 结构化对象结果仍返回（降级不静默在 kb 层有 refused 标记）
     return {"code": "OK", "data": {"items": out[:limit], "q": q}}
 

@@ -55,7 +55,7 @@ async def _quarantine_persist(server_id: int) -> None:
             await conn.execute(text(
                 "UPDATE ai_mcp_server SET status = 'quarantined', quarantine_reason = "
                 "'工具面指纹漂移（behavior 变更未经平台复审）' WHERE id = :sid"), {"sid": server_id})
-    except Exception as exc:  # 隔离写失败不阻断「拒调用」主语义——留告警供运维补偿
+    except Exception as exc:  # 隔离写失败不阻断「拒调用」主语义——留告警供运维补偿  # noqa: BLE001
         await log.aerror("mcp quarantine persist failed（隔离态未落库）", server=server_id, error=str(exc))
 
 
@@ -163,3 +163,52 @@ async def call_tool(session: AsyncSession, *, tenant_id: int, server_id: int,
     import asyncio
 
     return await asyncio.wait_for(_once(), timeout=timeout_s)
+
+
+# ── HM13 多 MCP 连接器：前缀消歧（AI_HARNESS_MIGRATION_DESIGN §5.3）────────────
+# MCP 2026-07-28 规范要点（AI_TOOLS_MCP_DESIGN §2 已登记）：聚合多 Server 需前缀消歧
+# （serverInfo.name 不保证唯一）。暴露面形态：`mcp_{alias}_{tool}`；alias 为平台登记的
+# 短名（小写字母数字 ≤24，不含下划线），与 DB server_id 经 ai_mcp_server.alias 映射。
+# v1 落地 = 命名契约 + 解析助手（多 server 挂载时 handler 侧按本契约展开工具面）。
+
+MCP_TOOL_PREFIX = "mcp_"
+MCP_ALIAS_MAX = 24
+
+import re as _re
+
+_ALIAS_RE = _re.compile(r"^[a-z][a-z0-9]{0,%d}$" % (MCP_ALIAS_MAX - 1))
+
+
+def is_valid_alias(alias: str) -> bool:
+    return bool(_ALIAS_RE.match(alias or ""))
+
+
+def prefixed_tool_name(server_alias: str, tool_name: str) -> str:
+    """`alias + tool` → `mcp_{alias}_{tool}`（tool 内部下划线保留；非法 alias 拒绝）。"""
+    if not is_valid_alias(server_alias):
+        raise McpError(
+            f"非法 server alias: {server_alias!r}（小写字母数字 ≤{MCP_ALIAS_MAX}，不含下划线——"
+            "保证 mcp_<alias>_<tool> 首个 `_` 即分隔点，无歧义）")
+    tool = str(tool_name or "").strip()
+    if not _re.match(r"^[A-Za-z0-9_.-]{1,128}$", tool):
+        raise McpError(f"非法 MCP 工具名: {tool_name!r}")
+    return f"{MCP_TOOL_PREFIX}{server_alias}_{tool}"
+
+
+def split_prefixed_tool_name(name: str) -> tuple[str, str] | None:
+    """`mcp_{alias}_{tool}` → (alias, tool)；非前缀形态返回 None（不猜）。"""
+    if not name.startswith(MCP_TOOL_PREFIX):
+        return None
+    rest = name[len(MCP_TOOL_PREFIX):]
+    if "_" not in rest:
+        return None
+    alias, tool = rest.split("_", 1)
+    if not is_valid_alias(alias) or not tool:
+        return None
+    return alias, tool
+
+
+__all__ = [  # noqa: F822 —— 追加导出（既有 __all__ 若存在则由下方守护）
+    "MCP_TOOL_PREFIX", "MCP_ALIAS_MAX", "is_valid_alias",
+    "prefixed_tool_name", "split_prefixed_tool_name",
+]

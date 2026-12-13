@@ -849,6 +849,86 @@ tools:
         derived_id: {type: string}
         recalc: {type: boolean}
     audit: {record_effect_decided: true}
+  # ── HM2 子代理控制面（AI_HARNESS_MIGRATION_DESIGN §4.2）────────────────────
+  # 权限 ai.run.read / ai.run.manage 默认无角色授予（fail-closed）——管理员按需在 RBAC 开放；
+  # agent_interrupt 为 AUTO_WRITE：走四源交集 + 幂等 + 审计全链，禁止绕过。
+  - id: agent_list
+    description: 列出本 run 的委派子任务列表（状态投影：0=running 1=ok 2=failed 3=interrupted）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ai.run.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 15000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [parent_run_id]
+      properties:
+        parent_run_id: {type: string, description: "M0 父 run id"}
+    result_schema:
+      properties:
+        children: {type: array}
+        active_count: {type: integer}
+    audit: {record_effect_decided: true}
+  - id: agent_wait
+    description: 等待指定委派子任务落终态（轮询；最长 30s，超时返回当前态不阻塞 run）
+    effect: READ
+    effect_source: code
+    effect_policy: {}
+    required_permission: ai.run.read
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: READ
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [parent_run_id, child_run_id]
+      properties:
+        parent_run_id: {type: string}
+        child_run_id: {type: string}
+        timeout_s: {type: integer, description: "1-30，缺省 20"}
+    result_schema:
+      properties:
+        child: {type: object}
+        timeout: {type: boolean}
+    audit: {record_effect_decided: true}
+  - id: agent_interrupt
+    description: 中断指定委派子任务（CONFIRM_WRITE：走 Plan 人确认——ADR-005 红线，模型不得自动中断；HTTP 面同样落审计）
+    effect: CONFIRM_WRITE
+    effect_source: code
+    effect_policy: {}
+    required_permission: ai.write
+    trust_class: business_record
+    result_provenance: single
+    max_effect_cap: CONFIRM_WRITE
+    protected_fields: []
+    field_policies: {}
+    idempotency: {key: run_id+tool+args_hash, ttl_hours: 24}
+    concurrency: null
+    timeout_ms: 30000
+    queue_class: interactive
+    max_result_bytes: 1048576
+    args_schema:
+      required: [child_run_id]
+      properties:
+        child_run_id: {type: string, description: "要中断的子 run id"}
+    result_schema:
+      properties:
+        ok: {type: boolean}
+        marked: {type: boolean}
+    audit: {record_effect_decided: true}
 # v1 已注册集（BUILD_ARCHITECTURE §7.2）——随迭代逐个补充完整 ToolSpec 条目：
 #   I1: crm.lead.read / crm.lead.update(proposal) / crm.customer.read / crm.opportunity.read
 #   I4: crm.activity.create / crm.task.create / crm.opportunity.update(proposal)

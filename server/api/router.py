@@ -6,10 +6,10 @@ from infra import llm_gateway
 from modules.identity.service import is_flag_on
 
 from . import tool_handlers  # I4 组装层：业务 handler 注入 ai Tool Registry（ai/ 不 import modules，G0-2 边界）
-from .routes import (ai_gov, ai_skills, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
+from .routes import (ai_gov, ai_sessions, ai_skills, approval, auth, bid, files, health, crm_routes, tasks, org, flags, audit, inbox,
                      fields_flow, pool, brief, kb, copilot, group, i7_business, nl2sql, memory, extract,
                      draft_message, collection, ops_ai, insights_ai, delegation, quality_report,
-                     mcp, mcp_server_admin, workflows, ui, voice, internal_eval, security)
+                     mcp, mcp_server_admin, workflows, ui, voice, internal_eval, security, workflow_ptc)
 
 tool_handlers.register_all()  # 启动即绑定；ToolSpec 契约漂移在 registry 内 fail-closed
 
@@ -31,6 +31,8 @@ api_router.include_router(pool.router)
 api_router.include_router(brief.router)
 api_router.include_router(kb.router)
 api_router.include_router(copilot.router)
+api_router.include_router(ai_sessions.router)  # HM1 会话透明面：事件回放 + fork 分支
+api_router.include_router(workflow_ptc.router)  # HM12 PTC 编排：draft→approve→run（默认关）
 api_router.include_router(ai_gov.router)
 api_router.include_router(ai_skills.router)  # W3 Skill 生命周期/租户 overlay（平台运营 + 租户管理员）
 api_router.include_router(approval.router)

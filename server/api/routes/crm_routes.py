@@ -843,7 +843,7 @@ async def ai_action_confirm(action_id: str, body: AiConfirmBody, session: AsyncS
             raise
         except HTTPException:
             raise
-        except Exception:
+        except Exception:  # noqa: S110
             pass  # skill 加载失败不阻塞确认执行（cap 源退化为未启用；tool 声明档仍是硬顶）
         try:
             # 人确认执行：AUTO_WRITE 工具按 CONFIRM_WRITE 请求（不再视为自动写）
@@ -1055,7 +1055,7 @@ async def ai_agents(principal: PrincipalContext = Depends(require_principal)):
             try:
                 ep = resolve_route(a["route_keys"][0])
                 item["endpoint"] = f"{ep['endpoint_id']}（{ep.get('provider', '')}）"
-            except Exception:
+            except Exception:  # noqa: S110
                 pass  # 端点不可解析（如未登记）→ 不展示，不阻塞名册
         data.append(item)
     return {"code": "OK", "data": data}

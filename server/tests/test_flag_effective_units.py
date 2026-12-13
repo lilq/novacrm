@@ -58,7 +58,7 @@ async def _set_platform_flag(flag_key: str, value: str) -> None:
     try:
         await v.delete(f"flag:{TENANT}:{flag_key}")
         await v.delete(f"flag:None:{flag_key}")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
 

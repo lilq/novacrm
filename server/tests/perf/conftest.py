@@ -45,6 +45,6 @@ def client():
         for key in ("ff_tools", "ff_nl2sql", "ff_rag", "ff_bid"):
             try:
                 c.post(f"{BASE}/flags/set", json={"flag_key": key, "enabled": True}, timeout=10)
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
         yield c

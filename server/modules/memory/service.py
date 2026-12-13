@@ -285,7 +285,7 @@ async def commit_candidates(session: AsyncSession, *, p: PrincipalContext, run_i
         try:  # 单 run 抽取 ≤1 次（幂等键 run_id）
             if not await get_valkey().set(f"memory:extract:{p.tenant_id}:{run_id}", "1", ex=EXTRACT_LOCK_TTL_S, nx=True):
                 return {**stats, "skipped": "already_extracted"}
-        except Exception:
+        except Exception:  # noqa: S110
             pass  # 缓存不可用：由 value_hash 唯一约束与近重复合并兜底
     # 〔MM45〕状态截断占比超阈值期间记忆只进 proposed：抽取所依据的状态可能残缺，「错记比漏记代价大」。
     # 口径与 scheduler 守卫同源（llm_calls.state_truncated）
@@ -664,7 +664,7 @@ async def search(session: AsyncSession, *, p: PrincipalContext, anchors: list[di
                 for x in extra:
                     merged.setdefault(x["id"], {**x, "graph_expanded": True})
                 out = sorted(merged.values(), key=lambda x: (not x["pinned"], -x["score"]))
-        except Exception:  # 图扩展失败不阻断主检索（降级在日志面）
+        except Exception:  # 图扩展失败不阻断主检索（降级在日志面）  # noqa: S110
             pass
     return out[:max(k, 1)]
 
@@ -687,7 +687,7 @@ async def mark_cited(session: AsyncSession, tenant_id: int, memory_ids: list[int
         if spec is not None and spec.get("enabled") is not False:
             try:
                 r.expires_at = expires_at_for(spec, r.valid_to, now)
-            except Exception:  # 键配置异常：只记使用，不续期
+            except Exception:  # 键配置异常：只记使用，不续期  # noqa: S110
                 pass
         r.use_count = int(r.use_count or 0) + 1
         r.last_used_at = now

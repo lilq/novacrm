@@ -85,6 +85,34 @@ class AiRunEvent(Base, TenantMixin, AuditMixin):
     trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)  # B-G03 第四处同值
 
 
+class AiSessionEvent(Base, TenantMixin, AuditMixin):
+    """AI 会话事件（HM1，AI_HARNESS_MIGRATION_DESIGN §3.1）：copilot 会话交互史的
+    append-only 唯一事实源——LLM 历史从本表纯函数派生（session_fold.derive_messages），
+    压缩 = surface replace 遮蔽不删除，fork = 前缀继承。
+
+    与 ai_run_events 分工：run 管执行重建，session 管对话连续性/可回放/可审计。
+    会话正文属业务数据允许入库（截断口径 user 4000 / assistant 8000 字符），
+    行级 data_class 标记 + RLS；应用角色仅 INSERT/SELECT（权限级 append-only，
+    与 ai_run_events 同款）。写入单一咽喉 SessionEventRecorder（check_contracts 断言无旁路）。
+    """
+
+    __tablename__ = "ai_session_events"
+    __table_args__ = (
+        Index("uq_ai_session_events_session_seq", "session_id", "seq", unique=True),
+        Index("ix_ai_session_events_tenant_session",
+              "tenant_id", "membership_id", "session_id", "seq"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    membership_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # 会话归属成员
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False)  # 会话标识（路由层口径 ≤64）
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)  # 会话内单调递增（fork 前缀寻址键）
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)  # 闭集见 runlog/session_recorder.py
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    data_class: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)  # 行级密级（留存策略输入）
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+
+
 class AiAction(Base, TenantMixin, AuditMixin):
     """v1 AI 动作账本（ADR-006/019）：I0 空骨架；kind=plan 在 I5 迁入 ai_plan。
 
@@ -205,6 +233,10 @@ class LlmCall(Base):
     # AI_DESIGN §8.3：降级不是异常路径，必须单独度量——fallback 生效的调用落 degraded 与原因
     degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     degraded_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # HM9（AI_HARNESS_MIGRATION_DESIGN §2.4）流式中断定格：True=客户端断开/已交付中断，
+    # 已交付前缀诚实记账；delivered_chars=已交付字符数（成本告知面与真实交付一致）
+    interrupted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    delivered_chars: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     gmt_create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=utcnow)
 
 

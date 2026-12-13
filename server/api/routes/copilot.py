@@ -146,12 +146,40 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
         await publish_event(principal.tenant_id, principal.user_id, "ai.stream.begin",
                             {"run_id": str(_run_id), "skill": "chat.assistant"})
         session_id = body.session_id or "default"
+        # HM1（AI_HARNESS_MIGRATION_DESIGN §3.1）：会话事件流三态——off=legacy Valkey 滚动窗口；
+        # shadow=事件表双写只对账（读仍走 Valkey）；on=事件表权威（纯函数派生），24h 过期不再丢历史
+        _slog = None
+        _slog_backend = "off"
+        stream_error = False
+        answer_parts: list[str] = []
+        answer_text = ""
         try:
             # P1-1 工作记忆：读会话窗口 → 按 token 预算渲染（超预算的旧轮次已压缩/省略）
             from ai.routes_registry import ctx_window_for
+            from ai.runlog.session_fold import derive_messages
+            from ai.runlog.session_recorder import SessionEventRecorder
             from ai.working_memory import load_session, render_context
 
-            record = await load_session(principal.tenant_id, principal.membership_id, session_id)
+            async def _slog_flag(t, key):
+                from modules.identity.service import is_flag_value
+
+                return await is_flag_value(t, key)
+
+            _slog_backend = await SessionEventRecorder.resolve_backend_for(
+                principal.tenant_id, flag_reader=_slog_flag)
+            if _slog_backend != "off":
+                _slog = SessionEventRecorder(
+                    tenant_id=principal.tenant_id, membership_id=principal.membership_id,
+                    session_id=session_id, backend=_slog_backend, trace_id=str(_run_id))
+            if _slog_backend == "on":
+                _events = await _slog.load_events()
+                _view = derive_messages(_events)
+                record = _view.record()
+                if not _events:  # off 期遗留会话：事件表无存量，回落 Valkey 既有上下文
+                    record = await load_session(principal.tenant_id, principal.membership_id,
+                                                session_id)
+            else:
+                record = await load_session(principal.tenant_id, principal.membership_id, session_id)
             history = render_context(record, int(ctx_window_for("chat.assistant") * 0.25)) or None
             agen = stream_chat_reply(
                 tenant_id=principal.tenant_id, user_id=principal.user_id,
@@ -160,7 +188,7 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
                 text=body.text, context=body.context, realname=principal.realname,
                 require_serving=require_serving, run_id=_run_id, history=history,
             )
-            answer_parts: list[str] = []
+            answer_text = ""
             async for ev in agen:
                 if ev.get("final_meta"):
                     # 被回答引用的记忆才刷新使用/TTL（未被引用的召回不续命）
@@ -188,12 +216,15 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
                 answer_parts.append(str(ev.get("delta") or ""))
                 await publish_event(principal.tenant_id, principal.user_id, "ai.stream.delta",
                                     {"run_id": str(ev["run_id"]), "delta": ev["delta"]})
+            answer_text = "".join(answer_parts)
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
                                 {"run_id": str(_run_id), "status": "ok"})
             from ai.working_memory import append_turn
 
-            await append_turn(principal.tenant_id, principal.membership_id, session_id,
-                              user_text=body.text, assistant_text="".join(answer_parts))
+            if _slog_backend != "on":
+                # off/shadow：legacy Valkey 滚动窗口仍是读路径（HM1 on 态改由事件表派生）
+                await append_turn(principal.tenant_id, principal.membership_id, session_id,
+                                  user_text=body.text, assistant_text=answer_text)
             # P0-1：聊天答疑成功后把成员原话投递到记忆抽取 outbox（提问式文本/无锚点不触发）
             from api.memory_jobs import emit_chat_extract_event
 
@@ -201,12 +232,32 @@ async def copilot_chat(body: CopilotChatBody, session: AsyncSession = Depends(pr
                                           membership_id=principal.membership_id, text=body.text,
                                           context=body.context, chat_run_id=_run_id)
         except LlmUnavailable as exc:
+            stream_error = True
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
                                 {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            stream_error = True
             await publish_event(principal.tenant_id, principal.user_id, "ai.stream.end",
                                 {"run_id": str(_run_id), "status": "error", "error": str(exc)[:200]})
         finally:
+            # HM1：会话事件（append-only，单一咽喉 SessionEventRecorder）——用户消息恒记；
+            # 助手消息记已交付前缀（失败/断开标 interrupted=True，对齐 HM9 诚实口径）
+            try:
+                if _slog is not None:
+                    await _slog.append_message("USER_MESSAGE", body.text, run_id=str(_run_id))
+                    if answer_text or stream_error:
+                        await _slog.append_message("ASSISTANT_MESSAGE", answer_text,
+                                                   run_id=str(_run_id), interrupted=stream_error)
+                    from ai.runlog.session_compact import maybe_compact
+
+                    # HM10：压缩统一入口（off=确定性摘要；shadow=LLM 只对比；on=LLM 摘要生效）
+                    await maybe_compact(_slog, tenant_id=principal.tenant_id,
+                                        flag_reader=_slog_flag)
+            except Exception as exc:  # noqa: BLE001 —— 留痕失败不阻断已送达的流（shadow 语义）
+                from infra.log import get_logger
+
+                await get_logger("sessionlog").awarning("session event append failed",
+                                                        error=str(exc))
             _pending_streams.discard(task)
 
     task = asyncio.create_task(_run())

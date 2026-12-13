@@ -301,7 +301,7 @@ async def run_copilot(
     prior = None
     try:
         prior = await get_valkey().get(f"ai:idem:{idem_key}")
-    except Exception as exc:  # 缓存不可用 → 降级继续（宁可重跑一次，不可 500 挡入口）
+    except Exception as exc:  # 缓存不可用 → 降级继续（宁可重跑一次，不可 500 挡入口）  # noqa: BLE001
         log.awarning("copilot idempotency check failed", error=str(exc))
     if prior:
         replay = json.loads(prior)
@@ -313,6 +313,8 @@ async def run_copilot(
     degraded = False
     clarify: str | None = None
     llm_result = None
+    from ai.runlog.attempt_events import attach_token, detach_token
+    _att_token = attach_token(runlog)  # HM5/HM6：分类区段网关 attempt 观测（RunRecorder 单咽喉）
     try:
         llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, catalog=catalog, require_serving=require_serving, trace_id=run_trace_id, skill_version=skill_version)
         data = _parse_json(llm_result.content)
@@ -322,6 +324,7 @@ async def run_copilot(
         classify_mode = "keyword_fallback"
         degraded = True
         intents = _keyword_classify(text, context)
+    detach_token(_att_token)  # HM5/HM6：首次分类结束即解除（打回区段单独重新挂载）
     await runlog.append(KIND_INTENT_CLASSIFIED, {
         "classify_mode": classify_mode, "intent_count": len(intents),
         "intents_digest": args_digest(intents), "clarify": bool(clarify),
@@ -331,6 +334,7 @@ async def run_copilot(
         problems = _verify_intents(intents, text, allowed_ids, context)
         if problems and (intents or not clarify):
             # 打回一次（附不合格原因）
+            _att_token = attach_token(runlog)  # HM5/HM6：打回区段重新挂载观测
             try:
                 llm_result = await _llm_classify(tenant_id=tenant_id, run_id=run_id, text=text, context=context, trace_id=run_trace_id,
                                                  catalog=catalog, retry_note="; ".join(problems)[:500],
@@ -343,6 +347,7 @@ async def run_copilot(
                 classify_mode = "keyword_fallback"
                 degraded = True
                 intents = _keyword_classify(text, context)
+            detach_token(_att_token)  # HM5/HM6：打回区段结束
             problems = _verify_intents(intents, text, allowed_ids, context) if classify_mode == "llm" else problems
             if problems and classify_mode == "llm":
                 # 打回一次仍不合格：降级确定性关键词兜底（〔AI1〕双保险——兜底产出是规则生成，
@@ -411,7 +416,7 @@ async def run_copilot(
         from ai.plan_service import effective_overlay
 
         overlay = await effective_overlay(session, tenant_id, AGENT_ID, SKILL_TAG)
-    except Exception as exc:  # flag/overlay 查询失败按关闭处理（提案制兜底，fail-safe）
+    except Exception as exc:  # flag/overlay 查询失败按关闭处理（提案制兜底，fail-safe）  # noqa: BLE001
         log.awarning("auto_write flag/overlay lookup failed, fallback to plan", error=str(exc))
         ff_auto_write = False
     # D25：overlay 的 Effect 上限与工具黑名单随 ctx 进入 registry.call 的执行期判定
@@ -490,7 +495,7 @@ async def run_copilot(
                 if row:
                     current_values = {k: str(v) for k, v in dict(row).items()
                                       if k in (args or {})}
-        except Exception as exc:  # 快照失败不阻断提案（accept 时重判兜底）
+        except Exception as exc:  # 快照失败不阻断提案（accept 时重判兜底）  # noqa: BLE001
             log.awarning("plan field snapshot failed", error=str(exc))
             current_values = {}
         # G2-4：低风险白名单 + ff_auto_write + overlay=L1 → 直接执行（auto_applied，可撤销）
@@ -591,7 +596,7 @@ async def run_copilot(
     }
     try:
         await get_valkey().set(f"ai:idem:{idem_key}", json.dumps(out, ensure_ascii=False), ex=24 * 3600)
-    except Exception as exc:  # 幂等写失败不影响结果（损失的是重放去重，不是功能）
+    except Exception as exc:  # 幂等写失败不影响结果（损失的是重放去重，不是功能）  # noqa: BLE001
         log.awarning("copilot idempotency store failed", error=str(exc))
     return out
 
@@ -671,6 +676,12 @@ async def stream_chat_reply(
     if est > budget:
         raise RuntimeError(f"装配预算超限（{est} > {budget} tokens）")
 
+    # HM5/HM6/HM9：chat 流式 run 诊断观测（组装体在 ai/runlog/attempt_events——大小棘轮）
+    from ai.runlog.attempt_events import attach_chat_runlog
+
+    _chat_scope = await attach_chat_runlog(tenant_id=tenant_id, run_id=run_id,
+                                           trace_id=run_trace_id, flag_reader=_flag_checker)
+
     collected: list[str] = []
     first_token_ms = None
     final: dict | None = None
@@ -704,7 +715,7 @@ async def stream_chat_reply(
             system_prompt += (
                 "\n\n可引用的知识片段（作答时以 [n] 标注引用编号；片段不足以支撑的部分明确说明）：\n"
                 + "\n\n".join(_parts))
-    except Exception as exc:  # 检索降级（含 kb.read 权限缺失）：答疑继续，来源面板无引用
+    except Exception as exc:  # 检索降级（含 kb.read 权限缺失）：答疑继续，来源面板无引用  # noqa: BLE001
         await log.awarning("chat.assistant kb rag degraded", error=str(exc))
 
     # I7 记忆消费（P0-2）：锚点由服务端从页面上下文解析，模型不能自造；检索超 1.2s 即放弃注入，
@@ -728,7 +739,7 @@ async def stream_chat_reply(
             _block = _memory_prompt(memory_items)
             if _block:
                 system_prompt += _block
-        except Exception as exc:  # 记忆降级不影响答疑（失败即纯 KB/纯模型作答）
+        except Exception as exc:  # 记忆降级不影响答疑（失败即纯 KB/纯模型作答）  # noqa: BLE001
             await log.awarning("chat.assistant memory retrieval degraded", error=str(exc))
 
     _user_content = f"用户问题：\n{text}\n\n页面上下文：{json.dumps(context or {}, ensure_ascii=False)}"
@@ -768,6 +779,9 @@ async def stream_chat_reply(
         status = 2
         raise
     finally:
+        # HM5/HM6/HM9：观测解除与会话归还（先于 run 记账）
+        if _chat_scope is not None:
+            await _chat_scope.close()
         # run 记账：与 run_copilot 同表（agent_runs；skill=chat.assistant 区别于 router.classify）
         try:
             async with tenant_session(tenant_id) as session:
@@ -786,5 +800,5 @@ async def stream_chat_reply(
                     creator_id=user_id, creator_name=realname or f"成员{user_id}",
                 ))
                 await session.commit()
-        except Exception as exc:  # 记账失败不影响已送达的流（失败告警日志）
+        except Exception as exc:  # 记账失败不影响已送达的流（失败告警日志）  # noqa: BLE001
             await log.aerror("chat.assistant run 记账失败", error=str(exc))

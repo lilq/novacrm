@@ -78,7 +78,7 @@ async def add_extract_event(session: AsyncSession, *, tenant_id: int, user_id: i
     ))
     try:  # 只让调度器扫描有事件的租户（否则每分钟扫全部租户）；失败退回全量扫描
         await get_valkey().sadd(OUTBOX_TENANTS_KEY, str(tenant_id))
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return True
 

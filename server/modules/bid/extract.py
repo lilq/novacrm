@@ -206,7 +206,7 @@ async def _notify_reviewers(session: AsyncSession, tenant_id: int, req: BidReque
     try:
         await notify(session, tenant_id, uid, category, title, content=content[:400],
                      ref={"obj_type": "bid_request", "obj_id": str(req.id) if req else None})
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # 通知失败不阻断解析（低置信标记即兜底队列事实源）
 
 

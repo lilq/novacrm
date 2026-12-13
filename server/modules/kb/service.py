@@ -921,7 +921,7 @@ async def search(
     try:
         cache_payload = {kk: vv for kk, vv in payload.items() if kk not in ("cache_hit", "latency_ms")}
         await get_valkey().set(cache_key, json.dumps(cache_payload), ex=CACHE_TTL)
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # 缓存写失败不影响结果
     return payload
 

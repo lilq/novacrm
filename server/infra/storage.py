@@ -155,7 +155,7 @@ def iter_object(storage_key: str, chunk_size: int = 1024 * 1024):
         if body is not None:
             try:
                 body.close()
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
 
 

@@ -316,7 +316,7 @@ async def is_flag_on(tenant_id: int | None, flag_key: str) -> bool:
     on = any(bool(r.enabled) for r in rows)  # 平台级(NULL) + 本租户级任一开启
     try:
         await v.set(cache_key, "1" if on else "0", ex=5)
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return on
 

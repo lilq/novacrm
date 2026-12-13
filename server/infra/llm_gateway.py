@@ -40,6 +40,24 @@ def _capture_trace_content(call_data_class) -> bool:
         return True
 
 
+# ---------------------------------------------------------------------------
+# attempt 观测（HM5/HM6/HM9）/ 装配指纹（HM6）/ 端点凭证（HM8）：执行体在
+# infra/llm_attempt.py（文件大小棘轮抽出）；此处 re-export 保持既有引用面
+# （ai/runlog/attempt_events、tests 均经 gw.set_attempt_observer 引用）。
+# ---------------------------------------------------------------------------
+from .llm_attempt import (  # noqa: E402
+    attempt_payload as _attempt_payload,
+    emit_attempt as _emit_attempt,
+    payload_digest as _payload_digest,
+    request_header_payload as _request_header_payload,
+    resolve_endpoint_api_key as _llm_api_key_async,
+    reset_attempt_observer,
+    set_attempt_observer,
+    stream_interrupt_payload as _stream_interrupt_payload,
+    llm_api_key_sync as _llm_api_key,  # 兼容别名（tests 引用 gw._llm_api_key）
+)
+
+
 def _llm_span(fn):
     """B-G03 span 埋点（问题清单 B-P0-4）：每次 LLM 调用一个 gen_ai span 导出 OTLP→Langfuse。
 
@@ -143,14 +161,21 @@ def _llm_span_stream(fn):
             }, ensure_ascii=False))
         first_token_ms = None
         final_content: str | None = None
+        inner = fn(*args, trace_id=tid, **kwargs)
         try:
-            async for item in fn(*args, trace_id=tid, **kwargs):
+            async for item in inner:
                 if isinstance(item, dict):
                     if item.get("first_token_ms") is not None:
                         first_token_ms = item["first_token_ms"]
                     if item.get("final") and item.get("content") is not None:
                         final_content = str(item["content"])
                 yield item
+        except GeneratorExit:
+            # HM9：外层被 aclose（客户端断开）时显式向内层传播关闭——内层的断连定格记账
+            # （llm_calls.interrupted/delivered_chars）与 STREAM_INTERRUPTED 事件才能同步
+            # 执行，而不是推迟到 GC 终结（届时事件循环与租户上下文都不可靠）。
+            await inner.aclose()
+            raise
         except Exception as exc:
             mark_span_error(span, exc)
             raise
@@ -237,16 +262,6 @@ def _llm_base_url(ep: dict) -> str:
     return ep.get("base_url") or os.environ.get("NOVA_LLM_CLOUD_URL", "")
 
 
-def _llm_api_key(ep: dict) -> str:
-    """端点密钥：按端点声明的 `api_key_env` 读取（多云端点各自独立密钥），
-    未声明时回退到云端/本地档的默认环境变量——密钥永远不入配置文件。"""
-    import os
-
-    if ep.get("kind") == "dev":
-        return os.environ.get("NOVA_LLM_LOCAL_KEY", "dev-local-key")
-    return os.environ.get(ep.get("api_key_env") or "NOVA_LLM_CLOUD_KEY", "")
-
-
 def _chat_template_kwargs(ep: dict) -> dict | None:
     """按端点声明构造 `chat_template_kwargs`（W2.5）：不再全局硬编码 enable_thinking。
 
@@ -293,7 +308,7 @@ async def _kill_switch_active(tenant_id: int) -> bool:
         if await _flag_resolver(None, "ff_kill_switch"):
             return True
         return bool(tenant_id is not None and await _flag_resolver(tenant_id, "ff_kill_switch"))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -483,6 +498,14 @@ async def chat_completion(
     if llm_mock_perf.enabled():
         candidates = [llm_mock_perf.endpoint()]
 
+    # HM6 请求快照：每次进模型的请求先落装配指纹（观察者缺省为空操作）
+    await _emit_attempt(_request_header_payload(
+        route_key=route_key, endpoint_id=endpoint_id, tools=tools,
+        skill_version=skill_version, agent_id=agent_id, max_tokens=max_tokens,
+        temperature=temperature, response_json=response_json,
+        state_truncated=state_truncated, call_data_class=dc,
+        candidates=[c.get("endpoint_id") for c in candidates]))
+
     failures: list[str] = []
     for ep in candidates:
         eid = ep["endpoint_id"]
@@ -514,6 +537,10 @@ async def chat_completion(
         except LlmUnavailable as exc:
             _mark_endpoint_failure(eid, str(exc))
             failures.append(f"{eid}:{type(exc).__name__}")
+            await _emit_attempt(_attempt_payload(
+                outcome="fatal", error_class=type(exc).__name__, endpoint_id=eid,
+                route_key=route_key, trace_id=trace_id,
+                degraded=degraded, degraded_reason=degraded_reason))
             continue
         _mark_endpoint_success(eid)
         return result
@@ -592,129 +619,12 @@ async def _chat_call(*, tenant_id: int, ep: dict, endpoint_id: str, base: str, m
                      route_key: str | None = None,
                      trace_id: str | None = None, kind: str = "business",
                      call_data_class: int | None = None,
-                     degraded: bool = False, degraded_reason: str | None = None) -> LlmResult:
-    """实际 HTTP 调用 + 重试 + 记账（原 chat_completion 主体）。"""
-    # PERF_DESIGN §7〔P8〕：mock-perf provider 分支（同口径记账，不发 HTTP；实现见 llm_mock_perf）
-    if ep.get("provider") == "mock-perf":
-        return await llm_mock_perf.chat_call(
-            gateway=sys.modules[__name__], tenant_id=tenant_id, endpoint_id=endpoint_id,
-            model=model, messages=messages, system=system, user_content=user_content,
-            max_tokens=max_tokens, run_id=run_id, route_key=route_key,
-            trace_id=trace_id, kind=kind, state_truncated=state_truncated,
-            degraded=degraded, degraded_reason=degraded_reason,
-            call_data_class=call_data_class,
-        )
-    run_id = run_id or new_id()
-    # B-G03：trace_id 三处同值（llm_calls / agent_runs / OTel-Langfuse）——由 _llm_span 装饰器
-    # 生成并注入（span 与记账行同 trace）；直调兜底取当前 run span，最后才新生成（测试桩场景）
-    from infra.otel import current_trace_id, new_trace_id
+                     degraded: bool = False, degraded_reason: str | None = None) -> "LlmResult":
+    """实际 HTTP 调用 + 重试 + 记账——执行体在 infra/llm_http.chat_call（大小棘轮迁出）；
+    网关符号经模块动态解析，monkeypatch 面（gw._record_llm_call 等）不变。"""
+    from .llm_http import chat_call
 
-    trace_id = trace_id or current_trace_id() or new_trace_id()
-    t0 = time.perf_counter()
-
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages if messages is not None else [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user_content},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    if tools:
-        payload["tools"] = tools
-        if tool_choice is not None:
-            payload["tool_choice"] = tool_choice
-    if response_json:
-        payload["response_format"] = {"type": "json_object"}
-    # 思考开关/模板按端点声明（W2.5）：不再全局硬编码 enable_thinking；未声明则不注入。
-    ct_kwargs = _chat_template_kwargs(ep)
-    if ct_kwargs is not None:
-        payload["chat_template_kwargs"] = ct_kwargs
-
-    # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
-    # 不读进程环境代理变量（宿主机 HTTP_PROXY 劫持 172.30.* 直连；GATE-0 口径 = 出站显式配置）
-    # 非流式调用（capture 场景一次性取结果；流式 UI 场景 I1 后续按 queue_class 分流）
-    # 重试契约（TOOLS §8.3）：429/读超时指数退避 ≤3 次；连接拒绝不重试（端点不在线，退避无意义，快速降级）
-    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-        attempt = 0
-        while True:
-            try:
-                resp = await client.post(
-                    f"{base}/chat/completions",
-                    headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
-                    json=payload,
-                )
-            except httpx.TimeoutException as exc:
-                # 必须排在 HTTPError 之前：TimeoutException 是 TransportError → HTTPError 的子类，
-                # 写在后面会被前一分支吞掉，超时重试成为死代码（I6 全量测试发现，契约「读超时退避 ≤3 次」从未生效）
-                if attempt < 3:
-                    wait = min(float(2 ** attempt), 15.0)
-                    await log.awarning("llm timeout, backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
-                    await asyncio.sleep(wait)
-                    attempt += 1
-                    continue
-                log.error("llm endpoint unreachable after retries", endpoint=endpoint_id, error=str(exc))
-                raise LlmUnavailable(f"LLM 端点超时（{endpoint_id}，退避 3 次后放弃）") from exc
-            except (httpx.ConnectError, httpx.HTTPError) as exc:
-                log.error("llm endpoint unreachable", endpoint=endpoint_id, error=str(exc))
-                raise LlmUnavailable(f"LLM 端点不可达（{endpoint_id}）：{type(exc).__name__}") from exc
-            if resp.status_code == 429 and attempt < 3:
-                ra = resp.headers.get("retry-after")
-                try:
-                    base_wait = max(float(ra), 1.0) if ra else 1.0
-                except ValueError:
-                    base_wait = 1.0
-                wait = min(base_wait * (2 ** attempt), 15.0)
-                await log.awarning("llm rate limited (429), backoff retry", endpoint=endpoint_id, attempt=attempt, wait_s=wait)
-                await asyncio.sleep(wait)
-                attempt += 1
-                continue
-            break
-        if resp.status_code != 200:
-            text = resp.text[:300]
-            log.error("llm call failed", endpoint=endpoint_id, status=resp.status_code, body=text)
-            raise LlmUnavailable(f"LLM 调用失败 HTTP {resp.status_code}: {text[:120]}")
-        data = resp.json()
-        choice = (data.get("choices") or [{}])[0] or {}
-        message = choice.get("message", {}) or {}
-        content = message.get("content") or ""
-        tool_calls = message.get("tool_calls")
-        usage = data.get("usage", {}) or {}
-
-    latency_ms = int((time.perf_counter() - t0) * 1000)
-    first_token_ms = latency_ms  # 非流式：首字≈总时延
-    tokens_in = usage.get("prompt_tokens", 0)
-    tokens_out = usage.get("completion_tokens", 0)
-
-    # B-W04：折算 cost（tokens×系数，rate_version 快照）；byok 端点计额度不记费（cost=0，OPS §3.2）
-    from infra.quota import accrue, load_quota_config, rate_for
-
-    rate = rate_for(ep)
-    cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
-    await _record_llm_call(
-        tenant_id=tenant_id, run_id=run_id, endpoint_id=endpoint_id, model=model,
-        kind=kind, cost_pool=("tenant" if kind == "business" else "platform"),
-        tokens_in=tokens_in, tokens_out=tokens_out,
-        latency_ms=latency_ms, first_token_ms=first_token_ms, state_truncated=state_truncated,
-        route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
-        trace_id=trace_id,
-        call_data_class=2 if call_data_class is None else int(call_data_class),
-        degraded=degraded, degraded_reason=degraded_reason,
-    )
-    if kind == "business":
-        await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
-        from infra.quota import accrue_agent
-
-        await accrue_agent(tenant_id, agent_id, cost)
-    return LlmResult(
-        content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
-        tokens_in=tokens_in, tokens_out=tokens_out, latency_ms=latency_ms,
-        first_token_ms=first_token_ms, cost=cost, trace_id=trace_id,
-        degraded=degraded, degraded_reason=degraded_reason,
-        tool_calls=tool_calls,
-        evidence_tier="smoke" if ep.get("kind") == "dev" else "production",
-    )
+    return await chat_call(**{k: v for k, v in locals().items() if k != "chat_call"})
 
 
 @_llm_span_stream
@@ -769,6 +679,13 @@ async def stream_chat_completion(
     trace_id = trace_id or new_trace_id()
     failures: list[str] = []
 
+    # HM6 请求快照（流式同口径）：装配指纹先于首字落账
+    await _emit_attempt(_request_header_payload(
+        route_key=route_key, endpoint_id=None, tools=tools,
+        skill_version=skill_version, agent_id=agent_id, max_tokens=max_tokens,
+        temperature=temperature, call_data_class=dc, streaming=True,
+        candidates=[c.get("endpoint_id") for c in candidates]))
+
     for ep in candidates:
         endpoint_id = ep["endpoint_id"]
         if _circuit_open(endpoint_id):
@@ -811,29 +728,62 @@ async def stream_chat_completion(
         pool = "interactive" if pool_wait_s <= 0 else "queued"
         limit = int(ep.get("max_concurrency") or 4)
         slot = _pool_slot(endpoint_id, limit, wait_s=pool_wait_s)
+
+        async def _record_stream_interrupt() -> None:
+            """HM9：客户端断开/已交付中断——已交付前缀定格（token 缺失记 None 不填 0）。
+
+            断连不是端点故障，不计熔断；成本核算以 delivered_chars 为准（usage 末帧未到）。
+            """
+            delivered = "".join(chunks)
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            call_kind_i = _default_kind()
+            await _record_llm_call(
+                tenant_id=tenant_id, run_id=rid, endpoint_id=endpoint_id, model=model,
+                kind=call_kind_i, cost_pool=("tenant" if call_kind_i == "business" else "platform"),
+                tokens_in=None, tokens_out=None,
+                latency_ms=elapsed_ms, first_token_ms=first_token_ms, state_truncated=False,
+                route_key=route_key, cost_num=None,
+                rate_version=load_quota_config().get("rate_version"),
+                trace_id=trace_id, call_data_class=dc,
+                degraded=bool(failures),
+                degraded_reason=("fallback:" + ",".join(failures)) if failures else None,
+                interrupted=True, delivered_chars=len(delivered),
+            )
+            await _emit_attempt(_stream_interrupt_payload(
+                endpoint_id=endpoint_id, route_key=route_key, trace_id=trace_id,
+                delivered_chars=len(delivered), chunks=len(chunks), latency_ms=elapsed_ms))
+
         # PERF_DESIGN §7〔P8〕：mock-perf 流式分支（确定性 token 产出 + 可编程 TTFT/TPOT；
         # 故障注入在首 delta 之前 → 走 fallback/fail-closed 路径，与真端点语义一致）
         if ep.get("provider") == "mock-perf":
-            async with slot:
-                async for frame in llm_mock_perf.stream_frames(
-                    gateway=sys.modules[__name__], tenant_id=tenant_id, endpoint_id=endpoint_id,
-                    model=model, messages=messages, system=system, user_content=user_content,
-                    max_tokens=max_tokens, run_id=rid, route_key=route_key,
-                    trace_id=trace_id, call_data_class=dc, pool=pool,
-                ):
-                    if not frame.get("final") and first_token_ms is None:
-                        first_token_ms = frame.get("first_token_ms")
-                    chunks.append(frame["delta"]) if not frame.get("final") else None
-                    yield frame
+            stream_recorded = False
+            try:
+                async with slot:
+                    async for frame in llm_mock_perf.stream_frames(
+                        gateway=sys.modules[__name__], tenant_id=tenant_id, endpoint_id=endpoint_id,
+                        model=model, messages=messages, system=system, user_content=user_content,
+                        max_tokens=max_tokens, run_id=rid, route_key=route_key,
+                        trace_id=trace_id, call_data_class=dc, pool=pool,
+                    ):
+                        if not frame.get("final") and first_token_ms is None:
+                            first_token_ms = frame.get("first_token_ms")
+                        chunks.append(frame["delta"]) if not frame.get("final") else None
+                        yield frame
+                stream_recorded = True
+            finally:
+                # HM9：mock 分支断连同样定格（mock 正常完成时自行记账，此处补中断行）
+                if not stream_recorded and chunks:
+                    await _record_stream_interrupt()
             return
         try:
             async with slot:
                 # trust_env=False：网关出站自管（本地端点直连；云端点经 egress-proxy 白名单）——
                 # 不读进程环境代理变量（宿主机 HTTP_PROXY 劫持 172.30.* 直连；GATE-0 口径 = 出站显式配置）
+                stream_api_key = await _llm_api_key_async(ep, tenant_id)  # HM8：每次调用实时解析
                 async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
                     async with client.stream(
                         "POST", f"{base}/chat/completions",
-                        headers={"Authorization": f"Bearer {_llm_api_key(ep)}", "Content-Type": "application/json"},
+                        headers={"Authorization": f"Bearer {stream_api_key}", "Content-Type": "application/json"},
                         json=payload,
                     ) as resp:
                         if resp.status_code != 200:
@@ -872,13 +822,26 @@ async def stream_chat_completion(
                                 yield {"run_id": rid, "delta": delta,
                                        "endpoint_id": endpoint_id, "model": model,
                                        "first_token_ms": first_token_ms, "trace_id": trace_id}
-        except (LlmUnavailable, httpx.HTTPError) as exc:
+        except (LlmUnavailable, httpx.HTTPError, GeneratorExit) as exc:
+            if isinstance(exc, GeneratorExit):
+                # HM9：客户端断开——已交付前缀定格记账；不计端点失败（断连≠端点故障）
+                if chunks:
+                    await _record_stream_interrupt()
+                raise
             _mark_endpoint_failure(endpoint_id, str(exc))
             if chunks:
-                # 已吐出增量：同一 turn 不允许换端点（AI_DESIGN §8.4.3），由调用方标 partial 并重跑
+                # 已吐出增量：同一 turn 不允许换端点（AI_DESIGN §8.4.3），由调用方标 partial 并重跑；
+                # HM9：已交付前缀先定格，再抛中断
+                await _record_stream_interrupt()
+                await _emit_attempt(_attempt_payload(
+                    outcome="fatal", error_class=type(exc).__name__, endpoint_id=endpoint_id,
+                    route_key=route_key, trace_id=trace_id, delivered_chunks=len(chunks)))
                 raise LlmUnavailable(
                     f"流式响应中断（{endpoint_id}）：已输出 {len(chunks)} 个增量，"
                     f"同一 turn 不允许换端点（AI_DESIGN §8.4.3）") from exc
+            await _emit_attempt(_attempt_payload(
+                outcome="retryable_error", error_class=type(exc).__name__,
+                endpoint_id=endpoint_id, route_key=route_key, trace_id=trace_id))
             failures.append(f"{endpoint_id}:{type(exc).__name__}")
             continue
 
@@ -887,6 +850,10 @@ async def stream_chat_completion(
         if first_token_ms is None:
             first_token_ms = latency_ms  # 无任何 delta（空流）：上界口径同非流式
         _metrics.FIRST_TOKEN.observe(first_token_ms / 1000 + slot.waited, pool)  # 观测口径含排队（同非流式）
+        await _emit_attempt(_attempt_payload(
+            outcome="ok", endpoint_id=endpoint_id, route_key=route_key, trace_id=trace_id,
+            tokens_in=int(tokens_in or 0), tokens_out=int(tokens_out or 0),
+            duration_ms=latency_ms, degraded=bool(failures)))
         rate = rate_for(ep)
         cost = 0.0 if ep.get("byok") else round((tokens_in + tokens_out) * rate, 1)
         degraded = bool(failures)
@@ -900,6 +867,7 @@ async def stream_chat_completion(
             route_key=route_key, cost_num=cost, rate_version=load_quota_config().get("rate_version"),
             trace_id=trace_id, call_data_class=dc,
             degraded=degraded, degraded_reason=degraded_reason,
+            interrupted=False, delivered_chars=len("".join(chunks)),
         )
         if call_kind == "business":
             await accrue(tenant_id, cost, rate_version=load_quota_config().get("rate_version", "v1"))
@@ -941,5 +909,5 @@ async def _record_llm_call(**kw) -> None:
                 id=new_id(), **{k: v for k, v in kw.items() if k in LlmCall.__table__.columns.keys()}
             ))
             await session.commit()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         await log.aerror("llm_calls 记账失败", error=str(exc))

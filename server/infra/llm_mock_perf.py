@@ -119,6 +119,7 @@ async def chat_call(*, gateway, tenant_id: int, endpoint_id: str, model: str,
         route_key=route_key, cost_num=0.0, rate_version=None,
         trace_id=trace_id, call_data_class=call_data_class or 2,
         degraded=degraded, degraded_reason=degraded_reason,
+        interrupted=False, delivered_chars=len(content),
     )
     return gateway.LlmResult(
         content=content, run_id=run_id, endpoint_id=endpoint_id, model=model,
@@ -170,6 +171,7 @@ async def stream_frames(*, gateway, tenant_id: int, endpoint_id: str, model: str
         route_key=route_key, cost_num=0.0, rate_version=None,
         trace_id=trace_id, call_data_class=call_data_class,
         degraded=False, degraded_reason=None,
+        interrupted=False, delivered_chars=len("".join(chunks)),
     )
     yield {"run_id": run_id, "final": True, "content": "".join(chunks),
            "tokens_in": tokens_in, "tokens_out": tokens_out, "cost": 0.0,

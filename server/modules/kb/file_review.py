@@ -106,7 +106,7 @@ async def _notify(session: AsyncSession, tenant_id: int, sf: SysFile, reason: st
                      f"文件已隔离：{(sf.file_name or '')[:60]}", content=reason[:400],
                      ref={"obj_type": "sys_file", "obj_id": str(sf.id)},
                      actor=_SYSTEM_ACTOR)
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # 通知失败不阻断隔离（审计为准）
 
 

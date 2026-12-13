@@ -103,6 +103,7 @@ CI（`ci.yml`）覆盖：server gate（静态机检 + deps-check + 红线评测 
 | [技术架构](design/TECH_DESIGN.md) | 技术选型与表结构唯一事实源 |
 | [AI 总纲](design/AI_DESIGN.md) | AI 行为与治理语义总纲 |
 | [Skills](design/AI_SKILLS_DESIGN.md) · [Tools/MCP](design/AI_TOOLS_MCP_DESIGN.md) · [KB](design/AI_KB_DESIGN.md) · [Memory](design/AI_MEMORY_DESIGN.md) · [Eval](design/AI_EVAL_DESIGN.md) | 五份 AI 专项 |
+| [洞察与报告治理](design/AI_INSIGHT_GOVERNANCE_DESIGN.md) | 报告制品、事实包质量、排序、复核与发布治理 |
 | [安全基线](design/AI_SECURITY_DESIGN.md) | 平台安全基线（SG1–SG23） |
 | [部署运营](design/OPS_DESIGN.md) | 部署与运营、服务清单单一事实源 |
 | [施工图](build/BUILD_ARCHITECTURE.md) | v1 怎么装、模块边界、迭代顺序 |

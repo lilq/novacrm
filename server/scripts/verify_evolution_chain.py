@@ -216,7 +216,7 @@ async def main():
         try:
             await v.delete(f"flag:{TENANT}:{flag_key}")
             await v.delete(f"flag:None:{flag_key}")
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     from ai.skill_rollout import resolve_candidate_route as _route

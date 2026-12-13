@@ -96,7 +96,7 @@ async def load_session(tenant_id: int, membership_id: int, session_id: str) -> d
                 return {"summary": str(data.get("summary") or ""),
                         "messages": [m for m in (data.get("messages") or []) if isinstance(m, dict)],
                         "updated_at": data.get("updated_at")}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         await log.awarning("working memory load degraded", error=str(exc))
     return {"summary": "", "messages": [], "updated_at": None}
 
@@ -115,8 +115,18 @@ async def append_turn(tenant_id: int, membership_id: int, session_id: str, *,
         record = _compact(record)
         await get_valkey().set(session_key(tenant_id, membership_id, session_id),
                                json.dumps(record, ensure_ascii=False), ex=IDLE_TTL_S)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         await log.awarning("working memory save degraded", error=str(exc))
 
 
-__all__ = ["IDLE_TTL_S", "append_turn", "estimate_tokens", "load_session", "render_context", "session_key"]
+async def save_session(tenant_id: int, membership_id: int, session_id: str, record: dict) -> None:
+    """直写缓存（HM1 on 态：事件表权威，Valkey 仅缓存——派生结果回填；失败只告警）。"""
+    try:
+        await get_valkey().set(session_key(tenant_id, membership_id, session_id),
+                               json.dumps(record, ensure_ascii=False), ex=IDLE_TTL_S)
+    except Exception as exc:  # noqa: BLE001
+        await log.awarning("working memory cache backfill degraded", error=str(exc))
+
+
+__all__ = ["IDLE_TTL_S", "append_turn", "estimate_tokens", "load_session", "render_context",
+           "save_session", "session_key"]

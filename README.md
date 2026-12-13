@@ -53,7 +53,7 @@
 - **统一知识底座**：五类知识源，混合检索（pgvector + pg_jieba + 权限过滤）+ 重排 + 出处引用
 - **集团多租户**：集团 → 子公司 → 事业部、跨租户集团审批、撞单仲裁；只改状态不删数据（审计哈希链）
 - **自进化机制（EV1–EV9）**：paired replay 候选评测门 · 发布/装配哈希强校验 · 记忆乐观锁与修订链（CAS 防双 active）· 记忆「只供对照、现状以实测为准」消费协议 · 请求级分桶灰度（`gray_tenants ∩ bps` 双闸）+ 自动守卫 · 改进闭环证据链 · 半自动 Skill 演化 worker · 高危操作逐笔授权（challenge → 一次性码 → 原子消费）· 定时任务 lease/fencing
-- **Run 编排内核机制**：`ai_run_events` append-only 事件流（15 种事实闭集 + 单一写入咽喉）· 波次屏障式部分结算（多意图失败不整批回滚）· 事件级裁决门（止血/密级 checker 抛错即否决，fail-closed）· 同对象写歧义显式失败（advisory lock 关竞态）· Plan 批准即「喂值恢复」（恢复期重判止血/权限/字段级 stale）· P42 因果瀑布双端可展开（run → 工具/验收/委派子树 1:1 投影）
+- **Run 编排内核机制**：`ai_run_events` append-only 事件流（20 种事实闭集 + 单一写入咽喉）· 会话层可回放与 fork（`ai_session_events` 同构事实源 + 前缀继承分支）· 并行委派 fanout + 控制工具（agent_list/wait/interrupt）· 请求快照（REQUEST_HEADER：进模型即可重建）· 失败 attempt 单独留痕 · 流式中断定格（成本告知面=真实交付）· 守卫管线五阶段（PRE 策略链/GUARD 顺序机检/APPROVAL fail-closed/EXECUTE/POST）· 死循环提醒守卫 · 三通道投递（followup/steer/inject）· 凭证引用模式（$ENV:/$REF: 零明文）· 生成式目录（文档=代码，CI 验新鲜度）· 波次屏障式部分结算（多意图失败不整批回滚）· 事件级裁决门（止血/密级 checker 抛错即否决，fail-closed）· 同对象写歧义显式失败（advisory lock 关竞态）· Plan 批准即「喂值恢复」（恢复期重判止血/权限/字段级 stale）· P42 因果瀑布双端可展开（run → 工具/验收/委派子树 1:1 投影）
 - **成本闸三层与外部触达**：调用前预估拒新（`check_budget`）→ 调用后折算记账（`llm_calls` 事实源 + Valkey 实时口径 + 5 分钟对账）→ 越线预警（80%/95% 两档站内信 + 审计，当月每档一条防告警风暴；预警是成本告知面而非安全闸，fail-open 不影响记账与调用）；周用量摘要与预警经 webhook（HMAC 签名）/飞书/Telegram 外推，渠道未配置自动跳过、单渠道失败不传染
 - **四通道采集管道**：manual 粘贴 / mcp 连接器 / http_import 内网导入 / **rss_import 订阅源**（每日 08:30 自动 + 手动触发，竞对情报/招标公告订阅）——四通道同池：confidence 代码计算、同源同题幂等、maker-checker 复核；RSS 出网走标准库 XML 解析（DOCTYPE 剥离防 XXE，零新依赖）+ egress 白名单，出网管控在 Smokescreen 网络层、代码不旁路
 - **注入初筛（污点入口增强）**：中英注入模式零 token 确定性初筛，命中条目行级污点提至 3（对齐 run 级 TAINT_CAP）——注入内容即使复核通过入池，也无法被 AI 工具链自动写入业务数据；复核队列显式标注「注入嫌疑」
@@ -171,6 +171,7 @@ CI（`ci.yml`）跑 server gate（**PYTHONHASHSEED=1/42 双种子**，防迭代�
 | [`PERF_DESIGN.md`](docs/design/PERF_DESIGN.md) | **性能测试专项**：四级判定/Goodput 口径 · k6 场景工厂 · 数据档 · GATE-P 门禁 · Agent 专项 · 双基线策略（决策〔P1〕–〔P16〕） |
 | [`AI_SECURITY_DESIGN.md`](docs/design/AI_SECURITY_DESIGN.md) · [`OPS_DESIGN.md`](docs/design/OPS_DESIGN.md) | 安全基线 SG1–SG23 · 部署与运营 |
 | [`自进化机制迁移实施方案`](docs/review/NovaCRM_自进化机制迁移实施方案_self-evolving-agent-harness对标_20261212.md) | EV1–EV9 机制详述 / 实施记录 / 双端生效闭环（对标 self-evolving-agent-harness） |
+| [`对标 deepseek-harness 补强实施方案`](docs/design/AI_HARNESS_MIGRATION_DESIGN.md) | HM1–HM14：会话可回放与 fork / 并行委派 / 守卫管线阶段化 / 请求快照 / 生成式目录 / 凭证引用 / PTC 编排（对标 deepseek-ai/deepseek-harness） |
 | [`CHANGELOG.md`](CHANGELOG.md) | 按里程碑的变更汇总（实现明细与迁移记录） |
 | [`Agent 内核机制迁移实施方案`](docs/review/NovaCRM_Agent内核机制迁移实施方案_prodagent对标_20261212.md) | run 事件流 / 恢复语义 / 部分结算 / 因果树 / 裁决门 M1–M10 详述与实施记录（对标 prodagent；ADR-056/057、契约 C-10） |
 | [`docs/build/`](docs/build/BUILD_ARCHITECTURE.md) | 施工图 / 契约与门槛 / 迭代 / 追溯 / ADR（§16 性能矩阵登记性能能力 ↔ 轨道） |

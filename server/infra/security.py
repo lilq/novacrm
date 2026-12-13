@@ -117,7 +117,7 @@ def _master_key_bytes() -> bytes:
         data = base64.b64decode(raw)
         if len(data) == 32:
             return data
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"nova-field-enc").derive(raw.encode())
 

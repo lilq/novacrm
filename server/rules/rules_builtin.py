@@ -281,7 +281,7 @@ async def rule_tendering_reminder(session: AsyncSession, tenant_id: int) -> Rule
                 await notify(session, tenant_id, opp.owner_user_id, "system",
                              f"招标节点提醒：剩 {days} 天", content=content[:400],
                              ref={"obj_type": "opportunity", "obj_id": str(opp.id)})
-            except Exception:
+            except Exception:  # noqa: S110
                 pass  # 通知失败不阻断（时间线为准）
     await session.flush()
     return RuleResult(rule_code="tendering_reminder", affected=affected)

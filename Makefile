@@ -40,6 +40,7 @@ static-checks:
 	cd server && $(PY) scripts/check_architecture.py
 	cd server && $(PY) scripts/check_contracts.py
 	cd server && $(PY) scripts/check_manifest.py
+	cd server && $(PY) scripts/verify_catalog.py          # HM7 生成式目录新鲜度（文档=代码，fail-closed）
 	cd server && $(PY) scripts/check_undefined_names.py
 	cd server && $(PY) scripts/check_component_parity.py  # C-R10 双端 aiui 导出集合 1:1（P1-05 机检）
 	cd server && $(PY) scripts/check_page_parity.py       # 阶段0.1 双端页面能力矩阵（〔R6〕口径；缺口显式化）

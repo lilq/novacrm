@@ -50,7 +50,14 @@ I0_FLAG_KEYS = [
     # 租户级显式回退/白名单在 canary 阶段通过本键操作。影子写入另由 ai_runner_shadow_pair 留痕。
     "ff_runner_pydantic",  # Pydantic AI runner：off | shadow | on（ADR-054）
     "ff_run_event_log",  # run 事件流三态：off | shadow | on（ADR-056；on 门槛 = 影子对账 7 天偏差 0）
+    "ff_session_event_log",  # HM1 会话事件流三态：off | shadow | on（on 门槛 = shadow diff 率 <1% ×7 天）
+    "ff_session_compact_summarize",  # HM10 LLM 压缩三态：off | shadow | on（默认 off；G3 摘要质量门后才可 on）
+    "ff_workflow_ptc",  # HM12 PTC 编排（默认关：draft→approve→run 三段，子调用走 ToolRegistry 全治理）
 ]
+
+# 三态开关闭集（off/shadow/on 校验用；ff_runner_* 前缀 + 会话域三态键）
+TRISTATE_FLAG_KEYS = {"ff_runner_pydantic", "ff_run_event_log",
+                      "ff_session_event_log", "ff_session_compact_summarize"}
 
 
 async def assert_auto_write_gate(session, tenant_id: int, actor: tuple[int, str]) -> None:
@@ -120,9 +127,9 @@ async def set_flag(body: FlagUpdate, request: Request,
                               session=session, principal=principal)
     if principal.data_scope != 3 and "tenant_admin" not in principal.roles:
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED", "reason": "仅租户管理员可操作开关"})
-    if body.value is not None and body.flag_key.startswith("ff_runner_") and body.value not in ("off", "shadow", "on"):
+    if body.value is not None and (body.flag_key.startswith("ff_runner_") or body.flag_key in TRISTATE_FLAG_KEYS) and body.value not in ("off", "shadow", "on"):
         raise HTTPException(status_code=400, detail={
-            "code": "COMMON.INVALID", "reason": "runner 三态开关只接受 off / shadow / on"})
+            "code": "COMMON.INVALID", "reason": "三态开关只接受 off / shadow / on"})
     if body.scope == "platform":
         # I7 RLS：平台级行（tenant_id IS NULL）对租户上下文只读——平台级开关归 P65 平台运营后台（I8）
         raise HTTPException(status_code=403, detail={"code": "PERM.DENIED",

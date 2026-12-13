@@ -8,10 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ai.runlog.events import (
-    KIND_ARTIFACT_WRITTEN, KIND_DELEGATION, KIND_EVAL_VERDICT, KIND_INTENT_CLASSIFIED,
-    KIND_INTENT_VERIFIED, KIND_PLAN_LIFECYCLE, KIND_PROPOSAL_CREATED, KIND_RUN_COMPLETED,
+    KIND_ARTIFACT_WRITTEN, KIND_DELEGATION, KIND_EVAL_VERDICT, KIND_FANOUT_SETTLE,
+    KIND_INTENT_CLASSIFIED, KIND_INTENT_VERIFIED, KIND_LLM_ATTEMPT, KIND_LOOP_BREAK,
+    KIND_PLAN_LIFECYCLE, KIND_PROPOSAL_CREATED, KIND_REQUEST_HEADER, KIND_RUN_COMPLETED,
     KIND_RUN_FAILED, KIND_RUN_INTERRUPTED, KIND_RUN_RESUMED, KIND_RUN_STARTED,
-    KIND_STATE_DELTA, KIND_TOOL_CALLED, KIND_TOOL_RESULT, Event,
+    KIND_STATE_DELTA, KIND_STREAM_INTERRUPTED, KIND_TOOL_CALLED, KIND_TOOL_RESULT, Event,
 )
 
 # 折叠态（RunView.status）——与 agent_runs.status(0-5) 的映射在 reconcile 侧做
@@ -43,6 +44,12 @@ class RunView:
     artifacts: list[dict] = field(default_factory=list)
     eval_verdict: dict | None = None
     deltas: list[dict] = field(default_factory=list)
+    # —— v2 诊断区（HM2/HM4/HM5/HM6/HM9）：只进诊断面，永不进派生模型历史 ——
+    llm_attempts: list[dict] = field(default_factory=list)   # LLM_ATTEMPT（含失败/重试）
+    request_headers: list[dict] = field(default_factory=list)  # REQUEST_HEADER 装配指纹
+    stream_interrupts: list[dict] = field(default_factory=list)  # STREAM_INTERRUPTED
+    loop_breaks: list[dict] = field(default_factory=list)    # LOOP_BREAK
+    fanouts: list[dict] = field(default_factory=list)        # FANOUT_SETTLE
     degraded: bool = False
     started_at: object | None = None
     ended_at: object | None = None
@@ -57,7 +64,11 @@ class RunView:
             "tool_calls": self.tool_calls, "tool_results": self.tool_results,
             "plans": self.plans, "delegations": self.delegations,
             "artifacts": self.artifacts, "eval_verdict": self.eval_verdict,
-            "deltas": self.deltas, "degraded": self.degraded,
+            "deltas": self.deltas,
+            "llm_attempts": self.llm_attempts, "request_headers": self.request_headers,
+            "stream_interrupts": self.stream_interrupts,
+            "loop_breaks": self.loop_breaks, "fanouts": self.fanouts,
+            "degraded": self.degraded,
             "started_at": self.started_at, "ended_at": self.ended_at,
             "event_count": self.event_count,
         }
@@ -120,6 +131,22 @@ def fold_events(events: list[Event]) -> RunView:
             view.artifacts.append(p)
         elif ev.kind == KIND_EVAL_VERDICT:
             view.eval_verdict = p
+        elif ev.kind == KIND_LLM_ATTEMPT:
+            view.llm_attempts.append(p)
+            if p.get("outcome") != "ok":
+                view.degraded = True
+        elif ev.kind == KIND_REQUEST_HEADER:
+            view.request_headers.append(p)
+        elif ev.kind == KIND_STREAM_INTERRUPTED:
+            view.stream_interrupts.append(p)
+            view.degraded = True
+        elif ev.kind == KIND_LOOP_BREAK:
+            view.loop_breaks.append(p)
+            view.degraded = True
+        elif ev.kind == KIND_FANOUT_SETTLE:
+            view.fanouts.append(p)
+            if p.get("failed") or p.get("interrupted"):
+                view.degraded = True
 
     return view
 

@@ -272,6 +272,28 @@ def _validate_tool_entry(t: dict) -> None:
     if not isinstance(t["audit"], dict):
         raise ContractError(f"tool_registry.yaml: {tid} audit 必须是对象")
 
+    # HM3 守卫管线：pre/post checker 必须已在 ai/tools/checkers.py 登记（fail-closed：
+    # 配置引用未注册 checker = 启动即拒，不允许「写了但运行期被静默忽略」）
+    for field_name, getter in (("pre_checkers", "get_pre_checker"),
+                               ("post_checkers", "get_post_checker")):
+        names = t.get(field_name) or []
+        if not isinstance(names, list) or not all(isinstance(x, str) and x for x in names):
+            raise ContractError(f"tool_registry.yaml: {tid} {field_name} 必须是字符串列表")
+        if not names:
+            continue
+        import sys as _sys
+
+        _server_root = str(Path(__file__).resolve().parent.parent)
+        if _server_root not in _sys.path:
+            _sys.path.insert(0, _server_root)
+        from ai.tools import checkers as _checkers
+
+        for name in names:
+            if getattr(_checkers, getter)(name) is None:
+                raise ContractError(
+                    f"tool_registry.yaml: {tid} {field_name} 引用未登记 checker {name!r}"
+                    "（须在 ai/tools/checkers.py 注册）")
+
 
 def load_tool_registry() -> list[dict]:
     """C-01：ToolSpec v2 注册表。effect 必须在权威枚举内，且全字段运行期契约可校验。"""
@@ -284,6 +306,7 @@ def load_tool_registry() -> list[dict]:
         "trust_class", "result_provenance", "max_effect_cap", "protected_fields", "field_policies",
         "idempotency", "concurrency", "timeout_ms", "queue_class", "max_result_bytes",
         "args_schema", "result_schema", "audit",
+        "pre_checkers", "post_checkers",  # HM3 守卫管线：配置驱动 PRE/POST checker
     }
     out = []
     seen: set[str] = set()

@@ -77,6 +77,10 @@ class ToolSpec:
     field_policies: dict | list = field(default_factory=dict)  # READ 结果字段治理（hidden/masked/aggregate_only）
     concurrency: dict | None = None  # lock_scope: object|tenant|none（空 = 不加锁）
     handler: Callable | None = None  # 组装层注入（api/tool_handlers.py）
+    # HM3 守卫管线：配置驱动 PRE/POST checker（名字必须在 ai/tools/checkers.py 登记，
+    # contracts fail-closed 校验；空 = 行为与 v1 完全一致）
+    pre_checkers: list[str] = field(default_factory=list)
+    post_checkers: list[str] = field(default_factory=list)
 
 
 __all__ = [

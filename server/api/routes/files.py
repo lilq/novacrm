@@ -60,7 +60,7 @@ async def _notify_quarantine(session: AsyncSession, tenant_id: int, actor: tuple
                      f"文件已隔离：{file_name[:60]}",
                      content="；".join(reasons)[:400] or "未通过上传安全闸门",
                      ref={"obj_type": "sys_file", "obj_id": str(file_id)})
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # 通知失败不阻断隔离流程（审计为准）
 
 

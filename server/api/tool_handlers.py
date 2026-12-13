@@ -24,6 +24,7 @@ from sqlalchemy import and_, or_, select, true
 from ai.tools.registry import (
     ToolBadArgs, ToolCallContext, ToolPermDenied, ToolUpstream, get_registry,
 )
+from .tool_handlers_agent import HANDLERS_AGENT  # HM2 子代理控制面
 from infra.db import tenant_session
 from infra.log import get_logger
 from modules.approval.models import ApprovalInstance, ApprovalTask
@@ -253,6 +254,7 @@ HANDLERS: dict[str, Callable] = {
     "crm.opportunity.update": _opp_update,
     "sql.ro_query": _sql_ro_query,
 }
+HANDLERS.update(HANDLERS_AGENT)  # HM2 子代理控制面（独立模块——文件大小棘轮）
 
 
 _kb_log = get_logger("tools.kb")
@@ -560,7 +562,7 @@ async def _config_write(ctx: ToolCallContext, args: dict) -> dict:
         await s.commit()
     try:  # 与 flags.set 同口径：清租户级缓存（平台级缓存不动）
         await get_valkey().delete(f"flag:{ctx.tenant_id}:{flag_key}")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return {"flag_key": flag_key, "enabled": enabled}
 
