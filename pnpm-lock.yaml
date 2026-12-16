@@ -24,8 +24,8 @@ importers:
         specifier: ^3.1.1
         version: 3.1.1(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@react-native-community/datetimepicker':
-        specifier: ^9.3.0
-        version: 9.3.0(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+        specifier: ^9.3.1
+        version: 9.3.1(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@react-native-community/geolocation':
         specifier: ^3.4.0
         version: 3.4.0(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
@@ -978,6 +978,10 @@ packages:
 
   '@babel/runtime@7.29.17':
     resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/runtime@7.29.19':
+    resolution: {integrity: sha512-+JezpAGYSxs8/Yd+4fNxF/LkLzqd/YXn6RGpTsU4peX1EhXkUUYJ/A4fgEDh74BRCaznV/1jaN7ovUS+xN/Hbg==}
     engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.17':
@@ -1969,8 +1973,8 @@ packages:
     engines: {node: '>=20.19.4'}
     hasBin: true
 
-  '@react-native-community/datetimepicker@9.3.0':
-    resolution: {integrity: sha512-4M87hB1xbqxzwOAt0P5GZyXf7wXjspRplIwctYHH5w4nDX4E0rWIPdJkZ4S69z0J5slwSIdXpHo+tDWMCvhNSg==}
+  '@react-native-community/datetimepicker@9.3.1':
+    resolution: {integrity: sha512-ra+qfL/CgPr5chNSy6sKtJfl/LBX9f9aCWU1AYbz/s1Jj70OnboFNVqtQfql+IAuhZYXHMG2HihdMYO/hD3FbA==}
     peerDependencies:
       expo: '>=52.0.0'
       react: 19.3.0
@@ -6667,6 +6671,8 @@ snapshots:
 
   '@babel/runtime@7.29.17': {}
 
+  '@babel/runtime@7.29.19': {}
+
   '@babel/template@7.29.17':
     dependencies:
       '@babel/code-frame': 7.29.17
@@ -7696,7 +7702,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@react-native-community/datetimepicker@9.3.0(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
+  '@react-native-community/datetimepicker@9.3.1(react-native@0.88.1(@babel/core@7.29.13)(@react-native-community/cli@20.2.0(typescript@5.9.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.13))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
     dependencies:
       invariant: 2.2.4
       react: 19.3.0
@@ -8160,7 +8166,7 @@ snapshots:
   '@testing-library/dom@10.4.2':
     dependencies:
       '@babel/code-frame': 7.29.17
-      '@babel/runtime': 7.29.17
+      '@babel/runtime': 7.29.19
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
