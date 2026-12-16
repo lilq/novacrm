@@ -39,7 +39,7 @@ jobs:
           UPDATE_SNAPSHOTS: "1"
         run: pnpm --filter @nova/web exec playwright test
       - name: Upload snapshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-baselines
           path: apps/web/e2e/**/*-snapshots
