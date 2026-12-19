@@ -92,8 +92,11 @@ export function AiReportsPanel() {
   };
 
   const generate = () => run("生成", async () => {
-    const r = await apiPost<{ report_id: string }>("/insight-reports/weekly/generate", { period: "last_week" });
-    setMsg("已生成本周报告（待复核）");
+    const r = await apiPost<{ report_id: string; workspace?: { run_id?: string } }>(
+      "/insight-reports/weekly/generate", { period: "last_week" });
+    setMsg(r?.workspace?.run_id
+      ? `已生成本周报告（待复核）；草稿已写入工作区 run ${r.workspace.run_id}`
+      : "已生成本周报告（待复核）");
     await load(r?.report_id);
   });
   const approve = (id: string) => run("批准", async () => {
@@ -103,8 +106,11 @@ export function AiReportsPanel() {
   });
   const publish = (id: string) => run("发布", async () => {
     if (!channels.length) throw new Error("至少选择一个发布渠道");
-    await apiPost(`/insight-reports/${id}/publish`, { channels });
-    setMsg(`已发布到 ${channels.join(" / ")}`);
+    const r = await apiPost<{ published_artifact?: { storage_key?: string } }>(
+      `/insight-reports/${id}/publish`, { channels });
+    setMsg(r?.published_artifact
+      ? `已发布到 ${channels.join(" / ")}；工作区草稿已提升为正式工件`
+      : `已发布到 ${channels.join(" / ")}`);
     await load(id);
   });
   const previewPublish = (id: string) => run("预览", async () => {

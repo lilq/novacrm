@@ -221,6 +221,31 @@ async def publish_report(report_id: int, body: PublishBody, session: AsyncSessio
         if not body.dry_run and any(a.get("status") == "sent" for a in out.get("attempts") or []):
             await report_service.mark_published(session, principal.tenant_id, report, revision,
                                                 actor_of(principal))
+            # CC20：发布时把该 revision 的 run 级工作区草稿提升到正式工件命名空间
+            if await is_flag_on(principal.tenant_id, "ff_draft_workspace") and revision.run_id:
+                try:
+                    from infra.audit_chain import audit_write
+                    from infra.workspace import list_drafts, promote, report_draft_name
+
+                    name = report_draft_name(report.id, revision.revision_no)
+                    drafts = await list_drafts(principal.tenant_id, int(revision.run_id))
+                    draft = next((d for d in drafts if d.get("name") == name), None)
+                    if draft is not None:
+                        promoted = await promote(
+                            tenant_id=principal.tenant_id, run_id=int(revision.run_id),
+                            storage_key=str(draft.get("storage_key") or ""), name=name,
+                            target_purpose="report_publish",
+                            approver=principal.realname or str(principal.user_id))
+                        await audit_write(
+                            session, principal.tenant_id, category="REPORT",
+                            action="report.workspace_promote", actor_id=principal.user_id,
+                            actor_name=principal.realname or str(principal.user_id),
+                            target_type="ai_report", target_id=str(report.id),
+                            after={"name": name, "storage_key": promoted["storage_key"],
+                                   "promoted_from": promoted["promoted_from"]})
+                        out["published_artifact"] = promoted
+                except Exception as exc:  # noqa: BLE001 —— 提升失败不撤销已发送外发
+                    out["workspace_promote_error"] = str(exc)[:200]
         await session.commit()
         return {"code": "OK", "data": out}
     except ValueError as exc:

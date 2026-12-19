@@ -8,8 +8,10 @@ from sqlalchemy import text
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-from ai.packages.service import (approve_package, install_package, list_packages,  # noqa: E402
-                                 register_package, rollback_package, uninstall_package)
+from ai.packages.loader import skill_entitled  # noqa: E402
+from ai.packages.service import (approve_package, install_package, installed_commands,  # noqa: E402
+                                 installed_patterns, list_packages, register_package,
+                                 retire_package, rollback_package, uninstall_package)
 from infra.db import get_session_factory, tenant_session  # noqa: E402
 from infra.snowflake import new_id  # noqa: E402
 from modules.identity.models import SysTenant  # noqa: E402
@@ -49,7 +51,7 @@ def _manifest(version: str) -> dict:
     return {
         "package_id": "demo.finance", "version": version, "name": "金融演示包",
         "author": "partner", "approved_by": "reviewer", "compatible": ">=1.0",
-        "contents": {"skills": ["bid.*"]},
+        "contents": {"skills": ["bid.*"], "commands": ["draft_tech_section"]},
         "permissions": {"max_effect": "CONFIRM_WRITE", "data_classes": ["L0", "L1", "L2"]},
     }
 
@@ -90,5 +92,43 @@ async def test_package_register_approve_install_rollback(db_ready, monkeypatch):
                                          actor_id=1, actor_name="admin")
             await s.commit()
         assert un["status"] == "revoked"
+    finally:
+        await _rm(tid)
+
+
+async def test_package_retire_rolls_back_installs_and_revokes_entitlement(db_ready, monkeypatch):
+    """CC12：包退役 → 已安装租户回退上一版本；退役包不再提供准入；重装被拒。"""
+    monkeypatch.setenv("NOVA_PACKAGE_HMAC_KEY", "test-package-key")
+    tid = await _mk_tenant(f"retire{_suffix()}")
+    try:
+        async with tenant_session(tid) as s:
+            await register_package(s, tenant_id=tid, data=_manifest("v1"),
+                                   actor_id=1, actor_name="admin")
+            await register_package(s, tenant_id=tid, data=_manifest("v2"),
+                                   actor_id=1, actor_name="admin")
+            await s.commit()
+        async with tenant_session(tid) as s:
+            await approve_package(s, tenant_id=tid, package_id="demo.finance",
+                                  version="v2", approver="reviewer",
+                                  eval_gate_id="g1-demo", actor_id=1, actor_name="admin")
+            await install_package(s, tenant_id=tid, package_id="demo.finance",
+                                  version="v2", actor_id=1, actor_name="admin")
+            await s.commit()
+        async with tenant_session(tid) as s:
+            assert await installed_patterns(s, tid) == ["bid.*"]
+            assert await installed_commands(s, tid) == [
+                {"package_id": "demo.finance", "command": "draft_tech_section"}]
+            assert await skill_entitled(s, tid, "bid.draft_section", require_package=True) is True
+            out = await retire_package(s, tenant_id=tid, package_id="demo.finance",
+                                       actor_id=1, actor_name="admin", reason="供应商退出")
+            await s.commit()
+        assert out["status"] == "retired" and out["fallback_version"] == "v1"
+        async with tenant_session(tid) as s:
+            assert await installed_patterns(s, tid) == []
+            assert await installed_commands(s, tid) == []
+            assert await skill_entitled(s, tid, "bid.draft_section", require_package=True) is False
+            with pytest.raises(Exception):
+                await install_package(s, tenant_id=tid, package_id="demo.finance",
+                                      version="v1", actor_id=1, actor_name="admin")
     finally:
         await _rm(tid)

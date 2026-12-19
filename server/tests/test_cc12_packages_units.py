@@ -53,3 +53,32 @@ def test_signature_roundtrip_and_tamper_detection(monkeypatch):
     assert verify_signature(sha + "x", sig) is False
     monkeypatch.delenv("NOVA_PACKAGE_HMAC_KEY")
     assert verify_signature(sha, sig) is False  # 无密钥 fail-closed
+
+
+def test_package_only_policy_fails_closed(monkeypatch):
+    """CC12：package-only 租户未命中已安装包 → SKILL.NOT_ENTITLED；overlay → SKILL.PACKAGE_ONLY。"""
+    import asyncio
+
+    from ai.packages import loader
+
+    async def on(_tenant_id):
+        return True
+
+    async def off(_tenant_id):
+        return False
+
+    async def not_entitled(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(loader, "package_only_enabled", on)
+    monkeypatch.setattr(loader, "skill_entitled", not_entitled)
+    with pytest.raises(Exception) as ei:
+        asyncio.run(loader.enforce_package_only(None, 1, "crm.lead.read"))
+    assert getattr(ei.value, "code", "") == "SKILL.NOT_ENTITLED"
+    with pytest.raises(Exception) as ei2:
+        asyncio.run(loader.enforce_overlay_policy(1))
+    assert getattr(ei2.value, "code", "") == "SKILL.PACKAGE_ONLY"
+
+    monkeypatch.setattr(loader, "package_only_enabled", off)
+    assert asyncio.run(loader.enforce_package_only(None, 1, "crm.lead.read")) is None
+    assert asyncio.run(loader.enforce_overlay_policy(1)) is None

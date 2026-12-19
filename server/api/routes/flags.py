@@ -77,6 +77,7 @@ I0_FLAG_KEYS = [
     "ff_cac_assembler",  # CC4 统一上下文装配（off|shadow|on）
     "ff_word_diff",  # CC11 草稿逐词 diff 与 hunk 采纳
     "ff_skill_packages",  # CC12 声明式技能包（市场/安装/准入）
+    "ff_package_only",  # CC12 企业策略：仅允许平台批准包（禁止租户自建/覆写技能）
     "ff_mcp_resources",  # CC14 MCP resources/prompts 按需读取（off 回 mcp.call 试点）
     "ff_endpoint_ops",  # CC15 端点预设/测速/配置快照
     "ff_managed_config",  # CC19 托管配置签名快照与回滚

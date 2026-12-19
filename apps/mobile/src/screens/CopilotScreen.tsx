@@ -48,6 +48,7 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
   const [text, setText] = useState("");
   const [resp, setResp] = useState<CopilotResp | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pkgCommands, setPkgCommands] = useState<{ package_id: string; command: string }[]>([]);
   const [decided, setDecided] = useState<Record<string, string>>({});
   const [stepup, setStepup] = useState<{ planId: string; grant?: StepupGrant; typed: string; err?: string } | null>(null);
   const [hist, setHist] = useState<HistAction[]>([]);
@@ -79,7 +80,15 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
       setAutoActions((data.auto_actions ?? []).slice(0, 20));
     } catch { /* 自动执行记录加载失败不打断主流程 */ }
   }, []);
-  useFocusEffect(useCallback(() => { loadHist(); loadAutoActions(); }, [loadHist, loadAutoActions]));
+  // CC12：已安装技能包声明的快捷指令（声明式；点击仅填入输入框，不自动执行）
+  const loadCommands = useCallback(async () => {
+    try {
+      const r = await apiGet<{ enabled: boolean; commands: { package_id: string; command: string }[] }>("/ai/packages/commands");
+      setPkgCommands((r.commands ?? []).slice(0, 8));
+    } catch { setPkgCommands([]); }
+  }, []);
+  useFocusEffect(useCallback(() => { loadHist(); loadAutoActions(); loadCommands(); },
+    [loadHist, loadAutoActions, loadCommands]));
   useFocusEffect(useCallback(() => { loadHist(); }, [loadHist]));
 
   const ask = async () => {
@@ -128,6 +137,16 @@ export default function CopilotScreen({ route }: { route?: { params?: { context?
         告诉助手你要做什么（建任务 / 写跟进 / 补全商机要素）。所有写动作先出提案卡，你确认后才执行——AI 不直接改数据。
       </Text>
       {context ? <Text style={styles.ctx}>已带上下文：{JSON.stringify(context)}</Text> : <Text style={styles.ctx}>无页面上下文（跟进/补要素类诉求会先反问）</Text>}
+      {pkgCommands.length > 0 && (
+        <View style={styles.cmdRow}>
+          {pkgCommands.map((c) => (
+            <TouchableOpacity key={`${c.package_id}:${c.command}`} style={styles.cmdChip}
+              onPress={() => setText((t) => (t ? `${t} ${c.command}` : c.command))}>
+              <Text style={styles.cmdText}>{c.command}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
       <TextInput
         style={styles.input} multiline placeholder="例如：给客户建个任务：下周三前提交技术方案，截止2026-11-25"
         value={text} onChangeText={setText}
@@ -305,4 +324,7 @@ const styles = StyleSheet.create({
   btn: { flex: 1, borderRadius: 8, padding: 10, alignItems: "center" },
   restrictedBox: { backgroundColor: extraColors.surfaceAlt, borderRadius: 10, padding: 10 },
   histTitle: { fontSize: 13, fontWeight: "600", color: extraColors.foregroundSoft, marginBottom: 8 },
+  cmdRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 },
+  cmdChip: { borderWidth: 1, borderColor: extraColors.hairline, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 },
+  cmdText: { fontSize: 11, color: colors.mutedForeground },
 });

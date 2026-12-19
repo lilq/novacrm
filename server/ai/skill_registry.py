@@ -32,6 +32,8 @@ from ai.ledger import Base
 from ai.skill_config import (AUTONOMY_ORDER, COOLING_HOURS, OVERLAY_PATCH_KEYS,
                              OVERLAY_STATES, SKILL_STATUSES, TIGHTEN_KEYS)
 from ai.skill_loader import SkillSpec, get_skill, load_skills
+from ai.skill_registry_support import (table_exists as _table_exists,
+                                        version_num as _version_num)
 from ai.skill_hash import (assert_body_consistent as _assert_body_consistent,
                              assert_publishable as _assert_publishable,
                              body_digest as _body_digest)
@@ -160,13 +162,6 @@ class ResolvedSkill:
         return self.spec.queue_class
 
 
-def _version_num(version: str) -> int:
-    try:
-        return int(str(version).lstrip("v"))
-    except ValueError:
-        return 0
-
-
 def _spec_row(spec: SkillSpec, status: str, now: datetime) -> AiSkill:
     frontmatter = {
         "skill_id": spec.skill_id, "version": spec.version, "domain": spec.domain,
@@ -233,13 +228,6 @@ async def sync_registry(session: AsyncSession, *, commit: bool = True) -> dict:
     else:
         await session.flush()
     return {"skills": len(by_skill), "inserted": inserted}
-
-
-async def _table_exists(session: AsyncSession, name: str) -> bool:
-    try:
-        return bool((await session.execute(text(f"SELECT to_regclass('{name}')"))).scalar())
-    except SQLAlchemyError:
-        return False
 
 
 async def _load_rows(session: AsyncSession, skill_id: str) -> list[AiSkill] | None:
@@ -473,6 +461,10 @@ async def resolve_skill(session: AsyncSession, tenant_id: int, skill_id: str, *,
         autonomy = patch.get("autonomy", autonomy)
         denied = tuple((patch.get("tighten") or {}).get("tools.deny") or ())
 
+    # CC12：package-only 租户的技能必须命中已安装包的准入模式（无包 = 全拒）
+    from ai.packages.loader import enforce_package_only
+
+    await enforce_package_only(session, tenant_id, skill_id)
     return ResolvedSkill(
         spec=spec, version=spec.version, body=spec.body, state=state, gray=gray,
         disabled=False, max_effect=max_effect, autonomy=autonomy, denied_tools=denied,
@@ -645,6 +637,9 @@ async def propose_skill_overlay(session: AsyncSession, tenant_id: int, skill_id:
                                 base_version: str | None = None,
                                 single_admin: bool = False) -> dict:
     """租户提交 overlay（结构/单调性机器校验；生效需另一管理员确认）。"""
+    from ai.packages.loader import enforce_overlay_policy
+
+    await enforce_overlay_policy(tenant_id)
     rows = await _load_rows(session, skill_id)
     if not rows:
         raise SkillRegistryError("SKILL.NOT_FOUND", f"未注册 Skill: {skill_id}")

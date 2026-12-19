@@ -14,17 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai.gateway import KillSwitchActive, check_kill_switch
 from ai.ledger import AgentRun
 from ai.skill_registry import try_resolve_skill
+from infra.context_assembler import CacError, CacItem, assemble
 from infra.llm_gateway import LlmUnavailable
 from infra.llm_json import parse_json_object
+from infra.log import get_logger
 from infra.model_call import call_model
 from infra.snowflake import new_id
-from modules.identity.service import is_flag_on
+from modules.identity.service import is_flag_on, is_flag_value
 from modules.report import facts as fact_service
 from modules.report import renderer, service as report_service
 from modules.report.models import AiFactBundle
 
 AGENT_ID = "a7_analyst"
 SKILL_ID = "report.weekly"
+REPORT_CAC_BUDGET_TOKENS = 24000
+log = get_logger("report.assembly")
 DEFAULT_SYSTEM = (
     "你是 NovaCRM 经营分析师。只输出 JSON："
     '{"conclusion":"≤150字总结","claims":[{"text":"结论","evidence_key":"事实包字段名"}],'
@@ -52,15 +56,46 @@ async def _kill_switch_active(tenant_id: int) -> bool:
         return True
 
 
+async def _cac_mode(tenant_id: int) -> str:
+    """CC4：`ff_cac_assembler` 三态（读取失败按 off）。"""
+    try:
+        raw = await is_flag_value(tenant_id, "ff_cac_assembler")
+    except Exception:  # noqa: BLE001
+        return "off"
+    if raw is True:
+        return "on"
+    text = str(raw).strip().lower() if raw is not None else ""
+    return text if text in ("on", "shadow", "off") else "off"
+
+
+def build_report_prompt(skill_body: str | None, facts: str,
+                        data_class: int | None) -> tuple[str, str]:
+    """CC4 纯函数：报告 rubric 进 Z1、事实包进 Z4；返回 (system, user)。"""
+    system = f"{skill_body}\n\n{ARTIFACT_SCHEMA}" if skill_body else DEFAULT_SYSTEM
+    system = assemble(
+        [CacItem("Z1", f"skill.{SKILL_ID}", system, provenance="platform", data_class=1),
+         CacItem("Z4", "report.factpack", facts, provenance="platform",
+                 data_class=max(1, int(data_class or 2)))],
+        skill_id=SKILL_ID, budget_tokens=REPORT_CAC_BUDGET_TOKENS).system
+    return system, "按 rubric 输出报告 JSON；claims/risks 的 evidence_key 必须来自事实包 evidence_index。"
+
+
 async def _narrative(session: AsyncSession, tenant_id: int, payload: dict,
                      skill_body: str | None, skill_version: str,
                      data_class: int | None) -> tuple[dict | None, str, str | None, dict]:
     """调用报告技能；失败返回 None（由调用方走确定性 fallback）。"""
-    user = ("事实包（系统确定性聚合；数字以此为准）：\n"
-            f"{json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-            "按 rubric 输出 JSON；claims/risks 的 evidence_key 必须来自事实包 evidence_index。")
+    facts = ("事实包（系统确定性聚合；数字以此为准）：\n"
+             f"{json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+             "按 rubric 输出 JSON；claims/risks 的 evidence_key 必须来自事实包 evidence_index。")
+    user = facts
     try:
         system = f"{skill_body}\n\n{ARTIFACT_SCHEMA}" if skill_body else DEFAULT_SYSTEM
+        # CC4：on 时事实包进 Z4、rubric 进 Z1；装配失败回退 legacy（报告可用性优先）
+        if await _cac_mode(tenant_id) == "on":
+            try:
+                system, user = build_report_prompt(skill_body, facts, data_class)
+            except CacError:
+                pass
         result = await call_model(
             tenant_id=tenant_id, route_key="*.evaluate", agent_id=AGENT_ID,
             skill_version=skill_version, call_data_class=data_class,
@@ -149,12 +184,25 @@ async def generate_weekly_report(session: AsyncSession, tenant_id: int, actor: t
     session.add(run)
     await session.flush()
     revision.run_id = run.id
+    # CC20：报告草稿落 run 级工作区（发布前只在此草稿区；发布时由发布路由提升）
+    workspace: dict | None = None
+    if await is_flag_on(tenant_id, "ff_draft_workspace"):
+        try:
+            from infra.workspace import put_draft, report_draft_name
+
+            workspace = await put_draft(
+                tenant_id=tenant_id, run_id=int(run.id),
+                name=report_draft_name(report.id, revision.revision_no),
+                content=content_md.encode("utf-8"))
+        except Exception as exc:  # noqa: BLE001 —— 工作区是隔离面，失败不阻断报告生成
+            await log.awarning("report workspace draft failed", error=str(exc))
     return {
         "report_id": str(report.id), "revision": revision.revision_no,
         "content_sha": revision.content_sha, "batch_id": batch["batch_id"],
         "generated_by": generated_by, "degraded": revision.degraded,
         "degraded_reason": revision.degraded_reason, "run_id": str(run.id),
         "fact_bundle_id": str(bundle.id), "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "workspace": workspace,
     }
 
 

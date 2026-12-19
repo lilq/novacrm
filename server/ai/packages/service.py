@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fnmatch import fnmatch
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.contracts import EFFECT_ORDER
@@ -74,6 +74,24 @@ async def approve_package(session: AsyncSession, *, tenant_id: int, package_id: 
         raise PackageError("包签名校验失败（manifest 被篡改或密钥不匹配）")
     if not eval_gate_id:
         raise PackageError("approved 前必须提供 eval_gate_id（G1 证据）")
+    # 内容引用校验：Hook 必须是平台已注册函数；MCP 必须是平台已审批 server（声明式包不得夹带私有实现）
+    hooks = list((manifest.contents or {}).get("hooks") or [])
+    if hooks:
+        from ai.hooks.registry import registered_hooks
+
+        unknown = [h for h in hooks if h not in registered_hooks()]
+        if unknown:
+            raise PackageError(f"包引用了未注册 Hook：{unknown}（只允许平台已注册函数）")
+    mcp_names = list((manifest.contents or {}).get("mcp") or [])
+    if mcp_names:
+        try:
+            approved = set((await session.execute(text(
+                "SELECT name FROM ai_mcp_server WHERE status = 'approved'"))).scalars().all())
+        except Exception as exc:  # noqa: BLE001 —— 校验面不可用即拒绝（fail-closed）
+            raise PackageError(f"无法校验 MCP server 审批状态：{type(exc).__name__}") from exc
+        missing = [m for m in mcp_names if m not in approved]
+        if missing:
+            raise PackageError(f"包引用了未审批 MCP server：{missing}")
     ver.eval_gate_id = eval_gate_id
     pkg.status = "approved"
     pkg.approved_by = approver
@@ -180,22 +198,93 @@ async def get_package_detail(session: AsyncSession, tenant_id: int,
                           "manifest": v.manifest} for v in versions]}
 
 
-async def installed_patterns(session: AsyncSession, tenant_id: int) -> list[str]:
-    """租户已安装包的技能/Agent 内容模式（供 loader 准入）。"""
+async def _installed_contents(session: AsyncSession, tenant_id: int) -> list[dict]:
+    """租户已安装且包仍为 approved 的 manifest 列表（平台包/租户包都可能）。"""
     rows = (await session.execute(select(AiPackageInstall).where(
         AiPackageInstall.tenant_id == tenant_id,
         AiPackageInstall.status == "installed"))).scalars().all()
-    patterns: list[str] = []
+    out: list[dict] = []
     for row in rows:
-        ver = (await session.execute(select(AiPackageVersion).where(
-            AiPackageVersion.tenant_id == PLATFORM_TENANT,
-            AiPackageVersion.package_id == row.package_id,
-            AiPackageVersion.package_version == row.installed_version))).scalars().first()
-        if ver is None:
-            continue
-        contents = (ver.manifest or {}).get("contents") or {}
-        patterns.extend(contents.get("skills") or [])
+        ver = None
+        for owner in (tenant_id, PLATFORM_TENANT):
+            pkg = (await session.execute(select(AiPackage).where(
+                AiPackage.tenant_id == owner,
+                AiPackage.package_id == row.package_id,
+                AiPackage.status == "approved",
+                AiPackage.deleted_at.is_(None)))).scalars().first()
+            if pkg is None:
+                continue
+            ver = (await session.execute(select(AiPackageVersion).where(
+                AiPackageVersion.tenant_id == owner,
+                AiPackageVersion.package_id == row.package_id,
+                AiPackageVersion.package_version == row.installed_version))).scalars().first()
+            if ver is not None:
+                break
+        if ver is not None:
+            out.append(dict(ver.manifest or {}))
+    return out
+
+
+async def installed_patterns(session: AsyncSession, tenant_id: int) -> list[str]:
+    """租户已安装且包仍为 approved 的技能内容模式（供 loader 准入）。"""
+    patterns: list[str] = []
+    for manifest in await _installed_contents(session, tenant_id):
+        patterns.extend((manifest.get("contents") or {}).get("skills") or [])
     return patterns
+
+
+async def installed_commands(session: AsyncSession, tenant_id: int) -> list[dict]:
+    """CC12：已安装包声明的 Copilot 快捷指令（声明式；只返回命令名与来源包）。"""
+    out: list[dict] = []
+    for manifest in await _installed_contents(session, tenant_id):
+        for cmd in (manifest.get("contents") or {}).get("commands") or []:
+            out.append({"package_id": str(manifest.get("package_id") or ""),
+                        "command": str(cmd)})
+    return out
+
+
+async def retire_package(session: AsyncSession, *, tenant_id: int, package_id: str,
+                         actor_id: int, actor_name: str, reason: str = "") -> dict:
+    """平台/租户包退役：包转 retired，已安装租户回退到上一版本（无上一版则撤销安装）。
+
+    平台包只允许平台租户（tenant_id=0）退役；租户包由租户管理员退役。
+    """
+    from datetime import datetime, timezone
+
+    from infra.audit_chain import audit_write
+
+    pkg, _owner = await _get_package_any(session, tenant_id, package_id)
+    if pkg.tenant_id == PLATFORM_TENANT and tenant_id != PLATFORM_TENANT:
+        raise PackageError("平台包只能由平台运营退役")
+    versions = (await session.execute(select(AiPackageVersion).where(
+        AiPackageVersion.tenant_id == pkg.tenant_id,
+        AiPackageVersion.package_id == package_id)
+        .order_by(AiPackageVersion.gmt_create_time.desc()))).scalars().all()
+    previous = versions[1] if len(versions) > 1 else None
+    pkg.status = "retired"
+    pkg.modifier_id, pkg.modifier_name = actor_id, actor_name
+    installs = (await session.execute(select(AiPackageInstall).where(
+        AiPackageInstall.package_id == package_id,
+        AiPackageInstall.status == "installed"))).scalars().all()
+    rolled, revoked = 0, 0
+    for ins in installs:
+        if previous is not None:
+            ins.installed_version = previous.package_version
+            ins.modifier_id, ins.modifier_name = actor_id, actor_name
+            rolled += 1
+        else:
+            ins.status = "revoked"
+            ins.revoked_at = datetime.now(timezone.utc)
+            revoked += 1
+    await audit_write(session, tenant_id, category="AI", action="package.retire",
+                      actor_id=actor_id, actor_name=actor_name,
+                      target_type="ai_package", target_id=package_id,
+                      after={"status": "retired", "rolled_back": rolled,
+                             "revoked": revoked, "reason": reason[:200]})
+    await session.flush()
+    return {"package_id": package_id, "status": "retired",
+            "rolled_back_installs": rolled, "revoked_installs": revoked,
+            "fallback_version": previous.package_version if previous else None}
 
 
 def skill_matches(patterns: list[str], skill_id: str) -> bool:
@@ -245,5 +334,6 @@ async def _get_install(session: AsyncSession, tenant_id: int,
 
 
 __all__ = ["PackageError", "PLATFORM_TENANT", "register_package", "approve_package",
-           "install_package", "uninstall_package", "rollback_package", "list_packages",
-           "get_package_detail", "installed_patterns", "skill_matches", "PackageManifest"]
+           "install_package", "uninstall_package", "rollback_package", "retire_package",
+           "list_packages", "get_package_detail", "installed_patterns", "installed_commands",
+           "skill_matches", "PackageManifest"]

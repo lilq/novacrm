@@ -53,8 +53,14 @@ export default function AiReportsSection({ canManage }: { canManage: boolean }) 
     qc.invalidateQueries({ queryKey: ["insight-report-review"] });
   };
   const generate = useMutation({
-    mutationFn: () => api.post<{ report_id: string }>("/insight-reports/weekly/generate", { period: "last_week" }),
-    onSuccess: (r) => { m.ok("已生成 AI 经营周报（待复核）"); setSelectedId(r.data.report_id); refresh(); },
+    mutationFn: () => api.post<{ report_id: string; workspace?: { run_id?: string } }>("/insight-reports/weekly/generate", { period: "last_week" }),
+    onSuccess: (r) => {
+      m.ok(r.data.workspace?.run_id
+        ? `已生成 AI 经营周报（待复核）；草稿已写入工作区 run ${r.data.workspace.run_id}`
+        : "已生成 AI 经营周报（待复核）");
+      setSelectedId(r.data.report_id);
+      refresh();
+    },
     onError: (e) => m.err(e, "生成失败（确认 ff_report_artifact 已开启）"),
   });
   const approve = useMutation({
@@ -63,8 +69,14 @@ export default function AiReportsSection({ canManage }: { canManage: boolean }) 
     onError: (e) => m.err(e, "批准失败"),
   });
   const publish = useMutation({
-    mutationFn: (id: string) => api.post(`/insight-reports/${id}/publish`, { channels: ["inbox"] }),
-    onSuccess: () => { m.ok("已发布到站内渠道"); refresh(); },
+    mutationFn: (id: string) => api.post<{ published_artifact?: { storage_key?: string } }>(
+      `/insight-reports/${id}/publish`, { channels: ["inbox"] }),
+    onSuccess: (r) => {
+      m.ok(r.data.published_artifact
+        ? "已发布到站内渠道；工作区草稿已提升为正式工件"
+        : "已发布到站内渠道");
+      refresh();
+    },
     onError: (e) => m.err(e, "发布失败"),
   });
   const decide = useMutation({

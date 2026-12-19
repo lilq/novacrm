@@ -336,6 +336,7 @@ CC13 ─→ CC14
 | `ff_tool_ui_contract` | 开关 | off | 工具展示元数据 |
 | `ff_word_diff` | 开关 | off | 草稿逐词 diff |
 | `ff_skill_packages` | 三态 | off | 技能包市场 |
+| `ff_package_only` | 开关 | off | CC12 企业策略：仅允许平台批准包（禁止租户自建/覆写技能） |
 | `ff_lifecycle_hooks` | 三态 | off | 生命周期 Hook |
 | `ff_mcp_resources` | 三态 | off | MCP resources/prompts |
 | `ff_endpoint_ops` | 开关 | off | 端点治理增强 |
@@ -1839,7 +1840,7 @@ CC13 ─→ CC14
 | CC1 | ✅ catalog/search/skill.load/deferred | ✅ 单测 | 工具透明面已有 | `tool.search` 命中后激活，权限不放松；长尾工具（config.write/mail.draft/collision.apply/agent_wait/agent_interrupt）标 `deferred`，`ff_skill_catalog=on` 时执行 run 首轮不注入 |
 | CC2 | ✅ result_governor/artifact.get/TTL | ✅ 单测 | 工具卡展示摘要 | 大结果落盘 + file_ref；`ff_tool_result_governor=off` 回 4k 截断（指针字段仅在开启时出现） |
 | CC3 | ✅ compactor + 重注入 + 防膨胀闸 | ✅ 单测（数字/引用保留 ≥0.95） | — | 确定性压缩无重试路径（单次纯函数）；LLM 摘要失败回落确定性摘要；`ff_context_compact=on` 才启用，off 保持旧行为 |
-| CC4 | ✅ assembler（Z0–Z8/nonce/L4/预算） | ✅ 单测 + 契约机检 | — | chat.assistant / router.classify / 计划 run 均经 `assemble_or_shadow`；shadow 只写 manifest 不改 prompt，on 装配失败拒跑 |
+| CC4 | ✅ assembler（Z0–Z8/nonce/L4/预算） | ✅ 单测 + 契约机检 | — | 实现下沉 `infra/context_assembler.py`（modules 禁 import ai），`ai/context/assembler.py` 为统一入口别名；chat.assistant / router.classify / 计划 run / KB 答案 / 报告叙事 / 洞察草案均经装配器；shadow 只写 manifest 不改 prompt，on 装配失败拒跑（KB/报告/洞察回退 legacy） |
 | CC5 | ✅ scheduler + `ff_tool_parallel` | ✅ 单测 | — | 只读并发、写独占、有序回填、兄弟中止；执行 run 按 flag 解析注入 `parallel_mode`（off/shadow/on） |
 | CC6 | ✅ ai_task_plan 表/服务/API | ✅ 单测 + db | ✅ PlanCard/TodoList（PC/App） | 批准创建执行 run（parent_run_id） |
 | CC7 | ✅ ask_user 工具/事件/答案 API | ✅ 单测 + db（suspend→answer→续跑→timeout） | ✅ QuestionCard（PC/App） | 挂起落 `context.pending_question`；回答注入目标续跑；超时 degraded 并关闭计划；`ff_ask_user=off` 时不暴露工具（ASK.DISABLED） |
@@ -1847,7 +1848,7 @@ CC13 ─→ CC14
 | CC9 | ✅ ai_session_index/列表/搜索/标题 | ✅ 单测 + db | ✅ 历史侧栏 + 恢复/fork（PC/App） | 索引是事件表投影，可重建 |
 | CC10 | ✅ ToolSpec.ui/build_tool_component | ✅ 单测 | ✅ ToolCard（PC/App） | 未知工具兜底、HTML 键拒绝 |
 | CC11 | ✅ 词级 diff/apply/provenance | ✅ 单测 | ✅ DiffView（PC/App 投标分册） | hunk 采纳/拒绝，重构逐字一致 |
-| CC12 | ✅ manifest/签名/安装/回滚/准入 | ✅ 单测 | ✅ 生态面板市场（PC 安装/回滚/卸载；App 安装） | 声明式包、无代码、HMAC 验签 |
+| CC12 | ✅ manifest/签名/安装/回滚/退役/准入/命令 | ✅ 单测 + db（退役回退/准入/命令） | ✅ 生态面板市场（PC 安装/回滚/卸载；App 安装）+ Copilot 快捷指令（双端） | 声明式包、无代码、HMAC 验签；`resolve_skill` 按已安装包做准入（`ff_package_only` 时无包=全拒，且禁止租户 overlay）；approve 机检 hooks 必须已注册、MCP 必须已审批；退役包即时撤销准入，同租户安装回退上一版本（无上一版则撤销），平台包仅平台运营可退役 |
 | CC13 | ✅ Hook 注册表/管线/租户配置 API | ✅ 单测 | ✅ 生态面板启停（PC）；App 只读 | 6 事件、fail-closed、post_checkers 补齐 |
 | CC14 | ✅ MCP resources/prompts/per-agent | ✅ 单测 | ✅ Settings per-agent 授权面 | 两段闸 + scope + agent grant；`ff_mcp_resources=off` 时 resource/prompt 工具返回 `MCP.DISABLED`（回 mcp.call 试点面） |
 | CC15 | ✅ 预设/测速/导出/路由预览/配置快照 | ✅ 单测 | ✅ 端点运营面板 | YAML 应用仍走发布流程（配置即代码）；`ff_endpoint_ops=off` 时运营端点 403 `AI.DISABLED` |
@@ -1855,13 +1856,13 @@ CC13 ─→ CC14
 | CC17 | ✅ miner + 落库（intent=create/trace_run_id） | ✅ 单测 + db（含审核/导出） | ✅ 运行记录「存为技能」+ 治理台审核 | 发布仍走 PR/G1/EV1/gray |
 | CC18 | ✅ 信号门控/候选合并/固化门控 | ✅ 单测 | ✅ 待确认页批量确认 | 固化作业按 24h+5 会话门控，只重建摘要不改写记忆 |
 | CC19 | ✅ managed_config/签名/回滚/API | ✅ 单测 | ✅ 治理台配置版本面板 | `ff_managed_config=off` 时查询/发布/回滚 403；publish/rollback 需 step-up；rollback 双人确认；演练记录见 `docs/build/ALERT_DRILL_RECORD.md` |
-| CC20 | ✅ workspace 前缀/草稿/提升/TTL/API | ✅ 单测 | ✅ 生态面板草稿来源（PC/App） | `store_artifact(workspace=True)` 落 `workspace/{tenant}/{run}/` 前缀；提升复制 + 审计；TTL 14 天只清工作区 |
+| CC20 | ✅ workspace 前缀/草稿/提升/TTL/API | ✅ 单测 | ✅ 生态面板草稿来源（PC/App） | 报告生成落 run 级草稿、发布时提升（`report.workspace_promote` 审计）；投标 AI 分册起草落工作区、审定保存时提升；`store_artifact(workspace=True)` 落 `workspace/{tenant}/{run}/` 前缀；TTL 14 天只清工作区 |
 
 > 说明：CC15 的 YAML 应用仍由 Git 发布流程执行（DB 只做签名快照/回滚建议），这是「配置即代码」的刻意取舍，
 > 不是未实现项；CC17 golden 期望值需人工补全（质量门要求），草案落库/审核/导出已闭环。
 >
-> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（821 passed / 4 skipped / 87 deselected，含静态机检）、
-> `make db-tests` PASS（87 passed，含 CC6/CC7/CC16/CC17/CC19 与 Plan 确认审计锁回归）、
+> 验证边界（2026-12-13 本地实施环境）：`make gate` PASS（825 passed / 4 skipped / 88 deselected，含静态机检）、
+> `make db-tests` PASS（88 passed，含 CC6/CC7/CC12/CC16/CC17/CC19 与 Plan 确认审计锁回归）、
 > `make web-check` PASS（tsc + 17 vitest + build）、`make mobile-bundle` PASS、
 > `schema-check` PASS（116 表缺列 0）、`verify_catalog` PASS。
 > 活栈业务链（nginx :80 + 代码热载最新版本）：主干 E2E 30/30、Copilot 提案→确认 26/26
@@ -1888,6 +1889,11 @@ CC13 ─→ CC14
   CC15 flag 名统一为 `ff_endpoint_ops` 且运营端点按 flag 门控；CC19 查询/发布/回滚按 `ff_managed_config` 门控；
   执行 run 接线 `ff_skill_catalog/ff_context_compact/ff_tool_parallel/ff_tool_result_governor/ff_denial_budget/ff_ask_user`
   （off 回历史行为），长尾工具标 `deferred`；`store_artifact` 支持 `workspace` 前缀；计划执行补 `data_scope` 透传。
+- v1.5（2026-12-13）：全量设计口径推进——CC4 装配器实现下沉 `infra/context_assembler.py`（modules 禁 import ai），
+  `ai/context/assembler.py` 保留统一入口；KB 答案/报告叙事/洞察草案 prompt 全部接入分区装配（失败回退 legacy，契约机检覆盖）。
+  CC12 `resolve_skill` 接入包准入（`ff_package_only` 无包=全拒、禁止租户 overlay），新增包退役 API（回退上一版本/撤销安装）、
+  approve 时校验 Hook 已注册与 MCP 已审批，包内 commands 经 `GET /ai/packages/commands` 进入 PC/App Copilot 快捷指令。
+  CC20 报告生成/发布、投标 AI 起草/审定保存接入 run 级草稿工作区与提升审计（`api/bid_workspace.py` 装配，路由零膨胀）。
 - 后续修订规则：任何新增 CC 项必须先补 §0.4 覆盖矩阵与 §8.1 不变式检查；任何放宽权限的提案一律拒绝，只允许收窄。
 
 ---

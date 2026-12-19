@@ -147,3 +147,24 @@ def test_chat_shadow_mode_records_manifest_without_changing_prompt(monkeypatch):
     monkeypatch.setattr(chat_prompt, "mode_for", _on)
     system, manifest = asyncio.run(chat_prompt.assemble_or_shadow(**kwargs))
     assert system and "-----BEGIN-Z1-" in system and manifest["applied"] is True
+
+
+def test_kb_and_report_prompts_use_unified_zones():
+    """CC4 全量：KB 答案与报告叙事的 prompt 构造同走分区装配器。"""
+    from api.report_assembly import build_report_prompt
+    from modules.kb.answer import build_kb_system
+
+    kb = build_kb_system("SYS", "资料块内容", 2)
+    assert "-----BEGIN-Z1-" in kb and "-----BEGIN-Z4-" in kb and "资料块内容" in kb
+    report, user = build_report_prompt("RUBRIC", "事实包内容", 2)
+    assert "-----BEGIN-Z1-" in report and "-----BEGIN-Z4-" in report
+    assert "RUBRIC" in report and "事实包内容" in report
+    assert "evidence_index" in user
+
+
+def test_kb_prompt_drops_l4_context_before_assembly():
+    """L4 命中在入区前丢弃（不在任何分区出现）。"""
+    from modules.kb.answer import build_kb_system
+
+    kb = build_kb_system("SYS", "L4-SECRET", 4)
+    assert "L4-SECRET" not in kb and "-----BEGIN-Z4-" not in kb

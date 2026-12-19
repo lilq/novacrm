@@ -13,16 +13,39 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from infra.context_assembler import CacError, CacItem, assemble
 from infra.llm_json import parse_json_object
 from infra.model_call import call_model
 
 ROUTE_KEY = "*.evaluate"
+INSIGHT_CAC_BUDGET_TOKENS = 24000
+
+
+async def _cac_mode(tenant_id: int) -> str:
+    """CC4：`ff_cac_assembler` 三态；读取失败按 off（旧行为）。"""
+    try:
+        from modules.identity.service import is_flag_value
+
+        raw = await is_flag_value(tenant_id, "ff_cac_assembler")
+    except Exception:  # noqa: BLE001
+        return "off"
+    if raw is True:
+        return "on"
+    text = str(raw).strip().lower() if raw is not None else ""
+    return text if text in ("on", "shadow", "off") else "off"
 
 
 async def _llm(tenant_id: int, skill_id: str, body: str | None, user: str, *, max_tokens: int = 600,
                agent_id: str, skill_version: str = "v1",
                call_data_class: int | None = None) -> dict:
     system = body or "你是 NovaCRM 的业务解读助手：只输出 JSON，不编造事实包外的数字与内容。"
+    if await _cac_mode(tenant_id) == "on":
+        try:
+            system = assemble(
+                [CacItem("Z1", f"skill.{skill_id}", system, provenance="platform", data_class=1)],
+                skill_id=skill_id, budget_tokens=INSIGHT_CAC_BUDGET_TOKENS).system
+        except CacError:
+            pass  # 技能正文超稳定段预算：回退 legacy（可用性优先）
     result = await call_model(tenant_id=tenant_id, route_key=ROUTE_KEY, agent_id=agent_id,
                                    skill_version=skill_version, system=system, user_content=user,
                                    response_json=True, max_tokens=max_tokens, temperature=0.3,

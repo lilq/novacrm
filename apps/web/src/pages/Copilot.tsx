@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/api/client";
 import { AiBadge, DegradedNotice } from "./aiui";
 import { StepupConfirm } from "@/components/StepupConfirm";
+import { AiPackageCommands } from "@/components/AiPackageCommands";
 
 interface CopilotAction {
   action_id: string; tool_id: string; description: string;
@@ -101,6 +102,7 @@ export default function CopilotDialog({
           placeholder="例如：给客户建个任务：下周三前提交技术方案，截止2026-11-25"
           value={text} onChange={(e) => setText(e.target.value)} autoFocus
         />
+        <AiPackageCommands onPick={(cmd) => setText((t) => (t ? `${t} ${cmd}` : cmd))} />
         <div className="flex items-center gap-2">
           <Button disabled={text.trim().length < 10 || ask.isPending} onClick={() => ask.mutate()}
             className="bg-primary text-white rounded px-4 py-2 text-sm disabled:opacity-50">

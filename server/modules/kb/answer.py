@@ -12,12 +12,46 @@ from __future__ import annotations
 
 import re
 
+from infra.context_assembler import CacError, CacItem, assemble
 from infra.log import get_logger
 from infra.llm_gateway import LlmUnavailable, LocalPoolFull
 from infra.quota import QuotaExceeded
 from infra.model_call import call_model
 
 log = get_logger("kb.answer")
+
+KB_CAC_BUDGET_TOKENS = 24000
+
+
+async def _cac_mode(tenant_id: int) -> str:
+    """CC4：`ff_cac_assembler` 三态（读不到/失败按 off = 旧行为）。"""
+    try:
+        from modules.identity.service import is_flag_value
+
+        raw = await is_flag_value(tenant_id, "ff_cac_assembler")
+    except Exception:  # noqa: BLE001 —— 开关读取失败不阻断答案
+        return "off"
+    if raw is True:
+        return "on"
+    text = str(raw).strip().lower() if raw is not None else ""
+    return text if text in ("on", "shadow", "off") else "off"
+
+
+def build_kb_system(system: str, context: str, data_class: int,
+                    *, retry_note: str | None = None) -> str:
+    """CC4 纯函数：KB 答案的 system 经统一装配器（Z1 指令 + Z4 资料块）。
+
+    装配失败（预算/L4 冲突）由调用方回退 legacy prompt——答案可用性优先于分区严格性。
+    """
+    items = [CacItem("Z1", "kb.answer.instructions", system,
+                     provenance="platform", data_class=1)]
+    if retry_note:
+        items.append(CacItem("Z1", "kb.answer.retry",
+                             f"上一轮验收不合格：{retry_note}请修正后重新输出。",
+                             provenance="platform", data_class=1))
+    items.append(CacItem("Z4", "kb.search", context, provenance="kb",
+                         data_class=max(1, int(data_class)), taint=1))
+    return assemble(items, skill_id="kb.answer", budget_tokens=KB_CAC_BUDGET_TOKENS).system
 
 # 充分性词面阈值：命中 chunk 与问题的关键词重叠比例低于此 → 判定「检索结果不足以作答」
 SUFFICIENCY_OVERLAP_MIN = 0.12
@@ -135,14 +169,24 @@ async def answer(session, tenant_id: int, user_id: int, query: str, hits: list[d
         "回答用简体中文，纯文本，句尾带 [n] 引用编号。只输出 JSON："
         '{"answer": "带 [n] 引用的答案文本", "insufficient": false, "confidence": 0-1}')
     user = f"问题：{query}\n\n资料块：\n{context}"
+    # CC4：on 时资料块进 Z4、指令进 Z1（用户问题作为唯一 user turn）；shadow 不改行为
+    cac_mode = await _cac_mode(tenant_id)
 
     retry_note = None
     for attempt in (1, 2):  # 打回一次（〔AI4〕）
+        call_system = system + (f"\n\n上一轮验收不合格：{retry_note}请修正后重新输出。" if retry_note else "")
+        user_content = user
+        if cac_mode == "on":
+            try:
+                call_system = build_kb_system(system, context, call_dc, retry_note=retry_note)
+                user_content = f"问题：{query}"
+            except CacError as exc:  # 预算/分区失败：回退 legacy，答案可用性优先
+                await log.awarning("kb answer cac fallback", error=str(exc))
         try:
             result = await call_model(
                 tenant_id=tenant_id, route_key="chat.assistant",
-                system=system + (f"\n\n上一轮验收不合格：{retry_note}请修正后重新输出。" if retry_note else ""),
-                user_content=user, temperature=0.1, max_tokens=900,
+                system=call_system,
+                user_content=user_content, temperature=0.1, max_tokens=900,
                 agent_id="m0_copilot", skill_version="v1",
                 response_json=True, require_serving=require_serving, state_truncated=False,
                 call_data_class=call_dc,

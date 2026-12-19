@@ -23,6 +23,27 @@ def workspace_prefix(tenant_id: int, run_id: int) -> str:
     return f"workspace/{int(tenant_id)}/{int(run_id)}/"
 
 
+def report_draft_name(report_id: int, revision_no: int) -> str:
+    """CC20：报告 revision 的工作区草稿名（发布提升时按同名查找）。"""
+    return f"report-{int(report_id)}-rev{int(revision_no)}.md"
+
+
+def bid_draft_prefix(request_id: int, section_type: int) -> str:
+    """CC20：投标分册草稿名前缀（审定保存时按前缀取该分册最新一版）。"""
+    return f"bid-{int(request_id)}-section{int(section_type)}"
+
+
+def bid_draft_name(request_id: int, section_type: int) -> str:
+    """CC20：投标分册 AI 草稿的工作区名（审定保存时按前缀取最新）。"""
+    return f"{bid_draft_prefix(request_id, section_type)}.md"
+
+
+def latest_draft(drafts: list[dict], *, prefix: str) -> dict | None:
+    """按名称前缀取最新草稿（created_at ISO 串字典序即时间序）。"""
+    items = [d for d in drafts if str(d.get("name") or "").startswith(prefix)]
+    return max(items, key=lambda d: str(d.get("created_at") or "")) if items else None
+
+
 def pointer_is_workspace(storage_key: str, tenant_id: int, run_id: int) -> bool:
     prefix = workspace_prefix(tenant_id, run_id)
     if storage_key.startswith(prefix):
@@ -136,5 +157,6 @@ async def list_tenant_drafts(tenant_id: int, *, limit: int = 50) -> list[dict]:
     return out
 
 
-__all__ = ["WORKSPACE_TTL_DAYS", "workspace_prefix", "pointer_is_workspace", "put_draft",
+__all__ = ["WORKSPACE_TTL_DAYS", "workspace_prefix", "report_draft_name", "bid_draft_prefix",
+           "bid_draft_name", "latest_draft", "pointer_is_workspace", "put_draft",
            "list_drafts", "promote", "cleanup_run", "list_tenant_drafts"]

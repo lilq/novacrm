@@ -54,6 +54,7 @@
 | `ff_cac_assembler` | — | 是（off/shadow/on） |
 | `ff_word_diff` | — | 否（布尔） |
 | `ff_skill_packages` | — | 否（布尔） |
+| `ff_package_only` | — | 否（布尔） |
 | `ff_mcp_resources` | — | 是（off/shadow/on） |
 | `ff_endpoint_ops` | — | 否（布尔） |
 | `ff_managed_config` | — | 否（布尔） |

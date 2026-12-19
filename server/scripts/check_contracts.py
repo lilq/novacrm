@@ -304,19 +304,38 @@ def main() -> int:
     try:
         if str(SERVER) not in sys.path:
             sys.path.insert(0, str(SERVER))
-        assembler_path = SERVER / "ai" / "context" / "assembler.py"
+        assembler_path = SERVER / "infra" / "context_assembler.py"
+        wrapper_path = SERVER / "ai" / "context" / "assembler.py"
         chat_path = SERVER / "ai" / "context" / "chat_prompt.py"
         if not assembler_path.exists():
-            problems.append("CC4: ai/context/assembler.py 缺失（统一装配器是注入边界的唯一入口）")
+            problems.append("CC4: infra/context_assembler.py 缺失（统一装配器实现）")
+        if not wrapper_path.exists():
+            problems.append("CC4: ai/context/assembler.py 缺失（统一入口别名）")
         if not chat_path.exists():
             problems.append("CC4: ai/context/chat_prompt.py 缺失（chat 路径未接入装配器）")
+        for path in (assembler_path, wrapper_path):
+            if path.exists():
+                src = path.read_text(encoding="utf-8")
+                if re.search(r"(?m)^\s*(?:from|import)\s+modules[.\s]", src):
+                    problems.append(f"CC4: {path.relative_to(SERVER)} 不得 import modules（内核边界）")
         if assembler_path.exists():
             src = assembler_path.read_text(encoding="utf-8")
-            if re.search(r"(?m)^\s*(?:from|import)\s+modules[.\s]", src):
-                problems.append("CC4: assembler 不得 import modules（ai 内核边界）")
             for token in ("write_manifest", "_new_nonce", "L4_DATA_CLASS", "prefix_sha"):
                 if token not in src:
-                    problems.append(f"CC4: assembler 缺少 {token}（契约字段/机检入口）")
+                    problems.append(f"CC4: 装配器缺少 {token}（契约字段/机检入口）")
+        if wrapper_path.exists():
+            wrapper_src = wrapper_path.read_text(encoding="utf-8")
+            if "context_assembler" not in wrapper_src or "assemble" not in wrapper_src:
+                problems.append("CC4: ai/context/assembler.py 未转发 infra/context_assembler")
+        # CC4 全量口径：kb 答案、报告叙事、洞察草案的 prompt 构造也必须经统一装配器
+        for rel, label in (
+            ("modules/kb/answer.py", "KB 答案"),
+            ("modules/insights/d5.py", "洞察草案"),
+            ("api/report_assembly.py", "报告叙事"),
+        ):
+            path = SERVER / rel
+            if not path.exists() or "context_assembler" not in path.read_text(encoding="utf-8"):
+                problems.append(f"CC4: {label}（{rel}）未接入统一装配器")
         copilot_src = (SERVER / "ai" / "copilot.py").read_text(encoding="utf-8")
         if "assemble_or_shadow" not in copilot_src and "build_chat_assembly" not in copilot_src:
             problems.append("CC4: ai/copilot.py 的 chat 路径未接入 CAC 装配器")

@@ -91,9 +91,11 @@ async def skill_load(ctx: ToolCallContext, args: dict) -> dict:
         from modules.identity.service import is_flag_on
 
         if await is_flag_on(ctx.tenant_id, "ff_skill_packages"):
-            from ai.packages.loader import skill_entitled
+            from ai.packages.loader import package_only_enabled, skill_entitled
 
-            if not await skill_entitled(s, ctx.tenant_id, skill_id):
+            if not await skill_entitled(
+                    s, ctx.tenant_id, skill_id,
+                    require_package=await package_only_enabled(ctx.tenant_id)):
                 raise ToolPermDenied(
                     f"技能 {skill_id} 不在已安装技能包内（PACKAGE.SKILL_NOT_ENTITLED）",
                     reason_code="PACKAGE.SKILL_NOT_ENTITLED",
