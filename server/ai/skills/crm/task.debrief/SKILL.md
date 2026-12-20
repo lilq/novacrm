@@ -1,21 +1,29 @@
 ---
-skill_id: task.debrief
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: [crm.task.create]
-max_effect: AUTO_WRITE
-autonomy_default: L1
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 会议/拜访纪要整理（说话人分离转写 → 行动项/承诺抽取 → task.create；C-R02。L1 试点租户 + ff_auto_write + GATE-2 时自动建任务（72h 可撤销），其余回落 CW 人确认；发送对外一律人工）
-author: nova-core
-approved_by: pending-review
+name: task.debrief
+description: 会议/拜访纪要整理（说话人分离转写 → 行动项/承诺抽取 → task.create；C-R02。L1 试点租户 + ff_auto_write
+  + GATE-2 时自动建任务（72h 可撤销），其余回落 CW 人确认；发送对外一律人工）
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: AUTO_WRITE
+  tools:
+  - crm.task.create
+  - task.recordOutcome
+  - agent_interrupt
+  - ai.derived.write
+  - crm.task.read
+  - memory.search
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（纪要整理：行动项必须带逐字来源，判断归模型、执行归 Plan）

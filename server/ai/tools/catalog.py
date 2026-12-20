@@ -110,7 +110,14 @@ def spec_extras(entry: dict) -> dict:
         "deferred": bool(entry.get("deferred", False)),
         "search_hints": list(entry.get("search_hints") or []),
         "concurrency_safe": bool(entry.get("concurrency_safe", False)),
+        "parallel_safe": bool(entry.get("parallel_safe", False)),
         "ui": dict(entry.get("ui") or {}),
+        "kind": str(entry.get("kind") or "read"),
+        "risk": str(entry.get("risk") or "low"),
+        "data_class": entry.get("data_class"),
+        "target": tuple(entry["target"]) if entry.get("target") else None,
+        "version_field": str(entry.get("version_field") or ""),
+        "result_cap": int(entry.get("result_cap", 8192)),
     }
 
 
@@ -128,6 +135,10 @@ def list_specs(reg) -> list[dict]:
          "protected_fields": t.protected_fields, "handler_bound": t.handler is not None,
          "one_line": t.one_line, "deferred": t.deferred,
          "search_hints": t.search_hints, "concurrency_safe": t.concurrency_safe,
+         "parallel_safe": t.parallel_safe, "kind": t.kind, "risk": t.risk,
+         "data_class": t.data_class,
+         "target": list(t.target) if t.target else None,
+         "version_field": t.version_field, "result_cap": t.result_cap,
          "ui": t.ui}
         for t in reg._tools.values()
     ]

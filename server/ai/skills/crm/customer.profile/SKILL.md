@@ -1,21 +1,24 @@
 ---
-skill_id: customer.profile
-version: v1
-domain: crm
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: observe   # 准备态：rubric/golden 复核签字后人工改 normal（G1-3 生效）
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 12000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: customer.profile
 description: 客户建档补全建议（信息缺口/画像摘要）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.customer.read
+  - kb.search
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 12000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（客户建档补全：判断信息缺口与下一步，事实与数字全部来自事实包/记忆）

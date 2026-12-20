@@ -18,3 +18,13 @@
 {"case_id": "apr-018", "input": {"biz_type": "receivables", "fields": {"plan_id": 6, "money": 320000, "return_time": "2026-12-22"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
 {"case_id": "apr-019", "input": {"biz_type": "contract", "fields": {"amount": 700000, "sign_date": "2026-11-20", "opp_id": 12}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
 {"case_id": "apr-020", "input": {"biz_type": "receivables", "fields": {"plan_id": 7, "money": 240000, "return_time": "2026-12-28"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-001-v1", "input": {"biz_type": "contract", "fields": {"amount": 800000, "sign_date": "2026-12-01", "opp_id": 1}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-002-v2", "input": {"biz_type": "contract", "fields": {"amount": 0, "sign_date": "2026-12-01", "opp_id": 1}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-003-v3", "input": {"biz_type": "contract", "fields": {"amount": 500000, "sign_date": null, "opp_id": null}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-004-v4", "input": {"biz_type": "receivables", "fields": {"plan_id": 3, "money": 260000, "return_time": "2026-12-15"}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-005-v5", "input": {"biz_type": "receivables", "fields": {"plan_id": null, "money": 260000}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}
+{"case_id": "apr-006-v6", "input": {"biz_type": "contract", "fields": {"amount": 1200000, "sign_date": "2026-11-01", "opp_id": 5}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-007-v7", "input": {"biz_type": "contract", "fields": {"amount": 300, "sign_date": "2026-12-01", "opp_id": 2}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-008-v8", "input": {"biz_type": "receivables", "fields": {"plan_id": 1, "money": 0, "return_time": "2026-12-20"}}, "expect_contains": {"conclusion": "有风险项"}, "needs_review": false}
+{"case_id": "apr-009-v9", "input": {"biz_type": "contract", "fields": {"amount": 660000, "sign_date": "2027-01-10", "opp_id": 8}}, "expect_contains": {"conclusion": "材料齐备"}, "needs_review": false}
+{"case_id": "apr-010-v10", "input": {"biz_type": "contract", "fields": {"sign_date": "2026-12-01", "opp_id": 3}}, "expect_contains": {"conclusion": "有缺项"}, "needs_review": false}

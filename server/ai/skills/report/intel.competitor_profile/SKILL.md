@@ -1,21 +1,24 @@
 ---
-skill_id: intel.competitor_profile
-version: v1
-domain: report
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 竞对画像（D-02 A4：池内采集条目按竞对聚合→画像卡（动态/报价规律/风险信号）；来源可溯、污点显式〔D24〕；触发 #7 信号扫描的增量消费）
-author: nova-core
-approved_by: pending-review
+name: intel.competitor_profile
+description: 竞对画像（D-02 A4：池内采集条目按竞对聚合→画像卡（动态/报价规律/风险信号）；来源可溯、污点显式〔D24〕；触发
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - mcp.call
+  - report.read
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（竞对画像：条目是采集池的公开信息，画像只做聚合归纳不预测）

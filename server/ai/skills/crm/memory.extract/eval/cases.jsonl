@@ -18,3 +18,13 @@
 {"case_id": "me-c18", "input": "张总习惯早上七点看邮件，重要事项发邮件比微信更有效。", "anchors": [{"type": "contact", "id": "ct18"}], "expect_contains": {"mem_key": "contact.comm_pref"}, "needs_review": false}
 {"case_id": "me-c19", "input": "我回复客户偏好先确认收到再给时间点，避免承诺无法兑现的日期。", "anchors": [], "expect_contains": {"mem_key": "user.reply_style"}, "needs_review": false}
 {"case_id": "me-c20", "input": "客户内部决策要经过集团投委会，一般每月中旬开会，错过就要等下月。", "anchors": [{"type": "customer", "id": "c20"}], "expect_contains": {"mem_key": "customer.decision_note"}, "needs_review": false}
+{"case_id": "me-c1-v1", "input": "客户王总说他们更看重幕墙的节能指标，品牌倾向进口五金，合作方式希望设计施工一体。（补充场景 1）", "anchors": [{"type": "customer", "id": "c1"}], "expect_contains": {"mem_key": "customer.preference", "value_contains": "节能"}, "needs_review": false}
+{"case_id": "me-c2-v2", "input": "李经理反馈：甲方决策链是王总拍板、张工技术把关、采购部走流程。（补充场景 2）", "anchors": [{"type": "customer", "id": "c2"}], "expect_contains": {"mem_key": "customer.decision_note", "value_contains": "决策"}, "needs_review": false}
+{"case_id": "me-c3-v3", "input": "客户答应下周三前提供幕墙样板段确认意见，我们承诺同步提交深化图。（补充场景 3）", "anchors": [{"type": "project", "id": "p1"}], "expect_contains": {"mem_key": "project.commitment", "value_contains": "样板"}, "needs_review": false}
+{"case_id": "me-c4-v4", "input": "联系人张工偏好微信沟通，晚上八点后不要打电话，周末尽量不发工作消息。（补充场景 4）", "anchors": [{"type": "contact", "id": "ct4"}], "expect_contains": {"mem_key": "contact.comm_pref", "value_contains": "微信"}, "needs_review": false}
+{"case_id": "me-c5-v5", "input": "我习惯回复客户时先给结论再列三条依据，语气简洁，不要客套话。（补充场景 5）", "anchors": [], "expect_contains": {"mem_key": "user.reply_style", "value_contains": "结论"}, "needs_review": false}
+{"case_id": "me-c6-v6", "input": "业主特别强调不要晚上开会，重要节点希望提前三天通知。（补充场景 6）", "anchors": [{"type": "customer", "id": "c6"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}
+{"case_id": "me-c7-v7", "input": "对方董事长和总工关系很好，最终定标要看董事长意见，总工负责技术否决。（补充场景 7）", "anchors": [{"type": "customer", "id": "c7"}], "expect_contains": {"mem_key": "customer.decision_note"}, "needs_review": false}
+{"case_id": "me-c8-v8", "input": "客户承诺本月20日前完成招标文件审批，我们承诺配合提供资质原件。（补充场景 8）", "anchors": [{"type": "project", "id": "p8"}], "expect_contains": {"mem_key": "project.commitment"}, "needs_review": false}
+{"case_id": "me-c9-v9", "input": "采购负责人更喜欢邮件，所有变更必须邮件确认，不接受口头指令。（补充场景 9）", "anchors": [{"type": "contact", "id": "ct9"}], "expect_contains": {"mem_key": "contact.comm_pref"}, "needs_review": false}
+{"case_id": "me-c10-v10", "input": "客户更在意工期而不是最低价，希望幕墙单位能配合总包穿插施工。（补充场景 10）", "anchors": [{"type": "customer", "id": "c10"}], "expect_contains": {"mem_key": "customer.preference"}, "needs_review": false}

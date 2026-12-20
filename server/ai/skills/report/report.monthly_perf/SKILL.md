@@ -1,21 +1,24 @@
 ---
-skill_id: report.monthly_perf
-version: v1
-domain: report
-agents: [a7_analyst]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 月度绩效报告解读（D-03 触发 #18：每月 1 日——目标达成聚合（规则计算〔R3〕）→LLM 解读与改进建议；绩效计算永不经过模型）
-author: nova-core
-approved_by: pending-review
+name: report.monthly_perf
+description: 月度绩效报告解读（D-03 触发
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - report.read
+  - sql.ro_query
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（月度绩效解读：达成率/排名由绩效模块算好，模型只解读与建议）

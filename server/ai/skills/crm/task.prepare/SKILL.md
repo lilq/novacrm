@@ -1,21 +1,24 @@
 ---
-skill_id: task.prepare
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 每日备料卡片（D-03 触发 #5：每日 9:00——今日到期任务/逾期/投标截止聚合→按事项排序的备料建议；规则出事实〔R3〕，排序与建议归模型）
-author: nova-core
-approved_by: pending-review
+name: task.prepare
+description: 每日备料卡片（D-03 触发
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.task.read
+  - crm.activity.read
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（每日备料：事实包是系统聚合的当日工作面，模型做排序与准备建议）

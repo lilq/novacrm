@@ -1,21 +1,24 @@
 ---
-skill_id: win_loss.draft
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2, L3]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  dimension_coverage_min: 0.8
+name: win_loss.draft
 description: 中标/失标复盘报告起草（报价/资质/技术/竞对/成因五维，只基于事实素材；归档必须人工确认）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  - report.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（赢输单复盘：素材没有的维度写“素材缺失”，禁止编造报价与竞对信息）

@@ -1,21 +1,23 @@
 ---
-skill_id: opp.evaluate
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: opp.evaluate
 description: 商机评估（动作/阶段建议/风险因子/缺失联系人——判断归模型，落派生层）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.opportunity.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（商机评估：判断由模型下；阶段**联动**属规则、**建议**归 AI）

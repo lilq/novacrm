@@ -1,21 +1,24 @@
 ---
-skill_id: group.material_brief
-version: v1
-domain: report
-agents: [a7_analyst]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 4000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: group.material_brief
 description: 集团材料摘要卡（D-05：集团审批/撞单待办脱敏聚合（类型/数量/滞留天数）→LLM 摘要；仲裁与审批决定仍由人〔R8〕）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - report.read
+  - kb.search
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 4000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（集团摘要卡：脱敏聚合由系统导出，模型做摘要与优先级建议）

@@ -18,3 +18,13 @@
 {"case_id": "ra-018", "input": {"won_reports": 4, "lost_reports": 1, "top_lost_reason_code": "price"}, "expect_contains": {"keyword": "price"}, "needs_review": false}
 {"case_id": "ra-019", "input": {"won_reports": 5, "lost_reports": 3, "top_lost_reason_code": "qual"}, "expect_contains": {"keyword": "qual"}, "needs_review": false}
 {"case_id": "ra-020", "input": {"won_reports": 6, "lost_reports": 0, "top_lost_reason_code": "relation"}, "expect_contains": {"keyword": "relation"}, "needs_review": false}
+{"case_id": "ra-001-v1", "input": {"won_reports": 8, "lost_reports": 5, "top_lost_reason_code": "price"}, "expect_contains": {"keyword": "price"}, "needs_review": false}
+{"case_id": "ra-002-v2", "input": {"won_reports": 0, "lost_reports": 0, "top_lost_reason_code": null}, "expect_contains": {"keyword": "暂无"}, "needs_review": false}
+{"case_id": "ra-003-v3", "input": {"won_reports": 3, "lost_reports": 1, "top_lost_reason_code": "price"}, "expect_contains": {"keyword": "price"}, "needs_review": false}
+{"case_id": "ra-004-v4", "input": {"won_reports": 4, "lost_reports": 3, "top_lost_reason_code": "qual"}, "expect_contains": {"keyword": "qual"}, "needs_review": false}
+{"case_id": "ra-005-v5", "input": {"won_reports": 5, "lost_reports": 0, "top_lost_reason_code": "relation"}, "expect_contains": {"keyword": "relation"}, "needs_review": false}
+{"case_id": "ra-006-v6", "input": {"won_reports": 6, "lost_reports": 2, "top_lost_reason_code": "price"}, "expect_contains": {"keyword": "price"}, "needs_review": false}
+{"case_id": "ra-007-v7", "input": {"won_reports": 0, "lost_reports": 4, "top_lost_reason_code": "qual"}, "expect_contains": {"keyword": "qual"}, "needs_review": false}
+{"case_id": "ra-008-v8", "input": {"won_reports": 1, "lost_reports": 1, "top_lost_reason_code": "relation"}, "expect_contains": {"keyword": "relation"}, "needs_review": false}
+{"case_id": "ra-009-v9", "input": {"won_reports": 2, "lost_reports": 3, "top_lost_reason_code": "price"}, "expect_contains": {"keyword": "price"}, "needs_review": false}
+{"case_id": "ra-010-v10", "input": {"won_reports": 3, "lost_reports": 0, "top_lost_reason_code": "qual"}, "expect_contains": {"keyword": "qual"}, "needs_review": false}

@@ -1,21 +1,24 @@
 ---
-skill_id: ops.onboard_guide
-version: v1
-domain: report
-agents: [a9_ops]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: ops.onboard_guide
 description: AI 新人向导（D-02 A9 W2：按角色与完成度→下一步任务引导；〔R4〕W1 静态规则向导之上的 AI 化——引导内容归模型，动作入口归系统）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - kb.search
+  - config.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（新人向导：完成度由系统统计，模型做下一步引导——不做任何写操作）

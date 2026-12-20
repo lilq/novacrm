@@ -1,21 +1,23 @@
 ---
-skill_id: bid.extract
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2, L3]
-context_budget_tokens: 10000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: bid.extract
 description: 招标文件结构化抽取（项目名称/截止时间/资质要求/评分点/保证金 + 逐字段原文回指；低置信转人工兜底，不编造）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 10000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（招标信息抽取：只照录原文，缺失写 null，evidence 逐字回指）

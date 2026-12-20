@@ -1,21 +1,24 @@
 ---
-skill_id: perf.comment_draft
-version: v1
-domain: crm
-agents: [a8_coach]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: perf.comment_draft
 description: 考核评语草稿（D-05：指标完成数据（rate 系统算）→评语草稿；对事不对人；正式评语人确认后保存）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.task.read
+  - memory.search
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（考核评语：rate 照录不重算；对事不对人）

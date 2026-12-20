@@ -1,21 +1,24 @@
 ---
-skill_id: customer.segment
-version: v1
-domain: crm
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: customer.segment
 description: 客户分群/流失解读（D-05：分层规则打分由代码（流失风险/高价值A/成长期B/维持C）——LLM 不给分数只解释；设计 §5.8 明令）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.customer.read
+  - crm.lead.read
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（客户分群：分层是规则打分，模型只解释经营含义）

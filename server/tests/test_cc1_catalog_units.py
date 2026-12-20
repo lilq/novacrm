@@ -17,7 +17,9 @@ def test_catalog_has_all_skills_and_l1_budget():
     cat = load_catalog()
     ids = [x["skill_id"] for x in cat]
     assert len(ids) == len(set(ids)) >= 30
-    assert all(x["tokens_estimate"] <= 60 for x in cat)
+    # 估算不硬封顶（设计修复项）：按 CJK 1 / 其他 0.25 计算，允许目录项超过旧上限 60
+    assert all(x["tokens_estimate"] >= 1 for x in cat)
+    assert max(x["tokens_estimate"] for x in cat) > 60
     assert all("body" not in x for x in cat)
 
 

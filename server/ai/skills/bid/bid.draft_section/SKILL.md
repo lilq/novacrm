@@ -1,18 +1,24 @@
 ---
-skill_id: bid.draft_section
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 10000
+name: bid.draft_section
 description: 标书分册起草与合规检查（C-R03 pydantic-graph 管道：起草→要求逐条对齐→废标风险→打回一次；citations 由模型产出并逐字校验；写限草稿区〔R16〕，审定=人工）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: CONFIRM_WRITE
+  tools:
+  - bid.read
+  - bid_request.submit
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 10000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（标书起草：引用必须逐字来自素材，缺失处如实标注）

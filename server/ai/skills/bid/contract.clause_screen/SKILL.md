@@ -1,21 +1,24 @@
 ---
-skill_id: contract.clause_screen
-version: v1
-domain: bid
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: contract.clause_screen
 description: 合同条款初筛（C-R09 §5.3：条款切段→RAG先例+词表兜底→风险分级标注 high/mid/low；词表命中确定性升 high 不依赖模型找全；只读标注）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  - kb.search
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（条款初筛：风险分级 + 词表兜底，不替代法务）

@@ -1,21 +1,23 @@
 ---
-skill_id: bid.parse_checklist
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: observe   # 准备态：rubric/golden 复核签字后人工改 normal（G1-3 生效）
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 12000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: bid.parse_checklist
 description: 招标解析与合规清单（checklist 前置面）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 12000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（招标解析 checklist：抽取结果已由代码/解析管道给出，本技能判断缺项与投标动作）

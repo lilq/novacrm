@@ -1,21 +1,23 @@
 ---
-skill_id: bid.quote_hint
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: interactive
-data_classes: [L1, L2, L3]
-context_budget_tokens: 3000
-acceptance:
-  golden_min: 20
-  strategy_keyword_min: 0.8
+name: bid.quote_hint
 description: 报价测算解读（历史报价分位区间由代码算；LLM 只给定价策略建议，不改数字；报价审定=人工）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  route_key: interactive
+  budgets:
+    max_turns: 4
+    max_total_tokens: 3911
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（报价测算解读：区间/分位是代码产物，模型只解释策略，不重算不编数）

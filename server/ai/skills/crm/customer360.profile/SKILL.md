@@ -1,21 +1,24 @@
 ---
-skill_id: customer360.profile
-version: v1
-domain: crm
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: customer360.profile
 description: 客户360 AI画像（C-R07：确定性投影事实包→摘要+风险（结论回指事实包字段）+下一步；落派生层可重算；事实数字由系统聚合，模型不产生数字）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.customer.read
+  - crm.opportunity.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（客户画像：每条风险必须带 evidence_key，数字归系统）

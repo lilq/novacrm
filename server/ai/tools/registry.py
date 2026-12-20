@@ -31,7 +31,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from ai.contracts import EFFECT_ORDER, load_tool_registry
-from ai.policy.kernel import Decision, Effect, declare_effect
+from ai.policy.kernel import Decision, Effect
 from ai.policy.rbac import has as rbac_has
 from ai.tools.catalog import spec_extras
 from ai.tools.spec import (CONSECUTIVE_FAIL_LIMIT, IDEM_TTL_SECONDS, MAX_RESULT_CHARS,
@@ -73,42 +73,35 @@ class ToolCallContext:
     # CC13 生命周期 Hook：调用方按 ff_lifecycle_hooks 解析后置 True；hook_config = 租户启用覆盖
     hooks_enabled: bool = False
     hook_config: dict = field(default_factory=dict)
+    # 判定内核输入（tool-and-proposal.md §4；缺省即拒/NO_PROFILE/NO_SKILL/NO_DATA_CLASS）
+    origin: str = "user"  # 运行来源：user / proactive / trigger / event...
+    assistant_off: bool = False  # 全局止血 assistant.off（读取失败按开）
+    write_off: bool = False  # 写操作止血 assistant.write_off（读取失败按开）
+    endpoint_max_class: int | None = None  # 本次路由端点密级上限（模型网关提供）
+    overlay_disabled: bool = False  # 租户 overlay 停用
+    overlay_denied_tools: set[str] | None = None
+    # 档案源（None = 按 agent_id 从 agents.yaml 解析）：显式覆盖用于确认路径/测试
+    profile_present: bool | None = None
+    profile_status: str | None = None
+    profile_tools: set[str] | None = None
+    profile_max_effect: Effect | str | None = None
+    # 技能源（未声明 = 无技能 → NO_SKILL；空工具集 = EMPTY_SKILL_TOOLS）
+    skill_present: bool = False
+    skill_status: str | None = None
+    skill_tools: set[str] | None = None
 
 
 def _agent_capability(agent_id: str) -> Effect | None:
-    """B-W01「Agent 能力」源（权威四源之三）：agents.yaml 的 max_effect / status 门禁。
+    """兼容入口：按名册解析能力上限（空 agent_id = 非适用；未登记/非 active → FORBIDDEN）。"""
+    from ai.tools.policy_adapter import _resolve_profile
 
-    - agent_id 为空 → None（未启用该源，向后兼容存量调用点）
-    - 未登记 agent → FORBIDDEN（AGENT.NOT_REGISTERED——名册外 agent 不存在运行期身份，fail-closed）
-    - status ≠ active（planned 等）→ FORBIDDEN（AGENT.NOT_ACTIVE——未首发 agent 不得执行）
-    - active → 该 agent 的 max_effect（能力上限，只降不升 cap）
-    """
-    if not agent_id:
+    fake = ToolCallContext(run_id=0, tenant_id=0, user_id=0, agent_id=agent_id)
+    present, status, _tools, cap = _resolve_profile(fake)
+    if not present:
         return None
-    from ai.agents_registry import AgentRegistryError, load_agents
-
-    try:
-        agents = load_agents()
-    except AgentRegistryError:
+    if status != "active" or cap is None:
         return Effect.FORBIDDEN
-    for a in agents:
-        if a["id"] == agent_id:
-            if a["status"] != "active":
-                return Effect.FORBIDDEN
-            return Effect(a["max_effect"])
-    return Effect.FORBIDDEN
-
-
-def _stricter_cap(a: Effect | str | None, b: Effect | str | None) -> Effect | str | None:
-    """两个上限取更严（None = 未启用）。"""
-    if a is None:
-        return b
-    if b is None:
-        return a
-    ea, eb = (a if isinstance(a, Effect) else Effect(a), b if isinstance(b, Effect) else Effect(b))
-    if ea is Effect.FORBIDDEN or eb is Effect.FORBIDDEN:
-        return Effect.FORBIDDEN
-    return ea if EFFECT_ORDER[ea.value] <= EFFECT_ORDER[eb.value] else eb
+    return Effect(cap)
 
 
 class ToolRegistry:
@@ -175,34 +168,12 @@ class ToolRegistry:
     def decide(self, ctx: ToolCallContext, spec: ToolSpec, *, overlay_max: Effect | str | None = None,
                call_data_class: int | None = None, data_class_max: int | None = None,
                taint: int | None = None, requested_effect: Effect | None = None) -> Decision:
-        """调用前判定（B-W01 权威四源完整版）：kernel.declare_effect 四源交集 + overlay 收窄 + 两闸。
+        """调用前判定：委派 `ai.tools.policy_adapter` → `kernel.evaluate_request`（§4.2 完整四源+收窄+两闸）。"""
+        from ai.tools.policy_adapter import decide_from_context
 
-        四源：global_forbidden（kernel 内）/ rbac（本处注入 rbac_has 结果）/ agent 能力
-        （ctx.agent_id → agents.yaml 的 max_effect 与 status 门禁）/ skill 上限
-        （ctx.skill_max_effect——生产侧由 skill_loader 注入，构造点见 copilot/capture/plan）。
-        overlay 上限（ctx.overlay_max / 调用点显式传 overlay_max，两者取更严）= D25 运行期收窄；
-        overlay.tighten.tools.deny 在 call 入口硬拒（判定链步骤 2）。
-        两闸：密级（call_data_class vs data_class_max）与污点（taint≥3 压 AUTO_WRITE）。
-        Decision.reason 区分 GLOBAL_FORBIDDEN / PERM_DENIED / AGENT_CAP / AGENT.NOT_ACTIVE /
-        SKILL_CAP / OVERLAY_CAP / DATA_CLASS / TAINT_CAP。"""
-        if ctx.overlay_deny_tools and spec.id in ctx.overlay_deny_tools:
-            return Decision(Effect.FORBIDDEN, "OVERLAY_DENY")
-        # 人确认的 Plan 执行：AUTO_WRITE 工具按 CONFIRM_WRITE 请求（人已确认，不再是自动写）；
-        # 这样 skill max_effect=CONFIRM_WRITE 的技能仍可执行其声明的 AW 工具（只走人确认路径）。
-        requested = requested_effect or spec.effect
-        rbac_ok = rbac_has(ctx.permissions, spec.required_permission)
-        effective_overlay = _stricter_cap(ctx.overlay_max, overlay_max)
-        # ToolSpec.max_effect_cap 是平台硬上限（〔D24〕外部来源永不 AUTO_WRITE）：与 overlay 同样只降不升
-        effective_cap = _stricter_cap(effective_overlay, spec.max_effect_cap)
-        decision = declare_effect(
-            spec.id, requested, rbac_ok=rbac_ok,
-            agent_max=_agent_capability(ctx.agent_id),
-            skill_max=ctx.skill_max_effect, overlay_max=effective_cap,
-            call_data_class=call_data_class if call_data_class is not None else ctx.data_class,
-            data_class_max=data_class_max if data_class_max is not None else ctx.data_class_max,
-            taint=ctx.taint if taint is None else taint,
-        )
-        return decision
+        return decide_from_context(
+            ctx, spec, overlay_max=overlay_max, call_data_class=call_data_class,
+            data_class_max=data_class_max, taint=taint, requested_effect=requested_effect)
 
     async def call(self, ctx: ToolCallContext, tool_id: str, args: dict, *,
                    require_auto_write: bool = False,
@@ -349,7 +320,7 @@ class ToolRegistry:
 
     @asynccontextmanager
     async def _concurrency_lock(self, ctx: ToolCallContext, spec: ToolSpec, args: dict):
-        """按 ToolSpec.concurrency.lock_scope 取 Valkey 分布式锁；后端不可用则降级放行（告警）。"""
+        """按 ToolSpec.concurrency.lock_scope 取 Valkey 分布式锁；后端故障即拒（fail-closed）。"""
         cfg = spec.concurrency or {}
         scope = str(cfg.get("lock_scope") or "none")
         if scope in ("", "none") or not cfg:
@@ -372,10 +343,9 @@ class ToolRegistry:
                 raise ToolBusy(f"工具 {spec.id} 的对象/租户锁被占用（{key}）")
         except ToolBusy:
             raise
-        except Exception as exc:  # 锁后端不可用：告警后放行（DB 幂等账本仍防重复写）
-            await log.awarning("concurrency lock degraded", tool=spec.id, error=str(exc))
-            yield
-            return
+        except Exception as exc:  # noqa: BLE001 —— 锁后端故障 = 拒绝（不降级放行）
+            await log.awarning("concurrency lock unavailable", tool=spec.id, error=str(exc))
+            raise ToolUpstream(f"并发锁后端不可用：{str(exc)[:120]}") from exc
         try:
             yield
         finally:
@@ -384,11 +354,12 @@ class ToolRegistry:
                     "if redis.call('get', KEYS[1]) == ARGV[1] then "
                     "return redis.call('del', KEYS[1]) else return 0 end",
                     1, key, token)
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 —— 显式尝试兜底删除并告警（不静默）
+                await log.awarning("concurrency lock release eval failed", tool=spec.id, error=str(exc))
                 try:
                     await client.delete(key)
-                except Exception:  # noqa: S110
-                    pass
+                except Exception as exc2:  # noqa: BLE001
+                    await log.awarning("concurrency lock delete failed", tool=spec.id, error=str(exc2))
 
     # ------------------------------------------------------------- READ 字段治理（D4）
 

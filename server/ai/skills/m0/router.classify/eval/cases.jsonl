@@ -18,3 +18,13 @@
 {"case_id": "rc-018", "input": "记录今天联系了客户，另外提醒我周五交标书", "expect_intents": ["crm.activity.create", "crm.task.create"], "expect_clarify": false}
 {"case_id": "rc-019", "input": "给这个商机补一条跟进：客户要求重新报价", "expect_intents": ["crm.activity.create"], "expect_clarify": false}
 {"case_id": "rc-020", "input": "新建提醒，后天上午九点开标前到场", "expect_intents": ["crm.task.create"], "expect_clarify": false}
+{"case_id": "rc-001-v1", "input": "提醒我明天下午三点跟进华宇集团的幕墙项目（补充场景 1）", "expect_intents": ["crm.task.create"], "expect_clarify": false}
+{"case_id": "rc-002-v2", "input": "建个任务，周五之前把投标资料准备清单发给项目组（补充场景 2）", "expect_intents": ["crm.task.create"], "expect_clarify": false}
+{"case_id": "rc-003-v3", "input": "下周一起每天提醒我复核回款计划（补充场景 3）", "expect_intents": ["crm.task.create"], "expect_clarify": false}
+{"case_id": "rc-004-v4", "input": "记录一下：今天拜访了城建集团采购部，对方对幕墙方案很感兴趣（补充场景 4）", "expect_intents": ["crm.activity.create"], "expect_clarify": false}
+{"case_id": "rc-005-v5", "input": "补一条跟进记录：电话沟通了投标保证金事宜（补充场景 5）", "expect_intents": ["crm.activity.create"], "expect_clarify": false}
+{"case_id": "rc-006-v6", "input": "把幕墙项目商机的预计投标时间改成下月十号（补充场景 6）", "expect_intents": ["crm.opportunity.update"], "expect_clarify": false}
+{"case_id": "rc-007-v7", "input": "这个商机的招标编号更新为 LG-2026-118（补充场景 7）", "expect_intents": ["crm.opportunity.update"], "expect_clarify": false}
+{"case_id": "rc-008-v8", "input": "帮我处理一下那个事（补充场景 8）", "expect_intents": [], "expect_clarify": true}
+{"case_id": "rc-009-v9", "input": "这个客户怎么样（补充场景 9）", "expect_intents": [], "expect_clarify": true}
+{"case_id": "rc-010-v10", "input": "弄一下（补充场景 10）", "expect_intents": [], "expect_clarify": true}

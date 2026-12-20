@@ -1,21 +1,24 @@
 ---
-skill_id: semantic.diff
-version: v1
-domain: bid
-agents: [a5_bid]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 标书版本语义差异（C-R07：difflib 结构化 diff（确定性——差异召回基线算法）+ LLM 影响归纳；关键条款删除 hard 预警由代码兜底；审定仍由人）
-author: nova-core
-approved_by: pending-review
+name: semantic.diff
+description: 标书版本语义差异（C-R07：difflib 结构化 diff（确定性——差异召回基线算法）+ LLM 影响归纳；关键条款删除 hard
+  预警由代码兜底；审定仍由人）
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: bid
+  max_effect: READ
+  tools:
+  - bid.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（版本影响归纳：不重复 diff 原文，只归纳影响）

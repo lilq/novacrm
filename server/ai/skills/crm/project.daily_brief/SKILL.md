@@ -1,21 +1,24 @@
 ---
-skill_id: project.daily_brief
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: interactive
-data_classes: [L1, L2]
-context_budget_tokens: 3000
-acceptance:
-  golden_min: 20
-  order_match_min: 0.8
+name: project.daily_brief
 description: 今日工作摘要（任务逾期/今日到期/待审批/AI 卡片聚合 → 优先级排序与理由；只读，不写业务）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.opportunity.read
+  - crm.task.read
+  route_key: interactive
+  budgets:
+    max_turns: 4
+    max_total_tokens: 3638
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（今日工作摘要：只基于聚合数字排序并解释，不新增事项、不编造数量）

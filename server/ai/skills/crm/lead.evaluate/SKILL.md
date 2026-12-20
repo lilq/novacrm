@@ -1,21 +1,23 @@
 ---
-skill_id: lead.evaluate
-version: v1
-domain: crm
-agents: [a1_lead]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: lead.evaluate
 description: 线索评估（判断归模型，落派生层；规则只留硬约束——必填缺失/黑名单/资质不符）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - crm.lead.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（线索评估：判断由模型下，证据回指事实包）

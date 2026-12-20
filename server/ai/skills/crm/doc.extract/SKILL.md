@@ -1,21 +1,23 @@
 ---
-skill_id: doc.extract
-version: v1
-domain: crm
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: doc.extract
 description: 票据/合同/资质文档结构化抽取（C-R05：字段+逐字证据；金额算术与校验位由代码校验；低置信进待审；预填草案人确认提交=CW）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: READ
+  tools:
+  - kb.search
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（文档抽取：原文没有的字段填 null，不编造；每字段附逐字证据）

@@ -1,0 +1,107 @@
+contract_version: 1
+skills:
+  approval.flow_draft@v1:
+    body_sha256: 5aace5016d5d20bbd38d4b1c161600caf0a843d77f54ffad34a8f8fc5e146379
+    references: {}
+  approval.pre_review@v1:
+    body_sha256: 98c4302d54e63c98f400e807ac2e3dff36ff62ef0a0a1925c397bc8da5fab153
+    references: {}
+  bid.draft_section@v1:
+    body_sha256: 8708f76bbc639ab9286f4a5e2a27608cc3178e1ae874fd7fafbabb4d4e859f2a
+    references: {}
+  bid.extract@v1:
+    body_sha256: e5123ca3ceeb9849497000eb4bc37a296622d3a6ba49674b206e7774a36a3456
+    references: {}
+  bid.parse_checklist@v1:
+    body_sha256: 7af7cb8e31f6b40d719dbb2d5f809c690e9e87ea51f178debe099a4bf6fdcf91
+    references: {}
+  bid.quote_hint@v1:
+    body_sha256: 0043f47dc7cb45d332bdf5bf81bb4aa73fa00fc07dbf2f9f40eabec6a4e8ee7a
+    references: {}
+  contract.clause_screen@v1:
+    body_sha256: e0d8ead37c315499e720f3135a9597f6c9e9140bfb04a3c5328285e5486c39ac
+    references: {}
+  customer.profile@v1:
+    body_sha256: e39046bd0bd971d6686b2529d70c09ee785ac6cace7f3fae6311e49f44dfa6c8
+    references: {}
+  customer.segment@v1:
+    body_sha256: 0ecec112f17b834ade30e67f1a788378d99318fcb435e7ea377507dabc015473
+    references: {}
+  customer360.profile@v1:
+    body_sha256: 81f89c553050be23729cb1736a9086faf98925d4f2a6de2b7ca08442d32ed578
+    references: {}
+  doc.extract@v1:
+    body_sha256: 3f5034efebdc7b6f825feb98714a9fd96e1bf2314fa0395d317740b86333592e
+    references: {}
+  group.material_brief@v1:
+    body_sha256: 928ec68cd38744164f83b6a36cf7fe2286ea516fb4d9e4f4887f87d7435f5c93
+    references: {}
+  insight.interpret@v1:
+    body_sha256: d4f5b7c91a06bb39561604ddbfa603d03bce95776648476df1cb2dfae842ae43
+    references: {}
+  intel.competitor_profile@v1:
+    body_sha256: 785a1ecda6cab65922412e6addca78286ad9bb8ddbfb35e317a66801a7f1bb0e
+    references: {}
+  intel.scan@v1:
+    body_sha256: f88ab2de80d6ba33046fe61cc4b7211d6ff55f9f9562a904710f6c6a0d5e7c41
+    references: {}
+  lead.establish.followup@v2:
+    body_sha256: efa308aed1bf67a267ddccb21ec1999ec56b8d1b60532ab152ed0ab0989b446f
+    references: {}
+  lead.evaluate@v1:
+    body_sha256: c6f4e0a20cd8dd178c5cf30ced839ab316057b9b9c6e9aa387248cba62f3f74f
+    references: {}
+  mail.draft@v1:
+    body_sha256: 6e2320f1d95c6e081ef55150db2b6e1be81662cadbb28336c75c6b7cd15b33c0
+    references: {}
+  memory.extract@v2:
+    body_sha256: 2fff2e49af2d71edec3b5c6a35492486f73c6072f15ee579ff5422d90246295a
+    references: {}
+  opp.evaluate@v1:
+    body_sha256: 820b6b5d8566e9880eb64d7ea1b5f98e07db1f7ff3e6398528df656b35aa0897
+    references: {}
+  opp.window_advice@v1:
+    body_sha256: 6c1e8767295c03383008d65171e394913bdce0e762c9efd3ef549969e9ebd1f1
+    references: {}
+  ops.config_audit@v1:
+    body_sha256: 14b88fe18a55ad4f346c019d4b016ba5b18071fa9bb97cd0f669dcac602062d6
+    references: {}
+  ops.onboard_guide@v1:
+    body_sha256: ba3331c07f040853e4c4d3f76bdedc97b922bdd3083619c5fe9a977afc6b1a12
+    references: {}
+  perf.comment_draft@v1:
+    body_sha256: 5df4595e6199e1135730f6cb294ad1660615eb617b822f462224590f36886bbd
+    references: {}
+  project.capture@v1:
+    body_sha256: 932e37b22e3b641a3d43af3d22621fa547ac92e9386e057a6c3091988f715087
+    references: {}
+  project.daily_brief@v1:
+    body_sha256: 406051fff6ebf46c21b66ee71971a3851119b9dfad919afd802746418313b838
+    references: {}
+  qa.nl2sql@v1:
+    body_sha256: ac7b8ec085f00704e7b008a10aaf0a0c83b7a59d7e4fa7d294ae224a170d12d8
+    references: {}
+  report.attribution@v1:
+    body_sha256: 6213e36dfaf96d787f445b7bb32ff6fef4e92602e2e9bb2142bb12345cc0aae1
+    references: {}
+  report.monthly_perf@v1:
+    body_sha256: d3c4eb9fa631ea654c3bfa0018f4b63556781c0bb88a7ffbe98d77c738fec6c4
+    references: {}
+  report.weekly@v1:
+    body_sha256: b05871d3c921554fe95c4f42485294e9af270d387265ba6189b4f84ca6abf48c
+    references: {}
+  router.classify@v1:
+    body_sha256: 5ace43e5ef615f6c5630c071ff0915e59e1f5a428c7e4d82e2d940c0764867cf
+    references: {}
+  semantic.diff@v1:
+    body_sha256: 25006ff1725d90f1dcc18f1b5989a80ff8318250e8aebd7c9398013f200f55c2
+    references: {}
+  task.debrief@v1:
+    body_sha256: 7bb91c498886b8e253627597714fed7c762d82bd8c0adee7a2f2ede21496df35
+    references: {}
+  task.prepare@v1:
+    body_sha256: caa346e7b0bbdf88c4b070946199607efe72b699109ef7c10732f352c72ac5d1
+    references: {}
+  win_loss.draft@v1:
+    body_sha256: 2938971a603c6e31364867b62143f00343f69c04eab58e9d3dcaf1d3264c8fe4
+    references: {}

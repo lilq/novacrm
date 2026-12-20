@@ -93,8 +93,17 @@ class ToolSpec:
     search_hints: list[str] = field(default_factory=list)
     # CC5 工具执行调度：只读且可并行安全（写工具必须 False）
     concurrency_safe: bool = False
-    # CC10 工具 UI 呈现契约：title/icon/arg_summary/result_preview/danger
+    # CC10 工具 UI 呈现契约：title/icon/arg_summary/result_preview/danger/card
     ui: dict = field(default_factory=dict)
+    # 设计 §3 工具声明：数据分级必填（1–3）；kind 与 effect 一一对应；risk ∈ low/medium/high；
+    # target=(对象类型, 入参对象 ID 字段名)；version_field=入参版本字段名；result_cap=结果字节上限。
+    data_class: int | None = None
+    kind: str = "read"
+    risk: str = "low"
+    target: tuple[str, str] | None = None
+    version_field: str = ""
+    result_cap: int = 8192
+    parallel_safe: bool = False
 
 
 __all__ = [

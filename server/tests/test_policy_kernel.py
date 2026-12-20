@@ -161,11 +161,141 @@ def test_b01_registry_decide_four_sources():
 
     reg = get_registry()
     ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1,
-                          permissions={"crm": ["write"]}, caller_tokens=[], data_scope=1)
+                          permissions={"crm": ["read", "write"]}, caller_tokens=[],
+                          profile_present=True, profile_status="active",
+                          profile_tools=frozenset({"crm.task.create"}),
+                          profile_max_effect=Effect.AUTO_WRITE,
+                          skill_present=True, skill_tools={"crm.task.create"},
+                          skill_max_effect=Effect.AUTO_WRITE,
+                          data_class=2, endpoint_max_class=3)
     spec = reg.get("crm.task.create")  # 首个 L1 试点（§5.10 CW→L1，2026-11-27）：声明档 AUTO_WRITE
     assert reg.decide(ctx, spec).effect is Effect.AUTO_WRITE
-    # overlay 收紧到 READ → SKILL/OVERLAY cap 拒
-    assert reg.decide(ctx, spec, overlay_max=Effect.READ).reason == "OVERLAY_CAP"
+    # overlay 收紧到 READ → TENANT_CAP 拒
+    assert reg.decide(ctx, spec, overlay_max=Effect.READ).reason == "TENANT_CAP"
     # 污点 3 → AUTO_WRITE 压 CONFIRM_WRITE；本工具恒 CW 不受影响，但 READ 工具带污点不升级
     read_spec = reg.get("sql.ro_query")
-    assert reg.decide(ctx, read_spec, taint=3).effect is Effect.READ
+    ctx_r = ToolCallContext(run_id=1, tenant_id=1, user_id=1,
+                            permissions={"crm": ["read", "write"]}, caller_tokens=[],
+                            profile_present=True, profile_status="active",
+                            profile_tools=frozenset({"sql.ro_query"}),
+                            profile_max_effect=Effect.READ,
+                            skill_present=True, skill_tools={"sql.ro_query"},
+                            skill_max_effect=Effect.READ,
+                            data_class=2, endpoint_max_class=3)
+    assert reg.decide(ctx_r, read_spec, taint=3).effect is Effect.READ
+
+
+# ── §4.2 完整判定内核（evaluate_request）────────────────────────────────
+
+def _req(**kw):
+    from ai.policy.kernel import Effect, ToolPolicyRequest
+
+    base = dict(
+        tool_name="crm.task.create", tool_effect=Effect.CONFIRM_WRITE,
+        requested_effect=Effect.CONFIRM_WRITE,
+        rbac_ok=True,
+        profile_present=True, profile_status="active",
+        profile_tools=frozenset({"crm.task.create"}),
+        profile_max_effect=Effect.AUTO_WRITE,
+        skill_present=True, skill_status="active",
+        skill_tools=frozenset({"crm.task.create"}),
+        skill_max_effect=Effect.CONFIRM_WRITE,
+        overlay_max_effect=None,
+        tool_data_class=2, call_data_class=2, endpoint_max_class=3,
+        taint=0,
+    )
+    base.update(kw)
+    return ToolPolicyRequest(**base)
+
+
+def test_evaluate_request_request_effect_lower_bound():
+    """请求效力有下限：声明 propose/CW 的工具不能被当 READ 判定（§4.2 步骤 2）。"""
+    from ai.policy.kernel import Effect, evaluate_request
+
+    d = evaluate_request(_req(tool_effect=Effect.CONFIRM_WRITE, requested_effect=Effect.READ))
+    assert d.effect is Effect.CONFIRM_WRITE and d.allowed
+    d_aw = evaluate_request(_req(tool_effect=Effect.AUTO_WRITE, requested_effect=Effect.READ,
+                                 skill_max_effect=Effect.READ))
+    assert d_aw.effect is Effect.FORBIDDEN and d_aw.reason == "SKILL_CAP"
+
+
+def test_evaluate_request_profile_source_fail_closed():
+    from ai.policy.kernel import Effect, evaluate_request
+
+    assert evaluate_request(_req(profile_present=False)).reason == "NO_PROFILE"
+    assert evaluate_request(_req(profile_present=False, profile_status="load_failed")).reason \
+        == "PROFILE_LOAD_FAILED"
+    assert evaluate_request(_req(profile_status="inactive")).reason == "PROFILE_INACTIVE"
+    assert evaluate_request(_req(profile_tools=frozenset())).reason == "EMPTY_ALLOWLIST"
+    assert evaluate_request(_req(profile_tools=frozenset({"other.tool"}))).reason == "PROFILE_TOOL"
+    assert evaluate_request(_req(profile_max_effect=Effect.READ)).reason == "AGENT_CAP"
+    assert evaluate_request(_req(profile_max_effect=Effect.CONFIRM_WRITE)).allowed
+
+
+def test_evaluate_request_skill_source_fail_closed():
+    from ai.policy.kernel import PROACTIVE_ORIGINS, Effect, evaluate_request
+
+    assert evaluate_request(_req(skill_present=False)).reason == "NO_SKILL"
+    assert evaluate_request(_req(skill_status="load_failed")).reason == "SKILL_LOAD_FAILED"
+    assert evaluate_request(_req(skill_status="inactive")).reason == "SKILL_INACTIVE"
+    assert evaluate_request(_req(skill_tools=frozenset())).reason == "EMPTY_SKILL_TOOLS"
+    assert evaluate_request(_req(skill_tools=frozenset({"other.tool"}))).reason == "SKILL_TOOL"
+    assert evaluate_request(_req(skill_max_effect=Effect.READ)).reason == "SKILL_CAP"
+    # 元工具不受技能白名单约束
+    meta = evaluate_request(_req(tool_name="skill.load", tool_effect=Effect.READ,
+                                 requested_effect=Effect.READ, skill_present=False,
+                                 profile_tools=frozenset({"skill.load"})))
+    assert meta.allowed and meta.effect is Effect.READ
+    # 主动运行来源只能只读
+    for origin in sorted(PROACTIVE_ORIGINS):
+        d = evaluate_request(_req(origin=origin))
+        assert d.effect is Effect.FORBIDDEN and d.reason == "PROACTIVE_WRITE"
+        d_read = evaluate_request(_req(origin=origin, tool_effect=Effect.READ,
+                                       requested_effect=Effect.READ,
+                                       skill_max_effect=Effect.READ,
+                                       profile_max_effect=Effect.READ))
+        assert d_read.allowed
+
+
+def test_evaluate_request_four_sources_all_evaluated_no_short_circuit():
+    """四源全部求值：任一源拒绝仍产出四源各自的 decisions（§4.2/§4.5）。"""
+    from ai.policy.kernel import Effect, evaluate_request
+
+    d = evaluate_request(_req(rbac_ok=False, profile_status="inactive",
+                              skill_tools=frozenset({"other.tool"})))
+    assert d.effect is Effect.FORBIDDEN and d.reason == "PERMISSION_DENIED"
+    by_source = {x["source"]: x for x in d.decisions}
+    assert set(by_source) == {"global_forbidden", "rbac", "agent", "skill"}
+    assert by_source["rbac"]["ok"] is False
+    assert by_source["agent"]["ok"] is False and by_source["agent"]["reason"] == "PROFILE_INACTIVE"
+    assert by_source["skill"]["ok"] is False and by_source["skill"]["reason"] == "SKILL_TOOL"
+    assert by_source["global_forbidden"]["ok"] is True
+
+
+def test_evaluate_request_switches_class_overlay_taint():
+    from ai.policy.kernel import Effect, evaluate_request
+
+    assert evaluate_request(_req(assistant_off=True)).reason == "KILL_SWITCH_OFF"
+    assert evaluate_request(_req(write_off=True)).reason == "KILL_SWITCH_WRITE_OFF"
+    ok_read = evaluate_request(_req(assistant_off=False, write_off=True, tool_effect=Effect.READ,
+                                    requested_effect=Effect.READ,
+                                    profile_max_effect=Effect.READ,
+                                    skill_max_effect=Effect.READ))
+    assert ok_read.allowed
+    assert evaluate_request(_req(overlay_disabled=True)).reason == "PROFILE_DISABLED"
+    assert evaluate_request(_req(overlay_max_effect=Effect.READ)).reason == "TENANT_CAP"
+    assert evaluate_request(_req(overlay_denied_tools=frozenset({"crm.task.create"}))).reason == "TENANT_TOOL"
+    assert evaluate_request(_req(tool_data_class=None)).reason == "NO_DATA_CLASS"
+    assert evaluate_request(_req(endpoint_max_class=None)).reason == "NO_DATA_CLASS"
+    assert evaluate_request(_req(tool_data_class=3, endpoint_max_class=2)).reason == "DATA_CLASS"
+    aw = _req(tool_effect=Effect.AUTO_WRITE, requested_effect=Effect.AUTO_WRITE,
+              profile_max_effect=Effect.AUTO_WRITE, skill_max_effect=Effect.AUTO_WRITE,
+              overlay_max_effect=None)
+    d_taint = evaluate_request(ToolPolicyRequest_from(aw, taint=3))
+    assert d_taint.effect is Effect.CONFIRM_WRITE and d_taint.reason == "TAINT_CAP:taint>=3→CONFIRM_WRITE"
+
+
+def ToolPolicyRequest_from(req, **kw):
+    from dataclasses import replace
+
+    return replace(req, **kw)

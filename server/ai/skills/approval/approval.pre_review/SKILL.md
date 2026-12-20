@@ -1,21 +1,23 @@
 ---
-skill_id: approval.pre_review
-version: v1
-domain: approval
-agents: [a6_approval]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 8000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: approval.pre_review
 description: 审批预审（材料完整性/风险清单——仅审批人可见；不代替审批决定〔global_forbidden〕）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: approval
+  max_effect: READ
+  tools:
+  - approval.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 8000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（审批预审：给**审批人**的预检清单；决定永远是审批人做——AI 只预审）

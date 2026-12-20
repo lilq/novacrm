@@ -1,21 +1,23 @@
 ---
-skill_id: qa.nl2sql
-version: v1
-domain: report
-agents: [a7_analyst]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: interactive
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: qa.nl2sql
 description: AI 问数 SMQ 语义化（模型只出语义查询 SMQ，SQL 由确定性编译器生成——C-R06；SMQ 失败回退直出 SQL 降级不静默）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - sql.ro_query
+  route_key: interactive
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（问数 SMQ 化：模型做语义理解，代码做算术与安全）

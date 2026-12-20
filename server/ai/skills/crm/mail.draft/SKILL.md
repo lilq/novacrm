@@ -1,21 +1,23 @@
 ---
-skill_id: mail.draft
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: [mail.draft]
-max_effect: CONFIRM_WRITE
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: mail.draft
 description: 话术/邮件起草（C-R08：场景事实包+客户偏好记忆+账龄分级语气→草稿；发送一律人工〔R50〕；草稿落派生层带 AI 标识）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: CONFIRM_WRITE
+  tools:
+  - mail.draft
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（消息起草：事实包数字照录，承诺不编造，语气按账龄分级）

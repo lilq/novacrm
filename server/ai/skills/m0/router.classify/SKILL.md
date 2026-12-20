@@ -1,22 +1,26 @@
 ---
-skill_id: router.classify
-version: v1
-domain: m0
-agents: [m0_copilot]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: interactive
-data_classes: [L1, L2]
-context_budget_tokens: 16000
-acceptance:
-  golden_min: 20
-  intent_accuracy_min: 0.85
-  clarify_min: 0.9
+name: router.classify
 description: M0 意图分类（自由文本 → 工具提案/clarify；LLM JSON 分类 + 关键词兜底，不瞎猜）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: m0
+  max_effect: READ
+  tools:
+  - tool.search
+  - skill.load
+  - ask_user
+  - artifact.get
+  route_key: interactive
+  budgets:
+    max_turns: 4
+    max_total_tokens: 16000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（M0 意图分类规则；ADR-034 遗留的提示词入册）

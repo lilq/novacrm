@@ -18,3 +18,13 @@
 {"case_id": "db-018", "input": "今天只是例行回访，客户对目前的合作表示满意，没有新的需求。", "expect_contains": {"no_action": true}, "needs_review": false}
 {"case_id": "db-019", "input": "会议主要讨论了明年目标，要求各部门下周三之前提交年度预算初稿给财务部汇总。", "expect_contains": {"action_keyword": "预算", "due_keyword": "周三"}, "needs_review": false}
 {"case_id": "db-020", "input": "现场协调会：施工单位要求我方在本月25日前提供幕墙预埋件图，我方承诺按期提供。", "expect_contains": {"action_keyword": "预埋件", "due_keyword": "25"}, "needs_review": false}
+{"case_id": "db-001-v1", "input": "[说话人1] 项目下周三前把幕墙分格图纸发给我们。[说话人2] 好的，我们周三前发图纸，另外请贵司确认主材品牌清单。（补充场景 1）", "expect_contains": {"action_keyword": "图纸", "owner_keyword": "说话人1"}, "needs_review": false}
+{"case_id": "db-002-v2", "input": "[张总] 我们这周内把付款计划确认下来发给李工。（补充场景 2）", "expect_contains": {"action_keyword": "付款计划", "owner_keyword": "张总"}, "needs_review": false}
+{"case_id": "db-003-v3", "input": "[王经理] 投标保证金需要在12月20日之前缴纳完成。[李工] 我们会安排在12月18日前完成缴纳。（补充场景 3）", "expect_contains": {"action_keyword": "保证金", "due_keyword": "12"}, "needs_review": false}
+{"case_id": "db-004-v4", "input": "今天主要参观了施工现场，没有具体待办事项，双方交流了行业情况。（补充场景 4）", "expect_contains": {"no_action": true}, "needs_review": false}
+{"case_id": "db-005-v5", "input": "[客户方] 请你们把资质文件复印加盖公章后送到我们办公室。[我方] 好的，明天上午送到。（补充场景 5）", "expect_contains": {"action_keyword": "资质文件", "owner_keyword": "我方"}, "needs_review": false}
+{"case_id": "db-006-v6", "input": "[说话人1] 技术方案的下一次评审安排在下周五下午两点，请提前准备汇报材料。[说话人2] 收到，我们准备汇报材料。（补充场景 6）", "expect_contains": {"action_keyword": "汇报材料", "due_keyword": "周五"}, "needs_review": false}
+{"case_id": "db-007-v7", "input": "[销售] 我们承诺在合同签订后30天内完成深化设计。[客户] 那请把这句话写进会议纪要。（补充场景 7）", "expect_contains": {"commitment_keyword": "深化设计"}, "needs_review": false}
+{"case_id": "db-008-v8", "input": "[甲方] 现场进场手续还没批下来，我们需要跟集团报批，预计需要一周。[乙方] 我们等待通知。（补充场景 8）", "expect_contains": {"action_keyword": "报批"}, "needs_review": false}
+{"case_id": "db-009-v9", "input": "[刘经理] 招标文件的商务偏离表需要按新模板重新填写，周五下班前给我。[助手] 好的，周五前完成。（补充场景 9）", "expect_contains": {"action_keyword": "偏离表", "owner_keyword": "刘经理"}, "needs_review": false}
+{"case_id": "db-010-v10", "input": "[客户] 你们的报价超出我们的预算了，需要重新测算。[供应商] 我们回去重新测算后下周一给新报价。（补充场景 10）", "expect_contains": {"action_keyword": "报价", "due_keyword": "周一"}, "needs_review": false}

@@ -1,0 +1,19 @@
+# 权限点注册表（设计 tool-and-proposal.md §3：工具 permission 必须在注册表里存在）
+contract_version: 1
+permissions:
+  - ai.run.read
+  - ai.write
+  - approval.read
+  - approval.write
+  - bid.read
+  - bid.write
+  - config.read
+  - config.write
+  - crm.read
+  - crm.write
+  - kb.read
+  - kb.review
+  - kb.write
+  - mcp.call
+  - report.read
+  - report.write

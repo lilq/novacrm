@@ -24,6 +24,7 @@ def _spec(**kw):
         "protected_fields": [], "field_policies": {}, "concurrency": None,
         "args_schema": {"required": ["title"], "properties": {"title": {"type": "string"}}},
         "result_schema": {"properties": {}}, "audit": {},
+        "kind": "propose", "risk": "low", "data_class": 2,
     }
     base.update(kw)
     return base

@@ -14,6 +14,10 @@ tools:
     # 才走 auto_applied（G2 五条把关）；非试点/flag 关时回落 ai_plan 人工确认——提案面不变。
     effect: AUTO_WRITE
     effect_source: code
+    kind: auto
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -49,6 +53,10 @@ tools:
     description: 写跟进/活动（时间线；自动维护对象 last_time/last_content）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -78,6 +86,10 @@ tools:
     description: 补全商机投标要素（估算/招标方式/开标时间等白名单字段；阶段推进本身走闸门不在本工具）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -116,6 +128,10 @@ tools:
     description: 读取线索（按 id 详情或关键词列表，数据范围内）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -144,6 +160,10 @@ tools:
     description: 读取客户（按 id 详情或关键词列表，数据范围内）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -172,6 +192,10 @@ tools:
     description: 读取联系人（按客户或关键词）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -200,6 +224,10 @@ tools:
     description: 读取商机（按 id 或关键词；含阶段/要素）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -228,6 +256,10 @@ tools:
     description: 读取跟进记录（按对象）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -256,6 +288,10 @@ tools:
     description: 读取任务（本人/数据范围内）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -284,6 +320,10 @@ tools:
     description: 读取合同台账（数据范围内）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 3
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -306,6 +346,10 @@ tools:
     description: 读取回款台账（数据范围内）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 3
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -328,6 +372,10 @@ tools:
     description: 读取发票台账（低权限脱敏金额尾号）（脱敏：read 权限下金额仅尾 2 位可见）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 3
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.read
     trust_class: business_record
@@ -350,6 +398,10 @@ tools:
     description: 读取审批实例（仅与本人相关的投影）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: approval.read
     trust_class: business_record
@@ -372,6 +424,10 @@ tools:
     description: 读取投标申请与文档（按权限投影）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: bid.read
     trust_class: business_record
@@ -394,6 +450,10 @@ tools:
     description: 读取报表/分析报告列表与摘要
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: report.read
     trust_class: business_record
@@ -416,6 +476,10 @@ tools:
     description: 读取租户 AI 开关状态（只读投影，不含平台级密钥）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: config.read
     trust_class: business_record
@@ -438,6 +502,10 @@ tools:
     description: 知识库检索（三路召回入口的工具化；READ 同样过判定链）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: kb.read
     trust_class: business_record
@@ -468,6 +536,10 @@ tools:
     description: 知识库建档提案（AI 整理的知识/先例一律 proposed 待审，不直接 active）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: kb.write
     trust_class: auto_derived
@@ -494,6 +566,10 @@ tools:
     description: 创建线索（capture/copilot 提案 → 人确认执行；〔R28〕归属=确认人）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -516,6 +592,10 @@ tools:
     description: 线索立项（lead→客户+商机；固定走 Plan 人确认，TECH §8）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -538,6 +618,10 @@ tools:
     description: 更新线索（状态/备注；强值保护字段不可改）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -560,6 +644,10 @@ tools:
     description: 商机阶段推进建议的执行（确认后过 STAGE_GATES 闸）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -582,6 +670,10 @@ tools:
     description: 提交审批（biz_type+biz_id；审批流解析走确定性 service）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: approval.write
     trust_class: business_record
@@ -604,6 +696,10 @@ tools:
     description: 撤回审批（仅发起人本人）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: approval.write
     trust_class: business_record
@@ -627,6 +723,10 @@ tools:
     deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -649,6 +749,10 @@ tools:
     description: 发起投标申请（撞单校验通过后受理）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: bid.write
     trust_class: business_record
@@ -671,6 +775,10 @@ tools:
     description: 提交分析报告（赢输单归档闸的前置）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: report.write
     trust_class: business_record
@@ -694,6 +802,10 @@ tools:
     deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: high
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: config.write
     trust_class: business_record
@@ -717,6 +829,10 @@ tools:
     deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -738,6 +854,10 @@ tools:
     description: 任务结果回填（完成/失败+备注）
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: crm.write
     trust_class: business_record
@@ -760,9 +880,13 @@ tools:
     description: 在只读安全视图上执行已通过安全层校验的 SELECT（AI 问数；只读事务、5s 超时、强制 LIMIT 1000）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 3
+    result_cap: 8192
     effect_policy: {}
     # PRD §3.2：各业务角色均可问数（数据范围内）——不设功能权限门槛，数据范围在执行器内按视图裁剪
-    required_permission: ""
+    required_permission: crm.read
     trust_class: business_record
     result_provenance: mixed    # 结果可来自多个只读视图
     max_effect_cap: READ
@@ -801,8 +925,12 @@ tools:
       任何写操作建议（改报价/发标书/发合同）引用记忆前必须先用业务查询工具验证现状，不得把记忆作为唯一事实依据。
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
-    required_permission: ""      # 锚点预鉴权 + RLS + user scope 限制性策略已足够；不另设功能权限门槛
+    required_permission: crm.read
     trust_class: business_record
     result_provenance: mixed
     max_effect_cap: READ
@@ -841,8 +969,12 @@ tools:
       （recorded_at）；与业务数据或当前会话冲突时以现状为准；写操作建议前必须先验证现状。
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
-    required_permission: ""
+    required_permission: crm.read
     trust_class: business_record
     result_provenance: mixed
     max_effect_cap: READ
@@ -870,6 +1002,10 @@ tools:
     description: 经两段授权闸调用平台预审 MCP 源的只读工具（试点：nova-demo-intel）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: mcp.call
     trust_class: external             # 外部来源——污点消费规则（TOOLS §7.5）
@@ -900,6 +1036,10 @@ tools:
     one_line: 读取 MCP 资源
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: mcp.call
     trust_class: external
@@ -934,6 +1074,10 @@ tools:
     one_line: 获取 MCP 提示模板
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: mcp.call
     trust_class: external
@@ -975,8 +1119,12 @@ tools:
     description: 写入 AI 派生层（评分/摘要/建议/风险标记——只写 ai_derived，不触碰业务字段）
     effect: AUTO_WRITE
     effect_source: code
+    kind: auto
+    risk: medium
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
-    required_permission: ""      # 授权 = RLS 租户隔离 + 派生表无业务字段（trust=auto_derived 不参与授权）
+    required_permission: crm.write
     trust_class: derived_record
     result_provenance: single
     max_effect_cap: AUTO_WRITE
@@ -1013,6 +1161,10 @@ tools:
     description: 列出本 run 的委派子任务列表（状态投影：0=running 1=ok 2=failed 3=interrupted）
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: ai.run.read
     trust_class: business_record
@@ -1040,6 +1192,10 @@ tools:
     deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: ai.run.read
     trust_class: business_record
@@ -1068,6 +1224,10 @@ tools:
     deferred: true  # CC1 长尾工具：首轮不注入 schema，由 tool.search 按需激活
     effect: CONFIRM_WRITE
     effect_source: code
+    kind: propose
+    risk: high
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: ai.write
     trust_class: business_record
@@ -1095,6 +1255,10 @@ tools:
     one_line: 回查工具结果全文
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 2
+    result_cap: 8192
     effect_policy: {}
     required_permission: ""
     trust_class: platform_curated
@@ -1134,6 +1298,10 @@ tools:
     one_line: 按需加载技能正文与附件
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: ""
     trust_class: platform_curated
@@ -1175,6 +1343,10 @@ tools:
     one_line: 检索并激活 deferred 工具
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: ""
     trust_class: platform_curated
@@ -1211,6 +1383,10 @@ tools:
     one_line: 向用户提问并等待回答
     effect: READ
     effect_source: code
+    kind: read
+    risk: low
+    data_class: 1
+    result_cap: 8192
     effect_policy: {}
     required_permission: ""
     trust_class: platform_curated

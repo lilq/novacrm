@@ -1,21 +1,24 @@
 ---
-skill_id: approval.flow_draft
-version: v1
-domain: approval
-agents: [a6_approval]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: standard
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 审批流自然语言配置草案（D-05：现有流结构参考→NL 诉求→节点/条件草案；草案校验由代码，生效=管理员确认（config.write CW））
-author: nova-core
-approved_by: pending-review
+name: approval.flow_draft
+description: 审批流自然语言配置草案（D-05：现有流结构参考→NL 诉求→节点/条件草案；草案校验由代码，生效=管理员确认（config.write
+  CW））
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: approval
+  max_effect: READ
+  tools:
+  - approval.read
+  route_key: standard
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（审批流草案：生成草案不生效——生效前过校验与双人确认）

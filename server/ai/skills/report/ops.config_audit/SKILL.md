@@ -1,21 +1,28 @@
 ---
-skill_id: ops.config_audit
-version: v1
-domain: report
-agents: [a9_ops]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 配置审计（D-02 A9：租户配置快照（flags/公海规则/审批流/撤销窗口）→规则检测+LLM 风险提示；AI 只读审计，改配置走 config.write Plan 由人确认）
-author: nova-core
-approved_by: pending-review
+name: ops.config_audit
+description: 配置审计（D-02 A9：租户配置快照（flags/公海规则/审批流/撤销窗口）→规则检测+LLM 风险提示；AI 只读审计，改配置走 config.write
+  Plan 由人确认）
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: CONFIRM_WRITE
+  tools:
+  - config.read
+  - config.write
+  - approval.submit
+  - approval.withdraw
+  - report.submit
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（配置审计：快照由系统导出，模型做风险提示——改什么由人决定）

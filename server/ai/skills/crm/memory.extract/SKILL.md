@@ -1,21 +1,25 @@
 ---
-skill_id: memory.extract
-version: v2
-domain: crm
-agents: [a8_coach]
-tools_allow: []
-max_effect: CONFIRM_WRITE
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 4000
-acceptance:
-  golden_min: 20
-  evidence_verbatim_min: 1.0
+name: memory.extract
 description: 记忆候选抽取（从成员拜访/沟通原文提炼软知识；只产候选，落库由确定性校验 a–g 决定）
-author: nova-core
-approved_by: platform-ai-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v2
+  domain: crm
+  max_effect: CONFIRM_WRITE
+  tools:
+  - kb.write
+  - memory.search
+  - memory.search_scope
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6938
+  output: structured
+  eval_threshold:
+    golden_pass: 0.95
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（记忆抽取：只找字段表达不了的软知识，evidence 必须逐字来自原文）

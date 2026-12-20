@@ -1,0 +1,19 @@
+# 前端已注册卡片类型注册表（设计 tool-and-proposal.md §3：ui.card 必须已注册）
+contract_version: 1
+cards:
+  - tool
+  - plan
+  - form
+  - table
+  - citations
+  - timeline
+  - suggestion
+  - proposal.follow_record
+  - proposal.task
+  - proposal.opportunity
+  - proposal.lead
+  - proposal.approval
+  - proposal.report
+  - proposal.bid
+  - proposal.mail
+  - proposal.config

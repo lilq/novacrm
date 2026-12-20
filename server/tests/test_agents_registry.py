@@ -23,10 +23,14 @@ def test_active_matches_code_reality():
 
 
 def test_m0_cannot_hold_write_tools():
-    """M0 不持写工具（PRD §5.7.7）：max_effect 必须为 READ 且 tools 为空。"""
+    """M0 不持写工具（PRD §5.7.7）：max_effect=READ，且声明的工具全部为 READ 工具。"""
+    from ai.contracts import load_tool_registry
+
     m0 = next(a for a in load_agents() if a["id"] == "m0_copilot")
     assert m0["max_effect"] == "READ"
-    assert m0["tools"] == []
+    by_id = {t["id"]: t for t in load_tool_registry()}
+    assert m0["tools"]
+    assert all(by_id[t]["effect"] == "READ" for t in m0["tools"])
 
 
 def test_route_keys_closed_vocabulary():

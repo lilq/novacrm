@@ -1,21 +1,24 @@
 ---
-skill_id: intel.scan
-version: v1
-domain: report
-agents: [a4_intel]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: intel.scan
 description: 竞对情报摘要（C-R09 A4：池内采集条目→情报卡；信号回指来源条目标题——来源可溯；外部内容污点显式，结论仅供人工研判〔D24〕不自动写业务）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - mcp.call
+  - kb.search
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（情报摘要：信号回指来源，不编造条目外信息）

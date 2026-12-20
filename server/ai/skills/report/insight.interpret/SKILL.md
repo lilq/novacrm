@@ -1,21 +1,23 @@
 ---
-skill_id: insight.interpret
-version: v1
-domain: report
-agents: [a7_analyst]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: observe   # 准备态：rubric/golden 复核签字后人工改 normal（G1-3 生效）
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 12000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: insight.interpret
 description: 预警/报表解读（规则出信号→LLM 归因与建议；信号判定属 rules〔R3〕，解读归 AI）
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - report.read
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 12000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（预警解读：**信号判定属 rules/〔R3〕确定性引擎**，本 skill 只做「为什么+怎么办」的解读）

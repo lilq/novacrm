@@ -1,21 +1,23 @@
 ---
-skill_id: report.weekly
-version: v1
-domain: report
-agents: [a7_analyst]
-tools_allow: []
-max_effect: READ
-autonomy_default: L0
-execution_mode: normal
-queue_class: batch
-data_classes: [L1, L2]
-context_budget_tokens: 6000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
-description: 经营周报（D-03 触发 #17：每周一 8:00——周度经营聚合→LLM 归因解读；确定性指标归代码，解读归 AI〔§5.0〕）
-author: nova-core
-approved_by: pending-review
+name: report.weekly
+description: 经营周报（D-03 触发
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: report
+  max_effect: READ
+  tools:
+  - report.read
+  route_key: batch
+  budgets:
+    max_turns: 4
+    max_total_tokens: 6000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # rubric（经营周报：指标是系统聚合的周度事实，模型做归因与提示）

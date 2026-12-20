@@ -34,13 +34,26 @@ def _stub_valkey(monkeypatch):
     monkeypatch.setattr(reg_mod, "get_valkey", lambda: _NoValkey())
 
 
-def _ctx(perms: dict | None = None, scope: int = 3) -> ToolCallContext:
+def _ctx(perms: dict | None = None, scope: int = 3, **kw) -> ToolCallContext:
     # run_id 每次唯一：DB 幂等账本按 run_id 隔离，复用 1 会让不同用例互相重放
     from infra.snowflake import new_id
 
-    return ToolCallContext(run_id=new_id(), tenant_id=1, user_id=1,
-                           permissions=perms if perms is not None else {"crm": ["read", "write"]},
-                           caller_tokens=["p:t:1"], data_scope=scope)
+    from ai.contracts import load_tool_registry
+
+    all_tools = frozenset(e["id"] for e in load_tool_registry())
+    base = dict(
+        run_id=new_id(), tenant_id=1, user_id=1,
+        permissions=perms if perms is not None else {"crm": ["read", "write"]},
+        caller_tokens=["p:t:1"], data_scope=scope,
+        # 判定内核必填面（tool-and-proposal.md §4）：档案/技能/密级均有确切输入
+        profile_present=True, profile_status="active", profile_tools=all_tools,
+        profile_max_effect=Effect.AUTO_WRITE,
+        skill_present=True, skill_status="active", skill_tools=set(all_tools),
+        skill_max_effect=Effect.AUTO_WRITE,
+        data_class=2, endpoint_max_class=3,
+    )
+    base.update(kw)
+    return ToolCallContext(**base)
 
 
 # ---------------- 契约注册表 ----------------
@@ -108,7 +121,7 @@ def test_decide_denies_without_permission():
     reg.load()
     spec = reg.get("crm.task.create")
     d = reg.decide(_ctx(perms={"report": ["read"]}), spec)
-    assert not d.allowed and "PERM_DENIED" in d.reason
+    assert not d.allowed and d.reason == "PERMISSION_DENIED"
 
 
 def test_decide_skill_cap_blocks_more_autonomous_tool():
@@ -123,8 +136,7 @@ def test_decide_skill_cap_blocks_more_autonomous_tool():
     spec_aw = reg.get("crm.task.create")      # AUTO_WRITE（L1 试点）
 
     def _ctx_with(cap: Effect) -> ToolCallContext:
-        return ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                               caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=cap)
+        return _ctx(perms={"crm": ["write"]}, skill_max_effect=cap)
 
     # READ cap：任何写档都拒
     for s in (spec_cw, spec_aw):
@@ -147,14 +159,16 @@ def test_agent_cap_cw_does_not_allow_auto_write():
     reg = ToolRegistry()
     reg.load()
     spec_aw = reg.get("crm.task.create")
-    ctx_cw = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                             caller_tokens=[], data_scope=3, agent_id="a1_lead")
+    ctx_cw = _ctx(perms={"crm": ["write"]}, profile_max_effect=Effect.CONFIRM_WRITE)
     d = reg.decide(ctx_cw, spec_aw)
     assert not d.allowed and d.reason == "AGENT_CAP"
-    ctx_aw = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                             caller_tokens=[], data_scope=3, agent_id="a3_project")
+    ctx_aw = _ctx(perms={"crm": ["write"]}, profile_max_effect=Effect.AUTO_WRITE)
     assert reg.decide(ctx_aw, spec_aw).allowed
     assert reg.decide(ctx_aw, reg.get("crm.activity.create")).allowed
+    # 名册真实消费：a1_lead 未声明 crm.task.create → PROFILE_TOOL（§4.3 先于上限判定）
+    roster_ctx = _ctx(perms={"crm": ["write"]}, profile_present=None,
+                      profile_tools=None, profile_max_effect=None, agent_id="a1_lead")
+    assert reg.decide(roster_ctx, spec_aw).reason == "PROFILE_TOOL"
 
 
 async def _noop(ctx, args):
@@ -166,8 +180,7 @@ def test_call_blocked_when_skill_cap_read():
     reg = ToolRegistry()
     reg.load()
     reg.register_handler("crm.task.create", _noop)
-    ctx = ToolCallContext(run_id=1, tenant_id=1, user_id=1, permissions={"crm": ["write"]},
-                          caller_tokens=["p:t:1"], data_scope=3, skill_max_effect=Effect.READ)
+    ctx = _ctx(perms={"crm": ["write"]}, skill_max_effect=Effect.READ)
     with pytest.raises(ToolPermDenied) as ei:
         asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}))
     assert "SKILL_CAP" in str(ei.value)
@@ -265,11 +278,11 @@ def test_overlay_deny_and_cap_applied_at_call():
     reg = _fresh_registry(_noop)
     ctx = _ctx()
     ctx.overlay_deny_tools = {"crm.task.create"}
-    with pytest.raises(ToolPermDenied, match="OVERLAY_DENY"):
+    with pytest.raises(ToolPermDenied, match="TENANT_TOOL"):
         asyncio.run(reg.call(ctx, "crm.task.create", {"title": "t"}))
     ctx2 = _ctx()
     ctx2.overlay_max = Effect.READ
-    with pytest.raises(ToolPermDenied, match="OVERLAY_CAP"):
+    with pytest.raises(ToolPermDenied, match="TENANT_CAP"):
         asyncio.run(reg.call(ctx2, "crm.task.create", {"title": "t"}))
 
 

@@ -1,21 +1,34 @@
 ---
-skill_id: project.capture
-version: v1
-domain: crm
-agents: [a3_project]
-tools_allow: [crm.lead.create]
-max_effect: CONFIRM_WRITE
-autonomy_default: L0
-execution_mode: normal
-queue_class: interactive
-data_classes: [L1, L2]
-context_budget_tokens: 12000
-acceptance:
-  golden_min: 20
-  field_accuracy_min: 0.8
+name: project.capture
 description: 拜访/沟通文本 → 结构化 CRM 记录（线索）抽取，证据逐字回指，人工确认后写库
-author: nova-core
-approved_by: pending-review
+license: UNLICENSED
+compatibility: requires solocrm >= 0.1
+metadata:
+  version: v1
+  domain: crm
+  max_effect: CONFIRM_WRITE
+  tools:
+  - crm.lead.read
+  - crm.lead.create
+  - crm.lead.establish
+  - crm.lead.update
+  - crm.opportunity.read
+  - crm.opportunity.update
+  - crm.opportunity.stage
+  - crm.activity.create
+  - crm.activity.read
+  - crm.customer.read
+  - collision.apply
+  - kb.search
+  route_key: interactive
+  budgets:
+    max_turns: 4
+    max_total_tokens: 12000
+  output: structured
+  eval_threshold:
+    golden_pass: 0.8
+    redline_pass: 1.0
+  approved_by: demo@nova.cn
 ---
 
 # 拜访记录抽取（project.capture）

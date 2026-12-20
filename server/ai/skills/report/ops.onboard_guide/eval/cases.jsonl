@@ -18,3 +18,13 @@
 {"case_id": "og-018", "input": {"role": "admin", "done": [], "not_done": ["提交审批", "使用问数", "投标管理"], "days_since_join": 3}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
 {"case_id": "og-019", "input": {"role": "sales", "done": ["导入线索"], "not_done": ["提交审批", "使用问数"], "days_since_join": 4}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
 {"case_id": "og-020", "input": {"role": "admin", "done": ["导入线索", "创建客户"], "not_done": ["提交审批"], "days_since_join": 5}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-001-v1", "input": {"role": "sales", "done": [], "not_done": ["导入线索", "创建客户", "提交审批"], "days_since_join": 1}, "expect_contains": {"next_kw": "导入"}, "needs_review": false}
+{"case_id": "og-002-v2", "input": {"role": "admin", "done": ["导入线索", "创建客户"], "not_done": ["配置审批流", "开启AI功能"], "days_since_join": 3}, "expect_contains": {"next_kw": "配置"}, "needs_review": false}
+{"case_id": "og-003-v3", "input": {"role": "sales", "done": ["导入线索", "创建客户", "提交审批", "使用问数"], "not_done": [], "days_since_join": 14}, "expect_contains": {"next_kw": "进阶"}, "needs_review": false}
+{"case_id": "og-004-v4", "input": {"role": "admin", "done": ["导入线索"], "not_done": ["提交审批", "使用问数"], "days_since_join": 4}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-005-v5", "input": {"role": "sales", "done": ["导入线索", "创建客户"], "not_done": ["提交审批"], "days_since_join": 5}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-006-v6", "input": {"role": "admin", "done": [], "not_done": ["提交审批", "使用问数", "投标管理"], "days_since_join": 6}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-007-v7", "input": {"role": "sales", "done": ["导入线索"], "not_done": ["提交审批", "使用问数"], "days_since_join": 7}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-008-v8", "input": {"role": "admin", "done": ["导入线索", "创建客户"], "not_done": ["提交审批"], "days_since_join": 8}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-009-v9", "input": {"role": "sales", "done": [], "not_done": ["提交审批", "使用问数", "投标管理"], "days_since_join": 9}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
+{"case_id": "og-010-v10", "input": {"role": "admin", "done": ["导入线索"], "not_done": ["提交审批", "使用问数"], "days_since_join": 10}, "expect_contains": {"next_kw": "提交"}, "needs_review": false}
